@@ -1,0 +1,50 @@
+# Requisitos
+
+Lo que la plataforma tiene que hacer, escrito para cualquier organización. Las reglas concretas de cada una (sus estatutos o su reglamento) son **configuración**: no se escriben en el código.
+
+## Conceptos
+
+| Concepto | Qué es |
+|---|---|
+| Organización | Quien usa la plataforma: una asociación, una empresa, una cooperativa, un proyecto |
+| Órgano | Grupo que decide: junta directiva, asamblea, consejo, comité |
+| Miembro | Persona con voz o voto en un órgano. Puede tener un cargo |
+| Asunto | Punto del orden del día. Tiene una propuesta y un tipo: «dar cuenta» o «acuerdo» |
+| Propuesta | Texto que se vota. Cada cambio crea una versión nueva y se conservan todas |
+| Deliberación | Comentarios y propuestas de enmienda sobre un asunto, en un plazo |
+| Votación | Emisión de votos sobre una versión concreta de la propuesta |
+| Acuerdo | Resultado de una votación válida según las reglas del órgano |
+| Acta | Documento que deja constancia de los acuerdos; alguien la levanta y alguien la visa |
+| Sello | Prueba de que un documento existía en un momento y no ha cambiado después |
+
+## Reglas configurables por órgano
+
+| Id | Requisito | Qué se configura |
+|---|---|---|
+| R1 | **Modalidades de decisión:** sesión presencial, telemática o mixta, o procedimiento escrito y sin sesión | Si el procedimiento escrito está permitido. Quién puede oponerse a él (cualquier miembro, un número mínimo) y qué pasa entonces (el asunto va a sesión) |
+| R2 | **Convocatoria:** orden del día y antelación mínima | Plazo de antelación y canal |
+| R3 | **Quórum** | Fracción mínima y sobre qué base: miembros, miembros con derecho a voto en ese asunto |
+| R4 | **Mayorías** | Simple, absoluta o cualificada; sobre emitidos, presentes o miembros; cómo cuentan las abstenciones. Puede depender del tipo de asunto |
+| R5 | **Conflicto de intereses** | Si quien declara el conflicto queda fuera de la deliberación, de la votación o de ambas, y si cuenta para el quórum y la mayoría |
+| R6 | **Empate** | Voto de calidad de un cargo, repetir la votación un número de veces, elevar el asunto a otro órgano o rechazar la propuesta |
+| R7 | **Tipo de voto** | Nominal o secreto, por órgano o por asunto. Opciones: a favor, en contra, abstención y, si se quiere, bloqueo como posición informativa |
+| R8 | **Delegación de voto** | Si se permite, en quién, con qué límite por persona y con qué constancia escrita |
+| R9 | **Acta** | Contenido mínimo, quién la levanta, quién la visa y con qué firma |
+
+## Requisitos comunes
+
+| Id | Requisito |
+|---|---|
+| R10 | **Identidad.** Cada miembro se autentica de forma fuerte (por ejemplo, passkeys o el proveedor de identidad de la organización). No hay cuentas compartidas |
+| R11 | **Integridad.** Cada paso queda en un registro al que solo se añaden entradas: convocatoria, versión de la propuesta, comentario, oposición al procedimiento, voto y cierre. Cada entrada se encadena con la anterior. El voto lo firma quien vota, de modo que ni quien administra el servidor pueda fabricarlo ni cambiarlo sin que se note |
+| R12 | **Sellado sin datos personales.** El registro y las actas se sellan en el tiempo. En una cadena de bloques pública nunca se ancla un dato personal, ni su hash en bruto. Se anclan compromisos con un valor secreto que se guarda fuera de la cadena; si se borra ese valor, lo anclado queda sin vínculo con nadie. Opcionalmente, además, un sello de tiempo cualificado |
+| R13 | **Acta automática.** Al cerrar un asunto se genera el borrador del acta con su contenido mínimo (R9). Para un acuerdo sin sesión, como buena práctica, ese contenido es: el sistema seguido, el voto de cada miembro si es nominal, las exclusiones por conflicto, la fecha del último voto y que nadie se opuso al procedimiento |
+| R14 | **Verificación independiente.** Cualquiera con acceso a un acta o a una exportación puede comprobar, sin la plataforma, que coincide con lo sellado |
+| R15 | **Acceso al libro de actas.** Los miembros de la organización con derecho a consultarlo pueden leer las actas de los órganos |
+| R16 | **Datos abiertos.** Exportación completa en formatos abiertos (JSON y HTML como mínimo) |
+| R17 | **Minimización.** Solo se guardan los datos personales necesarios, con un plazo de conservación configurable y borrado real |
+| R18 | **Independencia de la herramienta de deliberación.** El procedimiento (R1–R9) y el sellado (R11–R14) funcionan como una capa propia, capaz de trabajar sobre una herramienta existente mediante un adaptador o con una interfaz propia |
+
+## Fuera del alcance inicial
+- Voto secreto verificable de extremo a extremo con muchos votantes (asambleas grandes): se integraría una herramienta especializada (ver la investigación).
+- Votaciones abiertas a la ciudadanía.

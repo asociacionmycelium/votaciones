@@ -1,0 +1,19 @@
+# Nunca se publican documentos firmados, actas reales ni certificados (datos personales).
+*.pdf
+*.p7s
+*.xsig
+*.docx
+*.doc
+*.odt
+*.xlsx
+*.xls
+*.ods
+
+# Ajustes locales de Claude Code
+CLAUDE.local.md
+.claude/settings.local.json
+.playwright-mcp/
+
+# Variables de entorno y secretos
+.env
+.env.*

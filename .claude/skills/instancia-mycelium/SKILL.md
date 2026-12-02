@@ -1,0 +1,23 @@
+---
+name: instancia-mycelium
+description: Dónde están las reglas y el contexto de la Asociación Mycelium, la primera organización que usará la plataforma de votaciones (sus Estatutos, los asuntos de su Junta Directiva, el análisis legal aplicado a ella, su plataforma de transparencia). Úsala cuando haga falta configurar, probar o razonar un caso con las reglas reales de Mycelium, o cuando se pregunte "qué dicen los Estatutos de Mycelium", "cómo vota su Junta", "qué necesita Mycelium de la plataforma". No la uses para documentar el producto: lo de Mycelium no se copia en este repositorio.
+---
+
+# Instancia de la Asociación Mycelium
+
+La Asociación Mycelium promueve la plataforma y es su primera organización usuaria. Sus reglas son **configuración de su instancia**, no parte del producto. Lee de estas fuentes públicas; no copies su contenido en este repositorio (regla 1 de `CLAUDE.md`).
+
+## Dónde mirar
+| Qué | Dónde |
+|---|---|
+| Estatutos (órganos, quórum, mayorías, empate, conflicto de intereses, funcionamiento telemático, actas) | https://github.com/asociacionmycelium/documentos/blob/main/estatutos.md (arts. 21, 23, 25, 27 y 28 para la Junta; 10 a 14 para la Asamblea) |
+| Análisis legal aplicado a sus Estatutos | https://github.com/asociacionmycelium/documentos/blob/main/analisis/votacion-electronica-y-actas.md |
+| Asuntos de la Junta (P-014: herramienta de votación y libro de actas; P-015: este proyecto y su licencia; P-007: contribuciones y CLA) | https://github.com/asociacionmycelium/documentos/blob/main/junta/pendientes.md |
+| Plataforma de transparencia, que publicará la parte pública de los acuerdos | https://github.com/asociacionmycelium/transparencia |
+
+Si trabajas en un clon local con los repositorios hermanos, son `../documentos` y `../transparencia`.
+
+## Cómo usarlo
+1. Lee los artículos en la fuente; cita el artículo y la fuente si lo usas en una issue o en una conversación.
+2. Si una regla de Mycelium no cabe en la configuración prevista (`docs/requisitos.md`), no la programes como caso especial: propón una opción genérica nueva (un requisito R nuevo o una opción de uno existente) y anótala en `docs/decisiones.md`.
+3. Para pruebas, usa datos inventados; nunca nombres ni datos de las personas de la Junta.

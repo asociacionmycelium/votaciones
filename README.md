@@ -1,0 +1,38 @@
+# votaciones
+
+Plataforma libre para que un órgano colegiado delibere, vote y adopte acuerdos **válidos, trazables y verificables**: una junta directiva, una asamblea, un consejo o un equipo, de una asociación, una empresa o cualquier otro proyecto.
+
+> **Estado: fase de diseño.** Todavía no hay código. Este repositorio recoge la investigación previa y las primeras decisiones. El nombre es provisional.
+
+## Qué problema resuelve
+Votar en línea ya es fácil. Lo difícil es que el resultado sea un **acuerdo válido** según las reglas de quien vota, y que nadie pueda cambiarlo después sin que se note. Las herramientas libres que existen no cubren eso: lo explica la [investigación de plataformas existentes](docs/investigacion/plataformas-existentes.md). Les faltan, sobre todo, dos cosas:
+
+- **Las reglas de procedimiento de cada organización.** Por ejemplo:
+  - quórum y mayorías;
+  - acuerdos por escrito y sin sesión, con derecho a oponerse a ese procedimiento;
+  - exclusión de quien tiene un conflicto de intereses;
+  - regla de empate;
+  - acta que se levanta y se visa.
+- **Una prueba de integridad que no dependa de confiar en quien administra el servidor.** En esta plataforma se consigue así:
+  - un registro encadenado de cada paso;
+  - un voto firmado por quien vota;
+  - un sellado en el tiempo sin datos personales en ninguna cadena pública.
+
+Los requisitos están en [`docs/requisitos.md`](docs/requisitos.md) y las decisiones, en [`docs/decisiones.md`](docs/decisiones.md).
+
+## Marco legal
+El producto no depende de un país. El marco legal se documenta por capas: lo que se aplica en toda la Unión Europea y lo que solo se aplica en una jurisdicción y a un tipo de entidad. Está en [`docs/marco-legal/`](docs/marco-legal/). **No es asesoramiento jurídico.**
+
+## Primera organización usuaria
+La [Asociación Mycelium](https://asociacionmycelium.org) promueve el proyecto y será la primera en usarlo para su Junta Directiva. Sus reglas concretas (sus Estatutos) son la configuración de su instancia: no forman parte del producto y no se documentan aquí.
+
+## Licencia
+[GNU Affero General Public License v3.0 o posterior](LICENSE). Puedes usar, estudiar, modificar y compartir esta plataforma. Si la modificas y la ofreces como servicio en red, tienes que ofrecer el código de tu versión a sus usuarios.
+
+La titular de los derechos es la Asociación Mycelium. La asociación prevé ofrecer también **licencias comerciales**, para quien quiera usar la plataforma sin cumplir las condiciones de la AGPL. Antes, su Asamblea General tiene que aprobarlo. Hasta entonces solo rige la AGPL.
+
+## Contribuir
+Todavía no se aceptan contribuciones externas de código. Para ofrecer licencias comerciales, la asociación necesita una política de contribuciones con cesión de derechos, que está pendiente. Mientras tanto, se agradecen las issues con ideas, dudas o errores. Detalle en [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## Contacto
+administracion@asociacionmycelium.org
