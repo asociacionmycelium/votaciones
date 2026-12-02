@@ -1,0 +1,23 @@
+# Valida los ejemplos del modelo de reglas contra su esquema (D9).
+name: modelo-de-reglas
+
+on:
+  push:
+    paths:
+      - "docs/modelo-de-reglas/**"
+      - ".github/workflows/modelo-de-reglas.yml"
+  pull_request:
+    paths:
+      - "docs/modelo-de-reglas/**"
+      - ".github/workflows/modelo-de-reglas.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: pipx run --spec check-jsonschema==0.40.0 check-jsonschema --check-metaschema docs/modelo-de-reglas/reglas-organo.schema.json
+      - run: pipx run --spec check-jsonschema==0.40.0 check-jsonschema --schemafile docs/modelo-de-reglas/reglas-organo.schema.json docs/modelo-de-reglas/ejemplos/*.yaml
