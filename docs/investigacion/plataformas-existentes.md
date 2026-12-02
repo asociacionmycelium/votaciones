@@ -1,6 +1,6 @@
 # Plataformas libres de deliberación y votación existentes
 
-> Investigación del 02/12/2026. Las licencias, versiones y fechas se comprobaron directamente en cada repositorio. Las funciones se comprobaron en el código o en la documentación oficial. Ninguna herramienta se ha probado todavía en la práctica. Los requisitos R1–R18 están en [`../requisitos.md`](../requisitos.md).
+> Investigación del 02/12/2026. Las licencias, versiones y fechas se comprobaron directamente en cada repositorio. Las funciones se comprobaron en el código o en la documentación oficial. Loomio se probó después en la práctica ([prueba técnica](loomio.md)); las demás no. Los requisitos R1–R18 están en [`../requisitos.md`](../requisitos.md).
 
 ## Conclusión
 
@@ -30,7 +30,7 @@ De ahí sale la decisión D4: construir una **capa de procedimiento y sellado** 
 
 ## Lo más relevante de cada una
 
-**Loomio.**
+**Loomio.** La [prueba técnica](loomio.md) detalla qué expone a un programa separado.
 - **Qué tiene:**
   - hilos y propuestas con plazo y cierre automático;
   - posiciones «de acuerdo / abstención / en desacuerdo / bloqueo», con motivo obligatorio para el bloqueo;
