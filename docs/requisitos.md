@@ -2,7 +2,7 @@
 
 Lo que la plataforma tiene que hacer, escrito para cualquier organización. Las reglas concretas de cada una (sus estatutos o su reglamento) son **configuración**: no se escriben en el código.
 
-El [escenario de referencia](escenarios/acuerdo-de-referencia.md) recorre estos requisitos con un acuerdo de prueba y su resultado esperado.
+El [escenario de referencia](escenarios/acuerdo-de-referencia.md) recorre estos requisitos con un acuerdo de prueba y su resultado esperado. El [modelo de reglas](modelo-de-reglas/README.md) dice cómo se escriben R1–R9 como configuración.
 
 ## Conceptos
 
@@ -24,13 +24,13 @@ El [escenario de referencia](escenarios/acuerdo-de-referencia.md) recorre estos 
 | Id | Requisito | Qué se configura |
 |---|---|---|
 | R1 | **Modalidades de decisión:** sesión presencial, telemática o mixta, o procedimiento escrito y sin sesión | Si el procedimiento escrito está permitido. Quién puede oponerse a él (cualquier miembro, un número mínimo) y si puede oponerse quien está excluido por conflicto de intereses. Hasta cuándo se puede oponer (hasta abrir la votación, hasta cerrarla). Qué pasa entonces (el asunto va a sesión) |
-| R2 | **Convocatoria:** orden del día y antelación mínima | Plazo de antelación y canal |
-| R3 | **Quórum** | Fracción mínima y sobre qué base: miembros, miembros con derecho a voto en ese asunto. En el procedimiento escrito, quién cuenta como asistente (por ejemplo, quien emite un voto, también la abstención) |
-| R4 | **Mayorías** | Simple, absoluta o cualificada; sobre emitidos, presentes o miembros; cómo cuentan las abstenciones. Puede depender del tipo de asunto |
+| R2 | **Convocatoria:** orden del día y antelación mínima | Quién puede convocar (un cargo, otro órgano, una parte de los miembros). Plazo de antelación y canales. Si el órgano puede reunirse sin convocatoria cuando están todos y lo aceptan. Si hay segunda convocatoria y con qué separación. Si una parte de los miembros puede pedir que se añadan puntos al orden del día, y hasta cuándo |
+| R3 | **Quórum** | Fracción mínima y sobre qué base: miembros, miembros con derecho a voto en ese asunto. Un número mínimo de personas, además de la fracción. Otro quórum en segunda convocatoria. En el procedimiento escrito, quién cuenta como asistente (por ejemplo, quien emite un voto, también la abstención) |
+| R4 | **Mayorías** | Simple, absoluta o cualificada; sobre emitidos, presentes o miembros; cómo cuentan las abstenciones. Puede depender del tipo de asunto, y un tipo de asunto puede exigir una sesión convocada con ese objeto o no admitir el procedimiento escrito |
 | R5 | **Conflicto de intereses** | Si quien declara el conflicto queda fuera de la deliberación, de la votación o de ambas, y si cuenta para el quórum y la mayoría. Qué pasa si todos los miembros están afectados (elevar el asunto a otro órgano, rechazarlo) |
-| R6 | **Empate** | Voto de calidad de un cargo, repetir la votación un número de veces, elevar el asunto a otro órgano o rechazar la propuesta. Las reglas se pueden encadenar: por ejemplo, repetir una vez y, si el empate persiste, elevar el asunto. La repetición puede hacerse en el mismo procedimiento o en el siguiente |
-| R7 | **Tipo de voto** | Nominal o secreto, por órgano o por asunto. Opciones: a favor, en contra, abstención y, si se quiere, bloqueo como posición informativa |
-| R8 | **Delegación de voto** | Si se permite, en quién, con qué límite por persona y con qué constancia escrita |
+| R6 | **Empate** | Voto de calidad de un cargo, repetir la votación un número de veces, elevar el asunto a otro órgano o rechazar la propuesta. Las reglas se pueden encadenar: por ejemplo, repetir una vez y, si el empate persiste, elevar el asunto. La repetición puede hacerse en el mismo procedimiento o en el siguiente. Un tipo de asunto puede tener sus propias reglas de empate |
+| R7 | **Tipo de voto** | Nominal o secreto, por órgano o por asunto. Opciones: a favor, en contra, abstención y, si se quiere, bloqueo como posición informativa, que en el recuento cuenta como voto en contra o como abstención. Si se puede cambiar el voto mientras la votación está abierta |
+| R8 | **Delegación de voto** | Si se permite, en quién, con qué límite por persona, con qué constancia escrita y para qué vale (una reunión, un asunto) |
 | R9 | **Acta** | Contenido mínimo, quién la levanta, quién la visa y con qué firma |
 
 ## Requisitos comunes
