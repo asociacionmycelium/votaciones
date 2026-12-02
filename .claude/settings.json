@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "grep -qs legal-verificado \"$HOME/.claude/settings.json\" || \"$CLAUDE_PROJECT_DIR/.claude/hooks/legal-verificado\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

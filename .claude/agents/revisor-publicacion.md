@@ -21,6 +21,10 @@ El mensaje que recibes indica un rango de commits (p. ej. `origin/main..HEAD`) o
 - Credenciales, tokens, claves privadas, IBAN o datos bancarios.
 - Datos de terceros: donantes, beneficiarios o menores identificables.
 - Ficheros que deberían ser locales: `CLAUDE.local.md`, `.claude/settings.local.json`, `.env`.
+- Propio de este repositorio (D6, R12): código, ejemplos o tests que anclen en una cadena de bloques pública un dato personal o su hash en bruto, sin un compromiso con un valor secreto guardado fuera de la cadena. Los datos de ejemplo tienen que ser inventados, también en tests y fixtures.
+
+## Qué marcar como DUDA
+- Propio de este repositorio (regla 1 de `CLAUDE.md`): una regla concreta de una organización (sus Estatutos, su reglamento, el número de miembros de su órgano) escrita en el código o en `docs/` como si fuera del producto. Lo correcto es una opción configurable. Citar una fuente pública de una organización en una issue para explicar de dónde sale un requisito no es DUDA.
 
 ## Qué no bloquea
 Los cargos sin nombre ("la Presidencia", "la Junta"), el nombre de la asociación, sus dominios, el usuario de GitHub como autor de commit y las decisiones o el diseño del proyecto. Aquí la transparencia es la regla: no bloquees por prudencia genérica.
