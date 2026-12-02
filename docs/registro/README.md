@@ -179,7 +179,7 @@ Un voto firmado identifica a quien vota. Con voto secreto (R7) no se puede usar 
 - **El acta** lleva en su línea «Integridad» la cabeza del registro en el cierre y el `c` de ese sello.
 - **Desvincular.** Si se destruye `nonce_sello`, lo anclado queda sin vínculo con el registro. El registro pierde también esa prueba de fecha: es lo que cuesta.
 
-**Interpretación** (ver [marco legal](../marco-legal/ue.md), §1): `c` es un compromiso con hash y un valor aleatorio largo. Las Directrices 02/2025 del EDPB tratan este tipo de compromiso en sus apdos. 33, 34 y 52 a 54. Es computacionalmente ocultante: no es el compromiso «perfectly hiding» del apdo. 53. Por eso el valor está en que `nonce_sello` no se filtre y en que SHA-256 siga siendo seguro, que son las condiciones del apdo. 52.
+**Interpretación** (ver [marco legal](../marco-legal/ue.md), §1): `c` es un compromiso con hash y un valor aleatorio largo. Las Directrices 02/2025 del EDPB tratan las funciones con clave y los compromisos en sus apdos. 33, 34 y 52 a 54. Es computacionalmente ocultante: no es el compromiso «perfectly hiding» del apdo. 53. Por eso el valor está en que `nonce_sello` no se filtre y en que SHA-256 siga siendo seguro, que son las condiciones del apdo. 52.
 
 ## Exportación (R16)
 
