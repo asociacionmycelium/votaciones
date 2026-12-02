@@ -1,0 +1,457 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Reglas de un órgano",
+  "description": "Reglas de procedimiento de un órgano (requisitos R1-R9), como configuración de una instancia. No contiene personas: se refiere a cargos y a conjuntos de miembros. Ver docs/modelo-de-reglas/README.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "organo",
+    "cargos",
+    "tipos_de_asunto",
+    "modalidades",
+    "convocatoria",
+    "quorum",
+    "mayoria",
+    "conflicto_de_intereses",
+    "empate",
+    "voto",
+    "delegacion",
+    "acta"
+  ],
+  "allOf": [
+    {
+      "description": "Si el procedimiento escrito está permitido, el quórum dice quién cuenta como asistente en él.",
+      "if": {
+        "properties": { "modalidades": { "properties": { "procedimiento_escrito": { "properties": { "permitido": { "const": true } } } } } }
+      },
+      "then": { "properties": { "quorum": { "required": ["asistentes_en_procedimiento_escrito"] } } }
+    },
+    {
+      "description": "Si una regla del órgano eleva el asunto, el órgano tiene que tener un órgano superior.",
+      "if": {
+        "anyOf": [
+          { "properties": { "conflicto_de_intereses": { "properties": { "si_todos_afectados": { "const": "elevar" } } } } },
+          { "properties": { "empate": { "contains": { "const": "elevar" } } } }
+        ]
+      },
+      "then": { "properties": { "organo": { "required": ["organo_superior"] } } }
+    }
+  ],
+  "properties": {
+    "version": {
+      "description": "Versión de este esquema con la que se escribió el fichero.",
+      "const": 1
+    },
+    "organo": {
+      "description": "El órgano al que se aplican estas reglas.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "nombre"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id", "description": "Identificador del órgano en la instancia." },
+        "nombre": { "type": "string", "minLength": 1, "description": "Nombre visible del órgano." },
+        "organo_superior": {
+          "$ref": "#/$defs/id",
+          "description": "Órgano al que se elevan los asuntos (R5, R6). Obligatorio si alguna regla usa «elevar»."
+        }
+      }
+    },
+    "cargos": {
+      "description": "Cargos del órgano a los que se refieren las reglas. Quién ocupa cada cargo es un dato de la instancia, no de esta configuración.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/id" }
+    },
+    "tipos_de_asunto": {
+      "description": "Tipos de asunto del orden del día. Cada uno dice si se vota y puede cambiar la mayoría o el empate que se aplican por defecto (R4).",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "$ref": "#/$defs/tipo_de_asunto" }
+    },
+    "modalidades": {
+      "description": "R1. Cómo puede decidir el órgano: en sesión o por procedimiento escrito y sin sesión.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sesion", "procedimiento_escrito"],
+      "properties": {
+        "sesion": {
+          "description": "Formas de sesión permitidas. Vacío si el órgano solo decide por escrito.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["presencial", "telematica", "mixta"] }
+        },
+        "procedimiento_escrito": { "$ref": "#/$defs/procedimiento_escrito" }
+      }
+    },
+    "convocatoria": {
+      "description": "R2. Quién convoca, con qué antelación y por qué canales.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["quien_convoca", "antelacion_minima", "canales", "sin_convocatoria_si_todos_presentes_y_aceptan"],
+      "properties": {
+        "quien_convoca": {
+          "description": "Quién puede convocar. Basta con uno de la lista.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [
+              { "$ref": "#/$defs/referencia_cargo" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["organo"],
+                "properties": { "organo": { "$ref": "#/$defs/id", "description": "Otro órgano que puede convocar a este." } }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["peticion_de_miembros"],
+                "properties": {
+                  "peticion_de_miembros": {
+                    "$ref": "#/$defs/umbral",
+                    "description": "Fracción de los miembros con voto que puede pedir la convocatoria."
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "antelacion_minima": { "$ref": "#/$defs/duracion", "description": "Tiempo mínimo entre la convocatoria y la sesión." },
+        "canales": {
+          "description": "Canales por los que se envía la convocatoria.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["plataforma", "correo_electronico", "correo_postal"] }
+        },
+        "sin_convocatoria_si_todos_presentes_y_aceptan": {
+          "description": "Si el órgano puede reunirse sin convocatoria cuando están presentes todos sus miembros y todos aceptan celebrar la reunión.",
+          "type": "boolean"
+        },
+        "segunda_convocatoria": {
+          "description": "Si existe, la convocatoria puede fijar una segunda hora de comienzo, con el quórum de quorum.en_segunda_convocatoria.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["separacion_minima"],
+          "properties": {
+            "separacion_minima": { "$ref": "#/$defs/duracion", "description": "Tiempo mínimo entre la primera y la segunda convocatoria." }
+          }
+        },
+        "peticion_de_puntos": {
+          "description": "Si existe, una parte de los miembros puede pedir que se añadan puntos al orden del día.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["quien", "hasta"],
+          "properties": {
+            "quien": { "$ref": "#/$defs/umbral", "description": "Fracción de los miembros con voto que puede pedirlo." },
+            "hasta": { "$ref": "#/$defs/duracion", "description": "Hasta cuánto tiempo antes de la sesión se puede pedir." }
+          }
+        }
+      }
+    },
+    "quorum": {
+      "description": "R3. Cuántos miembros tienen que asistir o participar para que la decisión sea válida.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base", "minimo"],
+      "properties": {
+        "base": {
+          "description": "Sobre quién se calcula el quórum. A los miembros con voto se les restan los excluidos por conflicto si conflicto_de_intereses.cuenta_para_quorum es false.",
+          "enum": ["miembros", "miembros_con_voto"]
+        },
+        "minimo": { "$ref": "#/$defs/umbral_o_sin_minimo", "description": "Quórum en sesión (en primera convocatoria, si hay segunda) y en el procedimiento escrito." },
+        "minimo_de_personas": {
+          "description": "Número mínimo de asistentes, que se exige además de la fracción.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "en_segunda_convocatoria": { "$ref": "#/$defs/umbral_o_sin_minimo", "description": "Quórum en segunda convocatoria." },
+        "asistentes_en_procedimiento_escrito": {
+          "description": "En el procedimiento escrito nadie asiste: quién cuenta como asistente. Obligatorio si el procedimiento escrito está permitido.",
+          "enum": ["emiten_voto_incluida_abstencion", "emiten_voto_a_favor_o_en_contra"]
+        }
+      }
+    },
+    "mayoria": { "$ref": "#/$defs/mayoria", "description": "R4. Mayoría que se aplica a los asuntos que no fijan otra." },
+    "conflicto_de_intereses": {
+      "description": "R5. Qué pasa con quien declara un conflicto de intereses en un asunto.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["excluye_de", "cuenta_para_quorum", "cuenta_para_mayoria", "si_todos_afectados"],
+      "properties": {
+        "excluye_de": {
+          "description": "De qué queda fuera. Vacío: la declaración solo queda en el registro y en el acta.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["deliberacion", "votacion"] }
+        },
+        "cuenta_para_quorum": { "type": "boolean", "description": "Si sigue contando en la base del quórum." },
+        "cuenta_para_mayoria": { "type": "boolean", "description": "Si sigue contando en la base de la mayoría, cuando esa base es de asistentes o de miembros." },
+        "si_todos_afectados": {
+          "description": "Qué pasa si todos los miembros con voto declaran conflicto: elevar el asunto al órgano superior o rechazarlo.",
+          "enum": ["elevar", "rechazar"]
+        }
+      }
+    },
+    "empate": { "$ref": "#/$defs/empate", "description": "R6. Reglas de empate que se aplican a los asuntos que no fijan otras." },
+    "voto": {
+      "description": "R7. Tipo de voto y opciones.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tipo", "el_asunto_puede_cambiarlo", "opciones", "se_puede_cambiar_hasta_el_cierre"],
+      "properties": {
+        "tipo": { "enum": ["nominal", "secreto"], "description": "Tipo de voto del órgano." },
+        "el_asunto_puede_cambiarlo": { "type": "boolean", "description": "Si quien convoca puede fijar otro tipo de voto en un asunto concreto." },
+        "opciones": {
+          "description": "Opciones de voto. Tienen que estar «a_favor» y «en_contra».",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["a_favor", "en_contra", "abstencion", "bloqueo"] },
+          "allOf": [
+            { "contains": { "const": "a_favor" } },
+            { "contains": { "const": "en_contra" } }
+          ]
+        },
+        "bloqueo_cuenta_como": {
+          "description": "El bloqueo es una posición informativa: en el recuento cuenta como esta opción. Obligatorio si hay bloqueo.",
+          "enum": ["en_contra", "abstencion"]
+        },
+        "se_puede_cambiar_hasta_el_cierre": {
+          "description": "Si quien ha votado puede cambiar su voto mientras la votación está abierta. Cada cambio queda en el registro.",
+          "type": "boolean"
+        }
+      },
+      "if": { "properties": { "opciones": { "contains": { "const": "bloqueo" } } } },
+      "then": { "required": ["bloqueo_cuenta_como"] },
+      "else": { "not": { "required": ["bloqueo_cuenta_como"] } }
+    },
+    "delegacion": {
+      "description": "R8. Si un miembro puede delegar su voto en otro.",
+      "type": "object",
+      "required": ["permitida"],
+      "properties": {
+        "permitida": { "type": "boolean" },
+        "en": {
+          "description": "En quién se puede delegar.",
+          "enum": ["miembros_con_voto", "cualquier_miembro"]
+        },
+        "maximo_por_persona": { "type": "integer", "minimum": 1, "description": "Número máximo de delegaciones que puede recibir una persona." },
+        "constancia": {
+          "description": "Cómo consta la delegación.",
+          "enum": ["por_escrito", "firma_electronica"]
+        },
+        "alcance": {
+          "description": "Para qué vale una delegación.",
+          "enum": ["por_reunion", "por_asunto"]
+        }
+      },
+      "if": { "properties": { "permitida": { "const": true } } },
+      "then": {
+        "additionalProperties": false,
+        "required": ["en", "maximo_por_persona", "constancia", "alcance"],
+        "properties": {
+          "permitida": true,
+          "en": true,
+          "maximo_por_persona": true,
+          "constancia": true,
+          "alcance": true
+        }
+      },
+      "else": {
+        "additionalProperties": false,
+        "properties": { "permitida": true }
+      }
+    },
+    "acta": {
+      "description": "R9. Quién levanta el acta, quién la visa, con qué firma y qué contiene como mínimo.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["levanta", "firma", "contenido_minimo"],
+      "properties": {
+        "levanta": { "$ref": "#/$defs/referencia_cargo", "description": "Cargo que levanta el acta." },
+        "visa": { "$ref": "#/$defs/referencia_cargo", "description": "Cargo que da el visto bueno." },
+        "firma": {
+          "description": "Tipo de firma del acta.",
+          "enum": ["manuscrita", "electronica", "electronica_avanzada", "electronica_cualificada"]
+        },
+        "contenido_minimo": {
+          "description": "Lo que el borrador del acta tiene que llevar siempre (R13).",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "sistema_seguido",
+              "orden_del_dia",
+              "asistentes",
+              "propuesta_votada",
+              "voto_de_cada_miembro",
+              "recuento",
+              "exclusiones_por_conflicto",
+              "oposiciones_al_procedimiento_escrito",
+              "quorum",
+              "resultado",
+              "fecha_del_ultimo_voto",
+              "referencia_de_integridad"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "description": "Identificador en minúsculas, sin tildes, con guiones bajos.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "fraccion": {
+      "description": "Fracción exacta, como «1/2» o «2/3». Nunca un número decimal.",
+      "type": "string",
+      "pattern": "^[1-9][0-9]*/[1-9][0-9]*$"
+    },
+    "umbral": {
+      "description": "Una fracción con su comparador: «mas_de» (estrictamente más) o «al_menos» (igual o más).",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "mas_de": { "$ref": "#/$defs/fraccion" },
+        "al_menos": { "$ref": "#/$defs/fraccion" }
+      }
+    },
+    "umbral_o_sin_minimo": {
+      "oneOf": [
+        { "$ref": "#/$defs/umbral" },
+        { "const": "sin_minimo", "description": "No se exige quórum." }
+      ]
+    },
+    "duracion": {
+      "description": "Duración ISO 8601, como «PT72H» o «P3D».",
+      "type": "string",
+      "pattern": "^P(?=[0-9T])([0-9]+W)?([0-9]+D)?(T(?=[0-9])([0-9]+H)?([0-9]+M)?([0-9]+S)?)?$"
+    },
+    "referencia_cargo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cargo"],
+      "properties": { "cargo": { "$ref": "#/$defs/id", "description": "Uno de los cargos del órgano." } }
+    },
+    "mayoria": {
+      "description": "Se adopta el acuerdo si los votos a favor superan el umbral sobre la base.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minimo", "base"],
+      "properties": {
+        "minimo": { "$ref": "#/$defs/umbral" },
+        "base": {
+          "description": "Sobre qué se calcula la fracción de votos a favor.",
+          "enum": ["votos_a_favor_y_en_contra", "votos_emitidos", "asistentes", "miembros_con_voto"]
+        }
+      }
+    },
+    "empate": {
+      "description": "Cadena de reglas que se aplican en orden cuando hay empate. Si una no se puede aplicar o no lo resuelve, se pasa a la siguiente.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repetir"],
+            "properties": {
+              "repetir": {
+                "description": "Repetir la votación sobre la misma versión de la propuesta.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["veces", "cuando"],
+                "properties": {
+                  "veces": { "type": "integer", "minimum": 1 },
+                  "cuando": { "enum": ["mismo_procedimiento", "siguiente_procedimiento", "mismo_o_siguiente_procedimiento"] }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["voto_de_calidad"],
+            "properties": {
+              "voto_de_calidad": { "$ref": "#/$defs/referencia_cargo", "description": "Decide el voto de este cargo." }
+            }
+          },
+          { "const": "elevar", "description": "Elevar el asunto al órgano superior." },
+          { "const": "rechazar", "description": "Rechazar la propuesta." }
+        ]
+      }
+    },
+    "procedimiento_escrito": {
+      "description": "R1. Procedimiento escrito y sin sesión: deliberación con plazo de oposición y después votación.",
+      "type": "object",
+      "required": ["permitido"],
+      "properties": {
+        "permitido": { "type": "boolean" },
+        "oposicion": {
+          "description": "Quién puede oponerse al procedimiento escrito, hasta cuándo y con qué efecto.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["quien", "minimo", "plazo", "efecto"],
+          "properties": {
+            "quien": {
+              "description": "Quién puede oponerse. «miembros_con_voto_en_el_asunto» deja fuera a quien está excluido de la votación por conflicto.",
+              "enum": ["cualquier_miembro", "miembros_con_voto", "miembros_con_voto_en_el_asunto"]
+            },
+            "minimo": { "type": "integer", "minimum": 1, "description": "Cuántas oposiciones bastan." },
+            "plazo": { "enum": ["hasta_abrir_votacion", "hasta_cerrar_votacion"] },
+            "efecto": {
+              "description": "Qué pasa con el asunto si hay oposición: va a sesión o decae.",
+              "enum": ["pasa_a_sesion", "decae"]
+            }
+          }
+        },
+        "plazos_minimos": {
+          "description": "Plazos mínimos de cada fase. Cada asunto fija su calendario, sin bajar de ellos.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["deliberacion", "votacion"],
+          "properties": {
+            "deliberacion": { "$ref": "#/$defs/duracion" },
+            "votacion": { "$ref": "#/$defs/duracion" }
+          }
+        }
+      },
+      "if": { "properties": { "permitido": { "const": true } } },
+      "then": {
+        "additionalProperties": false,
+        "required": ["oposicion", "plazos_minimos"],
+        "properties": { "permitido": true, "oposicion": true, "plazos_minimos": true }
+      },
+      "else": {
+        "additionalProperties": false,
+        "properties": { "permitido": true }
+      }
+    },
+    "tipo_de_asunto": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["se_vota"],
+      "properties": {
+        "se_vota": { "type": "boolean", "description": "false para un asunto del que solo se da cuenta." },
+        "mayoria": { "$ref": "#/$defs/mayoria", "description": "Mayoría propia de este tipo, en lugar de la del órgano." },
+        "empate": { "$ref": "#/$defs/empate", "description": "Reglas de empate propias de este tipo, en lugar de las del órgano." },
+        "requiere_convocatoria_especifica": {
+          "type": "boolean",
+          "description": "Si este tipo de asunto solo se puede decidir en una sesión convocada con ese objeto."
+        },
+        "admite_procedimiento_escrito": {
+          "type": "boolean",
+          "description": "false si este tipo de asunto no se puede decidir por procedimiento escrito, aunque el órgano lo permita."
+        }
+      }
+    }
+  }
+}
