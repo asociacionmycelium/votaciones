@@ -2,7 +2,7 @@
 
 Lo que la plataforma tiene que hacer, escrito para cualquier organización. Las reglas concretas de cada una (sus estatutos o su reglamento) son **configuración**: no se escriben en el código.
 
-El [escenario de referencia](escenarios/acuerdo-de-referencia.md) recorre estos requisitos con un acuerdo de prueba y su resultado esperado. El [modelo de reglas](modelo-de-reglas/README.md) dice cómo se escriben R1–R9 como configuración.
+El [escenario de referencia](escenarios/acuerdo-de-referencia.md) recorre estos requisitos con un acuerdo de prueba y su resultado esperado. El [modelo de reglas](modelo-de-reglas/README.md) dice cómo se escriben R1–R9 como configuración. El [registro](registro/README.md) dice cómo se cumplen R11, R12 y R14.
 
 ## Conceptos
 
@@ -38,7 +38,7 @@ El [escenario de referencia](escenarios/acuerdo-de-referencia.md) recorre estos 
 | Id | Requisito |
 |---|---|
 | R10 | **Identidad.** Cada miembro se autentica de forma fuerte (por ejemplo, passkeys o el proveedor de identidad de la organización). No hay cuentas compartidas |
-| R11 | **Integridad.** Cada paso queda en un registro al que solo se añaden entradas: convocatoria, versión de la propuesta, comentario, oposición al procedimiento, voto y cierre. Cada entrada se encadena con la anterior. El voto lo firma quien vota, de modo que ni quien administra el servidor pueda fabricarlo ni cambiarlo sin que se note |
+| R11 | **Integridad.** Cada paso queda en un registro al que solo se añaden entradas: convocatoria o apertura, versión de la propuesta, comentario, declaración de conflicto de intereses, oposición al procedimiento, apertura de la votación, voto, cierre, acta y su firma. Cada entrada se encadena con la anterior. El voto, la oposición, la declaración de conflicto y la firma del acta los firma quien los hace, de modo que ni quien administra el servidor pueda fabricarlos ni cambiarlos sin que se note |
 | R12 | **Sellado sin datos personales.** El registro y las actas se sellan en el tiempo. En una cadena de bloques pública nunca se ancla un dato personal, ni su hash en bruto. Se anclan compromisos con un valor secreto que se guarda fuera de la cadena; si se borra ese valor, lo anclado queda sin vínculo con nadie. Opcionalmente, además, un sello de tiempo cualificado |
 | R13 | **Acta automática.** Al cerrar un asunto se genera el borrador del acta con su contenido mínimo (R9). Para un acuerdo sin sesión, como buena práctica, ese contenido es: el sistema seguido, el voto de cada miembro si es nominal, las exclusiones por conflicto, la fecha del último voto y que nadie se opuso al procedimiento |
 | R14 | **Verificación independiente.** Cualquiera con acceso a un acta o a una exportación puede comprobar, sin la plataforma, que coincide con lo sellado |
