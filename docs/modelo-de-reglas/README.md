@@ -1,0 +1,126 @@
+# Modelo de reglas de un órgano
+
+Las reglas de procedimiento de un órgano (requisitos R1–R9) se escriben como **configuración** de la instancia, en un fichero YAML por órgano. La capa de procedimiento (D4) las lee y las aplica; el código no contiene las reglas de ninguna organización (D9).
+
+| Fichero | Qué es |
+|---|---|
+| [`reglas-organo.schema.json`](reglas-organo.schema.json) | Esquema (JSON Schema, draft 2020-12). Cada campo lleva su descripción |
+| [`ejemplos/junta-de-prueba-a.yaml`](ejemplos/junta-de-prueba-a.yaml) | La Junta del [escenario de referencia](../escenarios/acuerdo-de-referencia.md), con el empate en su configuración A |
+| [`ejemplos/junta-de-prueba-b.yaml`](ejemplos/junta-de-prueba-b.yaml) | La misma Junta, con el empate en su configuración B |
+| [`ejemplos/asamblea-de-prueba.yaml`](ejemplos/asamblea-de-prueba.yaml) | Una asamblea inventada que usa las opciones que la Junta no usa |
+
+Todos los ejemplos son inventados.
+
+## Principios
+
+- **Las reglas no llevan personas.** Se refieren a cargos (`presidencia`) y a conjuntos de miembros (`miembros_con_voto`). Quién es miembro, quién tiene voto y quién ocupa cada cargo son datos de la instancia: no van en este fichero ni en git.
+- **No hay valores por defecto para lo que dicen unos estatutos.** El quórum, la mayoría, el empate, el conflicto de intereses y los demás campos de ese tipo son obligatorios. Un valor por defecto sería la regla de alguna organización metida en el producto.
+- **Las fracciones son exactas**: texto como `"1/2"` o `"2/3"`, nunca un número decimal. Van con un comparador: `mas_de` (estrictamente más) o `al_menos` (igual o más). A eso se le llama **umbral**.
+- **Los plazos son duraciones ISO 8601** en semanas, días, horas, minutos o segundos: `PT72H`, `P3D`, `P2W`. No se admiten meses ni años, porque no tienen una duración fija.
+- **Las claves y los valores están en español**, en minúsculas, sin tildes y con guiones bajos.
+- **Cada fichero lleva la `version` del esquema** con la que se escribió. Un asunto se rige por la configuración vigente cuando se abre. El registro (#5) tiene que guardar qué configuración se aplicó.
+
+## Secciones
+
+| Sección | Req. | Qué decide |
+|---|---|---|
+| `organo` | — | Identificador, nombre y órgano superior, al que se elevan los asuntos |
+| `cargos` | — | Cargos a los que se refieren las reglas |
+| `tipos_de_asunto` | R4 | Si un tipo de asunto se vota. Puede llevar su propia mayoría y su propio empate, exigir una convocatoria específica o excluir el procedimiento escrito |
+| `modalidades` | R1 | Formas de sesión y procedimiento escrito: oposición y plazos mínimos |
+| `convocatoria` | R2 | Quién convoca, antelación, canales, reunión sin convocatoria, segunda convocatoria, petición de puntos |
+| `quorum` | R3 | Base, umbral, mínimo de personas, quórum en segunda convocatoria y quién asiste en el procedimiento escrito |
+| `mayoria` | R4 | Umbral de votos a favor y sobre qué base se calcula |
+| `conflicto_de_intereses` | R5 | De qué queda fuera quien lo declara, si cuenta para el quórum y la mayoría, y qué pasa si todos están afectados |
+| `empate` | R6 | Cadena de reglas para resolver un empate |
+| `voto` | R7 | Nominal o secreto, opciones, bloqueo y cambio de voto |
+| `delegacion` | R8 | Si se permite, en quién, cuántas por persona, con qué constancia y para qué |
+| `acta` | R9 | Quién la levanta, quién la visa, con qué firma y qué contiene como mínimo |
+
+## Cómo se aplican
+
+### Quórum
+
+- **Base.** `miembros` cuenta a todos los miembros del órgano. `miembros_con_voto` cuenta solo a los que tienen voto. Si `conflicto_de_intereses.cuenta_para_quorum` es `false`, quien declara el conflicto sale de la base en ese asunto.
+- **Asistentes.** En sesión, son los presentes y, si la delegación está permitida, los representados. En el procedimiento escrito, lo dice `asistentes_en_procedimiento_escrito`.
+- **Cómo se cumple.** Los asistentes tienen que superar el umbral sobre la base y, si existe, llegar a `minimo_de_personas`. Con `en_segunda_convocatoria` se aplica otro umbral en la segunda convocatoria. `sin_minimo` quiere decir que no se exige quórum.
+
+### Mayoría
+
+Se adopta el acuerdo si los votos a favor superan el umbral sobre la base. El bloqueo cuenta como dice `voto.bloqueo_cuenta_como`. Si la base es cero, no hay acuerdo.
+
+| Base | Qué cuenta |
+|---|---|
+| `votos_a_favor_y_en_contra` | Votos a favor y votos en contra. Las abstenciones no cuentan |
+| `votos_emitidos` | Votos a favor, en contra y abstenciones |
+| `asistentes` | Asistentes, voten o no (ver Quórum) |
+| `miembros_con_voto` | Todos los miembros con voto |
+
+Si `conflicto_de_intereses.cuenta_para_mayoria` es `false`, quien declara el conflicto sale de las bases `asistentes` y `miembros_con_voto`. Así se expresan las mayorías habituales:
+
+| Mayoría | `minimo` | `base` |
+|---|---|---|
+| Simple: más votos a favor que en contra | `mas_de: "1/2"` | `votos_a_favor_y_en_contra` |
+| Absoluta | `mas_de: "1/2"` | `miembros_con_voto` |
+| Cualificada de dos tercios de los asistentes | `al_menos: "2/3"` | `asistentes` |
+
+Un tipo de asunto con su propia `mayoria` la usa en lugar de la del órgano.
+
+### Empate
+
+Hay empate cuando no se adopta el acuerdo y los votos a favor y en contra son iguales y no son cero. Entonces se aplica la cadena de `empate`: la del tipo de asunto, si tiene una, y si no la del órgano. Las reglas van en orden, y si una no se puede aplicar o no resuelve el empate, se pasa a la siguiente:
+
+- `repetir`: se vota otra vez la misma versión de la propuesta, hasta `veces` veces. Lo hace en el mismo procedimiento (la misma sesión o el mismo procedimiento escrito), en el siguiente o en cualquiera de los dos, según `cuando`. Si el empate sigue, se pasa a la siguiente regla.
+- `voto_de_calidad`: decide el voto del cargo. No se puede aplicar si el cargo no votó a favor ni en contra en ese asunto, por ejemplo porque se abstuvo o porque está excluido.
+- `elevar`: el asunto pasa al `organo_superior`. Termina la cadena.
+- `rechazar`: la propuesta se rechaza. Termina la cadena.
+
+### Procedimiento escrito
+
+1. Se abre el asunto con una propuesta.
+2. **Deliberación**, que dura al menos `plazos_minimos.deliberacion`. Durante ese tiempo, quien dice `oposicion.quien` puede oponerse al procedimiento.
+3. Si llegan `oposicion.minimo` oposiciones dentro del plazo (`oposicion.plazo`), el procedimiento termina sin votación y se aplica `oposicion.efecto`: el asunto pasa a sesión o decae.
+4. Si no, se abre la **votación** sobre la versión vigente, que dura al menos `plazos_minimos.votacion`.
+
+Un tipo de asunto con `admite_procedimiento_escrito: false` solo se decide en sesión.
+
+### Conflicto de intereses
+
+Quien declara un conflicto en un asunto queda fuera de lo que dice `excluye_de`, en ese asunto. Si todos los miembros con voto lo declaran, el procedimiento termina sin votación y se aplica `si_todos_afectados`.
+
+## Validación
+
+Hay dos niveles.
+
+**1. El esquema.** Comprueba la forma: los campos obligatorios, los valores permitidos, las fracciones, las duraciones, que no haya claves desconocidas y algunas relaciones entre secciones. Por ejemplo, si alguna regla del órgano usa `elevar`, el órgano tiene que tener `organo_superior`. Para validar en local:
+
+```bash
+pip install check-jsonschema==0.40.0
+check-jsonschema --schemafile docs/modelo-de-reglas/reglas-organo.schema.json docs/modelo-de-reglas/ejemplos/*.yaml
+```
+
+El CI valida los ejemplos en cada cambio (workflow `modelo-de-reglas`).
+
+**2. La comprobación semántica.** El esquema no puede expresar estas reglas. Las comprobará el motor de reglas (#6) al cargar la configuración:
+
+- Cada cargo que se cita (en `quien_convoca`, `acta` y `voto_de_calidad`) está en `cargos`.
+- Ninguna fracción pasa de 1.
+- Si un tipo de asunto usa `elevar` en su empate, el órgano tiene `organo_superior`.
+- La última regla de cada cadena de empate es `elevar` o `rechazar`, para que la cadena siempre termine con una decisión.
+- Con voto secreto, el acta no lleva `voto_de_cada_miembro` y el empate no usa `voto_de_calidad`, que revelaría el voto del cargo.
+- `quorum.en_segunda_convocatoria` y `convocatoria.segunda_convocatoria` van juntos.
+- El órgano puede decidir de algún modo: hay al menos una forma de sesión o el procedimiento escrito está permitido. Si la oposición hace que el asunto pase a sesión, hay alguna forma de sesión.
+- Los órganos que se citan (`organo_superior`, `quien_convoca.organo`) existen en la instancia.
+
+## Lo que el modelo deja fuera a propósito
+
+- **Quién es miembro, quién tiene voto y quién ocupa cada cargo.** Son datos de la instancia, con datos personales, y cambian sin que cambien las reglas.
+- **Sustituciones y vacantes** de cargos.
+- **Obligaciones de calendario**, como reunirse un número de veces al año. La plataforma convoca, pero no vigila el calendario del órgano.
+- **Competencias**: qué asuntos corresponden a cada órgano y qué asuntos necesitan la aprobación previa de otro.
+- **El contenido detallado de la convocatoria** más allá del orden del día: lugar, enlace de conexión y documentación a disposición.
+- **Plazos en meses, en años o en días hábiles.** Los días hábiles dependen de un calendario de festivos.
+- **Voto secreto verificable de extremo a extremo** con muchos votantes. Está fuera del alcance inicial (ver [requisitos](../requisitos.md)).
+- **Cómo se aprueba un cambio de estas reglas.** Es un acuerdo del órgano que la organización tenga para ello. El modelo solo versiona el esquema, y el registro guarda qué configuración se aplicó a cada asunto.
+
+Si una organización necesita algo de esta lista, o algo que el modelo no puede expresar, se añade como opción genérica en una versión nueva del esquema, con su requisito y su decisión.

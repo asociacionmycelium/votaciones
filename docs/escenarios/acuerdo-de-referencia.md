@@ -4,7 +4,7 @@ Un acuerdo ficticio, con el resultado esperado en cada paso. Sirve para dos cosa
 - como **especificación**: lo que tienen que poder expresar el modelo de reglas (#3) y el adaptador de la herramienta de deliberación (#4);
 - como **test de extremo a extremo**, cuando haya código.
 
-La organización, el órgano, las personas y el asunto son inventados. Los valores de la configuración son de ejemplo: se han elegido para ejercitar las opciones de los requisitos, y cada organización pone los suyos. El formato de la configuración no se fija aquí: lo decide #3.
+La organización, el órgano, las personas y el asunto son inventados. Los valores de la configuración son de ejemplo: se han elegido para ejercitar las opciones de los requisitos, y cada organización pone los suyos. La configuración está escrita con el [modelo de reglas](../modelo-de-reglas/README.md) en [`junta-de-prueba-a.yaml`](../modelo-de-reglas/ejemplos/junta-de-prueba-a.yaml) y [`junta-de-prueba-b.yaml`](../modelo-de-reglas/ejemplos/junta-de-prueba-b.yaml).
 
 ## 1. Organización y órgano
 
@@ -34,10 +34,23 @@ Cada miembro se autentica con su propia credencial (R10). No hay nombres: los te
 | R5 | Conflicto de intereses | Quien lo declara queda fuera de la deliberación y de la votación, y no cuenta para el quórum ni para la mayoría |
 | R5 | Si todos los miembros están afectados | El asunto se eleva a la Asamblea de prueba |
 | R6 | Empate (configuración A) | Se repite la votación una vez. Si persiste, el asunto se eleva a la Asamblea de prueba |
-| R6 | Empate (configuración B) | Voto de calidad de la Presidencia |
+| R6 | Empate (configuración B) | Voto de calidad de la Presidencia. Si no puede darlo (se abstiene o está excluida), se rechaza la propuesta |
 | R7 | Tipo de voto | Nominal. Opciones: a favor, en contra, abstención |
 | R8 | Delegación de voto | No se permite |
 | R9 | Acta | La levanta la Secretaría y la visa la Presidencia, con firma electrónica |
+
+Qué campo de la configuración decide cada variante del apartado 4:
+
+| Variante | Campos que deciden el resultado |
+|---|---|
+| V1 | `quorum` (`base`, `minimo`, `asistentes_en_procedimiento_escrito`), `mayoria` |
+| V2 | `modalidades.procedimiento_escrito.oposicion` (`quien`, `minimo`, `efecto`) |
+| V2b | `oposicion.plazo` |
+| V3 | `conflicto_de_intereses` (`excluye_de`, `cuenta_para_quorum`, `cuenta_para_mayoria`), `oposicion.quien` |
+| V4, configuración A | `empate`: `repetir` y después `elevar` |
+| V4, configuración B | `empate`: `voto_de_calidad` |
+| V4b | `quorum.asistentes_en_procedimiento_escrito`, `mayoria.base` |
+| V5 | `conflicto_de_intereses.si_todos_afectados` |
 
 ## 3. El asunto
 
