@@ -10,6 +10,10 @@ Plataforma libre de deliberación, votación y acuerdos verificables para cualqu
 5. **No se aceptan pull requests externos** hasta que exista la política de contribuciones con cesión de derechos (D3).
 6. **Las decisiones se escriben aquí** (`docs/decisiones.md`), con el porqué en términos genéricos. Las fuentes externas que se citen tienen que ser públicas: este repositorio no depende de repositorios privados.
 7. **Contexto de la primera organización usuaria:** usa la skill `instancia-mycelium`. Lee esas fuentes; no las copies aquí.
+8. **Backlog (D8):** issues con una sola `prioridad-1..4` y épicas con sub-issues. Al empezar sin tarea, skill `revisar-backlog`; al terminar, skill `cerrar-sesion`.
+
+## Estado a 02/12/2026
+Fase de diseño, sin código. Decisiones D1–D8 y requisitos R1–R18. El backlog arranca con la épica «Primera prueba de un acuerdo de extremo a extremo». **Siguiente paso:** el escenario de referencia del acuerdo ficticio, que da forma al modelo de reglas y mide lo que cubre Loomio.
 
 ## Antes de cada push (obligatorio)
 1. Invoca el subagente `revisor-publicacion` con el rango que se va a subir (`git log origin/main..HEAD`; en el primer push, todo el árbol). Si devuelve BLOQUEAR, corrige antes de seguir.
