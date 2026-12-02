@@ -138,6 +138,8 @@ En ese hilo hubo **dos ediciones del texto y tres votos, y ninguno aparece** (ve
 
 ## Recomendación para D10
 
+Se adoptó como [D10](../decisiones.md).
+
 **Lo que se propone:**
 - La capa trata a Loomio como **una fuente de la deliberación, de solo lectura**.
 - Los actos que deciden el resultado pasan por **una interfaz propia mínima**:
