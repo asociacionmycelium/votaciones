@@ -13,7 +13,7 @@ Plataforma libre de deliberación, votación y acuerdos verificables para cualqu
 8. **Backlog (D8):** issues con una sola `prioridad-1..4` y épicas con sub-issues. Al empezar sin tarea, skill `revisar-backlog`; al terminar, skill `cerrar-sesion`.
 
 ## Estado a 02/12/2026
-Fase de diseño, sin código. Decisiones D1–D8 y requisitos R1–R18. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo», con #2 hecha (escenario de referencia en `docs/escenarios/acuerdo-de-referencia.md`) y #3–#6 abiertas; sueltas #7 (contrato con transparencia, espera al primer acuerdo real) y #8 (lo NO VERIFICADO). Transparencia ya remite aquí las votaciones y los acuerdos (su D37). **Siguiente paso:** #3, el modelo de configuración de las reglas, que tiene que poder expresar todas las variantes del escenario. En paralelo se puede hacer #4, la prueba técnica de Loomio.
+Fase de diseño, sin código. Decisiones D1–D9 y requisitos R1–R18. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo», con #2 (escenario de referencia, `docs/escenarios/acuerdo-de-referencia.md`) y #3 (modelo de reglas en YAML con JSON Schema, `docs/modelo-de-reglas/`, D9) hechas, y #4–#6 abiertas; sueltas #7 (contrato con transparencia, espera al primer acuerdo real) y #8 (lo NO VERIFICADO). Transparencia ya remite aquí las votaciones y los acuerdos (su D37). **Siguiente paso:** #4, la prueba técnica de Loomio: qué expone su API y qué parte del escenario cubre. Después, #5 (registro, voto firmado y sellado).
 
 ## Antes de cada push (obligatorio)
 1. Invoca el subagente `revisor-publicacion` con el rango que se va a subir (`git log origin/main..HEAD`; en el primer push, todo el árbol). Si devuelve BLOQUEAR, corrige antes de seguir.
