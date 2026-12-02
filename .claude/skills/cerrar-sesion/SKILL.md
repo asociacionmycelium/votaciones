@@ -1,0 +1,141 @@
+---
+name: cerrar-sesion
+description: Cierre de una sesión de trabajo en `votaciones`, la plataforma libre de votaciones y acuerdos. Consolida el repositorio público en `main` y en `origin`, con commits firmados, la guardia y el revisor de publicación en verde y el CI pasando. Deja por escrito las decisiones (`docs/decisiones.md`), los requisitos, el backlog en issues con prioridad y épicas, lo que vaya para la Junta de la primera organización usuaria y el estado en CLAUDE.md. Comprueba que todo lo legal escrito hoy está cotejado en fuente primaria y que ninguna regla de una organización ha entrado en el producto. Revisa la salud de la organización en GitHub y termina con `/wiki close`. Úsala siempre que se dé por terminada la sesión, aunque no se pida: "cerramos", "lo dejamos por hoy", "cerrar sesión", "terminamos", "ya está por hoy".
+---
+
+# Cerrar sesión (votaciones)
+
+> Adaptada de `cerrar-sesion` de `transparencia`.
+
+**La conversación no es un sitio donde guardar cosas.** Al cerrar el terminal desaparece, y lo que solo se dijo aquí se pierde: un pendiente, un porqué, un asunto para la Junta. Cada cosa viva acaba escrita donde se volverá a encontrar:
+- un commit;
+- `docs/decisiones.md` o `docs/requisitos.md`;
+- una issue;
+- el `junta/pendientes.md` de la organización;
+- la wiki.
+
+Pregunta de control: *si mañana no me acuerdo de nada de hoy, ¿esto sigue estando en algún sitio?*
+
+Lo particular de este proyecto:
+- **El repositorio es público** y **el producto es genérico**. Una regla concreta de una organización entra como opción configurable, nunca como su regla (regla 1 de `CLAUDE.md`).
+- **Todo lo que se sube se publica.** Ningún dato personal en git, ni en ejemplos, tests o fixtures: datos inventados siempre. Nunca un dato personal ni su hash en bruto en una cadena pública (D6). Un commit subido con datos personales no se arregla con otro commit: queda en el historial.
+- **Otros repositorios.** Si se tocó `documentos` (asuntos de la Junta) o `transparencia`, se consolidan también, cada uno con su propia guardia y su propio revisor. Si los lleva otra sesión, es esa sesión la que los consolida.
+
+Habla con la persona en español.
+
+```bash
+REPO="$(git rev-parse --show-toplevel)"
+DOCS="$(dirname "$REPO")/documentos"
+export SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-$XDG_RUNTIME_DIR/ssh-agent.socket}"   # firma sin TTY
+```
+
+## 1. Lo de hoy queda por escrito donde toca
+
+Haz esto antes de consolidar, porque estos ficheros también son trabajo de la sesión:
+
+- **Decisiones** → `docs/decisiones.md`. Cada decisión de hoy, con su número correlativo (D9, D10…), la fecha y el porqué en términos genéricos. Las fuentes que cite tienen que ser públicas. Las anteriores no se reescriben: si una queda superada, la nueva lo dice.
+- **Requisitos** → `docs/requisitos.md`. Si una necesidad nueva sale de un caso concreto, se escribe como requisito genérico o como opción de uno que ya existe.
+- **Marco legal** → `docs/marco-legal/`. Lo de la UE va en `ue.md`. Lo de una jurisdicción y un tipo de entidad va en `<país>/<tipo>.md`, con su ámbito arriba. Solo entra lo cotejado (paso 2).
+- **Estado** → la sección «Estado a DD/MM/AAAA» de `CLAUDE.md`, con la fecha de hoy, lo que hay y el siguiente paso.
+- **Asuntos para la Junta de la primera organización usuaria** → `$DOCS/junta/pendientes.md`. Lo que tenga que conocer o acordar, con id `P-NNN`, tipo, origen y artículo de sus Estatutos (ver `$DOCS/junta/README.md` y la skill `instancia-mycelium`). Allí solo se escriben cargos, nunca nombres. Ese repositorio es público y tiene su propia guardia y su propio revisor.
+- **Trabajo pendiente de desarrollo y diseño** → una issue en `asociacionmycelium/votaciones` con `enhancement`, `bug` o `documentation` y **una sola** prioridad (D8). Es lo que lee `revisar-backlog`:
+  - `prioridad-1`: expone o bloquea ahora (algo publicado que no debía, un control de publicación que falla).
+  - `prioridad-2`: hay que hacerlo y algo lo empuja (el siguiente paso de la épica en curso, algo que espera la organización).
+  - `prioridad-3`: mejora de verdad; puede esperar semanas.
+  - `prioridad-4`: apuntado para que no se pierda.
+
+  El cuerpo se escribe para quien no estuvo hoy: qué se vio, dónde, la propuesta y el criterio de aceptación, con las D-N, R-N, P-NNN y docs que la explican. **Es público**: ningún dato personal.
+
+  Lo que tenga que decidir un órgano de la organización no es una issue: va a su `pendientes.md`, y la issue lo enlaza.
+
+  Las issues terminadas se cierran con un comentario de qué se hizo. Si una issue se queda sin trabajo hasta que pase algo de fuera, su **último** comentario acaba con una frase fija: «Espera a la Junta: P-NNN», «Espera a la Asamblea: …» o «Sigue abierta hasta el …».
+
+  **Épicas** (D8): una issue con la etiqueta `épica`, una sola prioridad (la de su hija más alta) y sus hijas como sub-issues. Cada épica dice su objetivo, sus hijas y cuándo se cierra.
+  - *Al abrir una issue*, mira las épicas abiertas (`gh issue list -R asociacionmycelium/votaciones --label épica`). Si la issue va en una, enlázala como sub-issue:
+
+    ```bash
+    gh api -X POST repos/asociacionmycelium/votaciones/issues/<épica>/sub_issues -F sub_issue_id=<id de la hija>
+    ```
+
+    El `id` de la hija sale de `gh api repos/asociacionmycelium/votaciones/issues/<n> --jq .id`. Si la hija tiene más prioridad que la épica, sube la de la épica.
+  - *Al cerrar una hija*, si era la última abierta, lee el «Se cierra cuando» de su épica. Si se cumple, ciérrala con un comentario de qué se consiguió. Si no, el último comentario de la épica acaba con la frase fija de lo que espera. Una épica **no** se cierra solo porque no le queden hijas. Si la hija cerrada era la de más prioridad, ajusta la de la épica a la de la hija más alta que quede.
+- **Lo privado** (preferencias personales, datos que no se publican) → `CLAUDE.local.md`, que git ignora. Nunca a un fichero versionado.
+
+## 2. Lo legal está cotejado y el producto sigue siendo genérico
+
+- Cada **norma** citada hoy (ley, reglamento, directrices del EDPB, consulta DGT, sentencia) se ha cotejado en fuente primaria vigente con el subagente `verificador-legal` (BOE consolidado, Cellar/EUR-Lex): cita literal, identificador y fecha. Lo que no se pudo verificar dice **NO VERIFICADO**.
+- Cada artículo de los **Estatutos** de una organización que se haya citado (en una issue o en `documentos`) se ha leído en la fuente. Los números se confunden con facilidad.
+- **Regla 1:** `git diff origin/main..HEAD -- docs/ src/` no tiene ninguna regla concreta de una organización (sus mayorías, su número de miembros, sus plazos) escrita como regla del producto. Si la hay, pásala a configuración o a un ejemplo con datos inventados.
+- Si algo no cumple, corrígelo antes del paso 3.
+
+## 3. Publicación segura (antes de cada push)
+
+```bash
+git -C "$REPO" log --format='%h %G? %ae %s' origin/main..HEAD   # %G? = G (firma válida), correo noreply
+(cd "$REPO" && scripts/guardia.sh commits origin/main..HEAD)     # sin problemas
+git -C "$REPO" config core.hooksPath                             # .githooks; si sale vacío, actívalo
+```
+
+- Lanza el subagente **`revisor-publicacion`** con el rango. Si devuelve BLOQUEAR, corrige (con `--amend` si el commit no se ha subido) y vuelve a pedir la revisión. Las DUDAS se le plantean a la persona.
+- Haz lo mismo con `documentos` si se tocó.
+- El hook `pre-push` ejecuta la guardia otra vez. **Nunca** `--no-verify`.
+- Si falta `~/.config/mycelium/guardia-denylist` en esta máquina, la guardia falla a propósito: no se sube nada hasta que exista.
+- Si algo con datos personales ya llegó a un commit **subido**, no reescribas el historial: el ruleset lo impide y además GitHub conserva copias. Díselo a la persona y decidid juntos.
+
+## 4. Consolidar
+
+```bash
+git -C "$REPO" status -sb; git -C "$REPO" push origin main
+gh run list -R asociacionmycelium/votaciones --limit 1 --json headSha,conclusion,status \
+  --jq '.[] | "\(.headSha[0:7]) \(.status) \(.conclusion)"'
+```
+
+- El repositorio termina **limpio, en `main` y sin `[ahead N]`**. Se trabaja directamente sobre `main`, con commits pequeños y firmados, mensajes en español y la atribución de la sesión.
+- El CI `guardia` del último commit está en `success`. Si está en marcha, espera con `gh run watch <id> --exit-status`.
+- Si hay PRs de Dependabot abiertas (`gh pr list -R asociacionmycelium/votaciones`), díselo a la persona. Actualizan acciones fijadas por SHA y se pueden mezclar desde la web, porque GitHub firma esos commits. Cualquier otro PR externo no se acepta (D3).
+
+## 5. Salud de la organización en GitHub
+
+```bash
+gh api orgs/asociacionmycelium --jq '{is_verified, two_factor_requirement_enabled,
+  members_can_create_repositories, members_can_delete_repositories, members_can_change_repo_visibility}'
+gh api repos/asociacionmycelium/votaciones/rules/branches/main --jq '"votaciones: " + ([.[].type]|join(", "))'
+```
+
+Lo esperado:
+- la 2FA es obligatoria;
+- los miembros no pueden crear repositorios, ni borrarlos, ni cambiar su visibilidad;
+- en `main` están las reglas `deletion, non_fast_forward, required_linear_history, required_signatures`.
+
+Si algo ha cambiado sin que se haya decidido, avisa. Lo que este token no puede leer (Actions, tokens personales, apps OAuth) solo se comprueba en la web.
+
+## 6. Grafo de código (cuando haya código)
+
+Si la sesión tocó código, reindexa con `index_repository` de codebase-memory sobre `$REPO` y mira que `nodes` y `edges` no salgan a cero. Mientras el proyecto sea solo documentación, este paso no aplica.
+
+## 7. Memoria y wiki
+
+- Actualiza la memoria del repositorio si algo de hoy no está ya en el código, en los docs o en el historial.
+- Después, `/wiki close`: decide si algo va más allá de este proyecto (una lección sobre una herramienta, un patrón reutilizable, la relación con `transparencia`). Si nada lo hace, no toca la wiki.
+
+## 8. Limpieza
+
+Solo lo que creó esta sesión: ficheros temporales del scratchpad, clones de prueba, despliegues de prueba (por ejemplo, un Loomio de pruebas) que ya no se usen. Nunca la lista local de términos de la guardia, ni `CLAUDE.local.md`, ni la clave de firma.
+
+## Resumen del cierre
+
+- Los commits en `main` y en `origin`, con su firma y el CI (y los de `documentos`, si se tocó).
+- El resultado de la guardia y del revisor: limpio, o qué se corrigió.
+- Las decisiones nuevas (D-N), los requisitos nuevos o cambiados, las issues abiertas o cerradas y los asuntos nuevos para la Junta (P-NNN).
+- Lo legal verificado hoy y lo que quedó «NO VERIFICADO».
+- El estado de la organización en GitHub y lo que solo puede hacer la persona en la web.
+- Lo que se llevó a la wiki.
+- El siguiente paso natural.
+
+## Qué NO hacer
+
+- No des el cierre por hecho con trabajo sin subir.
+- No subas nada sin la guardia y el revisor, ni con `--no-verify`.
+- No escribas datos personales en ningún fichero versionado, ni siquiera en un ejemplo, un test o un comentario.
+- No metas una regla concreta de una organización en el código ni en `docs/`.
+- No cites un artículo ni una norma de memoria.
