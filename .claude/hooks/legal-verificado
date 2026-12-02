@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Hook Stop: no deja terminar un turno que cita normas legales sin cotejarlas.
+
+Busca en el texto del turno referencias a normas (Ley/LO/RD N/AAAA, Reglamento (UE) AAAA/N,
+siglas como RGPD o LOPDGDD junto a un artículo, consultas DGT V0000-00, sentencias, ECLI).
+Para cada una exige que, en algún momento de la sesión, una herramienta haya consultado una
+fuente primaria (BOE, EUR-Lex/Cellar, DGT, CENDOJ, TC, TJUE, AEPD, boletines oficiales) y que
+esa consulta mencione la norma, o que la haya cotejado el subagente verificador-legal.
+
+Si falta alguna, bloquea el fin del turno con instrucciones. Si ya bloqueó una vez en este
+turno (stop_hook_active) no vuelve a bloquear, para no entrar en bucle: avisa a la persona.
+Ante cualquier error interno no bloquea nunca (fail-open) y lo avisa.
+"""
+import json
+import re
+import sys
+
+ACRONIMOS = {
+    "RGPD": "2016/679", "GDPR": "2016/679", "LOPDGDD": "3/2018", "LOPD": "15/1999",
+    "LSSI": "34/2002", "LSSICE": "34/2002", "LGT": "58/2003", "LIVA": "37/1992",
+    "LIS": "27/2014", "LIRPF": "35/2006", "LPAC": "39/2015", "LPACAP": "39/2015",
+    "LRJSP": "40/2015", "LGS": "38/2003", "LCSP": "9/2017", "LAU": "29/1994",
+    "LODA": "1/2002", "LOPJ": "6/1985", "LEC": "1/2000", "LECrim": None,
+}
+ACR_RE = "|".join(sorted((re.escape(a) for a in ACRONIMOS if ACRONIMOS[a]), key=len, reverse=True))
+
+PATRONES = [
+    # Ley 49/2002, LO 1/2002, Real Decreto 1497/2003, RDL 8/2020, Decreto-ley 2/2021...
+    re.compile(r"\b(?:Ley(?:\s+Org[aá]nica)?|L\.?O\.?|Real\s+Decreto(?:\s*-\s*ley|\s+Legislativo)?"
+               r"|R\.?D\.?(?:\s*-?\s*[Ll](?:ey)?|\s*Leg\.?)?|RDL|RDLeg|Decreto(?:\s*-\s*ley|\s+Legislativo)?"
+               r"|Orden\s+[A-Z]{2,4})\s+(\d{1,4}/\d{4})\b"),
+    # Reglamento (UE) 2016/679, Directiva 2019/1937...
+    re.compile(r"\b(?:Reglamento|Directiva|Decisi[oó]n)\s*(?:\((?:UE|CE|CEE)\)\s*)?(?:n\.?\s*[ºo°]\s*)?(\d{2,4}/\d{1,4})\b"),
+    # art. 7 LOPDGDD / artículo 17 del RGPD
+    re.compile(r"\b(?:art(?:[íi]culos?|s?\.))\s*\d+[^\n]{0,60}?\b(" + ACR_RE + r")\b"),
+    # RGPD, art. 6 / LSSI (art. 10)
+    re.compile(r"\b(" + ACR_RE + r")\b[,(\s]{0,4}(?:art(?:[íi]culos?|s?\.))\s*\d+"),
+    # Consultas vinculantes de la DGT
+    re.compile(r"\b(V\d{4}-\d{2})\b"),
+    # Sentencias
+    re.compile(r"\b(?:STS|STC|SAN|STSJ|STJUE|SAP)\s*(\d+/\d{4})\b"),
+    re.compile(r"\b(ECLI:[A-Z]{2}:[A-Z]+:\d{4}:[\w.]+)"),
+]
+
+FUENTES = re.compile(
+    r"boe\.es|eur-lex\.europa\.eu|publications\.europa\.eu|petete\.tributos\.hacienda\.gob\.es"
+    r"|hacienda\.gob\.es|agenciatributaria\.(?:es|gob\.es)|poderjudicial\.es|tribunalconstitucional\.es"
+    r"|curia\.europa\.eu|aepd\.es|juntadeandalucia\.es/boja|\bboja\b|dogc\.gencat|bocm\.es"
+    r"|boe-a-\d{4}-\d+|doue-l-\d{4}-\d+",
+    re.IGNORECASE,
+)
+
+
+def es_consulta(nombre, entrada):
+    """Solo cuentan herramientas que consultan fuera; escribir o leer ficheros locales no verifica nada."""
+    if nombre in ("WebFetch", "WebSearch", "Agent", "Task") or "fetch" in nombre.lower():
+        return True
+    if nombre == "Bash":
+        return bool(re.search(r"\b(?:curl|wget|http)\b", entrada)) and bool(FUENTES.search(entrada))
+    return False
+
+
+def normas_citadas(texto):
+    texto = re.sub(r"```.*?```", " ", texto, flags=re.S)
+    ids = set()
+    for pat in PATRONES:
+        for m in pat.finditer(texto):
+            ref = m.group(1)
+            ids.add(ACRONIMOS.get(ref, ref))
+    return ids
+
+
+def a_texto(contenido):
+    if isinstance(contenido, str):
+        return contenido
+    if isinstance(contenido, list):
+        partes = []
+        for b in contenido:
+            if not isinstance(b, dict):
+                partes.append(str(b))
+            elif b.get("type") == "text":
+                partes.append(b.get("text", ""))
+            elif b.get("type") == "tool_result":
+                partes.append(a_texto(b.get("content")))
+            else:
+                partes.append(str(b))
+        return "\n".join(p for p in partes if p)
+    return json.dumps(contenido, ensure_ascii=False) if contenido else ""
+
+
+def leer_transcript(ruta):
+    usos, resultados, turno = {}, {}, []
+    with open(ruta, encoding="utf-8") as f:
+        for linea in f:
+            try:
+                e = json.loads(linea)
+            except ValueError:
+                continue
+            if e.get("isSidechain"):
+                continue
+            msg = e.get("message") or {}
+            contenido = msg.get("content")
+            if e.get("type") == "user":
+                if isinstance(contenido, str):
+                    if not contenido.startswith("<"):
+                        turno = []          # mensaje real de la persona: empieza un turno
+                    continue
+                for b in contenido or []:
+                    if not isinstance(b, dict):
+                        continue
+                    if b.get("type") == "tool_result":
+                        resultados[b.get("tool_use_id")] = (a_texto(b.get("content")), b.get("is_error"))
+                    elif b.get("type") == "text" and not b.get("text", "").lstrip().startswith("<"):
+                        turno = []
+            elif e.get("type") == "assistant":
+                for b in contenido or []:
+                    if not isinstance(b, dict):
+                        continue
+                    if b.get("type") == "tool_use":
+                        usos[b.get("id")] = (b.get("name", ""), json.dumps(b.get("input", {}), ensure_ascii=False))
+                    elif b.get("type") == "text":
+                        turno.append(b.get("text", ""))
+    evidencias = []
+    for uid, (nombre, entrada) in usos.items():
+        salida, error = resultados.get(uid, ("", True))
+        if error or not salida or not es_consulta(nombre, entrada):
+            continue
+        bloque = entrada + "\n" + salida
+        primaria = bool(FUENTES.search(bloque)) or "verificador-legal" in entrada
+        if primaria:
+            evidencias.append(bloque)
+    return "\n".join(turno), evidencias
+
+
+def verificada(norma, evidencias):
+    variantes = [re.escape(norma)]
+    m = re.fullmatch(r"(\d+)/(\d{4})", norma)
+    if m:
+        num, anio = m.groups()
+        variantes.append(rf"/eli/es/[a-z-]+/{anio}/\d\d/\d\d/{num}\b")   # ELI española
+        variantes.append(rf"\b3{anio}[RLD]0*{num}\b")                    # CELEX
+    m = re.fullmatch(r"(\d{4})/(\d+)", norma)
+    if m:
+        anio, num = m.groups()
+        variantes.append(rf"\b3{anio}[RLD]0*{num}\b")
+    pat = re.compile("|".join(variantes), re.IGNORECASE)
+    return any(pat.search(ev) for ev in evidencias)
+
+
+def main():
+    datos = json.load(sys.stdin)
+    texto_turno, evidencias = leer_transcript(datos["transcript_path"])
+    texto = (datos.get("last_assistant_message") or "") + "\n" + texto_turno
+    pendientes = sorted(n for n in normas_citadas(texto) if not verificada(n, evidencias))
+    if not pendientes:
+        return
+    lista = ", ".join(pendientes)
+    if datos.get("stop_hook_active"):
+        print(json.dumps({"systemMessage": f"⚠ Respuesta con normas sin cotejar en fuente primaria: {lista}. Tómala como no verificada."}, ensure_ascii=False))
+        return
+    print(json.dumps({
+        "decision": "block",
+        "reason": (
+            f"Has citado normas sin cotejarlas en fuente primaria en esta sesión: {lista}. "
+            "No respondas de memoria. Lanza el subagente `verificador-legal` (o consulta tú la API del BOE / Cellar) "
+            "con cada afirmación, y después corrige la respuesta con el texto literal, la URL y la fecha de la versión "
+            "consolidada. Si no se puede verificar, dilo expresamente como NO VERIFICADO."
+        ),
+    }, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:  # fail-open: un fallo del hook no debe bloquear la sesión
+        print(json.dumps({"systemMessage": f"Hook legal-verificado falló ({type(exc).__name__}: {exc}); no se ha comprobado la respuesta."}, ensure_ascii=False))
