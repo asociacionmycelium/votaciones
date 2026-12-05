@@ -115,6 +115,7 @@ Lo que firma quien actúa es un **acto**: un objeto JSON con todo lo que hace fa
   "formato": "votaciones/v1/acto",
   "organo": "junta_de_prueba", "asunto": "A-1", "tipo": "voto",
   "apertura": "<hash de la entrada de apertura>",
+  "cabeza": "<cabeza del registro que vio quien firma>",
   "ronda": 1,
   "sha256_texto": "<SHA-256 del texto fijado en la ronda>",
   "miembro": "M1", "opcion": "a_favor",
@@ -131,6 +132,11 @@ Lo que firma quien actúa es un **acto**: un objeto JSON con todo lo que hace fa
 | `firma_acta` | `sha256_acta` y `papel` (`levanta` o `visa`) |
 
 - `apertura` ata el acto a un asunto concreto: una firma de un asunto no vale en otro.
+- `cabeza` es la cabeza del registro que la interfaz enseñaba a quien firma: el hash de la última entrada antes de la suya (D18). Todos los actos la llevan, menos la apertura. Así cada firma compromete también la historia anterior:
+  - si alguien rehace después una entrada sin firma de antes (una lectura de la deliberación, un cierre, un acta), esa cabeza deja de estar en la cadena y se nota, aunque no haya llegado el sello siguiente;
+  - si el servidor enseña historias distintas a miembros distintos, sus actos no caben en una sola cadena.
+
+  Si dos miembros firman a la vez y ven la misma cabeza, no pasa nada: basta con que sea la de una entrada anterior.
 - La **huella** del acto es `H("votaciones/v1/acto", JCS(acto))`.
 - **Cambio de voto** (R7): si la configuración lo permite, cada cambio es una entrada `voto` nueva. Se guardan todas y cuenta la última de cada miembro en la ronda.
 
@@ -202,6 +208,7 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
 3. Las reglas de la exportación son las de la apertura (SHA-256) y validan contra el esquema de su versión (D9).
 4. Cada acto firmado:
    - es del tipo de su entrada, de este asunto y apunta a esta apertura;
+   - su `cabeza` es la de una entrada anterior de la cadena. La de un voto es, como pronto, la de la apertura de su ronda; la de una firma del acta, como pronto, la de la entrada `acta`;
    - quien firma está en el censo, y su firma es válida con una credencial suya del censo.
 5. Cada voto lo emite alguien con voto y es sobre el texto fijado en su ronda.
 6. El recuento de cada cierre sale de los votos firmados de la ronda (el último de cada miembro), sin votos de más ni de menos.
@@ -230,7 +237,7 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
 ```bash
 pip install cryptography==50.0.2   # y el programa openssl
 python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1
-python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 8 manipulaciones; todas se detectan
+python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 9 manipulaciones; todas se detectan
 python3 docs/registro/ejemplos/registro_ejemplo.py generar     # lo regenera, igual byte a byte
 ```
 
