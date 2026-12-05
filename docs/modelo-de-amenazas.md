@@ -1,0 +1,153 @@
+# Modelo de amenazas de la capa de procedimiento y sellado
+
+Qué puede salir mal, quién podría provocarlo y qué lo impide o lo detecta. Se aplica a la capa de procedimiento y sellado (D4): las piezas, el [registro](registro/README.md) y la verificación. Las decisiones que salen de aquí son D14 a D19, en [`decisiones.md`](decisiones.md).
+
+La idea de partida: **el servidor no es de confianza para la integridad.** Quien lo administra puede leer y cambiar todo lo que guarda. Puede ser también un miembro del órgano. El diseño no intenta impedirle que toque los datos: hace que lo que toque se note.
+
+## 1. Qué se protege
+
+| Qué | Por qué importa | Requisitos |
+|---|---|---|
+| **La validez del acuerdo** según las reglas del órgano | Un acuerdo que no cumple sus reglas no vale, aunque el registro esté intacto | R1–R9 |
+| **La autoría de cada acto**: apertura, oposición, conflicto, voto y firma del acta | Nadie puede votar ni oponerse en nombre de otra persona | R10, R11 |
+| **La integridad y el orden del registro** | Lo que pasó no se puede reescribir sin que se note | R11, R12, R14 |
+| **Que no salgan datos personales** de la plataforma, y que se puedan borrar | Un dato personal, o su hash, en una cadena pública no se puede borrar | R12, R17, D6 |
+| **La disponibilidad del libro de actas** | El acta y su prueba tienen que existir cuando se necesiten | R13, R15, R16 |
+
+**Supuestos.** El modelo da por buenos:
+- SHA-256, ECDSA, EdDSA y RSA;
+- Bitcoin, como base de OpenTimestamps;
+- el dispositivo y el navegador de cada miembro, y su aplicación de firma.
+
+Si uno de ellos falla, fallan las garantías que dependen de él. También supone que **algún miembro verifica**: una prueba que nadie comprueba no protege.
+
+## 2. Piezas y fronteras de confianza
+
+```mermaid
+flowchart LR
+  subgraph Miembro["Dispositivo del miembro"]
+    UI["Interfaz propia"]
+    APP["Aplicación de firma<br/>(certificado)"]
+  end
+  subgraph Servidor["Servidor de la instancia (no es de confianza para la integridad)"]
+    API["API de la capa"]
+    MOTOR["Motor de reglas"]
+    REG[("Registro del órgano<br/>y de cada asunto")]
+    ADA["Adaptador de deliberación"]
+    SEL["Sellador"]
+    EXP["Exportación"]
+  end
+  DEL["Herramienta de deliberación"]
+  OTS["OpenTimestamps<br/>y prestador RFC 3161"]
+  AV["Canal de avisos (correo)"]
+  VER["Verificador independiente<br/>(mismo motor de reglas)"]
+
+  UI -- "acto firmado" --> API
+  APP -. "firma CMS" .-> UI
+  API -- "recibo firmado" --> UI
+  API --> MOTOR
+  API --> REG
+  ADA -- "solo lectura" --> DEL
+  ADA --> REG
+  SEL -- "solo el compromiso c" --> OTS
+  REG --> SEL
+  REG --> EXP
+  API -- "aviso de cada entrada<br/>del registro del órgano" --> AV
+  EXP --> VER
+```
+
+| Pieza | Dónde corre | Qué hace | Confianza |
+|---|---|---|---|
+| **Interfaz propia** | Navegador del miembro | Enseña el acto antes de firmarlo y pide la firma: con passkey, al navegador; con certificado, a la aplicación de firma. Enseña al miembro sus credenciales del censo y las entradas nuevas del registro del órgano. Guarda los recibos | La sirve el servidor: ver A7 |
+| **API de la capa** | Servidor | Recibe los actos firmados, los comprueba con el motor de reglas, los añade al registro y devuelve un recibo firmado con la clave de la instancia (D17) | No es de confianza |
+| **Motor de reglas** | Una biblioteca pura, sin entrada ni salida | Valida la configuración (también la comprobación semántica), dice qué se puede hacer en cada fase y calcula el quórum, la mayoría y el empate | Es la misma biblioteca en la capa y en el verificador (D14) |
+| **Registros** | Servidor | El registro del órgano (D15) y el de cada asunto (D11). Los contenidos y sus nonces se guardan aparte de las cabeceras (D19) | No son de confianza: se verifican |
+| **Adaptador de deliberación** | Servidor | Lee la herramienta de deliberación cada cierto tiempo, sin escribir en ella (D10) | La herramienta es una fuente no fiable |
+| **Sellador** | Servidor y servicios de fuera | Envía el compromiso `c` a OpenTimestamps y, si la instancia lo configura, a un prestador RFC 3161. Guarda las pruebas y las completa cuando se confirman (D13) | Los servicios de fuera solo reciben `c` |
+| **Exportación** | Servidor | Un JSON por asunto y otro del registro del órgano (R16) | Se verifica |
+| **Verificador** | El ordenador de quien verifica, sin la plataforma | Nivel 1 (integridad) y nivel 2 (resultado, con el motor de reglas) | Código abierto, con versión publicada |
+| **Avisos** | Un canal externo, como el correo | Avisa a todos los miembros de cada entrada del registro del órgano: un asunto abierto, el alta o la baja de una credencial, un cambio de composición | Los envía el servidor: los puede suprimir (A8) |
+
+## 3. Actores y amenazas
+
+Cada tabla dice la amenaza, lo que la impide o la detecta y lo que queda.
+
+### Quien administra el servidor
+
+Puede ser también miembro del órgano. Un atacante que se haga con el servidor está en el mismo caso.
+
+| Id | Amenaza | Qué la impide o la detecta | Qué queda |
+|---|---|---|---|
+| A1 | Fabricar un acto o cambiarlo | La firma de quien actúa sobre el acto (D12); paso 4 de la [verificación](registro/README.md#verificación-r14) | Nada, salvo que robe una credencial (K2) |
+| A2 | Omitir un acto que recibió, como una oposición en plazo o un voto | El recibo firmado por la instancia (D17): quien actuó prueba que el servidor aceptó el acto, en qué entrada y a qué hora. Un cierre que deja fuera votos del registro se detecta (paso 6 de la verificación) | Quien no guarda el recibo solo tiene su firma, que no prueba la recepción ni la hora. Si el servidor no acepta el acto, no hay recibo, y el miembro lo sabe en el momento |
+| A3 | Rehacer las entradas sin firma: las lecturas de la deliberación, la apertura de la votación, el cierre y el acta | La cabeza que vio quien firma en cada acto (D18); el sello en cada fase (D13); la firma del acta sobre su SHA-256, con la línea «Integridad» | Lo que se añade después de la última firma y antes del sello siguiente. Una lectura mal hecha desde el principio: se contrasta con la herramienta mientras exista |
+| A4 | Enseñar historias distintas a miembros distintos (bifurcación) | Dos recibos con el mismo número y cabezas distintas son una prueba firmada por la instancia. Los actos cuyas cabezas no caben en una sola cadena. Los sellos | Hay que juntar los recibos o las exportaciones de varios miembros para verlo |
+| A5 | Ocultar un asunto entero | El registro del órgano, con los asuntos numerados uno tras otro y sellado en cada entrada (D15). El aviso de cada apertura a todos los miembros | Que además suprima los avisos (A8) y nadie consulte el registro del órgano |
+| A6 | Colar una credencial en el censo para firmar en nombre de un miembro | El alta con doble firma: la credencial nueva y el cargo de `credenciales.da_fe` (D16). El aviso a todos. La interfaz enseña a cada miembro sus credenciales. El verificador cuadra el censo de cada asunto con el registro del órgano | Que el cargo que da fe colabore (M5) |
+| A7 | Enseñar un acto en la interfaz y hacer firmar otro con passkey | Con certificado, la aplicación de firma enseña el JSON que se firma. Después: el recibo, el acta y el verificador enseñan el acto que se registró | **Es el riesgo principal que queda.** La interfaz la sirve el mismo servidor, y el navegador no enseña lo que firma una passkey. Para la sesión del stack: una interfaz que se pueda verificar (§5) |
+| A8 | Suprimir o falsear los avisos | La interfaz enseña al entrar las entradas del registro del órgano desde la última visita | El aviso lo envía el servidor: no es una garantía independiente, solo dificulta |
+| A9 | No sellar, o sellar tarde | El verificador avisa de un sello que falta. Las cabezas vistas siguen atando la historia a las firmas | Sin sello, la fecha solo la dicen las firmas y los recibos |
+| A10 | Leer los datos personales: los votos nominales, los comentarios, el censo | No es integridad, es confidencialidad frente a quien aloja la plataforma. La minimización y el borrado (R17, D19). La organización documenta el tratamiento ([marco legal UE](marco-legal/ue.md), §4) | Quien administra ve lo que la plataforma guarda |
+| A11 | Borrar todo o no dar la exportación | Los miembros guardan las exportaciones y las actas (R16). El acta va al libro de actas | La disponibilidad depende de las copias que haya fuera del servidor |
+
+### Un miembro deshonesto
+
+| Id | Amenaza | Qué la impide o la detecta | Qué queda |
+|---|---|---|---|
+| M1 | Votar dos veces, o fuera de plazo | Cuenta el último voto de cada miembro en la ronda (R7). El motor de reglas rechaza los actos fuera de plazo. El nivel 2 recalcula el cierre | — |
+| M2 | Votar sin derecho, o estando excluido por conflicto | El censo dice quién tiene voto. Las exclusiones salen de los actos `conflicto` firmados. El nivel 2 lo comprueba | — |
+| M3 | Reutilizar una firma en otro asunto, en otra ronda o para otro texto | El acto lleva el asunto, la apertura, la ronda, el texto y la cabeza (D12, D18) | — |
+| M4 | Negar su propio voto | Lo firmó con su credencial | Que alegue el robo de la credencial (K2) |
+| M5 | Que el cargo que da fe dé de alta una credencial falsa para otro miembro | La credencial nueva también firma el alta, pero quien la crea la tiene. Por eso el aviso a todos y el censo que ve cada miembro antes de firmar | Que además se supriman los avisos y el miembro afectado no mire. La organización puede elegir para `da_fe` un cargo que no sea quien administra |
+| M6 | Que quien abre un asunto ponga un censo que no es el del órgano | El verificador cuadra el censo con el registro del órgano en el punto que cita la apertura (D15, D16) | — |
+| M7 | Abusar del procedimiento, con oposiciones o conflictos para bloquear | No es técnico: lo deciden las reglas del órgano (R1, R5) | — |
+
+### La herramienta de deliberación
+
+| Id | Amenaza | Qué la impide o la detecta | Qué queda |
+|---|---|---|---|
+| H1 | Cambiar un texto o un comentario ya leído | La capa guarda una copia con hash de lo que lee. El texto que se vota se fija en la capa (D10) | — |
+| H2 | Cambiar algo entre dos consultas | — | Lo que la capa no ve no está en el registro ([prueba de Loomio](investigacion/loomio.md), «Riesgos») |
+| H3 | Dejar de estar disponible | Lo ya leído está en el registro | Lo que no se leyó se pierde |
+
+### Los servicios de sellado
+
+| Id | Amenaza | Qué la impide o la detecta | Qué queda |
+|---|---|---|---|
+| S1 | Un servicio caído | El sellador reintenta. El verificador avisa de la fase sin sello. Las cabezas vistas siguen atando la historia | Hasta que se sella, la fecha depende de las firmas y los recibos |
+| S2 | Un servicio que guarda o publica lo que recibe | Solo recibe `c`, un compromiso con un nonce que no sale de la plataforma (D6, D13) | — |
+| S3 | Una prueba falsa | `ots verify` contra Bitcoin y `openssl ts -verify` contra el certificado del prestador | — |
+
+### Claves y valores secretos
+
+| Id | Amenaza | Qué la impide o la detecta | Qué queda |
+|---|---|---|---|
+| K1 | Un miembro pierde su passkey | Firma con otra credencial suya, o pide un alta nueva (D16). Conviene que cada miembro tenga dos | Cómo se usa en un asunto ya abierto una credencial dada de alta después: §5 |
+| K2 | Roban una passkey o un certificado | La baja en el registro del órgano (D16). Los actos firmados con esa credencial después de la baja no valen | Los actos firmados antes de la baja. La fecha de la baja la fija el registro del órgano |
+| K3 | Se filtra la clave de la instancia | Una entrada `clave_instancia` la rota. Los recibos con la clave anterior y fecha posterior no valen | Recibos falsos con fecha anterior a la rotación |
+| K4 | Se pierden los nonces de los contenidos | Copias de seguridad. Perderlos equivale a borrar el contenido: el verificador lo avisa | — |
+
+### Un atacante de fuera
+
+| Id | Amenaza | Qué la impide o la detecta | Qué queda |
+|---|---|---|---|
+| E1 | Hacerse con el servidor | Es el caso de quien lo administra (A1–A11) | — |
+| E2 | Suplantar la web para conseguir una firma | La passkey está atada al origen (WebAuthn), y el verificador comprueba el origen de la apertura | Una firma con certificado no está atada a un origen. Firma un JSON que dice su asunto, y la persona tiene que leerlo |
+| E3 | Interceptar las comunicaciones | TLS. Las firmas no dependen del transporte | — |
+
+## 4. Riesgos que se aceptan
+
+- **La interfaz que engaña con una passkey (A7).** Hasta que la interfaz se pueda verificar, quien firma con passkey confía en lo que le enseña la interfaz. La firma con certificado no tiene este riesgo.
+- **Los avisos los envía el servidor (A8).** Dificultan ocultar algo, pero no son una garantía independiente.
+- **Lo que no se lee de la deliberación (H2, A3).** La deliberación es una fuente de solo lectura. Lo que la capa no lee no queda probado.
+- **La confidencialidad frente a quien aloja (A10).** La plataforma minimiza y borra, pero no cifra frente a su propio administrador.
+- **Hace falta que alguien verifique.** Las garantías son de detección: si nadie junta recibos ni pasa el verificador, nadie nota la manipulación.
+
+## 5. Para la sesión del stack
+
+Lo que este modelo pide a la implementación:
+- **Una interfaz que se pueda verificar (A7).** Por ejemplo, un paquete publicado con su hash, que se pueda construir de forma reproducible. La interfaz recalcula la huella del acto que se va a firmar y la enseña.
+- **Una credencial nueva en un asunto ya abierto (K1).** El censo de un asunto es el de su apertura. Hay que decidir cómo vale en ese asunto una credencial que se da de alta después.
+- **Dónde se guardan los nonces y la clave de la instancia**, aparte de los datos, con copias de seguridad (K3, K4, D19).
+- **Los avisos**: el canal, y lo que la interfaz enseña al entrar (A8).
+- **El motor de reglas como biblioteca pura**, la misma en la capa y en el verificador (D14), y un verificador que funcione sin la plataforma.
