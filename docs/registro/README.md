@@ -4,9 +4,10 @@ Cómo guarda la capa de procedimiento (D4) lo que pasa en un asunto, de modo que
 - el registro encadenado y el voto firmado (R11);
 - el sellado sin datos personales (R12, D6);
 - la verificación independiente (R14);
-- la exportación (R16).
+- la exportación (R16);
+- el registro del órgano, las credenciales y los recibos.
 
-Las decisiones son D11 (registro), D12 (actos firmados) y D13 (sellado), en [`decisiones.md`](../decisiones.md).
+Las decisiones son D11 (registro), D12 (actos firmados), D13 (sellado), D15 (registro del órgano), D16 (credenciales), D17 (recibos), D18 (cabeza vista) y D19 (conservación), en [`decisiones.md`](../decisiones.md). Lo que puede salir mal y qué lo detecta está en el [modelo de amenazas](../modelo-de-amenazas.md).
 
 | Fichero | Qué es |
 |---|---|
@@ -73,7 +74,7 @@ Cada entrada tiene una **cabecera** y un **contenido**:
 
 | Tipo | Cuándo | Quién la firma | Qué lleva el contenido |
 |---|---|---|---|
-| `apertura` | Se abre el asunto | Quien lo abre | Tipo de asunto, título, modalidad y calendario. Las **reglas aplicadas**: fichero, SHA-256 y versión del esquema (D9). La instancia (origen web e identificador WebAuthn). El hilo de la herramienta de deliberación. El **censo** del asunto (ver abajo) |
+| `apertura` | Se abre el asunto | Quien lo abre | Tipo de asunto, título, modalidad y calendario. Las **reglas aplicadas**: fichero, SHA-256 y versión del esquema (D9). La instancia (origen web e identificador WebAuthn). El hilo de la herramienta de deliberación. La posición del [registro del órgano](#el-registro-del-órgano) en la que se abre (`registro_organo`: número y cabeza). El **censo** del asunto (ver abajo) |
 | `version_propuesta` | La capa lee una versión nueva del texto | — (la capa) | Versión, texto, su SHA-256 y de dónde y cuándo se leyó (D10) |
 | `lectura_deliberacion` | La capa lee comentarios nuevos | — (la capa) | Los elementos leídos: id de origen, autor (con su seudónimo de la instancia), fecha, texto y su SHA-256 (D10) |
 | `conflicto` | Un miembro declara un conflicto de intereses | Quien lo declara | El acto firmado |
@@ -88,7 +89,7 @@ Cada entrada tiene una **cabecera** y un **contenido**:
   - el seudónimo de cada uno en la instancia (`M1`), su cargo y si vota;
   - sus credenciales públicas: una o varias, cada una con su método (ver «Actos firmados»).
 
-  Va en la apertura, firmado por quien abre. Es la base para verificar todas las firmas del asunto. El nombre que corresponde a cada seudónimo es un dato de la instancia, fuera del registro.
+  Va en la apertura, firmado por quien abre. Es la base para verificar todas las firmas del asunto. Tiene que ser el estado del registro del órgano en la posición que cita la apertura: quien abre no puede poner otro (D16). El nombre que corresponde a cada seudónimo es un dato de la instancia, fuera del registro.
 - **Las entradas sin firma** (las de la capa) se pueden comprobar de otra forma:
   - las lecturas de la deliberación se contrastan con la herramienta;
   - el recuento del cierre se recalcula con los votos firmados.
@@ -102,7 +103,12 @@ Para borrar el contenido de una entrada cuando vence su plazo de conservación, 
 - la cabecera se queda, así que la cadena sigue verificando;
 - el verificador avisa de que la entrada está borrada y no comprueba lo que dependía de ella.
 
-Qué se borra y cuándo lo decide la configuración de la instancia (#6).
+Qué se conserva (D19):
+- el nonce de cada entrada se guarda junto a su contenido y se destruye con él;
+- las cabeceras no se borran nunca: no llevan datos personales;
+- el nonce de cada sello va en la exportación y se guarda mientras se guarde el registro.
+
+Los plazos de cada tipo de contenido (lecturas de la deliberación, actos, actas) son configuración de la instancia, sin valor por defecto: cada organización los fija según su base jurídica ([marco legal UE](../marco-legal/ue.md), §4).
 
 ## Actos firmados
 
@@ -187,6 +193,50 @@ Un voto firmado identifica a quien vota. Con voto secreto (R7) no se puede usar 
 
 **Interpretación** (ver [marco legal](../marco-legal/ue.md), §1): `c` es un compromiso con hash y un valor aleatorio largo. Las Directrices 02/2025 del EDPB tratan las funciones con clave y los compromisos en sus apdos. 33, 34 y 52 a 54. Es computacionalmente ocultante: no es el compromiso «perfectly hiding» del apdo. 53. Por eso el valor está en que `nonce_sello` no se filtre y en que SHA-256 siga siendo seguro, que son las condiciones del apdo. 52.
 
+## El registro del órgano
+
+Cada asunto se verifica solo, así que el servidor podría ocultar uno entero. Tampoco basta con que quien abre un asunto firme su censo: alguien tiene que dar fe de que cada credencial es de su miembro. Para las dos cosas, cada órgano tiene **su propio registro** (D15), con el mismo formato común y las mismas cabeceras que el de un asunto, con `"asunto": null`.
+
+| Tipo | Cuándo | Quién la firma | Qué lleva el contenido |
+|---|---|---|---|
+| `constitucion` | El órgano empieza a usar la plataforma | Todos los miembros iniciales, cada uno con su credencial | La composición inicial: seudónimo, cargo, si vota y credenciales de cada miembro. La clave pública de la instancia (ver «Recibos») |
+| `alta_credencial` | Un miembro añade una credencial | La credencial nueva y el cargo de `credenciales.da_fe` (D16) | El miembro y la credencial pública |
+| `baja_credencial` | Una credencial se pierde, la roban o se sustituye | El cargo de `credenciales.da_fe`, o el propio miembro con otra credencial suya | El miembro, la credencial y el motivo |
+| `composicion` | Entra o sale un miembro, o cambia su cargo o su voto | El cargo de `credenciales.da_fe` | El cambio. Un miembro nuevo trae su primera credencial, que también firma |
+| `clave_instancia` | Se rota la clave de la instancia | El cargo de `credenciales.da_fe` | La clave pública nueva y desde cuándo vale |
+| `asunto_abierto` | Se abre un asunto | — (la capa) | Identificador del asunto, número correlativo y hash de su entrada de apertura |
+| `asunto_cerrado` | Termina un asunto | — (la capa) | Identificador del asunto y cabeza de su registro en el último sello |
+
+- **Quién da fe.** El cargo de `credenciales.da_fe` lo fija la configuración del órgano ([modelo de reglas](../modelo-de-reglas/README.md)). Cómo comprueba que una credencial es de esa persona (en una reunión, por videollamada) lo decide cada organización.
+- **El arranque.** En la `constitucion` firman todos: cada miembro ve las credenciales de los demás.
+- **Los actos de este registro** (las altas, las bajas, la composición y la clave) son actos firmados como los de un asunto, con `"asunto": null` y su `cabeza` (D18).
+- **Los asuntos llevan número correlativo.** Un hueco en la numeración, o un asunto que alguien tiene y no está en este registro, se nota.
+- **El sello.** Se sella un compromiso de la cabeza en cada entrada, igual que en un asunto (D13).
+- **Los avisos.** Cada entrada se avisa a todos los miembros por un canal externo, como el correo. La interfaz enseña al entrar las entradas desde la última visita y, antes de firmar, las credenciales que el censo tiene de quien firma. Así un miembro nota un alta que no hizo.
+- **Con los asuntos.** La apertura de un asunto cita la posición de este registro (`registro_organo`) y su censo tiene que ser el estado del registro en esa posición. La entrada `asunto_abierto` lleva después el hash de esa apertura.
+
+## Recibos
+
+Cuando la capa acepta un acto firmado, devuelve un **recibo** firmado con la clave de la instancia (D17):
+
+```json
+{
+  "formato": "votaciones/v1/recibo",
+  "organo": "junta_de_prueba", "asunto": "A-1", "n": 5,
+  "cabeza": "<cabeza del registro con la entrada del acto>",
+  "huella_acto": "<huella del acto>",
+  "fecha": "2026-03-05T11:00:01Z",
+  "clave": "<identificador de la clave de la instancia>"
+}
+```
+
+- La firma es Ed25519 sobre `JCS(recibo)`. La clave pública está en el registro del órgano (`constitucion` o `clave_instancia`).
+- Quien firma el acto guarda el recibo fuera del servidor: la interfaz lo guarda en su navegador y lo ofrece para descargar.
+- **Para qué sirve.** El servidor ya no puede negar que aceptó un acto, en qué entrada ni a qué hora:
+  - si una oposición con recibo no está en el registro, el servidor la quitó;
+  - dos recibos con el mismo `n` y cabezas distintas prueban que el servidor enseñó historias distintas.
+- **Para qué no sirve.** La clave la guarda quien administra, así que puede firmar lo que quiera. El recibo no impide que mienta: hace que no pueda negar lo que firmó. Por eso la capa no firma sus propias entradas: añadiría poco.
+
 ## Exportación (R16)
 
 La exportación de un asunto es un fichero JSON con:
@@ -196,6 +246,8 @@ La exportación de un asunto es un fichero JSON con:
 - `sellos`.
 
 El acta va aparte: es el documento que se guarda en el libro de actas (R13, R15).
+
+El registro del órgano se exporta igual, con su formato `votaciones/v1/exportacion_organo`, sus entradas y sus sellos.
 
 ## Verificación (R14)
 
@@ -218,14 +270,15 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
    - `c` es el compromiso de esa cabeza con su nonce;
    - sus pruebas verifican `c`: `ots verify` contra Bitcoin y `openssl ts -verify` contra el certificado del prestador.
 
+**Con el registro del órgano** (cuando se tenga su exportación):
+
+9. El censo de la apertura es el estado del registro del órgano en la posición que cita.
+10. El asunto está en el registro del órgano, con su número, y la entrada `asunto_abierto` lleva el hash de su apertura.
+11. Cada recibo que se aporte está firmado con una clave de la instancia válida en su fecha, y su `n`, su `cabeza` y su `huella_acto` coinciden con el registro.
+
 **Nivel 2: resultado.** Con el motor de reglas (#6) y el YAML de la apertura, se recalculan el quórum, la mayoría y el empate a partir de los votos y las exclusiones, y se compara con el cierre.
 
-**Lo que la verificación no prueba.** Lo trata el modelo de amenazas (#6):
-- **Un asunto que no existe para el verificador.** El servidor podría ocultar un asunto entero. Cada asunto se verifica solo.
-- **Que la credencial del censo sea de esa persona.** El censo lo firma quien abre el asunto, pero quién da fe del alta de cada credencial es parte de #6.
-- **Que la interfaz enseñe lo que se firma.** Con una passkey, el navegador no enseña el acto: lo enseña la interfaz de la capa. Con un certificado, la aplicación de firma enseña el JSON.
-- **Lo que la capa no leyó de la deliberación**, o lo que leyó mal antes del primer sello. Las lecturas no van firmadas. Se pueden contrastar con la herramienta de deliberación mientras exista.
-- **Lo que se reescribe antes de un sello.** Entre dos sellos, quien administra puede rehacer las entradas sin firma. Las firmadas, no. Por eso se sella en cada cambio de fase.
+**Lo que la verificación no prueba** está en el [modelo de amenazas](../modelo-de-amenazas.md), con lo que lo mitiga. Lo principal: con una passkey, el navegador no enseña el acto que se firma, lo enseña la interfaz de la capa (A7); y lo que la capa no leyó de la deliberación no queda probado (H2).
 
 ## El ejemplo
 
@@ -248,18 +301,17 @@ El CI hace las tres cosas en cada cambio (workflow `registro`).
 - Los sellos no tienen prueba: el ejemplo no envía nada a servicios públicos. El verificador lo avisa.
 - La firma con certificado es CMS sin atributos firmados (para que sea reproducible), no CAdES-B. La AC de prueba hace de lista de confianza.
 - Las aserciones WebAuthn están construidas por el script, no por un navegador. Siguen el formato de la especificación.
+- No tiene registro del órgano ni recibos. Su apertura no cita ninguna posición del registro del órgano, y el verificador no hace los pasos 9 a 11.
 - El script no valida el YAML contra el esquema (paso 3, que ya hace el workflow `modelo-de-reglas`). Tampoco comprueba que quien levanta y quien visa el acta tengan el cargo que piden las reglas (R9), ni verifica pruebas de sello (paso 8). No tiene nivel 2.
 
 Sirve como **vector de test** para la implementación que se elija en #6: tiene que verificar este fichero y detectar las mismas manipulaciones.
 
-## Para #6
+## Para la sesión del stack (#6)
 
-- El alta y la revocación de credenciales, y quién da fe de que una credencial es de un miembro.
-- Si la capa firma también sus propias entradas con una clave de la instancia. Daría trazabilidad, pero no protege frente a quien la administra.
-- Cómo se detecta un asunto oculto, por ejemplo con un índice de asuntos del órgano que también se sella.
-- Dónde se guardan los nonces y los plazos de conservación (R17).
-- El motor de reglas para el nivel 2.
-- El modelo de amenazas, con lo que la verificación no prueba (arriba).
+- El lenguaje, el almacenamiento y la configuración de la instancia, con los plazos de conservación (D19).
+- El motor de reglas como biblioteca, para el nivel 2 (D14).
+- Lo que pide el [modelo de amenazas](../modelo-de-amenazas.md), §5: una interfaz que se pueda verificar, una credencial nueva en un asunto ya abierto, dónde se guardan los nonces y la clave de la instancia, y los avisos.
+- El registro del órgano y los recibos en el ejemplo.
 
 ## Lo que el diseño deja fuera a propósito
 
