@@ -14,4 +14,4 @@ Quórum: 3 de 3 miembros con derecho a voto.
 Resultado: acuerdo adoptado por mayoría (2 a favor, 1 en contra).
 Fecha del último voto: 2026-03-06T14:00:00Z.
 Levanta el acta: la Secretaría (M2). Visto bueno: la Presidencia (M1).
-Integridad: registro e8f8b806e0ad9a03d5b1a8058074115be9fc1934fbcd6ba0bec536c66624ce6c · sello 7de32c28d693318249a39f5eb98bb15ac8c8f977956b2a0a8b0911b7fdbc35df
+Integridad: registro 494ade5b169c27e6e9d47f36a4b3982fc2518d4ba93a8e0091a72192d29e249e · sello ef5c29ed5721ba2fa8fba5dc2bb3c2ee0a28a04c51c468a8f75517774348d84a

@@ -38,6 +38,7 @@ Cada miembro se autentica con su propia credencial (R10). No hay nombres: los te
 | R7 | Tipo de voto | Nominal. Opciones: a favor, en contra, abstención |
 | R8 | Delegación de voto | No se permite |
 | R9 | Acta | La levanta la Secretaría y la visa la Presidencia, con firma electrónica |
+| R10 | Quién da fe del alta y la baja de las credenciales | La Secretaría |
 
 Qué campo de la configuración decide cada variante del apartado 4:
 

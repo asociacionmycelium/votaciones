@@ -1,6 +1,6 @@
 # Modelo de reglas de un órgano
 
-Las reglas de procedimiento de un órgano (requisitos R1–R9) se escriben como **configuración** de la instancia, en un fichero YAML por órgano. La capa de procedimiento (D4) las lee y las aplica; el código no contiene las reglas de ninguna organización (D9).
+Las reglas de procedimiento de un órgano (requisitos R1–R9), y el cargo que da fe de sus credenciales (R10), se escriben como **configuración** de la instancia, en un fichero YAML por órgano. La capa de procedimiento (D4) las lee y las aplica; el código no contiene las reglas de ninguna organización (D9).
 
 | Fichero | Qué es |
 |---|---|
@@ -36,6 +36,7 @@ Todos los ejemplos son inventados.
 | `voto` | R7 | Nominal o secreto, opciones, bloqueo y cambio de voto |
 | `delegacion` | R8 | Si se permite, en quién, cuántas por persona, con qué constancia y para qué |
 | `acta` | R9 | Quién la levanta, quién la visa, con qué firma y qué contiene como mínimo |
+| `credenciales` | R10 | Qué cargo da fe del alta y la baja de las credenciales de los miembros ([registro del órgano](../registro/README.md#el-registro-del-órgano)) |
 
 ## Cómo se aplican
 
@@ -103,7 +104,7 @@ El CI valida los ejemplos en cada cambio (workflow `modelo-de-reglas`).
 
 **2. La comprobación semántica.** El esquema no puede expresar estas reglas. Las comprobará el motor de reglas (#6) al cargar la configuración:
 
-- Cada cargo que se cita (en `quien_convoca`, `acta` y `voto_de_calidad`) está en `cargos`.
+- Cada cargo que se cita (en `quien_convoca`, `acta`, `voto_de_calidad` y `credenciales`) está en `cargos`.
 - Ninguna fracción pasa de 1.
 - Si un tipo de asunto usa `elevar` en su empate, el órgano tiene `organo_superior`.
 - La última regla de cada cadena de empate es `elevar` o `rechazar`, para que la cadena siempre termine con una decisión.
