@@ -314,6 +314,10 @@ def generar(salida: Path) -> None:
         entradas.append({"cabecera": cabecera, "contenido": contenido, "nonce": nonce.hex()})
         return hash_entrada(cabecera)
 
+    def cabeza() -> str:
+        # La cabeza del registro que la interfaz enseña a quien va a firmar (D18)
+        return hash_entrada(entradas[-1]["cabecera"])
+
     def sellar(fase: str, cuando: str) -> dict:
         cabeza = hash_entrada(entradas[-1]["cabecera"])
         nonce = bytes_de(f"nonce/sello/{fase}", 32)
@@ -364,7 +368,7 @@ def generar(salida: Path) -> None:
     for m, opcion, cuando in (("M1", "a_favor", fecha(3, horas=2)),
                               ("M2", "a_favor", fecha(4, horas=1)),
                               ("M3", "en_contra", fecha(4, horas=5))):
-        acto = {**base, "tipo": "voto", "apertura": h_apertura, "ronda": 1,
+        acto = {**base, "tipo": "voto", "apertura": h_apertura, "cabeza": cabeza(), "ronda": 1,
                 "sha256_texto": sha256_hex(TEXTO_V2.encode()), "miembro": m, "opcion": opcion, "fecha": cuando}
         votos.append(anadir("voto", cuando, {"acto": acto, "firma": firmar(acto)}))
 
@@ -383,7 +387,7 @@ def generar(salida: Path) -> None:
     sha_acta = sha256_hex(acta.encode())
     anadir("acta", fecha(5, horas=1), {"sha256_acta": sha_acta, "cierre_cabeza": sello_cierre["cabeza"]})
     for m, papel, cuando in (("M2", "levanta", fecha(5, horas=2)), ("M1", "visa", fecha(5, horas=3))):
-        acto = {**base, "tipo": "firma_acta", "apertura": h_apertura, "sha256_acta": sha_acta,
+        acto = {**base, "tipo": "firma_acta", "apertura": h_apertura, "cabeza": cabeza(), "sha256_acta": sha_acta,
                 "papel": papel, "miembro": m, "fecha": cuando}
         anadir("firma_acta", cuando, {"acto": acto, "firma": firmar(acto)})
     sellar("acta_visada", fecha(5, horas=3, minutos=1))
@@ -527,6 +531,8 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, silencioso: bool = Fals
 
     # 4 y 5. Actos firmados
     rondas: dict[int, str] = {}
+    rondas_desde: dict[int, int] = {}  # ronda -> entrada de su apertura_votacion
+    ultima_acta = -1
     votos_validos: dict[str, dict] = {}
     for i, e in enumerate(entradas):
         tipo = e["cabecera"]["tipo"]
@@ -534,6 +540,9 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, silencioso: bool = Fals
             continue
         if tipo == "apertura_votacion":
             rondas[e["contenido"]["ronda"]] = e["contenido"]["sha256_texto"]
+            rondas_desde[e["contenido"]["ronda"]] = i
+        if tipo == "acta":
+            ultima_acta = i
         if "acto" not in e["contenido"]:
             continue
         acto, firma = e["contenido"]["acto"], e["contenido"]["firma"]
@@ -544,6 +553,15 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, silencioso: bool = Fals
                 raise Fallo("el acto es de otro asunto")
             if tipo != "apertura" and acto.get("apertura") != h_apertura:
                 raise Fallo("el acto no apunta a la apertura de este asunto")
+            if tipo != "apertura":
+                # D18: la cabeza que vio quien firma es la de una entrada anterior de esta cadena
+                if acto.get("cabeza") not in cabezas[:i]:
+                    raise Fallo("la cabeza que vio quien firma no es la de una entrada anterior del registro")
+                vista = cabezas.index(acto["cabeza"])
+                if tipo == "voto" and vista < rondas_desde.get(acto["ronda"], i):
+                    raise Fallo("quien vota no vio la apertura de su ronda")
+                if tipo == "firma_acta" and vista < ultima_acta:
+                    raise Fallo("quien firma el acta no vio su entrada")
             miembro = censo.get(acto["miembro"])
             if miembro is None:
                 raise Fallo("quien firma no está en el censo")
@@ -713,6 +731,26 @@ def manipular(ruta: Path, acta_ruta: Path) -> int:
         recomprometer(exp, i)
         reencadenar(exp, i + 1)
 
+    @caso("con el asunto en curso, sin acta: cambiar un comentario leído y rehacer la cadena y los sellos")
+    def _(exp):
+        # El asunto va por los votos: todavía no hay cierre, acta ni sus sellos.
+        fin = idx(exp, "cierre")
+        exp["entradas"] = exp["entradas"][:fin]
+        exp["sellos"] = [s for s in exp["sellos"] if s["hasta_n"] < fin]
+        i = idx(exp, "lectura_deliberacion")
+        exp["entradas"][i]["contenido"]["elementos"][0]["texto"] += " (cambiado)"
+        recomprometer(exp, i)
+        reencadenar(exp, i + 1)
+        j = idx(exp, "apertura_votacion")
+        v = idx(exp, "version_propuesta", 1)
+        exp["entradas"][j]["contenido"]["entrada_version"] = hash_entrada(exp["entradas"][v]["cabecera"])
+        recomprometer(exp, j)
+        reencadenar(exp, j + 1)
+        for s in exp["sellos"]:  # como si se rehiciera antes de sellar
+            s["cabeza"] = hash_entrada(exp["entradas"][s["hasta_n"]]["cabecera"])
+            s["compromiso"] = compromiso_sello(bytes.fromhex(s["nonce"]), s["cabeza"])
+        return "sin_acta"
+
     errores = 0
     print("Comprobación del original:")
     if comprobar_exportacion(copy.deepcopy(original), acta, silencioso=True):
@@ -722,8 +760,8 @@ def manipular(ruta: Path, acta_ruta: Path) -> int:
     print("Manipulaciones (todas tienen que detectarse):")
     for nombre, f in casos.items():
         exp = copy.deepcopy(original)
-        f(exp)
-        fallos = comprobar_exportacion(exp, acta, silencioso=True)
+        sin_acta = f(exp) == "sin_acta"
+        fallos = comprobar_exportacion(exp, None if sin_acta else acta, silencioso=True)
         if fallos:
             print(f"  ok  {nombre}: {fallos[0]}")
         else:
