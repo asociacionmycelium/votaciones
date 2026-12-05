@@ -98,3 +98,7 @@ acta:
     - quorum
     - resultado
     - referencia_de_integridad
+
+# R10: quién da fe del alta y la baja de las credenciales
+credenciales:
+  da_fe: { cargo: secretaria }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Reglas de un órgano",
-  "description": "Reglas de procedimiento de un órgano (requisitos R1-R9), como configuración de una instancia. No contiene personas: se refiere a cargos y a conjuntos de miembros. Ver docs/modelo-de-reglas/README.md.",
+  "description": "Reglas de procedimiento de un órgano (requisitos R1-R9) y quién da fe de sus credenciales (R10), como configuración de una instancia. No contiene personas: se refiere a cargos y a conjuntos de miembros. Ver docs/modelo-de-reglas/README.md.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -17,7 +17,8 @@
     "empate",
     "voto",
     "delegacion",
-    "acta"
+    "acta",
+    "credenciales"
   ],
   "allOf": [
     {
@@ -298,6 +299,15 @@
             ]
           }
         }
+      }
+    },
+    "credenciales": {
+      "description": "R10. Quién da fe de que una credencial es de un miembro. Ese cargo firma el alta y la baja de cada credencial en el registro del órgano, junto con la propia credencial nueva. Ver docs/registro/README.md.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["da_fe"],
+      "properties": {
+        "da_fe": { "$ref": "#/$defs/referencia_cargo", "description": "Cargo que da fe del alta y la baja de las credenciales." }
       }
     }
   },
