@@ -1,0 +1,341 @@
+{
+  "formato": "votaciones/v1/casos-plazos",
+  "nota": "Casos de la comprobación de plazos (nivel 2): procedimiento escrito, oposición y convocatoria de una sesión. Cada caso usa un fichero de ../ejemplos/ y, en el procedimiento escrito, un censo de «censos». Un caso sin «errores» o sin «avisos» espera una lista vacía. Datos inventados.",
+  "censos": {
+    "junta": [
+      { "miembro": "M1", "cargo": "presidencia", "voto": true },
+      { "miembro": "M2", "cargo": "secretaria", "voto": true },
+      { "miembro": "M3", "cargo": "tesoreria", "voto": true }
+    ]
+  },
+  "casos": [
+    {
+      "nombre": "V1: deliberación de 3 días y votación de 2, sin oposición",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "votaciones": [
+          {
+            "apertura": "2026-03-05T09:00:00Z", "hasta": "2026-03-07T09:00:00Z", "cierre": "2026-03-07T09:00:00Z",
+            "votos": [
+              { "miembro": "M1", "fecha": "2026-03-05T11:00:00Z" },
+              { "miembro": "M2", "fecha": "2026-03-06T10:00:00Z" },
+              { "miembro": "M3", "fecha": "2026-03-06T14:00:00Z" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "nombre": "Junta: la votación se abre a los 2 días de deliberación",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "votaciones": [
+          { "apertura": "2026-03-04T09:00:00Z", "hasta": "2026-03-06T09:00:00Z", "cierre": "2026-03-06T09:00:00Z" }
+        ]
+      },
+      "errores": ["la votación se abre antes de que acabe la deliberación mínima (P3D)"]
+    },
+    {
+      "nombre": "Junta: la votación dura 1 día",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "votaciones": [
+          { "apertura": "2026-03-05T09:00:00Z", "hasta": "2026-03-06T09:00:00Z", "cierre": "2026-03-06T09:00:00Z" }
+        ]
+      },
+      "errores": ["la votación de la ronda 1 dura menos que el mínimo (P2D)"]
+    },
+    {
+      "nombre": "Junta: la votación se cierra antes de su plazo",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "votaciones": [
+          { "apertura": "2026-03-05T09:00:00Z", "hasta": "2026-03-07T09:00:00Z", "cierre": "2026-03-06T20:00:00Z" }
+        ]
+      },
+      "errores": ["la ronda 1 se cierra antes de su plazo"]
+    },
+    {
+      "nombre": "Junta: se cuenta un voto que llega después del plazo",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "votaciones": [
+          {
+            "apertura": "2026-03-05T09:00:00Z", "hasta": "2026-03-07T09:00:00Z", "cierre": "2026-03-07T12:00:00Z",
+            "votos": [
+              { "miembro": "M1", "fecha": "2026-03-05T11:00:00Z" },
+              { "miembro": "M3", "fecha": "2026-03-07T10:00:00Z" }
+            ]
+          }
+        ]
+      },
+      "errores": ["M3 vota fuera de plazo en la ronda 1"]
+    },
+    {
+      "nombre": "V2: M2 se opone y el asunto pasa a sesión",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "oposiciones": [{ "miembro": "M2", "fecha": "2026-03-03T10:00:00Z" }],
+        "fin": { "fecha": "2026-03-03T10:05:00Z", "efecto": "pasa_a_sesion" }
+      }
+    },
+    {
+      "nombre": "V2: se abre la votación pese a la oposición",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "oposiciones": [{ "miembro": "M2", "fecha": "2026-03-03T10:00:00Z" }],
+        "votaciones": [
+          { "apertura": "2026-03-05T09:00:00Z", "hasta": "2026-03-07T09:00:00Z", "cierre": "2026-03-07T09:00:00Z" }
+        ]
+      },
+      "errores": ["las oposiciones en plazo (1) llegan al mínimo (1): no se puede abrir la votación"]
+    },
+    {
+      "nombre": "Junta: una oposición después de abrir la votación está fuera de plazo",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "oposiciones": [{ "miembro": "M2", "fecha": "2026-03-05T10:00:00Z" }],
+        "votaciones": [
+          { "apertura": "2026-03-05T09:00:00Z", "hasta": "2026-03-07T09:00:00Z" }
+        ]
+      },
+      "errores": ["M2 se opone fuera de plazo"]
+    },
+    {
+      "nombre": "V3: M3 declara un conflicto y después se opone",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "conflictos": [{ "miembro": "M3", "fecha": "2026-03-02T10:00:00Z" }],
+        "oposiciones": [{ "miembro": "M3", "fecha": "2026-03-03T10:00:00Z" }]
+      },
+      "errores": ["se opone M3, que no puede oponerse"]
+    },
+    {
+      "nombre": "Junta: el procedimiento termina por oposición sin ninguna",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "fin": { "fecha": "2026-03-03T10:05:00Z", "efecto": "pasa_a_sesion" }
+      },
+      "errores": ["el procedimiento escrito termina por oposición, y las oposiciones en plazo (0) no llegan al mínimo (1)"]
+    },
+    {
+      "nombre": "Junta: con la oposición el asunto decae, y las reglas dicen que pasa a sesión",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "oposiciones": [{ "miembro": "M2", "fecha": "2026-03-03T10:00:00Z" }],
+        "fin": { "fecha": "2026-03-03T10:05:00Z", "efecto": "decae" }
+      },
+      "errores": ["con la oposición, el procedimiento escrito termina con «pasa_a_sesion», no con «decae»"]
+    },
+    {
+      "nombre": "V4, configuración A: la segunda ronda se abre después de cerrar la primera",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "votaciones": [
+          { "apertura": "2026-03-05T09:00:00Z", "hasta": "2026-03-07T09:00:00Z", "cierre": "2026-03-07T09:00:00Z" },
+          { "apertura": "2026-03-07T10:00:00Z", "hasta": "2026-03-09T10:00:00Z", "cierre": "2026-03-09T10:00:00Z" }
+        ]
+      }
+    },
+    {
+      "nombre": "V4, configuración A: la segunda ronda se abre antes de cerrar la primera",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "votaciones": [
+          { "apertura": "2026-03-05T09:00:00Z", "hasta": "2026-03-07T09:00:00Z", "cierre": "2026-03-07T09:00:00Z" },
+          { "apertura": "2026-03-07T08:00:00Z", "hasta": "2026-03-09T10:00:00Z", "cierre": "2026-03-09T10:00:00Z" }
+        ]
+      },
+      "errores": ["la ronda 2 se abre antes de cerrar la anterior"]
+    },
+    {
+      "nombre": "Asamblea: no admite el procedimiento escrito",
+      "reglas": "asamblea-de-prueba.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "apertura": "2026-03-02T09:00:00Z"
+      },
+      "errores": ["el órgano no admite el procedimiento escrito"]
+    },
+    {
+      "nombre": "V2, en sesión: la Presidencia convoca con 80 horas de antelación",
+      "reglas": "junta-de-prueba-a.yaml",
+      "sesion": {
+        "tipo_de_asunto": "acuerdo",
+        "convocatoria": {
+          "fecha": "2026-03-03T10:00:00Z", "cargo": "presidencia", "forma": "telematica",
+          "primera": "2026-03-06T18:00:00Z"
+        },
+        "asistencias": [
+          { "miembro": "M1", "fecha": "2026-03-06T18:00:00Z" },
+          { "miembro": "M2", "fecha": "2026-03-06T18:01:00Z" },
+          { "miembro": "M3", "fecha": "2026-03-06T18:02:00Z" }
+        ],
+        "votaciones": [{ "convocatoria": "primera", "apertura": "2026-03-06T18:10:00Z" }]
+      }
+    },
+    {
+      "nombre": "Junta: la sesión se convoca con 56 horas de antelación",
+      "reglas": "junta-de-prueba-a.yaml",
+      "sesion": {
+        "tipo_de_asunto": "acuerdo",
+        "convocatoria": {
+          "fecha": "2026-03-03T10:00:00Z", "cargo": "presidencia", "forma": "telematica",
+          "primera": "2026-03-05T18:00:00Z"
+        }
+      },
+      "errores": ["la sesión se convoca con menos antelación que la mínima (PT72H)"]
+    },
+    {
+      "nombre": "Junta: no se reúne en sesión presencial",
+      "reglas": "junta-de-prueba-a.yaml",
+      "sesion": {
+        "tipo_de_asunto": "acuerdo",
+        "convocatoria": {
+          "fecha": "2026-03-03T10:00:00Z", "cargo": "presidencia", "forma": "presencial",
+          "primera": "2026-03-06T18:00:00Z"
+        }
+      },
+      "errores": ["el órgano no se reúne en sesión presencial"]
+    },
+    {
+      "nombre": "Junta: convoca la Tesorería",
+      "reglas": "junta-de-prueba-a.yaml",
+      "sesion": {
+        "tipo_de_asunto": "acuerdo",
+        "convocatoria": {
+          "fecha": "2026-03-03T10:00:00Z", "cargo": "tesoreria", "forma": "telematica",
+          "primera": "2026-03-06T18:00:00Z"
+        }
+      },
+      "errores": ["convoca quien no tiene un cargo que pueda convocar"]
+    },
+    {
+      "nombre": "Junta: no tiene segunda convocatoria",
+      "reglas": "junta-de-prueba-a.yaml",
+      "sesion": {
+        "tipo_de_asunto": "acuerdo",
+        "convocatoria": {
+          "fecha": "2026-03-03T10:00:00Z", "cargo": "presidencia", "forma": "telematica",
+          "primera": "2026-03-06T18:00:00Z", "segunda": "2026-03-06T19:00:00Z"
+        }
+      },
+      "errores": ["la convocatoria tiene segunda, y el órgano no tiene segunda convocatoria"]
+    },
+    {
+      "nombre": "Junta: M3 firma su asistencia antes de la hora de la sesión",
+      "reglas": "junta-de-prueba-a.yaml",
+      "sesion": {
+        "tipo_de_asunto": "acuerdo",
+        "convocatoria": {
+          "fecha": "2026-03-03T10:00:00Z", "cargo": "presidencia", "forma": "telematica",
+          "primera": "2026-03-06T18:00:00Z"
+        },
+        "asistencias": [
+          { "miembro": "M1", "fecha": "2026-03-06T18:00:00Z" },
+          { "miembro": "M3", "fecha": "2026-03-06T12:00:00Z" }
+        ]
+      },
+      "errores": ["M3 firma su asistencia antes de la hora de la sesión"]
+    },
+    {
+      "nombre": "Junta: la votación se abre antes de la hora convocada",
+      "reglas": "junta-de-prueba-a.yaml",
+      "sesion": {
+        "tipo_de_asunto": "acuerdo",
+        "convocatoria": {
+          "fecha": "2026-03-03T10:00:00Z", "cargo": "presidencia", "forma": "telematica",
+          "primera": "2026-03-06T18:00:00Z"
+        },
+        "votaciones": [{ "convocatoria": "primera", "apertura": "2026-03-06T17:00:00Z" }]
+      },
+      "errores": ["la ronda 1 se abre antes de la hora convocada"]
+    },
+    {
+      "nombre": "Asamblea: la segunda convocatoria, a media hora de la primera",
+      "reglas": "asamblea-de-prueba.yaml",
+      "sesion": {
+        "tipo_de_asunto": "acuerdo",
+        "convocatoria": {
+          "fecha": "2026-05-30T10:00:00Z", "cargo": "presidencia", "forma": "mixta",
+          "primera": "2026-06-20T10:00:00Z", "segunda": "2026-06-20T10:30:00Z"
+        }
+      },
+      "errores": ["la segunda convocatoria está a menos de PT1H de la primera"]
+    },
+    {
+      "nombre": "Asamblea: se vota en segunda convocatoria, una hora después de la primera",
+      "reglas": "asamblea-de-prueba.yaml",
+      "sesion": {
+        "tipo_de_asunto": "acuerdo",
+        "convocatoria": {
+          "fecha": "2026-05-30T10:00:00Z", "cargo": "presidencia", "forma": "mixta",
+          "primera": "2026-06-20T10:00:00Z", "segunda": "2026-06-20T11:00:00Z"
+        },
+        "votaciones": [{ "convocatoria": "segunda", "apertura": "2026-06-20T11:05:00Z" }]
+      }
+    },
+    {
+      "nombre": "Asamblea: se vota en segunda convocatoria antes de su hora",
+      "reglas": "asamblea-de-prueba.yaml",
+      "sesion": {
+        "tipo_de_asunto": "acuerdo",
+        "convocatoria": {
+          "fecha": "2026-05-30T10:00:00Z", "cargo": "presidencia", "forma": "mixta",
+          "primera": "2026-06-20T10:00:00Z", "segunda": "2026-06-20T11:00:00Z"
+        },
+        "votaciones": [{ "convocatoria": "segunda", "apertura": "2026-06-20T10:30:00Z" }]
+      },
+      "errores": ["la ronda 1 se abre antes de la hora convocada"]
+    },
+    {
+      "nombre": "Asamblea: se vota en segunda convocatoria, y la convocatoria no tiene segunda",
+      "reglas": "asamblea-de-prueba.yaml",
+      "sesion": {
+        "tipo_de_asunto": "acuerdo",
+        "convocatoria": {
+          "fecha": "2026-05-30T10:00:00Z", "cargo": "presidencia", "forma": "presencial",
+          "primera": "2026-06-20T10:00:00Z"
+        },
+        "votaciones": [{ "convocatoria": "segunda", "apertura": "2026-06-20T11:05:00Z" }]
+      },
+      "errores": ["la ronda 1 se vota en segunda convocatoria, y la convocatoria no tiene segunda"]
+    },
+    {
+      "nombre": "Asamblea: convoca quien no tiene cargo, que puede ser una petición de miembros",
+      "reglas": "asamblea-de-prueba.yaml",
+      "sesion": {
+        "tipo_de_asunto": "acuerdo",
+        "convocatoria": {
+          "fecha": "2026-05-30T10:00:00Z", "forma": "telematica",
+          "primera": "2026-06-20T10:00:00Z"
+        }
+      },
+      "avisos": ["convoca quien no tiene un cargo de «quien_convoca»; las reglas admiten otros convocantes (un órgano o una petición de miembros), que el registro todavía no recoge"]
+    },
+    {
+      "nombre": "Asamblea: el cambio de estatutos pide una convocatoria específica",
+      "reglas": "asamblea-de-prueba.yaml",
+      "sesion": {
+        "tipo_de_asunto": "cambio_de_estatutos",
+        "convocatoria": {
+          "fecha": "2026-05-30T10:00:00Z", "cargo": "presidencia", "forma": "presencial",
+          "primera": "2026-06-20T10:00:00Z"
+        }
+      },
+      "avisos": ["el tipo de asunto «cambio_de_estatutos» pide una convocatoria específica, que el registro todavía no recoge"]
+    }
+  ]
+}

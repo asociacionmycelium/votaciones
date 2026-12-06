@@ -9,6 +9,7 @@ Las reglas de procedimiento de un órgano (requisitos R1–R9), y el cargo que d
 | [`ejemplos/junta-de-prueba-b.yaml`](ejemplos/junta-de-prueba-b.yaml) | La misma Junta, con el empate en su configuración B |
 | [`ejemplos/asamblea-de-prueba.yaml`](ejemplos/asamblea-de-prueba.yaml) | Una asamblea inventada que usa las opciones que la Junta no usa |
 | [`casos/resultado.json`](casos/resultado.json) | Casos del cálculo del resultado: entrada, resultado esperado o error. Sirven para cualquier implementación del motor |
+| [`casos/plazos.json`](casos/plazos.json) | Casos de la comprobación de plazos: entrada y errores o avisos esperados |
 
 Todos los ejemplos son inventados.
 
@@ -106,6 +107,24 @@ Hay empate cuando no se adopta el acuerdo y los votos a favor y en contra son ig
 
 Un tipo de asunto con `admite_procedimiento_escrito: false` solo se decide en sesión.
 
+### Plazos
+
+El motor comprueba también los plazos de un asunto, con datos abstractos como en el cálculo del resultado: quién hace cada cosa y cuándo (D22). Las fechas son RFC 3339 en UTC. Da la lista de lo que las reglas no admiten y avisa de lo que no puede comprobar. Los casos están en [`casos/plazos.json`](casos/plazos.json).
+
+**En el procedimiento escrito:**
+- La primera votación se abre cuando ha pasado, como poco, `plazos_minimos.deliberacion` desde la apertura del asunto.
+- Cada votación dura, como poco, `plazos_minimos.votacion`, desde que se abre hasta su plazo (`hasta`). No se cierra antes de ese plazo, y un voto de después no se cuenta.
+- Una ronda nueva por empate se abre después de cerrar la anterior.
+- Cada oposición es de quien dice `oposicion.quien` y llega dentro de `oposicion.plazo`: desde la apertura hasta que se abre la primera votación, o hasta que se cierra la última. Con `miembros_con_voto_en_el_asunto`, no puede oponerse quien declaró antes un conflicto.
+- Si las oposiciones en plazo llegan a `oposicion.minimo`, el procedimiento termina sin resultado y se aplica `oposicion.efecto`. Con `hasta_abrir_votacion` no se abre la votación; con `hasta_cerrar_votacion` no se cierra con un resultado. Sin ese mínimo, el procedimiento no puede terminar por oposición.
+
+**En una sesión:**
+- La forma de la sesión está en `modalidades.sesion`.
+- Convoca un cargo de `quien_convoca`. Si las reglas admiten otro convocante (un órgano, una petición de miembros), el motor avisa: el registro todavía no lo recoge.
+- Entre la convocatoria y la primera convocatoria pasa, como poco, `antelacion_minima`. La segunda convocatoria, si el órgano la tiene, está como poco a `separacion_minima` de la primera.
+- Nadie firma su asistencia antes de la hora de la sesión, y ninguna votación se abre antes de la hora de su convocatoria.
+- Si el tipo de asunto pide una convocatoria específica, el motor avisa: todavía no se comprueba.
+
 ### Conflicto de intereses
 
 Quien declara un conflicto en un asunto queda fuera de lo que dice `excluye_de`, en ese asunto. Si todos los miembros con voto lo declaran, el procedimiento termina sin votación y se aplica `si_todos_afectados`.
@@ -127,6 +146,7 @@ El CI valida los ejemplos en cada cambio (workflow `modelo-de-reglas`).
 
 - Cada cargo que se cita (en `quien_convoca`, `acta`, `voto_de_calidad` y `credenciales`) está en `cargos`.
 - Ninguna fracción pasa de 1.
+- Cada duración se puede leer en segundos: el esquema da la forma, pero no el tamaño.
 - Si un tipo de asunto usa `elevar` en su empate, el órgano tiene `organo_superior`.
 - La última regla de cada cadena de empate es `elevar` o `rechazar`, para que la cadena siempre termine con una decisión.
 - Con voto secreto, el acta no lleva `voto_de_cada_miembro` y el empate no usa `voto_de_calidad`, que revelaría el voto del cargo.

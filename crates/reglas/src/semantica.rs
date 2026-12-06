@@ -28,6 +28,7 @@ pub(crate) fn comprobar(r: &Reglas) -> Vec<Error> {
     voto_secreto(r, &mut errores);
     segunda_convocatoria(r, &mut errores);
     puede_decidir(r, &mut errores);
+    duraciones(r, &mut errores);
     errores
 }
 
@@ -173,6 +174,33 @@ fn puede_decidir(r: &Reglas, errores: &mut Vec<Error>) {
             "la oposición hace que el asunto pase a sesión, pero el órgano no tiene ninguna forma de sesión"
                 .to_string(),
         ));
+    }
+}
+
+/// Cada duración se puede leer. El esquema ya exige la forma ISO 8601; aquí
+/// se descarta la que no cabe en segundos.
+fn duraciones(r: &Reglas, errores: &mut Vec<Error>) {
+    let mut todas: Vec<(&str, &str)> = vec![("convocatoria.antelacion_minima", &r.convocatoria.antelacion_minima)];
+    if let Some(s) = &r.convocatoria.segunda_convocatoria {
+        todas.push((
+            "convocatoria.segunda_convocatoria.separacion_minima",
+            &s.separacion_minima,
+        ));
+    }
+    if let Some(p) = &r.convocatoria.peticion_de_puntos {
+        todas.push(("convocatoria.peticion_de_puntos.hasta", &p.hasta));
+    }
+    if let Some(m) = &r.modalidades.procedimiento_escrito.plazos_minimos {
+        todas.push((
+            "modalidades.procedimiento_escrito.plazos_minimos.deliberacion",
+            &m.deliberacion,
+        ));
+        todas.push(("modalidades.procedimiento_escrito.plazos_minimos.votacion", &m.votacion));
+    }
+    for (donde, d) in todas {
+        if crate::duracion_segundos(d).is_none() {
+            errores.push(error(format!("{donde}: la duración «{d}» no se puede leer")));
+        }
     }
 }
 

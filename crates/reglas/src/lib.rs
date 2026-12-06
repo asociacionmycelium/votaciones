@@ -8,9 +8,12 @@
 //! 2. la comprobación semántica que el esquema no puede expresar.
 //!
 //! Con las reglas cargadas, [`calcular`] da el quórum, la mayoría y el
-//! resultado de una ronda de votación (nivel 2 del verificador).
+//! resultado de una ronda de votación, y [`comprobar_procedimiento_escrito`] y
+//! [`comprobar_sesion`] comprueban sus plazos (nivel 2 del verificador).
 
+mod fecha;
 mod fraccion;
+mod plazos;
 mod resultado;
 mod semantica;
 
@@ -19,7 +22,12 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
+pub use fecha::{duracion_segundos, fecha_unix};
 pub use fraccion::Fraccion;
+pub use plazos::{
+    ActoFechado, Comprobacion, ConvocatoriaLeida, FinPorOposicion, ProcedimientoEscritoLeido, SesionLeida,
+    VotacionEnSesion, VotacionEscrita, comprobar_procedimiento_escrito, comprobar_sesion,
+};
 pub use resultado::{
     Calculo, CalculoMayoria, CalculoQuorum, DelegacionDeVoto, Entrada, ErrorCalculo, MiembroDelCenso, Modalidad,
     Motivo, NumeroDeConvocatoria, Resultado, calcular,

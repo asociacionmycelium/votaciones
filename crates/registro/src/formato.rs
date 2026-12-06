@@ -174,53 +174,9 @@ pub fn de_b64u(texto: &str) -> Option<Vec<u8>> {
 
 /// Segundos desde 1970 de una fecha RFC 3339 en UTC, como `2026-03-05T11:00:00Z`.
 ///
-/// Es el único formato de fecha del registro.
-pub fn fecha_unix(texto: &str) -> Option<i64> {
-    let b = texto.as_bytes();
-    if b.len() != 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' || b[19] != b'Z'
-    {
-        return None;
-    }
-    let num = |desde: usize, hasta: usize| -> Option<i64> {
-        let s = texto.get(desde..hasta)?;
-        if !s.bytes().all(|c| c.is_ascii_digit()) {
-            return None;
-        }
-        s.parse().ok()
-    };
-    let (anio, mes, dia) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
-    let (hora, minuto, segundo) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
-    let bisiesto = (anio % 4 == 0 && anio % 100 != 0) || anio % 400 == 0;
-    let dias_mes = [
-        31,
-        if bisiesto { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    if !(1..=12).contains(&mes) || dia < 1 || hora > 23 || minuto > 59 || segundo > 59 {
-        return None;
-    }
-    if dia > dias_mes[usize::try_from(mes - 1).ok()?] {
-        return None;
-    }
-    // Días desde 1970-01-01 (algoritmo de los días civiles de Howard Hinnant).
-    let a = if mes <= 2 { anio - 1 } else { anio };
-    let era = a.div_euclid(400);
-    let yoe = a - era * 400;
-    let m = if mes > 2 { mes - 3 } else { mes + 9 };
-    let doy = (153 * m + 2) / 5 + dia - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let dias = era * 146_097 + doe - 719_468;
-    Some(dias * 86_400 + hora * 3600 + minuto * 60 + segundo)
-}
+/// Es el único formato de fecha del registro. La comparte el motor de reglas,
+/// que la necesita para los plazos.
+pub use votaciones_reglas::fecha_unix;
 
 #[cfg(test)]
 mod tests {
@@ -258,20 +214,5 @@ mod tests {
         assert_eq!(de_hex("0g"), None);
         assert_eq!(de_b64u(&b64u(&[0xfb, 0xff])), Some(vec![0xfb, 0xff]));
         assert_eq!(b64u(&[0xfb, 0xff]), "-_8");
-    }
-
-    #[test]
-    fn fechas() {
-        assert_eq!(fecha_unix("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(fecha_unix("2026-03-05T11:00:00Z"), Some(1_772_708_400));
-        assert_eq!(fecha_unix("2024-02-29T00:00:00Z"), Some(1_709_164_800));
-        for mala in [
-            "2026-02-29T00:00:00Z",
-            "2026-03-05T11:00:00",
-            "2026-03-05 11:00:00Z",
-            "2026-13-01T00:00:00Z",
-        ] {
-            assert_eq!(fecha_unix(mala), None, "{mala}");
-        }
     }
 }
