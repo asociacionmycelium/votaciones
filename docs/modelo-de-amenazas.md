@@ -1,6 +1,6 @@
 # Modelo de amenazas de la capa de procedimiento y sellado
 
-Qué puede salir mal, quién podría provocarlo y qué lo impide o lo detecta. Se aplica a la capa de procedimiento y sellado (D4): las piezas, el [registro](registro/README.md) y la verificación. Las decisiones que salen de aquí son D14 a D19, en [`decisiones.md`](decisiones.md).
+Qué puede salir mal, quién podría provocarlo y qué lo impide o lo detecta. Se aplica a la capa de procedimiento y sellado (D4): las piezas, el [registro](registro/README.md) y la verificación. Las decisiones que salen de aquí son D14 a D19 y D21, en [`decisiones.md`](decisiones.md).
 
 La idea de partida: **el servidor no es de confianza para la integridad.** Quien lo administra puede leer y cambiar todo lo que guarda. Puede ser también un miembro del órgano. El diseño no intenta impedirle que toque los datos: hace que lo que toque se note.
 
@@ -15,7 +15,7 @@ La idea de partida: **el servidor no es de confianza para la integridad.** Quien
 | **La disponibilidad del libro de actas** | El acta y su prueba tienen que existir cuando se necesiten | R13, R15, R16 |
 
 **Supuestos.** El modelo da por buenos:
-- SHA-256, ECDSA, EdDSA y RSA;
+- SHA-256, RSA, ECDSA con P-384 y ML-DSA. ECDSA con P-256 y EdDSA están en cuestión desde el 02/12/2026 (K5, D21);
 - Bitcoin, como base de OpenTimestamps;
 - el dispositivo y el navegador de cada miembro, y su aplicación de firma.
 
@@ -78,7 +78,7 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 
 | Id | Amenaza | Qué la impide o la detecta | Qué queda |
 |---|---|---|---|
-| A1 | Fabricar un acto o cambiarlo | La firma de quien actúa sobre el acto (D12); paso 4 de la [verificación](registro/README.md#verificación-r14) | Nada, salvo que robe una credencial (K2) |
+| A1 | Fabricar un acto o cambiarlo | La firma de quien actúa sobre el acto (D12); paso 4 de la [verificación](registro/README.md#verificación-r14) | Nada, salvo que robe una credencial (K2) o que el algoritmo de la firma deje de ser seguro (K5) |
 | A2 | Omitir un acto que recibió, como una oposición en plazo o un voto | El recibo firmado por la instancia (D17): quien actuó prueba que el servidor aceptó el acto, en qué entrada y a qué hora. Un cierre que deja fuera votos del registro se detecta (paso 6 de la verificación) | Quien no guarda el recibo solo tiene su firma, que no prueba la recepción ni la hora. Si el servidor no acepta el acto, no hay recibo, y el miembro lo sabe en el momento |
 | A3 | Rehacer las entradas sin firma: las lecturas de la deliberación, la apertura de la votación, el cierre y el acta | La cabeza que vio quien firma en cada acto (D18); el sello en cada fase (D13); la firma del acta sobre su SHA-256, con la línea «Integridad» | Lo que se añade después de la última firma y antes del sello siguiente. Una lectura mal hecha desde el principio: se contrasta con la herramienta mientras exista |
 | A4 | Enseñar historias distintas a miembros distintos (bifurcación) | Dos recibos con el mismo número y cabezas distintas son una prueba firmada por la instancia. Los actos cuyas cabezas no caben en una sola cadena. Los sellos | Hay que juntar los recibos o las exportaciones de varios miembros para verlo |
@@ -126,6 +126,7 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 | K2 | Roban una passkey o un certificado | La baja en el registro del órgano (D16). Los actos firmados con esa credencial después de la baja no valen | Los actos firmados antes de la baja. La fecha de la baja la fija el registro del órgano |
 | K3 | Se filtra la clave de la instancia | Una entrada `clave_instancia` la rota. Los recibos con la clave anterior y fecha posterior no valen | Recibos falsos con fecha anterior a la rotación |
 | K4 | Se pierden los nonces de los contenidos | Copias de seguridad. Perderlos equivale a borrar el contenido: el verificador lo avisa | — |
+| K5 | Un algoritmo de firma deja de ser seguro. Hoy están en cuestión las curvas de 256 bits, con las que firman casi todas las passkeys (ES256) | El sello de cada fase (D13) solo depende de SHA-256: lo firmado y sellado antes conserva su prueba de fecha. Los recibos con ML-DSA (D21). La firma con certificado como alternativa. La instancia elige qué algoritmos acepta, y el verificador avisa de cada firma hecha con un algoritmo en cuestión | Hasta que haya passkeys con ML-DSA, quien tenga la clave pública de un miembro podría falsificar sus firmas si el algoritmo cae. La clave pública está en el censo, así que la tiene también quien administra. Lo más expuesto es lo firmado después del último sello |
 
 ### Un atacante de fuera
 
@@ -138,6 +139,7 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 ## 4. Riesgos que se aceptan
 
 - **La interfaz que engaña con una passkey (A7).** Hasta que la interfaz se pueda verificar, quien firma con passkey confía en lo que le enseña la interfaz. La firma con certificado no tiene este riesgo.
+- **Las passkeys con curvas de 256 bits (K5).** Mientras los autenticadores no ofrezcan ML-DSA, se aceptan con aviso. Quien quiera otra garantía firma con un certificado cuyo algoritmo no esté en cuestión.
 - **Los avisos los envía el servidor (A8).** Dificultan ocultar algo, pero no son una garantía independiente.
 - **Lo que no se lee de la deliberación (H2, A3).** La deliberación es una fuente de solo lectura. Lo que la capa no lee no queda probado.
 - **La confidencialidad frente a quien aloja (A10).** La plataforma minimiza y borra, pero no cifra frente a su propio administrador.
@@ -150,4 +152,5 @@ Lo que este modelo pide a la implementación:
 - **Una credencial nueva en un asunto ya abierto (K1).** El censo de un asunto es el de su apertura. Hay que decidir cómo vale en ese asunto una credencial que se da de alta después.
 - **Dónde se guardan los nonces y la clave de la instancia**, aparte de los datos, con copias de seguridad (K3, K4, D19).
 - **Los avisos**: el canal, y lo que la interfaz enseña al entrar (A8).
-- **El motor de reglas como biblioteca pura**, la misma en la capa y en el verificador (D14), y un verificador que funcione sin la plataforma.
+- **El motor de reglas como biblioteca pura**, la misma en la capa y en el verificador (D14), y un verificador que funcione sin la plataforma. Empezado en Rust (D20): el motor valida la configuración, y el verificador hace el nivel 1.
+- **Los algoritmos (K5, D21)**: la configuración de los algoritmos que acepta la instancia, y la biblioteca de ML-DSA para los recibos y para las passkeys que lo ofrezcan.

@@ -7,7 +7,7 @@ Cómo guarda la capa de procedimiento (D4) lo que pasa en un asunto, de modo que
 - la exportación (R16);
 - el registro del órgano, las credenciales y los recibos.
 
-Las decisiones son D11 (registro), D12 (actos firmados), D13 (sellado), D15 (registro del órgano), D16 (credenciales), D17 (recibos), D18 (cabeza vista) y D19 (conservación), en [`decisiones.md`](../decisiones.md). Lo que puede salir mal y qué lo detecta está en el [modelo de amenazas](../modelo-de-amenazas.md).
+Las decisiones son D11 (registro), D12 (actos firmados), D13 (sellado), D15 (registro del órgano), D16 (credenciales), D17 (recibos), D18 (cabeza vista), D19 (conservación) y D21 (algoritmos), en [`decisiones.md`](../decisiones.md). Lo que puede salir mal y qué lo detecta está en el [modelo de amenazas](../modelo-de-amenazas.md).
 
 | Fichero | Qué es |
 |---|---|
@@ -158,7 +158,7 @@ Cada miembro tiene en el censo una o varias credenciales y **elige con cuál fir
   - que el `rpIdHash` de `authenticatorData` es el SHA-256 del identificador de la apertura;
   - que están las banderas UP (presencia) y UV (verificación de la persona);
   - que la firma sobre `authenticatorData ‖ SHA-256(clientDataJSON)` es válida con la clave pública del censo.
-- El censo guarda, de cada credencial, su identificador, el algoritmo (ES256 o EdDSA) y la clave pública en formato SPKI.
+- El censo guarda, de cada credencial, su identificador, el algoritmo (ver «Algoritmos») y la clave pública en formato SPKI.
 
 **`certificado`: certificado electrónico**
 - Una firma CMS separada ([RFC 5652](https://www.rfc-editor.org/rfc/rfc5652)) sobre los bytes de `JCS(acto)`. En producción es CAdES-B (ETSI EN 319 122-1), la que hacen las aplicaciones de firma con un certificado cualificado.
@@ -169,6 +169,19 @@ Cada miembro tiene en el censo una o varias credenciales y **elige con cuál fir
   - que el certificado encadena con un prestador de confianza. En producción es la Lista de confianza de la UE, así que hace falta conexión o una copia de la lista. En el ejemplo es una AC de prueba.
 
 Qué valor tiene cada tipo de firma y qué firma pide cada documento está en el [marco legal](../marco-legal/ue.md), §2. Este documento no lo repite.
+
+### Algoritmos (D21)
+
+Cada credencial y cada firma dicen su algoritmo, así que se puede cambiar de algoritmo sin cambiar el formato. Cada instancia configura qué algoritmos acepta. El verificador avisa de cada firma hecha con un algoritmo en cuestión ([modelo de amenazas](../modelo-de-amenazas.md), K5).
+
+| Algoritmo | Dónde | Estado |
+|---|---|---|
+| ES256 (ECDSA con P-256) | Passkeys; algunos certificados | Se acepta, con aviso: en cuestión desde el 02/12/2026 |
+| EdDSA (Ed25519) | Passkeys | Se acepta, con aviso, por el mismo motivo |
+| ML-DSA (FIPS 204) | Passkeys, cuando los autenticadores lo ofrezcan; recibos (ML-DSA-87) | Previsto. El verificador todavía no lo implementa |
+| RSA, ECDSA con P-384 | Certificados | Se acepta |
+
+Lo que protege lo ya firmado si un algoritmo cae es el sello de cada fase, que solo depende de SHA-256: prueba que la firma existía antes.
 
 ### El voto secreto
 
@@ -230,7 +243,7 @@ Cuando la capa acepta un acto firmado, devuelve un **recibo** firmado con la cla
 }
 ```
 
-- La firma es Ed25519 sobre `JCS(recibo)`. La clave pública está en el registro del órgano (`constitucion` o `clave_instancia`).
+- La firma es ML-DSA-87 (FIPS 204) sobre `JCS(recibo)` (D21; D17 decía Ed25519). La clave pública está en el registro del órgano (`constitucion` o `clave_instancia`).
 - Quien firma el acto guarda el recibo fuera del servidor: la interfaz lo guarda en su navegador y lo ofrece para descargar.
 - **Para qué sirve.** El servidor ya no puede negar que aceptó un acto, en qué entrada ni a qué hora:
   - si una oposición con recibo no está en el registro, el servidor la quitó;
@@ -261,7 +274,8 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
 4. Cada acto firmado:
    - es del tipo de su entrada, de este asunto y apunta a esta apertura;
    - su `cabeza` es la de una entrada anterior de la cadena. La de un voto es, como pronto, la de la apertura de su ronda; la de una firma del acta, como pronto, la de la entrada `acta`;
-   - quien firma está en el censo, y su firma es válida con una credencial suya del censo.
+   - quien firma está en el censo, y su firma es válida con una credencial suya del censo;
+   - si el algoritmo de la firma está en cuestión, se avisa (D21).
 5. Cada voto lo emite alguien con voto y es sobre el texto fijado en su ronda.
 6. El recuento de cada cierre sale de los votos firmados de la ronda (el último de cada miembro), sin votos de más ni de menos.
 7. El acta tiene el SHA-256 de su entrada `acta`, su línea «Integridad» corresponde a un sello del registro y está firmada por quien levanta y quien visa.
