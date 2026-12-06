@@ -13,17 +13,17 @@ Plataforma libre de deliberación, votación y acuerdos verificables para cualqu
 8. **Backlog (D8):** issues con una sola `prioridad-1..4` y épicas con sub-issues. Al empezar sin tarea, skill `revisar-backlog`; al terminar, skill `cerrar-sesion`.
 
 ## Estado a 06/12/2026
-Primer código. Decisiones D1–D22 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo», con #2–#5 hechas y #6 (stack) abierta. De #6 ya están:
+Primer código. Decisiones D1–D23 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo», con #2–#5 hechas y #6 (stack) abierta. De #6 ya están:
 - el modelo de amenazas y D14–D19;
 - D20: el núcleo en Rust (formato, motor de reglas y verificador), que compila a programa y a WebAssembly, con la interfaz en TypeScript;
 - D21: la agilidad criptográfica. El 02/12/2026, ONCD, NSA y CISA avisaron de descubrimientos de IA que afectan a «some cryptography»; P-256 y Ed25519 quedan en cuestión (amenaza K5). El verificador avisa de ellos y los recibos pasan a ML-DSA-87;
-- el código en `crates/`: el motor de reglas, que carga el YAML, hace el esquema y la comprobación semántica y calcula el resultado; y el verificador de niveles 1 y 2 (`votaciones-verificar`). El verificador pasa `v1-a1.json` y rechaza las 9 manipulaciones de `docs/registro/ejemplos/manipulaciones/` con el mismo primer fallo que el script de Python. CI `nucleo` y `cargo-deny`;
-- D22: el cálculo del resultado usa datos abstractos (censo, exclusiones, asistencia y votos), sin suponer un tamaño de órgano ni el origen del voto. Sus casos están en `docs/modelo-de-reglas/casos/resultado.json`.
+- el código en `crates/`. El motor de reglas carga el YAML, hace el esquema y la comprobación semántica, calcula el resultado y comprueba los plazos. El verificador (`votaciones-verificar`) hace los niveles 1 y 2. Pasa `v1-a1.json` (por escrito) y `v2-a1.json` (oposición y sesión), y rechaza las 13 manipulaciones de `docs/registro/ejemplos/manipulaciones/`. Las 10 de nivel 1 dan el mismo primer fallo que el script de Python; las 3 de nivel 2 pasan la integridad y las detecta el motor. CI `nucleo` y `cargo-deny`;
+- D22: el cálculo del resultado usa datos abstractos (censo, exclusiones, asistencia y votos), sin suponer un tamaño de órgano ni el origen del voto. Sus casos están en `docs/modelo-de-reglas/casos/resultado.json`;
+- D23: la sesión va en la cadena de cada asunto (convocatoria, asistencia, retirada y delegación firmadas, y el fin del procedimiento escrito por la oposición). El motor comprueba los plazos con datos abstractos; sus casos están en `docs/modelo-de-reglas/casos/plazos.json`. Amenazas nuevas: A12, A13 y M8.
 
-Sueltas: #7 (contrato con transparencia, espera al primer acuerdo real), #8 (lo NO VERIFICADO) y las de R19 (votos fuera de la plataforma) y R20 (votantes que no son del órgano).
+Sueltas: #7 (contrato con transparencia, espera al primer acuerdo real), #8 (lo NO VERIFICADO), #9 (R19, votos fuera de la plataforma; ya no la bloquea #6) y #10 (R20, votantes que no son del órgano).
 
 **Siguiente paso:** el resto de #6, listado en «Lo que queda del stack» de `docs/registro/README.md`:
-- los plazos en el motor y la sesión en el registro (para el nivel 2 de una sesión);
 - el servidor y el almacenamiento;
 - la interfaz verificable (A7, el riesgo principal);
 - los recibos ML-DSA y el registro del órgano en el ejemplo;
