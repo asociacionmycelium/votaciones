@@ -24,11 +24,12 @@ fn confianza() -> Confianza {
 fn el_ejemplo_verifica() {
     let informe = verificar(&leer("v1-a1.json"), Some(&leer("v1-a1-acta.txt")), &confianza());
     assert!(informe.verifica(), "fallos: {:#?}", informe.fallos);
-    // Las cinco firmas, el recuento, los cuatro sellos y el acta.
+    // Las cinco firmas, el recuento y su resultado, los cuatro sellos y el acta.
     for esperado in [
         "entrada 0 (apertura): firma de M1 con webauthn",
         "entrada 7 (voto): firma de M3 con certificado",
         "cierre 8: recuento",
+        "cierre 8: nivel 2: el resultado «adoptado» es el que dan las reglas",
         "sello acta_visada",
         "acta: coincide con el registro y con el sello del cierre",
         "acta firmada: levanta, visa",

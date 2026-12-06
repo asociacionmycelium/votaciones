@@ -1,4 +1,4 @@
-//! Registro de un asunto: formato común y verificador de nivel 1 (D11–D13, R14).
+//! Registro de un asunto: formato común y verificador de niveles 1 y 2 (D11–D14, R14).
 //!
 //! Es una biblioteca pura, sin entrada ni salida, que compila también a
 //! WebAssembly (D20). El diseño está en `docs/registro/README.md`, y el vector
@@ -6,6 +6,7 @@
 
 pub mod firmas;
 pub mod formato;
+mod nivel2;
 mod verificar;
 
 pub use firmas::{ALGORITMOS_EN_CUESTION, Confianza};

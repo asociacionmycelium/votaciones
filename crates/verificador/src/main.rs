@@ -11,7 +11,8 @@ use votaciones_registro::{Confianza, verificar};
 
 const USO: &str = "Uso: votaciones-verificar EXPORTACION [--acta FICHERO] [--confianza FICHERO]
 
-Verificador de nivel 1 (integridad) de la exportación de un asunto.
+Verificador de la exportación de un asunto: nivel 1 (integridad) y
+nivel 2 (el resultado de cada cierre, recalculado con las reglas del órgano).
   --acta        el acta, para comprobar que es la del registro y la de su sello
   --confianza   las autoridades de certificación en las que confías
                 (formato votaciones/v1/confianza); sin él, ninguna firma con
@@ -89,7 +90,7 @@ fn main() -> ExitCode {
         println!("  --  {m}");
     }
     if informe.verifica() {
-        println!("RESULTADO: OK (nivel 1; sin comprobar en red las pruebas de sello)");
+        println!("RESULTADO: OK (niveles 1 y 2; sin comprobar en red las pruebas de sello)");
         ExitCode::SUCCESS
     } else {
         println!("RESULTADO: MAL");

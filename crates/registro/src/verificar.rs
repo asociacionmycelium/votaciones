@@ -1,9 +1,11 @@
-//! Verificador de nivel 1: integridad (`docs/registro/README.md`, «Verificación»).
+//! Verificador de niveles 1 y 2 (`docs/registro/README.md`, «Verificación»).
 //!
-//! Sigue los pasos 1 a 8 del diseño, en el mismo orden que el verificador de
-//! referencia en Python (`docs/registro/ejemplos/registro_ejemplo.py`). Además
-//! valida las reglas con el motor (paso 3) y avisa de los algoritmos en
-//! cuestión (D21).
+//! El nivel 1, la integridad, sigue los pasos 1 a 8 del diseño, en el mismo
+//! orden que el verificador de referencia en Python
+//! (`docs/registro/ejemplos/registro_ejemplo.py`). Además valida las reglas con
+//! el motor (paso 3) y avisa de los algoritmos en cuestión (D21). El nivel 2
+//! recalcula el resultado de cada cierre con el motor de reglas (`nivel2.rs`);
+//! va al final, para que el primer fallo sea el mismo que en Python.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,6 +15,7 @@ use crate::firmas::{ALGORITMOS_EN_CUESTION, Confianza, Fallo, Instancia, verific
 use crate::formato::{
     ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, de_hex, fecha_unix, hash_entrada, jcs, sha256_hex,
 };
+use crate::nivel2::{self, CierreLeido};
 
 /// El resultado de verificar una exportación.
 #[derive(Debug, Clone, Default)]
@@ -127,6 +130,7 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
     let reglas_apertura = campo(a, "reglas")?;
     let reglas_exp = campo(&exp, "reglas")?;
     let yaml = texto(reglas_exp, "yaml")?;
+    let mut reglas_validas = None;
     if sha256_hex(yaml.as_bytes()) != texto(reglas_apertura, "sha256")? {
         inf.fallos
             .push("las reglas de la exportación no son las de la apertura".into());
@@ -147,6 +151,7 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
                         texto(reglas_apertura, "fichero")?,
                         reglas.version
                     ));
+                    reglas_validas = Some(reglas);
                 }
             }
         }
@@ -168,6 +173,7 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
     let mut ultima_acta: Option<usize> = None;
     let mut votos_validos: BTreeMap<String, (usize, &Value)> = BTreeMap::new();
     let mut en_cuestion: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut conflictos: Vec<(usize, String)> = Vec::new();
     for (i, e) in entradas.iter().enumerate() {
         let tipo = tipos[i];
         let Some(contenido) = e.get("contenido").filter(|c| !c.is_null()) else {
@@ -255,7 +261,12 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
             Ok(format!("entrada {i} ({tipo}): firma de {miembro_id} con {metodo}"))
         })();
         match resultado {
-            Ok(m) => inf.ok.push(m),
+            Ok(m) => {
+                inf.ok.push(m);
+                if tipo == "conflicto" {
+                    conflictos.push((i, texto(acto, "miembro")?.to_string()));
+                }
+            }
             Err(f) => inf.fallos.push(format!("entrada {i} ({tipo}): {}", f.0)),
         }
     }
@@ -266,6 +277,7 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
     }
 
     // 6. Recuento del cierre
+    let mut cierres: Vec<CierreLeido<'_>> = Vec::new();
     for (i, e) in entradas.iter().enumerate() {
         let Some(cierre) = e.get("contenido").filter(|c| !c.is_null() && tipos[i] == "cierre") else {
             continue;
@@ -301,14 +313,22 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
                     .push(format!("cierre {i}: opción de voto que el nivel 1 no sabe contar")),
             }
         }
+        let votos = ultimo
+            .iter()
+            .map(|(m, v)| Ok(((*m).to_string(), texto(v, "opcion")?.to_string())))
+            .collect::<Result<_, Fallo>>()?;
+        cierres.push(CierreLeido {
+            i,
+            ronda,
+            cierre,
+            votos,
+        });
         let recuento = json!(recuento);
         if Some(&recuento) != cierre.get("recuento") {
             inf.fallos
                 .push(format!("cierre {i}: el recuento no cuadra con los votos firmados"));
         } else {
-            inf.ok.push(format!(
-                "cierre {i}: recuento {recuento} (el resultado se recalcula en el nivel 2)"
-            ));
+            inf.ok.push(format!("cierre {i}: recuento {recuento}"));
         }
     }
 
@@ -383,6 +403,9 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
             }
         ));
     }
+
+    // Nivel 2: el resultado de cada cierre
+    nivel2::comprobar(inf, reglas_validas.as_ref(), a, &cierres, &conflictos);
     Ok(())
 }
 
