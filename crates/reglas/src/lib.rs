@@ -7,17 +7,23 @@
 //! 1. la forma, contra el esquema JSON del repositorio;
 //! 2. la comprobación semántica que el esquema no puede expresar.
 //!
-//! El cálculo del quórum, la mayoría y el empate (nivel 2 del verificador) viene después.
+//! Con las reglas cargadas, [`calcular`] da el quórum, la mayoría y el
+//! resultado de una ronda de votación (nivel 2 del verificador).
 
 mod fraccion;
+mod resultado;
 mod semantica;
 
 use std::fmt;
 use std::sync::OnceLock;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub use fraccion::Fraccion;
+pub use resultado::{
+    Calculo, CalculoMayoria, CalculoQuorum, DelegacionDeVoto, Entrada, ErrorCalculo, MiembroDelCenso, Modalidad,
+    Motivo, NumeroDeConvocatoria, Resultado, calcular,
+};
 
 /// El esquema de las reglas, versión 1. Es el mismo fichero que valida el CI.
 pub const ESQUEMA_V1: &str = include_str!("../../../docs/modelo-de-reglas/reglas-organo.schema.json");
@@ -416,7 +422,7 @@ pub enum ReglaEmpate {
 }
 
 /// Cuándo se repite la votación.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CuandoRepetir {
     /// En el mismo procedimiento.

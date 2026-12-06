@@ -1,0 +1,411 @@
+{
+  "formato": "votaciones/v1/casos-resultado",
+  "nota": "Casos del cálculo del resultado (nivel 2): quórum, mayoría y empate. Cada caso usa un fichero de ../ejemplos/ y un censo de «censos». Datos inventados.",
+  "censos": {
+    "junta": [
+      { "miembro": "M1", "cargo": "presidencia", "voto": true },
+      { "miembro": "M2", "cargo": "secretaria", "voto": true },
+      { "miembro": "M3", "cargo": "tesoreria", "voto": true }
+    ],
+    "asamblea": [
+      { "miembro": "S1", "cargo": "presidencia", "voto": true },
+      { "miembro": "S2", "cargo": "secretaria", "voto": true },
+      { "miembro": "S3", "voto": true },
+      { "miembro": "S4", "voto": true },
+      { "miembro": "S5", "voto": true },
+      { "miembro": "S6", "voto": true },
+      { "miembro": "S7", "voto": true },
+      { "miembro": "S8", "voto": true },
+      { "miembro": "S9", "voto": true },
+      { "miembro": "S10", "voto": true },
+      { "miembro": "S11", "voto": true },
+      { "miembro": "S12", "voto": true },
+      { "miembro": "S13", "voto": false }
+    ],
+    "asamblea_de_ocho": [
+      { "miembro": "S1", "cargo": "presidencia", "voto": true },
+      { "miembro": "S2", "cargo": "secretaria", "voto": true },
+      { "miembro": "S3", "voto": true },
+      { "miembro": "S4", "voto": true },
+      { "miembro": "S5", "voto": true },
+      { "miembro": "S6", "voto": true },
+      { "miembro": "S7", "voto": true },
+      { "miembro": "S8", "voto": true }
+    ]
+  },
+  "casos": [
+    {
+      "nombre": "V1: sin oposición, 2 a favor y 1 en contra",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta",
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor", "M2": "a_favor", "M3": "en_contra" }
+      },
+      "esperado": {
+        "quorum": { "base": 3, "asistentes": 3, "cumple": true },
+        "mayoria": { "base": 3, "a_favor": 2, "en_contra": 1, "abstencion": 0, "cumple": true },
+        "resultado": "adoptado", "motivo": "mayoria"
+      }
+    },
+    {
+      "nombre": "V3: M3 declara un conflicto y sale de la base",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "excluidos": ["M3"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor", "M2": "a_favor" }
+      },
+      "esperado": {
+        "quorum": { "base": 2, "asistentes": 2, "cumple": true },
+        "mayoria": { "base": 2, "a_favor": 2, "en_contra": 0, "abstencion": 0, "cumple": true },
+        "resultado": "adoptado", "motivo": "mayoria"
+      }
+    },
+    {
+      "nombre": "V3: M3 está excluido y vota",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "excluidos": ["M3"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor", "M2": "a_favor", "M3": "en_contra" }
+      },
+      "error": "vota M3, que está excluido por un conflicto de intereses"
+    },
+    {
+      "nombre": "V4, configuración A, primera ronda: empate 1 a 1, se repite",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "excluidos": ["M3"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor", "M2": "en_contra" }
+      },
+      "esperado": {
+        "quorum": { "base": 2, "asistentes": 2, "cumple": true },
+        "mayoria": { "base": 2, "a_favor": 1, "en_contra": 1, "abstencion": 0, "cumple": false },
+        "resultado": "repetir", "cuando": "mismo_procedimiento"
+      }
+    },
+    {
+      "nombre": "V4, configuración A, segunda ronda: el empate persiste y se eleva",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "excluidos": ["M3"],
+        "modalidad": { "tipo": "procedimiento_escrito" }, "repeticiones_hechas": 1,
+        "votos": { "M1": "a_favor", "M2": "en_contra" }
+      },
+      "esperado": {
+        "quorum": { "base": 2, "asistentes": 2, "cumple": true },
+        "mayoria": { "base": 2, "a_favor": 1, "en_contra": 1, "abstencion": 0, "cumple": false },
+        "resultado": "elevado", "motivo": "empate"
+      }
+    },
+    {
+      "nombre": "V4, configuración A: una tercera ronda no la permiten las reglas",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "excluidos": ["M3"],
+        "modalidad": { "tipo": "procedimiento_escrito" }, "repeticiones_hechas": 2,
+        "votos": { "M1": "a_favor", "M2": "en_contra" }
+      },
+      "error": "2 repeticiones por empate, y las reglas permiten 1"
+    },
+    {
+      "nombre": "V4, configuración B: decide el voto de la Presidencia",
+      "reglas": "junta-de-prueba-b.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "excluidos": ["M3"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor", "M2": "en_contra" }
+      },
+      "esperado": {
+        "quorum": { "base": 2, "asistentes": 2, "cumple": true },
+        "mayoria": { "base": 2, "a_favor": 1, "en_contra": 1, "abstencion": 0, "cumple": false },
+        "resultado": "adoptado", "motivo": "voto_de_calidad"
+      }
+    },
+    {
+      "nombre": "V4, configuración B: la Presidencia está excluida y no puede decidir, se rechaza",
+      "reglas": "junta-de-prueba-b.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "excluidos": ["M1"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M2": "a_favor", "M3": "en_contra" }
+      },
+      "esperado": {
+        "quorum": { "base": 2, "asistentes": 2, "cumple": true },
+        "mayoria": { "base": 2, "a_favor": 1, "en_contra": 1, "abstencion": 0, "cumple": false },
+        "resultado": "rechazado", "motivo": "empate"
+      }
+    },
+    {
+      "nombre": "V4b: M2 se abstiene; cuenta para el quórum y no hay empate",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "excluidos": ["M3"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor", "M2": "abstencion" }
+      },
+      "esperado": {
+        "quorum": { "base": 2, "asistentes": 2, "cumple": true },
+        "mayoria": { "base": 1, "a_favor": 1, "en_contra": 0, "abstencion": 1, "cumple": true },
+        "resultado": "adoptado", "motivo": "mayoria"
+      }
+    },
+    {
+      "nombre": "V5: todos los miembros con voto están afectados y el asunto se eleva",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "excluidos": ["M1", "M2", "M3"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": {}
+      },
+      "esperado": { "resultado": "elevado", "motivo": "todos_afectados" }
+    },
+    {
+      "nombre": "Junta: vota solo uno de tres, no hay quórum",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta",
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor" }
+      },
+      "esperado": {
+        "quorum": { "base": 3, "asistentes": 1, "cumple": false },
+        "resultado": "sin_quorum"
+      }
+    },
+    {
+      "nombre": "Junta: todos se abstienen; no se adopta y no es empate",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta",
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "abstencion", "M2": "abstencion", "M3": "abstencion" }
+      },
+      "esperado": {
+        "quorum": { "base": 3, "asistentes": 3, "cumple": true },
+        "mayoria": { "base": 0, "a_favor": 0, "en_contra": 0, "abstencion": 3, "cumple": false },
+        "resultado": "rechazado", "motivo": "mayoria"
+      }
+    },
+    {
+      "nombre": "Junta: vota quien no está en el censo",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta",
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor", "M9": "a_favor" }
+      },
+      "error": "vota M9, que no está en el censo"
+    },
+    {
+      "nombre": "Junta: un asunto de dar cuenta no se vota",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "dar_cuenta", "censo": "junta",
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor" }
+      },
+      "error": "el tipo de asunto «dar_cuenta» no se vota"
+    },
+    {
+      "nombre": "Junta: la Junta no admite la delegación de voto",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta",
+        "modalidad": {
+          "tipo": "sesion", "convocatoria": "primera", "presentes": ["M1", "M2"],
+          "delegaciones": [{ "de": "M3", "en": "M1" }]
+        },
+        "votos": { "M1": "a_favor", "M2": "a_favor", "M3": "a_favor" }
+      },
+      "error": "el órgano no admite la delegación de voto"
+    },
+    {
+      "nombre": "Junta: la Junta no tiene segunda convocatoria",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta",
+        "modalidad": { "tipo": "sesion", "convocatoria": "segunda", "presentes": ["M1", "M2"] },
+        "votos": { "M1": "a_favor", "M2": "a_favor" }
+      },
+      "error": "el órgano no tiene segunda convocatoria"
+    },
+    {
+      "nombre": "Asamblea: delegaciones, bloqueo que cuenta en contra y empate que se repite",
+      "reglas": "asamblea-de-prueba.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "asamblea",
+        "modalidad": {
+          "tipo": "sesion", "convocatoria": "primera", "presentes": ["S1", "S2"],
+          "delegaciones": [{ "de": "S3", "en": "S1" }, { "de": "S4", "en": "S2" }]
+        },
+        "votos": { "S1": "a_favor", "S2": "en_contra", "S3": "a_favor", "S4": "bloqueo" }
+      },
+      "esperado": {
+        "quorum": { "base": 12, "asistentes": 4, "cumple": true },
+        "mayoria": { "base": 4, "a_favor": 2, "en_contra": 2, "abstencion": 0, "cumple": false },
+        "resultado": "repetir", "cuando": "mismo_procedimiento"
+      }
+    },
+    {
+      "nombre": "Asamblea: tras dos repeticiones el empate rechaza la propuesta",
+      "reglas": "asamblea-de-prueba.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "asamblea", "repeticiones_hechas": 2,
+        "modalidad": {
+          "tipo": "sesion", "convocatoria": "primera", "presentes": ["S1", "S2"],
+          "delegaciones": [{ "de": "S3", "en": "S1" }, { "de": "S4", "en": "S2" }]
+        },
+        "votos": { "S1": "a_favor", "S2": "en_contra", "S3": "a_favor", "S4": "bloqueo" }
+      },
+      "esperado": {
+        "quorum": { "base": 12, "asistentes": 4, "cumple": true },
+        "mayoria": { "base": 4, "a_favor": 2, "en_contra": 2, "abstencion": 0, "cumple": false },
+        "resultado": "rechazado", "motivo": "empate"
+      }
+    },
+    {
+      "nombre": "Asamblea: S1 recibe más delegaciones de las permitidas",
+      "reglas": "asamblea-de-prueba.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "asamblea",
+        "modalidad": {
+          "tipo": "sesion", "convocatoria": "primera", "presentes": ["S1", "S2"],
+          "delegaciones": [
+            { "de": "S3", "en": "S1" }, { "de": "S4", "en": "S1" },
+            { "de": "S5", "en": "S1" }, { "de": "S6", "en": "S1" }
+          ]
+        },
+        "votos": { "S1": "a_favor" }
+      },
+      "error": "S1 recibe más delegaciones de las permitidas"
+    },
+    {
+      "nombre": "Asamblea: delega en quien no asiste",
+      "reglas": "asamblea-de-prueba.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "asamblea",
+        "modalidad": {
+          "tipo": "sesion", "convocatoria": "primera", "presentes": ["S1", "S2"],
+          "delegaciones": [{ "de": "S3", "en": "S5" }]
+        },
+        "votos": { "S1": "a_favor" }
+      },
+      "error": "S3 delega en S5, que no asiste"
+    },
+    {
+      "nombre": "Asamblea: vota quien no asiste ni está representado",
+      "reglas": "asamblea-de-prueba.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "asamblea",
+        "modalidad": { "tipo": "sesion", "convocatoria": "primera", "presentes": ["S1", "S2", "S3"] },
+        "votos": { "S1": "a_favor", "S7": "a_favor" }
+      },
+      "error": "vota S7, que no asiste ni está representado"
+    },
+    {
+      "nombre": "Asamblea: vota quien asiste sin voto",
+      "reglas": "asamblea-de-prueba.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "asamblea",
+        "modalidad": { "tipo": "sesion", "convocatoria": "primera", "presentes": ["S1", "S2", "S3", "S13"] },
+        "votos": { "S1": "a_favor", "S13": "a_favor" }
+      },
+      "error": "vota S13, que no tiene voto"
+    },
+    {
+      "nombre": "Asamblea, primera convocatoria: 2 de 12 no llegan a 1/4",
+      "reglas": "asamblea-de-prueba.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "asamblea",
+        "modalidad": { "tipo": "sesion", "convocatoria": "primera", "presentes": ["S1", "S2", "S13"] },
+        "votos": { "S1": "a_favor", "S2": "a_favor" }
+      },
+      "esperado": {
+        "quorum": { "base": 12, "asistentes": 2, "cumple": false },
+        "resultado": "sin_quorum"
+      }
+    },
+    {
+      "nombre": "Asamblea, segunda convocatoria: sin mínimo, se adopta con 2 asistentes",
+      "reglas": "asamblea-de-prueba.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "asamblea",
+        "modalidad": { "tipo": "sesion", "convocatoria": "segunda", "presentes": ["S1", "S2", "S13"] },
+        "votos": { "S1": "a_favor", "S2": "a_favor" }
+      },
+      "esperado": {
+        "quorum": { "base": 12, "asistentes": 2, "cumple": true },
+        "mayoria": { "base": 2, "a_favor": 2, "en_contra": 0, "abstencion": 0, "cumple": true },
+        "resultado": "adoptado", "motivo": "mayoria"
+      }
+    },
+    {
+      "nombre": "Asamblea de ocho: 2 de 8 llegan a 1/4, pero no al mínimo de 3 personas",
+      "reglas": "asamblea-de-prueba.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "asamblea_de_ocho",
+        "modalidad": { "tipo": "sesion", "convocatoria": "primera", "presentes": ["S1", "S2"] },
+        "votos": { "S1": "a_favor", "S2": "a_favor" }
+      },
+      "esperado": {
+        "quorum": { "base": 8, "asistentes": 2, "cumple": false },
+        "resultado": "sin_quorum"
+      }
+    },
+    {
+      "nombre": "Asamblea: cambio de estatutos con 3 de 5 votos emitidos, justo en el umbral de 3/5",
+      "reglas": "asamblea-de-prueba.yaml",
+      "entrada": {
+        "tipo_de_asunto": "cambio_de_estatutos", "censo": "asamblea",
+        "modalidad": { "tipo": "sesion", "convocatoria": "primera", "presentes": ["S1", "S2", "S3", "S4", "S5"] },
+        "votos": { "S1": "a_favor", "S2": "a_favor", "S3": "a_favor", "S4": "en_contra", "S5": "abstencion" }
+      },
+      "esperado": {
+        "quorum": { "base": 12, "asistentes": 5, "cumple": true },
+        "mayoria": { "base": 5, "a_favor": 3, "en_contra": 1, "abstencion": 1, "cumple": true },
+        "resultado": "adoptado", "motivo": "mayoria"
+      }
+    },
+    {
+      "nombre": "Asamblea: el cambio de estatutos tiene su propio empate, que rechaza sin repetir",
+      "reglas": "asamblea-de-prueba.yaml",
+      "entrada": {
+        "tipo_de_asunto": "cambio_de_estatutos", "censo": "asamblea",
+        "modalidad": { "tipo": "sesion", "convocatoria": "primera", "presentes": ["S1", "S2", "S3"] },
+        "votos": { "S1": "a_favor", "S2": "en_contra", "S3": "abstencion" }
+      },
+      "esperado": {
+        "quorum": { "base": 12, "asistentes": 3, "cumple": true },
+        "mayoria": { "base": 3, "a_favor": 1, "en_contra": 1, "abstencion": 1, "cumple": false },
+        "resultado": "rechazado", "motivo": "empate"
+      }
+    },
+    {
+      "nombre": "Asamblea: quien declara un conflicto cuenta para el quórum, no vota y sale de la mayoría",
+      "reglas": "asamblea-de-prueba.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "asamblea", "excluidos": ["S3"],
+        "modalidad": { "tipo": "sesion", "convocatoria": "primera", "presentes": ["S1", "S2", "S3"] },
+        "votos": { "S1": "a_favor", "S2": "a_favor" }
+      },
+      "esperado": {
+        "quorum": { "base": 12, "asistentes": 3, "cumple": true },
+        "mayoria": { "base": 2, "a_favor": 2, "en_contra": 0, "abstencion": 0, "cumple": true },
+        "resultado": "adoptado", "motivo": "mayoria"
+      }
+    },
+    {
+      "nombre": "Asamblea: no admite el procedimiento escrito",
+      "reglas": "asamblea-de-prueba.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "asamblea",
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "S1": "a_favor" }
+      },
+      "error": "el órgano no admite el procedimiento escrito"
+    }
+  ]
+}
