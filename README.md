@@ -20,6 +20,8 @@ Votar en línea ya es fácil. Lo difícil es que el resultado sea un **acuerdo v
 
 Los requisitos están en [`docs/requisitos.md`](docs/requisitos.md) y las decisiones, en [`docs/decisiones.md`](docs/decisiones.md).
 
+El código empieza por el núcleo, en Rust (D20), en [`crates/`](crates/): el motor de reglas y un verificador independiente que comprueba una exportación sin la plataforma (`cargo run -p votaciones-verificador -- --help`).
+
 ## Marco legal
 El producto no depende de un país. El marco legal se documenta por capas: lo que se aplica en toda la Unión Europea y lo que solo se aplica en una jurisdicción y a un tipo de entidad. Está en [`docs/marco-legal/`](docs/marco-legal/). **No es asesoramiento jurídico.**
 

@@ -102,7 +102,7 @@ check-jsonschema --schemafile docs/modelo-de-reglas/reglas-organo.schema.json do
 
 El CI valida los ejemplos en cada cambio (workflow `modelo-de-reglas`).
 
-**2. La comprobación semántica.** El esquema no puede expresar estas reglas. Las comprobará el motor de reglas (#6) al cargar la configuración:
+**2. La comprobación semántica.** El esquema no puede expresar estas reglas. Las comprueba el motor de reglas ([`crates/reglas`](../../crates/reglas)) al cargar la configuración, después del esquema. La última depende de la instancia y se comprueba aparte:
 
 - Cada cargo que se cita (en `quien_convoca`, `acta`, `voto_de_calidad` y `credenciales`) está en `cargos`.
 - Ninguna fracción pasa de 1.

@@ -1,4 +1,5 @@
-# Mantiene al día las acciones fijadas por SHA (la organización exige SHA completo).
+# Mantiene al día las acciones fijadas por SHA (la organización exige SHA completo)
+# y las dependencias del núcleo en Rust (D20).
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -7,3 +8,9 @@ updates:
       interval: weekly
     commit-message:
       prefix: "ci"
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "deps"

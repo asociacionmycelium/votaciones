@@ -1,0 +1,59 @@
+# Núcleo en Rust (D20): formato, motor de reglas y verificador.
+# Formato, lints, tests contra los vectores del registro, compilación a
+# WebAssembly y dependencias (licencias y avisos de seguridad).
+name: nucleo
+
+on:
+  push:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "deny.toml"
+      - "crates/**"
+      - "docs/modelo-de-reglas/**"
+      - "docs/registro/ejemplos/**"
+      - ".github/workflows/nucleo.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "deny.toml"
+      - "crates/**"
+      - "docs/modelo-de-reglas/**"
+      - "docs/registro/ejemplos/**"
+      - ".github/workflows/nucleo.yml"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  nucleo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: toolchain de rust-toolchain.toml
+        run: rustup toolchain install && rustc --version
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - name: las bibliotecas compilan a WebAssembly
+        run: cargo check -p votaciones-reglas -p votaciones-registro --target wasm32-unknown-unknown --locked
+      - name: verificador sobre el ejemplo
+        run: |
+          E=docs/registro/ejemplos
+          cargo run -q --locked -p votaciones-verificador -- $E/v1-a1.json --acta $E/v1-a1-acta.txt --confianza $E/confianza-de-prueba.json
+
+  dependencias:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - run: cargo install --locked cargo-deny@0.22.3
+      - run: cargo deny --locked check

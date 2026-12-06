@@ -308,7 +308,16 @@ python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 9 manipulacione
 python3 docs/registro/ejemplos/registro_ejemplo.py generar     # lo regenera, igual byte a byte
 ```
 
-El CI hace las tres cosas en cada cambio (workflow `registro`).
+`manipular --salida ejemplos/manipulaciones` escribe cada manipulación como vector de test, con un `indice.json` que dice si va con acta y cuál es el primer fallo que se espera. `generar` escribe también `confianza-de-prueba.json`, la AC inventada que hace de lista de confianza. Quien verifica la da desde fuera, nunca la toma de la exportación. El CI hace todo eso en cada cambio y comprueba que los ficheros son los que genera el script (workflow `registro`).
+
+**El verificador en Rust** (D20), en `crates/`, es la segunda implementación, independiente del script. Pasa el mismo ejemplo y detecta las mismas manipulaciones, con el mismo primer fallo (workflow `nucleo`):
+
+```bash
+cargo run -p votaciones-verificador -- docs/registro/ejemplos/v1-a1.json \
+  --acta docs/registro/ejemplos/v1-a1-acta.txt --confianza docs/registro/ejemplos/confianza-de-prueba.json
+```
+
+Además del script, valida las reglas de la apertura contra el esquema y con la comprobación semántica del motor de reglas (paso 3). También avisa de las firmas con un algoritmo en cuestión (D21).
 
 **Qué tiene de ejemplo:**
 - Las claves, el certificado, la AC y los nonces salen de una semilla publicada en el script, para que se pueda reproducir. **No son secretos**, y en producción todo eso es aleatorio.
@@ -316,16 +325,22 @@ El CI hace las tres cosas en cada cambio (workflow `registro`).
 - La firma con certificado es CMS sin atributos firmados (para que sea reproducible), no CAdES-B. La AC de prueba hace de lista de confianza.
 - Las aserciones WebAuthn están construidas por el script, no por un navegador. Siguen el formato de la especificación.
 - No tiene registro del órgano ni recibos. Su apertura no cita ninguna posición del registro del órgano, y el verificador no hace los pasos 9 a 11.
-- El script no valida el YAML contra el esquema (paso 3, que ya hace el workflow `modelo-de-reglas`). Tampoco comprueba que quien levanta y quien visa el acta tengan el cargo que piden las reglas (R9), ni verifica pruebas de sello (paso 8). No tiene nivel 2.
+- El script no valida el YAML contra el esquema (paso 3); el verificador en Rust sí. Ninguno de los dos comprueba que quien levanta y quien visa el acta tengan el cargo que piden las reglas (R9), ni verifica pruebas de sello (paso 8). No tiene nivel 2.
 
-Sirve como **vector de test** para la implementación que se elija en #6: tiene que verificar este fichero y detectar las mismas manipulaciones.
+Es el **vector de test** de cualquier implementación: tiene que verificar este fichero y detectar las mismas manipulaciones.
 
-## Para la sesión del stack (#6)
+## Lo que queda del stack (#6)
 
-- El lenguaje, el almacenamiento y la configuración de la instancia, con los plazos de conservación (D19).
-- El motor de reglas como biblioteca, para el nivel 2 (D14).
-- Lo que pide el [modelo de amenazas](../modelo-de-amenazas.md), §5: una interfaz que se pueda verificar, una credencial nueva en un asunto ya abierto, dónde se guardan los nonces y la clave de la instancia, y los avisos.
-- El registro del órgano y los recibos en el ejemplo.
+Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y valida la configuración, y el verificador de nivel 1 en Rust. Queda:
+- el nivel 2: el motor de reglas recalcula el quórum, la mayoría y el empate (D14);
+- el servidor, el almacenamiento y la configuración de la instancia: los plazos de conservación (D19) y los algoritmos que acepta (D21);
+- lo que pide el [modelo de amenazas](../modelo-de-amenazas.md), §5: una interfaz que se pueda verificar, una credencial nueva en un asunto ya abierto, dónde se guardan los nonces y la clave de la instancia, y los avisos;
+- el registro del órgano y los recibos (ML-DSA-87) en el ejemplo;
+- en el verificador:
+  - la firma CAdES-B, con atributos firmados, que es la de producción;
+  - EdDSA y ML-DSA en las passkeys;
+  - los certificados con claves que no sean RSA;
+- los bindings a WebAssembly. Las bibliotecas ya compilan a `wasm32`, pero `jsonschema` usa `getrandom`, que en el navegador necesita un backend.
 
 ## Lo que el diseño deja fuera a propósito
 
