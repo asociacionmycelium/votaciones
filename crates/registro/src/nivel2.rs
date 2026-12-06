@@ -1,16 +1,65 @@
-//! Nivel 2: el resultado de cada cierre, recalculado con el motor de reglas
-//! (`docs/registro/README.md`, «Verificación», D14).
+//! Nivel 2: los plazos y el resultado de cada cierre, con el motor de reglas
+//! (`docs/registro/README.md`, «Verificación», D14, D23).
 //!
-//! Con las reglas de la apertura, el censo, las exclusiones por conflicto y
-//! los votos que cuenta el nivel 1, el motor recalcula el quórum, la mayoría y
-//! el resultado. Si no coinciden con lo que dice el cierre, es un fallo.
+//! Con las reglas de la apertura y lo que el nivel 1 da por bueno (los actos
+//! con firma válida y los votos que cuenta cada cierre), el motor comprueba:
+//! - los plazos del procedimiento escrito y de cada sesión;
+//! - el quórum, la mayoría y el resultado de cada cierre. En sesión, con quienes
+//!   firmaron su asistencia y las delegaciones.
+//!
+//! Las fechas son las de las cabeceras del registro.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
-use votaciones_reglas::{Entrada, MiembroDelCenso, Modalidad, OpcionDeVoto, Reglas, calcular};
+use votaciones_reglas::{
+    ActoFechado, Comprobacion, ConvocatoriaLeida, DelegacionDeVoto, Entrada, FinPorOposicion, FormaDeSesion,
+    MiembroDelCenso, Modalidad, NumeroDeConvocatoria, OpcionDeVoto, ProcedimientoEscritoLeido, Reglas, SesionLeida,
+    VotacionEnSesion, VotacionEscrita, calcular, comprobar_procedimiento_escrito, comprobar_sesion,
+};
 
 use crate::verificar::Informe;
+
+/// Un acto firmado válido: número de entrada, quién y cuándo.
+pub(crate) struct Fechado {
+    pub i: usize,
+    pub miembro: String,
+    pub fecha: String,
+}
+
+/// Una asistencia, una retirada o una delegación válida.
+pub(crate) struct ActoDeSesion {
+    pub i: usize,
+    pub miembro: String,
+    /// El hash de la entrada de su convocatoria.
+    pub convocatoria: String,
+    /// En quién delega (solo en una delegación).
+    pub en: Option<String>,
+    pub fecha: String,
+}
+
+/// Una convocatoria con firma válida.
+pub(crate) struct ConvocatoriaDelRegistro<'a> {
+    pub i: usize,
+    /// El hash de su entrada.
+    pub hash: String,
+    pub acto: &'a Value,
+    pub fecha: String,
+}
+
+/// El fin del procedimiento escrito por la oposición.
+pub(crate) struct FinLeido {
+    pub i: usize,
+    pub efecto: String,
+    pub fecha: String,
+}
+
+/// Una apertura de votación.
+pub(crate) struct AperturaLeida<'a> {
+    pub i: usize,
+    pub contenido: &'a Value,
+    pub fecha: String,
+}
 
 /// Un cierre del registro, con los votos que cuenta según el nivel 1.
 pub(crate) struct CierreLeido<'a> {
@@ -22,33 +71,97 @@ pub(crate) struct CierreLeido<'a> {
     pub cierre: &'a Value,
     /// El último voto válido de cada miembro: miembro y opción.
     pub votos: BTreeMap<String, String>,
+    /// Cuándo se cierra.
+    pub fecha: String,
+    /// La fecha de cada voto que cuenta.
+    pub fechas_votos: BTreeMap<String, String>,
 }
 
-/// Recalcula cada cierre y lo compara. `conflictos` son las declaraciones de
-/// conflicto con firma válida: número de entrada y miembro.
-pub(crate) fn comprobar(
-    inf: &mut Informe,
-    reglas: Option<&Reglas>,
-    apertura: &Value,
-    cierres: &[CierreLeido<'_>],
-    conflictos: &[(usize, String)],
-) {
-    if cierres.is_empty() {
+/// Lo que pasó en el asunto, según el nivel 1.
+pub(crate) struct Hechos<'a> {
+    /// El acto de apertura.
+    pub apertura: &'a Value,
+    pub fecha_apertura: String,
+    pub conflictos: Vec<Fechado>,
+    pub oposiciones: Vec<Fechado>,
+    pub fines: Vec<FinLeido>,
+    pub convocatorias: Vec<ConvocatoriaDelRegistro<'a>>,
+    pub asistencias: Vec<ActoDeSesion>,
+    pub retiradas: Vec<ActoDeSesion>,
+    pub delegaciones: Vec<ActoDeSesion>,
+    pub votaciones: Vec<AperturaLeida<'a>>,
+    pub cierres: Vec<CierreLeido<'a>>,
+}
+
+impl<'a> Hechos<'a> {
+    pub fn new(apertura: &'a Value, fecha_apertura: String) -> Self {
+        Hechos {
+            apertura,
+            fecha_apertura,
+            conflictos: Vec::new(),
+            oposiciones: Vec::new(),
+            fines: Vec::new(),
+            convocatorias: Vec::new(),
+            asistencias: Vec::new(),
+            retiradas: Vec::new(),
+            delegaciones: Vec::new(),
+            votaciones: Vec::new(),
+            cierres: Vec::new(),
+        }
+    }
+
+    fn hay_algo(&self) -> bool {
+        !(self.cierres.is_empty()
+            && self.votaciones.is_empty()
+            && self.fines.is_empty()
+            && self.convocatorias.is_empty()
+            && self.oposiciones.is_empty())
+    }
+}
+
+fn leer<T: serde::de::DeserializeOwned>(v: Option<&Value>) -> Option<T> {
+    serde_json::from_value(v?.clone()).ok()
+}
+
+fn ronda_de(v: &AperturaLeida<'_>) -> Option<i64> {
+    v.contenido.get("ronda").and_then(Value::as_i64)
+}
+
+fn fechados(l: &[Fechado], antes_de: usize) -> Vec<ActoFechado> {
+    l.iter()
+        .filter(|x| x.i < antes_de)
+        .map(|x| ActoFechado {
+            miembro: x.miembro.clone(),
+            fecha: x.fecha.clone(),
+        })
+        .collect()
+}
+
+/// Anota lo que da la comprobación de plazos.
+fn anotar(inf: &mut Informe, que: &str, c: Comprobacion) {
+    if c.errores.is_empty() {
+        inf.ok.push(format!("nivel 2: plazos {que}"));
+    }
+    inf.fallos
+        .extend(c.errores.into_iter().map(|e| format!("nivel 2: plazos: {e}")));
+    inf.avisos
+        .extend(c.avisos.into_iter().map(|a| format!("nivel 2: plazos: {a}")));
+}
+
+/// Comprueba los plazos y recalcula cada cierre.
+pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'_>) {
+    if !h.hay_algo() {
         return;
     }
     let Some(reglas) = reglas else {
-        inf.avisos
-            .push("nivel 2: las reglas de la apertura no valen; no se recalcula el resultado".into());
+        inf.avisos.push(
+            "nivel 2: las reglas de la apertura no valen; no se comprueban los plazos ni se recalcula el resultado"
+                .into(),
+        );
         return;
     };
-    let modalidad = apertura.get("modalidad").and_then(Value::as_str).unwrap_or("?");
-    if modalidad != "procedimiento_escrito" {
-        inf.avisos.push(format!(
-            "nivel 2: la modalidad «{modalidad}» todavía no está en el registro; no se recalcula el resultado"
-        ));
-        return;
-    }
-    let Some(tipo_de_asunto) = apertura
+    let Some(tipo_de_asunto) = h
+        .apertura
         .get("asunto_detalle")
         .and_then(|d| d.get("tipo_de_asunto"))
         .and_then(Value::as_str)
@@ -56,7 +169,8 @@ pub(crate) fn comprobar(
         inf.fallos.push("nivel 2: la apertura no dice el tipo de asunto".into());
         return;
     };
-    let censo: Option<Vec<MiembroDelCenso>> = apertura
+    let censo: Option<Vec<MiembroDelCenso>> = h
+        .apertura
         .get("censo")
         .and_then(Value::as_array)
         .and_then(|c| c.iter().map(|m| serde_json::from_value(m.clone()).ok()).collect());
@@ -65,10 +179,174 @@ pub(crate) fn comprobar(
             .push("nivel 2: el censo de la apertura no se puede leer".into());
         return;
     };
+    let escrito = match h.apertura.get("modalidad").and_then(Value::as_str) {
+        Some("procedimiento_escrito") => true,
+        Some("sesion") => false,
+        otra => {
+            inf.avisos.push(format!(
+                "nivel 2: la modalidad «{}» no se conoce; no se comprueba",
+                otra.unwrap_or("?")
+            ));
+            return;
+        }
+    };
 
-    // (ronda, resultado) del cierre anterior
+    // Las fases: el procedimiento escrito termina con su fin; después, la sesión.
+    let fin = h.fines.first();
+    if h.fines.len() > 1 {
+        inf.fallos
+            .push("nivel 2: el procedimiento escrito termina más de una vez".into());
+    }
+    if !escrito && fin.is_some() {
+        inf.fallos
+            .push("nivel 2: termina un procedimiento escrito, y el asunto se abrió en sesión".into());
+    }
+    if let Some(f) = fin
+        && f.efecto == "decae"
+        && h.votaciones.iter().any(|v| v.i > f.i)
+    {
+        inf.fallos
+            .push("nivel 2: se abre una votación después de que el asunto decae".into());
+    }
+    let en_sesion = |v: &AperturaLeida<'_>| !escrito || fin.is_some_and(|f| v.i > f.i);
+    // La convocatoria de una ronda en sesión: la última anterior a su apertura.
+    let convocatoria_de = |v: &AperturaLeida<'_>| h.convocatorias.iter().rev().find(|c| c.i < v.i);
+
+    // Los plazos del procedimiento escrito
+    if escrito {
+        let limite = fin.map_or(usize::MAX, |f| f.i);
+        let mut votaciones = Vec::new();
+        for v in h.votaciones.iter().filter(|v| v.i < limite) {
+            let ronda = ronda_de(v);
+            let Some(hasta) = v.contenido.get("hasta").and_then(Value::as_str) else {
+                inf.fallos.push(format!(
+                    "nivel 2: la ronda {} por escrito no dice hasta cuándo se vota",
+                    ronda.unwrap_or(0)
+                ));
+                continue;
+            };
+            let cierre = h.cierres.iter().find(|c| c.i > v.i && Some(c.ronda) == ronda);
+            votaciones.push(VotacionEscrita {
+                apertura: v.fecha.clone(),
+                hasta: hasta.to_string(),
+                votos: cierre
+                    .map(|c| {
+                        c.fechas_votos
+                            .iter()
+                            .map(|(m, f)| ActoFechado {
+                                miembro: m.clone(),
+                                fecha: f.clone(),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                cierre: cierre.map(|c| c.fecha.clone()),
+            });
+        }
+        let fin_motor = match fin {
+            None => None,
+            Some(f) => match leer(Some(&Value::String(f.efecto.clone()))) {
+                Some(efecto) => Some(FinPorOposicion {
+                    fecha: f.fecha.clone(),
+                    efecto,
+                }),
+                None => {
+                    inf.fallos.push(format!(
+                        "nivel 2: el fin del procedimiento escrito tiene un efecto que no existe: «{}»",
+                        f.efecto
+                    ));
+                    None
+                }
+            },
+        };
+        let leido = ProcedimientoEscritoLeido {
+            tipo_de_asunto: tipo_de_asunto.to_string(),
+            censo: censo.clone(),
+            apertura: h.fecha_apertura.clone(),
+            conflictos: fechados(&h.conflictos, usize::MAX),
+            oposiciones: fechados(&h.oposiciones, limite),
+            votaciones,
+            fin: fin_motor,
+        };
+        anotar(
+            inf,
+            "del procedimiento escrito",
+            comprobar_procedimiento_escrito(reglas, &leido),
+        );
+    }
+
+    // Los plazos de cada sesión
+    for v in h.votaciones.iter().filter(|v| en_sesion(v)) {
+        if convocatoria_de(v).is_none() {
+            inf.fallos.push(format!(
+                "nivel 2: la ronda {} se vota en sesión sin convocatoria",
+                ronda_de(v).unwrap_or(0)
+            ));
+        }
+    }
+    for c in &h.convocatorias {
+        let mut votaciones = Vec::new();
+        for v in h
+            .votaciones
+            .iter()
+            .filter(|v| en_sesion(v) && convocatoria_de(v).is_some_and(|x| x.i == c.i))
+        {
+            let Some(convocatoria) = leer::<NumeroDeConvocatoria>(v.contenido.get("convocatoria")) else {
+                inf.fallos.push(format!(
+                    "nivel 2: la ronda {} en sesión no dice en qué convocatoria se vota",
+                    ronda_de(v).unwrap_or(0)
+                ));
+                continue;
+            };
+            votaciones.push(VotacionEnSesion {
+                ronda: ronda_de(v).and_then(|r| u32::try_from(r).ok()),
+                convocatoria,
+                apertura: v.fecha.clone(),
+            });
+        }
+        let forma: Option<FormaDeSesion> = leer(c.acto.get("forma"));
+        let primera = c.acto.get("primera").and_then(Value::as_str);
+        let (Some(forma), Some(primera)) = (forma, primera) else {
+            inf.fallos.push(format!(
+                "nivel 2: la convocatoria de la entrada {} no dice su forma o su fecha",
+                c.i
+            ));
+            continue;
+        };
+        let quien = c.acto.get("miembro").and_then(Value::as_str);
+        let sesion = SesionLeida {
+            tipo_de_asunto: tipo_de_asunto.to_string(),
+            convocatoria: ConvocatoriaLeida {
+                fecha: c.fecha.clone(),
+                cargo: censo
+                    .iter()
+                    .find(|m| Some(m.miembro.as_str()) == quien)
+                    .and_then(|m| m.cargo.clone()),
+                forma,
+                primera: primera.to_string(),
+                segunda: c.acto.get("segunda").and_then(Value::as_str).map(str::to_string),
+            },
+            asistencias: h
+                .asistencias
+                .iter()
+                .filter(|a| a.convocatoria == c.hash)
+                .map(|a| ActoFechado {
+                    miembro: a.miembro.clone(),
+                    fecha: a.fecha.clone(),
+                })
+                .collect(),
+            votaciones,
+        };
+        anotar(
+            inf,
+            &format!("de la sesión convocada en la entrada {}", c.i),
+            comprobar_sesion(reglas, &sesion),
+        );
+    }
+
+    // El resultado de cada cierre. (ronda, resultado) del cierre anterior:
     let mut anterior: Option<(i64, &str)> = None;
-    for c in cierres {
+    for c in &h.cierres {
         let i = c.i;
         let dice = c.cierre.get("resultado").and_then(Value::as_str).unwrap_or("?");
         let sigue = match anterior {
@@ -86,23 +364,80 @@ pub(crate) fn comprobar(
         let votos: Option<BTreeMap<String, OpcionDeVoto>> = c
             .votos
             .iter()
-            .map(|(m, o)| Some((m.clone(), serde_json::from_value(Value::String(o.clone())).ok()?)))
+            .map(|(m, o)| Some((m.clone(), leer(Some(&Value::String(o.clone())))?)))
             .collect();
         let Some(votos) = votos else {
             inf.fallos
                 .push(format!("cierre {i}: nivel 2: una opción de voto que no existe"));
             continue;
         };
-        let excluidos: BTreeSet<String> = conflictos
+        let excluidos: BTreeSet<String> = h
+            .conflictos
             .iter()
-            .filter(|(j, _)| *j < i)
-            .map(|(_, m)| m.clone())
+            .filter(|x| x.i < i)
+            .map(|x| x.miembro.clone())
             .collect();
+        let apertura = h
+            .votaciones
+            .iter()
+            .rev()
+            .find(|v| v.i < i && ronda_de(v) == Some(c.ronda));
+        let modalidad = match apertura {
+            Some(v) if en_sesion(v) => {
+                let Some(conv) = convocatoria_de(v) else {
+                    continue; // ya anotado: sin convocatoria
+                };
+                let Some(numero) = leer::<NumeroDeConvocatoria>(v.contenido.get("convocatoria")) else {
+                    continue; // ya anotado
+                };
+                // Asisten quienes firmaron su asistencia antes de la apertura,
+                // menos quienes firmaron después su retirada, también antes.
+                let mut eventos: Vec<(usize, &str, bool)> = h
+                    .asistencias
+                    .iter()
+                    .map(|a| (a, true))
+                    .chain(h.retiradas.iter().map(|r| (r, false)))
+                    .filter(|(a, _)| a.convocatoria == conv.hash && a.i < v.i)
+                    .map(|(a, entra)| (a.i, a.miembro.as_str(), entra))
+                    .collect();
+                eventos.sort_by_key(|(j, _, _)| *j);
+                let mut presentes: BTreeSet<String> = BTreeSet::new();
+                for (_, m, entra) in eventos {
+                    if entra {
+                        presentes.insert(m.to_string());
+                    } else {
+                        presentes.remove(m);
+                    }
+                }
+                let delegaciones = h
+                    .delegaciones
+                    .iter()
+                    .filter(|d| d.convocatoria == conv.hash && d.i < v.i)
+                    .map(|d| DelegacionDeVoto {
+                        de: d.miembro.clone(),
+                        en: d.en.clone().unwrap_or_default(),
+                    })
+                    .collect();
+                Modalidad::Sesion {
+                    convocatoria: numero,
+                    presentes,
+                    delegaciones,
+                }
+            }
+            None if !escrito => {
+                inf.fallos.push(format!(
+                    "cierre {i}: nivel 2: la ronda {} no tiene apertura de votación",
+                    c.ronda
+                ));
+                continue;
+            }
+            _ => Modalidad::ProcedimientoEscrito,
+        };
         let entrada = Entrada {
             tipo_de_asunto: tipo_de_asunto.to_string(),
             censo: censo.clone(),
             excluidos,
-            modalidad: Modalidad::ProcedimientoEscrito,
+            modalidad,
             repeticiones_hechas: u32::try_from(c.ronda - 1).unwrap_or(u32::MAX),
             votos,
         };
@@ -116,10 +451,10 @@ pub(crate) fn comprobar(
         let mut distinto = Vec::new();
         if let Some(q) = calculo.quorum {
             let cierre_q = c.cierre.get("quorum");
-            let leer = |k: &str| cierre_q.and_then(|q| q.get(k));
-            if leer("base").and_then(Value::as_u64) != Some(q.base)
-                || leer("asistentes").and_then(Value::as_u64) != Some(q.asistentes)
-                || leer("cumple").and_then(Value::as_bool) != Some(q.cumple)
+            let leer_q = |k: &str| cierre_q.and_then(|q| q.get(k));
+            if leer_q("base").and_then(Value::as_u64) != Some(q.base)
+                || leer_q("asistentes").and_then(Value::as_u64) != Some(q.asistentes)
+                || leer_q("cumple").and_then(Value::as_bool) != Some(q.cumple)
             {
                 distinto.push(format!(
                     "el quórum es {} de {} y {}se cumple",
@@ -169,10 +504,11 @@ mod tests {
     use super::*;
 
     const JUNTA_A: &str = include_str!("../../../docs/modelo-de-reglas/ejemplos/junta-de-prueba-a.yaml");
+    const ASAMBLEA: &str = include_str!("../../../docs/modelo-de-reglas/ejemplos/asamblea-de-prueba.yaml");
 
-    fn apertura() -> Value {
+    fn apertura(modalidad: &str) -> Value {
         json!({
-            "modalidad": "procedimiento_escrito",
+            "modalidad": modalidad,
             "asunto_detalle": { "tipo_de_asunto": "acuerdo" },
             "censo": [
                 { "miembro": "M1", "cargo": "presidencia", "voto": true, "credenciales": [] },
@@ -194,48 +530,84 @@ mod tests {
         })
     }
 
-    fn informe(apertura: &Value, cierres: &[CierreLeido<'_>], conflictos: &[(usize, String)]) -> Informe {
-        let reglas = votaciones_reglas::cargar(JUNTA_A).unwrap();
+    fn leido<'a>(i: usize, ronda: i64, c: &'a Value, v: &[(&str, &str)]) -> CierreLeido<'a> {
+        CierreLeido {
+            i,
+            ronda,
+            cierre: c,
+            votos: votos(v),
+            fecha: "2026-03-07T09:00:00Z".into(),
+            fechas_votos: v
+                .iter()
+                .map(|(m, _)| ((*m).to_string(), "2026-03-06T10:00:00Z".to_string()))
+                .collect(),
+        }
+    }
+
+    fn fechado(i: usize, miembro: &str, fecha: &str) -> Fechado {
+        Fechado {
+            i,
+            miembro: miembro.into(),
+            fecha: fecha.into(),
+        }
+    }
+
+    /// Por escrito: la apertura de cada ronda (entrada 4, 4 + 4, …) con sus plazos de la Junta.
+    fn votaciones_escritas<'a>(contenidos: &'a [Value]) -> Vec<AperturaLeida<'a>> {
+        contenidos
+            .iter()
+            .enumerate()
+            .map(|(k, contenido)| AperturaLeida {
+                i: 4 + 4 * k,
+                contenido,
+                fecha: contenido["abre"].as_str().unwrap().to_string(),
+            })
+            .collect()
+    }
+
+    fn ronda_escrita(ronda: i64, abre: &str, hasta: &str) -> Value {
+        json!({ "ronda": ronda, "abre": abre, "hasta": hasta })
+    }
+
+    fn informe(yaml: &str, h: &Hechos<'_>) -> Informe {
+        let reglas = votaciones_reglas::cargar(yaml).unwrap();
         let mut inf = Informe::default();
-        comprobar(&mut inf, Some(&reglas), apertura, cierres, conflictos);
+        comprobar(&mut inf, Some(&reglas), h);
         inf
     }
 
     const V1: &[(&str, &str)] = &[("M1", "a_favor"), ("M2", "a_favor"), ("M3", "en_contra")];
 
+    /// V1 por escrito, con su apertura de votación y el cierre `c` en la entrada 8.
+    fn escrito_v1<'a>(a: &'a Value, rondas: &'a [Value], cierres: Vec<CierreLeido<'a>>) -> Hechos<'a> {
+        let mut h = Hechos::new(a, "2026-03-02T09:00:00Z".into());
+        h.votaciones = votaciones_escritas(rondas);
+        h.cierres = cierres;
+        h
+    }
+
     #[test]
     fn el_cierre_correcto_pasa() {
+        let a = apertura("procedimiento_escrito");
+        let rondas = [ronda_escrita(1, "2026-03-05T09:00:00Z", "2026-03-07T09:00:00Z")];
         let c = cierre(3, 3, true, true, "adoptado");
-        let inf = informe(
-            &apertura(),
-            &[CierreLeido {
-                i: 8,
-                ronda: 1,
-                cierre: &c,
-                votos: votos(V1),
-            }],
-            &[],
-        );
+        let inf = informe(JUNTA_A, &escrito_v1(&a, &rondas, vec![leido(8, 1, &c, V1)]));
         assert!(inf.fallos.is_empty(), "{:?}", inf.fallos);
         assert_eq!(
             inf.ok,
-            ["cierre 8: nivel 2: el resultado «adoptado» es el que dan las reglas"]
+            [
+                "nivel 2: plazos del procedimiento escrito",
+                "cierre 8: nivel 2: el resultado «adoptado» es el que dan las reglas"
+            ]
         );
     }
 
     #[test]
     fn un_resultado_cambiado_se_detecta() {
+        let a = apertura("procedimiento_escrito");
+        let rondas = [ronda_escrita(1, "2026-03-05T09:00:00Z", "2026-03-07T09:00:00Z")];
         let c = cierre(3, 3, true, false, "rechazado");
-        let inf = informe(
-            &apertura(),
-            &[CierreLeido {
-                i: 8,
-                ronda: 1,
-                cierre: &c,
-                votos: votos(V1),
-            }],
-            &[],
-        );
+        let inf = informe(JUNTA_A, &escrito_v1(&a, &rondas, vec![leido(8, 1, &c, V1)]));
         assert_eq!(
             inf.fallos,
             [
@@ -247,17 +619,10 @@ mod tests {
 
     #[test]
     fn un_quorum_cambiado_se_detecta() {
+        let a = apertura("procedimiento_escrito");
+        let rondas = [ronda_escrita(1, "2026-03-05T09:00:00Z", "2026-03-07T09:00:00Z")];
         let c = cierre(3, 3, false, true, "adoptado");
-        let inf = informe(
-            &apertura(),
-            &[CierreLeido {
-                i: 8,
-                ronda: 1,
-                cierre: &c,
-                votos: votos(V1),
-            }],
-            &[],
-        );
+        let inf = informe(JUNTA_A, &escrito_v1(&a, &rondas, vec![leido(8, 1, &c, V1)]));
         assert_eq!(
             inf.fallos,
             ["cierre 8: nivel 2: según las reglas, el quórum es 3 de 3 y se cumple"]
@@ -266,26 +631,33 @@ mod tests {
 
     #[test]
     fn no_se_repite_una_votacion_que_no_empato() {
+        let a = apertura("procedimiento_escrito");
+        let rondas = [
+            ronda_escrita(1, "2026-03-05T09:00:00Z", "2026-03-07T09:00:00Z"),
+            ronda_escrita(2, "2026-03-07T10:00:00Z", "2026-03-09T10:00:00Z"),
+        ];
         let primera = cierre(3, 3, true, true, "adoptado");
         let segunda = cierre(3, 3, true, false, "rechazado");
-        let inf = informe(
-            &apertura(),
-            &[
-                CierreLeido {
-                    i: 8,
-                    ronda: 1,
-                    cierre: &primera,
-                    votos: votos(V1),
-                },
-                CierreLeido {
-                    i: 12,
-                    ronda: 2,
-                    cierre: &segunda,
-                    votos: votos(&[("M1", "en_contra"), ("M2", "en_contra"), ("M3", "en_contra")]),
-                },
+        let mut h = escrito_v1(
+            &a,
+            &rondas,
+            vec![
+                leido(8, 1, &primera, V1),
+                leido(
+                    12,
+                    2,
+                    &segunda,
+                    &[("M1", "en_contra"), ("M2", "en_contra"), ("M3", "en_contra")],
+                ),
             ],
-            &[],
         );
+        h.cierres[1].fecha = "2026-03-09T10:00:00Z".into();
+        h.cierres[1].fechas_votos = votos(&[
+            ("M1", "2026-03-08T10:00:00Z"),
+            ("M2", "2026-03-08T10:00:00Z"),
+            ("M3", "2026-03-08T10:00:00Z"),
+        ]);
+        let inf = informe(JUNTA_A, &h);
         assert_eq!(
             inf.fallos,
             ["cierre 12: nivel 2: la ronda 2 no sigue a un cierre que mande repetir la votación"]
@@ -295,44 +667,35 @@ mod tests {
     #[test]
     fn empate_repetido_y_elevado_con_un_conflicto() {
         // V4, configuración A: M3 declara un conflicto en la entrada 1.
+        let a = apertura("procedimiento_escrito");
+        let rondas = [
+            ronda_escrita(1, "2026-03-05T09:00:00Z", "2026-03-07T09:00:00Z"),
+            ronda_escrita(2, "2026-03-07T10:00:00Z", "2026-03-09T10:00:00Z"),
+        ];
         let empate = [("M1", "a_favor"), ("M2", "en_contra")];
         let primera = cierre(2, 2, true, false, "repetir");
         let segunda = cierre(2, 2, true, false, "elevado");
-        let inf = informe(
-            &apertura(),
-            &[
-                CierreLeido {
-                    i: 8,
-                    ronda: 1,
-                    cierre: &primera,
-                    votos: votos(&empate),
-                },
-                CierreLeido {
-                    i: 12,
-                    ronda: 2,
-                    cierre: &segunda,
-                    votos: votos(&empate),
-                },
-            ],
-            &[(1, "M3".to_string())],
+        let mut h = escrito_v1(
+            &a,
+            &rondas,
+            vec![leido(8, 1, &primera, &empate), leido(12, 2, &segunda, &empate)],
         );
+        h.cierres[1].fecha = "2026-03-09T10:00:00Z".into();
+        h.cierres[1].fechas_votos = votos(&[("M1", "2026-03-08T10:00:00Z"), ("M2", "2026-03-08T11:00:00Z")]);
+        h.conflictos.push(fechado(1, "M3", "2026-03-02T10:00:00Z"));
+        let inf = informe(JUNTA_A, &h);
         assert!(inf.fallos.is_empty(), "{:?}", inf.fallos);
-        assert_eq!(inf.ok.len(), 2);
+        assert_eq!(inf.ok.len(), 3);
     }
 
     #[test]
     fn el_voto_de_un_excluido_se_detecta() {
+        let a = apertura("procedimiento_escrito");
+        let rondas = [ronda_escrita(1, "2026-03-05T09:00:00Z", "2026-03-07T09:00:00Z")];
         let c = cierre(2, 2, true, true, "adoptado");
-        let inf = informe(
-            &apertura(),
-            &[CierreLeido {
-                i: 8,
-                ronda: 1,
-                cierre: &c,
-                votos: votos(V1),
-            }],
-            &[(1, "M3".to_string())],
-        );
+        let mut h = escrito_v1(&a, &rondas, vec![leido(8, 1, &c, V1)]);
+        h.conflictos.push(fechado(1, "M3", "2026-03-02T10:00:00Z"));
+        let inf = informe(JUNTA_A, &h);
         assert_eq!(
             inf.fallos,
             ["cierre 8: nivel 2: vota M3, que está excluido por un conflicto de intereses"]
@@ -340,21 +703,224 @@ mod tests {
     }
 
     #[test]
-    fn una_sesion_se_avisa_y_no_se_calcula() {
-        let mut a = apertura();
-        a["modalidad"] = json!("sesion");
+    fn un_voto_fuera_de_plazo_se_detecta() {
+        let a = apertura("procedimiento_escrito");
+        let rondas = [ronda_escrita(1, "2026-03-05T09:00:00Z", "2026-03-07T09:00:00Z")];
         let c = cierre(3, 3, true, true, "adoptado");
-        let inf = informe(
-            &a,
-            &[CierreLeido {
-                i: 8,
-                ronda: 1,
-                cierre: &c,
-                votos: votos(V1),
-            }],
-            &[],
+        let mut h = escrito_v1(&a, &rondas, vec![leido(8, 1, &c, V1)]);
+        h.cierres[0].fecha = "2026-03-07T12:00:00Z".into();
+        h.cierres[0]
+            .fechas_votos
+            .insert("M3".into(), "2026-03-07T10:00:00Z".into());
+        let inf = informe(JUNTA_A, &h);
+        assert_eq!(inf.fallos, ["nivel 2: plazos: M3 vota fuera de plazo en la ronda 1"]);
+    }
+
+    // --- La sesión (D23) ---
+
+    const CONVOCATORIA: &str = "c0nv";
+
+    fn de_sesion(i: usize, miembro: &str, fecha: &str) -> ActoDeSesion {
+        ActoDeSesion {
+            i,
+            miembro: miembro.into(),
+            convocatoria: CONVOCATORIA.into(),
+            en: None,
+            fecha: fecha.into(),
+        }
+    }
+
+    /// V2: M2 se opone (2), el procedimiento pasa a sesión (3), M1 convoca (4),
+    /// asisten M1 (5) y M2 (6), se abre la votación (7) y se cierra (10).
+    fn sesion_v2<'a>(
+        a: &'a Value,
+        convocatoria: &'a Value,
+        apertura_votacion: &'a Value,
+        c: &'a Value,
+        v: &[(&str, &str)],
+    ) -> Hechos<'a> {
+        let mut h = Hechos::new(a, "2026-03-02T09:00:00Z".into());
+        h.oposiciones.push(fechado(2, "M2", "2026-03-03T10:00:00Z"));
+        h.fines.push(FinLeido {
+            i: 3,
+            efecto: "pasa_a_sesion".into(),
+            fecha: "2026-03-03T10:05:00Z".into(),
+        });
+        h.convocatorias.push(ConvocatoriaDelRegistro {
+            i: 4,
+            hash: CONVOCATORIA.into(),
+            acto: convocatoria,
+            fecha: "2026-03-03T11:00:00Z".into(),
+        });
+        h.asistencias.push(de_sesion(5, "M1", "2026-03-06T18:00:00Z"));
+        h.asistencias.push(de_sesion(6, "M2", "2026-03-06T18:01:00Z"));
+        h.votaciones.push(AperturaLeida {
+            i: 7,
+            contenido: apertura_votacion,
+            fecha: "2026-03-06T18:10:00Z".into(),
+        });
+        let mut cierre = leido(10, 1, c, v);
+        cierre.fecha = "2026-03-06T18:30:00Z".into();
+        h.cierres.push(cierre);
+        h
+    }
+
+    fn convocatoria(forma: &str) -> Value {
+        json!({ "miembro": "M1", "forma": forma, "primera": "2026-03-06T18:00:00Z" })
+    }
+
+    fn apertura_en_sesion() -> Value {
+        json!({ "ronda": 1, "convocatoria": "primera" })
+    }
+
+    const V2: &[(&str, &str)] = &[("M1", "a_favor"), ("M2", "a_favor")];
+
+    #[test]
+    fn la_sesion_correcta_pasa() {
+        let (a, conv, av) = (
+            apertura("procedimiento_escrito"),
+            convocatoria("telematica"),
+            apertura_en_sesion(),
         );
-        assert!(inf.fallos.is_empty() && inf.ok.is_empty());
-        assert!(inf.avisos[0].contains("todavía no está en el registro"));
+        let c = cierre(3, 2, true, true, "adoptado");
+        let inf = informe(JUNTA_A, &sesion_v2(&a, &conv, &av, &c, V2));
+        assert!(inf.fallos.is_empty(), "{:?}", inf.fallos);
+        assert_eq!(
+            inf.ok,
+            [
+                "nivel 2: plazos del procedimiento escrito",
+                "nivel 2: plazos de la sesión convocada en la entrada 4",
+                "cierre 10: nivel 2: el resultado «adoptado» es el que dan las reglas"
+            ]
+        );
+        assert!(inf.avisos.is_empty(), "{:?}", inf.avisos);
+    }
+
+    #[test]
+    fn vota_quien_no_firmo_su_asistencia() {
+        let (a, conv, av) = (
+            apertura("procedimiento_escrito"),
+            convocatoria("telematica"),
+            apertura_en_sesion(),
+        );
+        let c = cierre(3, 3, true, true, "adoptado");
+        let inf = informe(JUNTA_A, &sesion_v2(&a, &conv, &av, &c, V1));
+        assert_eq!(
+            inf.fallos,
+            ["cierre 10: nivel 2: vota M3, que no asiste ni está representado"]
+        );
+    }
+
+    #[test]
+    fn quien_se_retira_antes_de_la_ronda_no_cuenta() {
+        let (a, conv, av) = (
+            apertura("procedimiento_escrito"),
+            convocatoria("telematica"),
+            apertura_en_sesion(),
+        );
+        // M2 se retira antes de abrir la votación: solo queda M1, y 1 de 3 no es quórum.
+        let c = cierre(3, 1, false, false, "sin_quorum");
+        let mut h = sesion_v2(&a, &conv, &av, &c, &[("M1", "a_favor")]);
+        h.asistencias[1].i = 5;
+        h.asistencias[0].i = 4;
+        h.retiradas.push(de_sesion(6, "M2", "2026-03-06T18:05:00Z"));
+        let inf = informe(JUNTA_A, &h);
+        assert!(inf.fallos.is_empty(), "{:?}", inf.fallos);
+        assert!(
+            inf.ok
+                .iter()
+                .any(|m| m.contains("«sin_quorum» es el que dan las reglas"))
+        );
+    }
+
+    #[test]
+    fn la_junta_no_admite_la_delegacion() {
+        let (a, conv, av) = (
+            apertura("procedimiento_escrito"),
+            convocatoria("telematica"),
+            apertura_en_sesion(),
+        );
+        let c = cierre(3, 3, true, true, "adoptado");
+        let mut h = sesion_v2(&a, &conv, &av, &c, V1);
+        let mut d = de_sesion(6, "M3", "2026-03-06T17:00:00Z");
+        d.en = Some("M1".into());
+        h.delegaciones.push(d);
+        let inf = informe(JUNTA_A, &h);
+        assert_eq!(
+            inf.fallos,
+            ["cierre 10: nivel 2: el órgano no admite la delegación de voto"]
+        );
+    }
+
+    #[test]
+    fn una_forma_de_sesion_que_el_organo_no_tiene() {
+        let (a, conv, av) = (
+            apertura("procedimiento_escrito"),
+            convocatoria("presencial"),
+            apertura_en_sesion(),
+        );
+        let c = cierre(3, 2, true, true, "adoptado");
+        let inf = informe(JUNTA_A, &sesion_v2(&a, &conv, &av, &c, V2));
+        assert_eq!(
+            inf.fallos,
+            ["nivel 2: plazos: el órgano no se reúne en sesión presencial"]
+        );
+    }
+
+    #[test]
+    fn una_votacion_en_sesion_sin_convocatoria() {
+        let (a, conv, av) = (
+            apertura("procedimiento_escrito"),
+            convocatoria("telematica"),
+            apertura_en_sesion(),
+        );
+        let c = cierre(3, 2, true, true, "adoptado");
+        let mut h = sesion_v2(&a, &conv, &av, &c, V2);
+        h.convocatorias.clear();
+        let inf = informe(JUNTA_A, &h);
+        assert_eq!(inf.fallos, ["nivel 2: la ronda 1 se vota en sesión sin convocatoria"]);
+    }
+
+    #[test]
+    fn la_asamblea_con_delegaciones_en_segunda_convocatoria() {
+        // Un asunto que se abre en sesión: S2 delega en S1, y se vota en segunda convocatoria.
+        let a = json!({
+            "modalidad": "sesion",
+            "asunto_detalle": { "tipo_de_asunto": "acuerdo" },
+            "censo": [
+                { "miembro": "S1", "cargo": "presidencia", "voto": true },
+                { "miembro": "S2", "cargo": "secretaria", "voto": true },
+                { "miembro": "S3", "voto": true },
+                { "miembro": "S4", "voto": true }
+            ]
+        });
+        let conv = json!({
+            "miembro": "S1", "forma": "mixta",
+            "primera": "2026-06-20T10:00:00Z", "segunda": "2026-06-20T11:00:00Z"
+        });
+        let av = json!({ "ronda": 1, "convocatoria": "segunda" });
+        let c = cierre(4, 2, true, true, "adoptado");
+        let mut h = Hechos::new(&a, "2026-05-29T10:00:00Z".into());
+        h.convocatorias.push(ConvocatoriaDelRegistro {
+            i: 1,
+            hash: CONVOCATORIA.into(),
+            acto: &conv,
+            fecha: "2026-05-30T10:00:00Z".into(),
+        });
+        let mut d = de_sesion(2, "S2", "2026-06-19T10:00:00Z");
+        d.en = Some("S1".into());
+        h.delegaciones.push(d);
+        h.asistencias.push(de_sesion(3, "S1", "2026-06-20T11:00:00Z"));
+        h.votaciones.push(AperturaLeida {
+            i: 4,
+            contenido: &av,
+            fecha: "2026-06-20T11:05:00Z".into(),
+        });
+        let mut cierre = leido(7, 1, &c, &[("S1", "a_favor"), ("S2", "a_favor")]);
+        cierre.fecha = "2026-06-20T11:30:00Z".into();
+        h.cierres.push(cierre);
+        let inf = informe(ASAMBLEA, &h);
+        assert!(inf.fallos.is_empty(), "{:?}", inf.fallos);
+        assert!(inf.ok.iter().any(|m| m.contains("«adoptado» es el que dan las reglas")));
     }
 }

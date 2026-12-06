@@ -5,7 +5,8 @@
 //! (`docs/registro/ejemplos/registro_ejemplo.py`). Además valida las reglas con
 //! el motor (paso 3) y avisa de los algoritmos en cuestión (D21). El nivel 2
 //! recalcula el resultado de cada cierre con el motor de reglas (`nivel2.rs`);
-//! va al final, para que el primer fallo sea el mismo que en Python.
+//! va al final, para que el primer fallo sea el mismo que en Python. Comprueba
+//! también los plazos y la sesión (D23).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,7 +16,9 @@ use crate::firmas::{ALGORITMOS_EN_CUESTION, Confianza, Fallo, Instancia, verific
 use crate::formato::{
     ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, de_hex, fecha_unix, hash_entrada, jcs, sha256_hex,
 };
-use crate::nivel2::{self, CierreLeido};
+use crate::nivel2::{
+    self, ActoDeSesion, AperturaLeida, CierreLeido, ConvocatoriaDelRegistro, Fechado, FinLeido, Hechos,
+};
 
 /// El resultado de verificar una exportación.
 #[derive(Debug, Clone, Default)]
@@ -173,7 +176,18 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
     let mut ultima_acta: Option<usize> = None;
     let mut votos_validos: BTreeMap<String, (usize, &Value)> = BTreeMap::new();
     let mut en_cuestion: BTreeMap<(String, String), usize> = BTreeMap::new();
-    let mut conflictos: Vec<(usize, String)> = Vec::new();
+    let mut oposiciones_validas: BTreeMap<String, usize> = BTreeMap::new();
+    let mut convocatorias_validas: BTreeMap<String, usize> = BTreeMap::new();
+    // Para el nivel 2: lo que pasó y cuándo, con la fecha de la cabecera (D23)
+    let fecha_de = |i: usize| -> String {
+        entradas[i]
+            .get("cabecera")
+            .and_then(|c| c.get("fecha"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let mut hechos = Hechos::new(a, fecha_de(0));
     for (i, e) in entradas.iter().enumerate() {
         let tipo = tipos[i];
         let Some(contenido) = e.get("contenido").filter(|c| !c.is_null()) else {
@@ -186,6 +200,13 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
         }
         if tipo == "acta" {
             ultima_acta = Some(i);
+        }
+        if tipo == "apertura_votacion" {
+            hechos.votaciones.push(AperturaLeida {
+                i,
+                contenido,
+                fecha: fecha_de(i),
+            });
         }
         let Some(acto) = contenido.get("acto") else { continue };
         let resultado = (|| -> Result<String, Fallo> {
@@ -212,6 +233,16 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
                 }
                 if tipo == "firma_acta" && ultima_acta.is_some_and(|u| vista < u) {
                     return Err(Fallo::new("quien firma el acta no vio su entrada"));
+                }
+                if matches!(tipo, "asistencia" | "retirada" | "delegacion") {
+                    let convocatoria = acto
+                        .get("convocatoria")
+                        .and_then(Value::as_str)
+                        .and_then(|c| convocatorias_validas.get(c))
+                        .ok_or_else(|| Fallo::new("el acto no apunta a una convocatoria anterior del registro"))?;
+                    if vista < *convocatoria {
+                        return Err(Fallo::new("quien firma no vio su convocatoria"));
+                    }
                 }
             }
             let miembro_id = texto(acto, "miembro")?;
@@ -258,13 +289,57 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
                 }
                 votos_validos.insert(cabezas[i].clone(), (i, acto));
             }
+            if tipo == "delegacion" {
+                if miembro.get("voto").and_then(Value::as_bool) != Some(true) {
+                    return Err(Fallo::new("delega quien no tiene voto"));
+                }
+                if !acto
+                    .get("en")
+                    .and_then(Value::as_str)
+                    .is_some_and(|en| censo.contains_key(en))
+                {
+                    return Err(Fallo::new("delega en quien no está en el censo"));
+                }
+            }
             Ok(format!("entrada {i} ({tipo}): firma de {miembro_id} con {metodo}"))
         })();
         match resultado {
             Ok(m) => {
                 inf.ok.push(m);
-                if tipo == "conflicto" {
-                    conflictos.push((i, texto(acto, "miembro")?.to_string()));
+                let miembro = texto(acto, "miembro")?.to_string();
+                let fechado = Fechado {
+                    i,
+                    miembro: miembro.clone(),
+                    fecha: fecha_de(i),
+                };
+                let de_sesion = || -> Result<ActoDeSesion, Fallo> {
+                    Ok(ActoDeSesion {
+                        i,
+                        miembro: miembro.clone(),
+                        convocatoria: texto(acto, "convocatoria")?.to_string(),
+                        en: acto.get("en").and_then(Value::as_str).map(str::to_string),
+                        fecha: fecha_de(i),
+                    })
+                };
+                match tipo {
+                    "conflicto" => hechos.conflictos.push(fechado),
+                    "oposicion" => {
+                        oposiciones_validas.insert(cabezas[i].clone(), i);
+                        hechos.oposiciones.push(fechado);
+                    }
+                    "convocatoria" => {
+                        convocatorias_validas.insert(cabezas[i].clone(), i);
+                        hechos.convocatorias.push(ConvocatoriaDelRegistro {
+                            i,
+                            hash: cabezas[i].clone(),
+                            acto,
+                            fecha: fecha_de(i),
+                        });
+                    }
+                    "asistencia" => hechos.asistencias.push(de_sesion()?),
+                    "retirada" => hechos.retiradas.push(de_sesion()?),
+                    "delegacion" => hechos.delegaciones.push(de_sesion()?),
+                    _ => {}
                 }
             }
             Err(f) => inf.fallos.push(format!("entrada {i} ({tipo}): {}", f.0)),
@@ -276,6 +351,37 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
         ));
     }
 
+    // El fin del procedimiento escrito cita oposiciones válidas y anteriores (D23)
+    for (i, e) in entradas.iter().enumerate() {
+        let Some(fin) = e
+            .get("contenido")
+            .filter(|c| !c.is_null() && tipos[i] == "fin_procedimiento_escrito")
+        else {
+            continue;
+        };
+        let citadas = lista(fin, "oposiciones")?;
+        let mal = citadas.iter().any(|ho| {
+            ho.as_str()
+                .and_then(|ho| oposiciones_validas.get(ho))
+                .is_none_or(|j| *j >= i)
+        });
+        let efecto = texto(fin, "efecto")?;
+        if mal {
+            inf.fallos.push(format!(
+                "entrada {i} (fin_procedimiento_escrito): cita una oposición que no es válida o no existe"
+            ));
+        } else {
+            inf.ok.push(format!(
+                "entrada {i} (fin_procedimiento_escrito): {efecto}; cita oposiciones firmadas y anteriores"
+            ));
+        }
+        hechos.fines.push(FinLeido {
+            i,
+            efecto: efecto.to_string(),
+            fecha: fecha_de(i),
+        });
+    }
+
     // 6. Recuento del cierre
     let mut cierres: Vec<CierreLeido<'_>> = Vec::new();
     for (i, e) in entradas.iter().enumerate() {
@@ -284,15 +390,16 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
         };
         let ronda = entero(cierre, "ronda")?;
         let contados: Vec<&str> = lista(cierre, "votos")?.iter().filter_map(Value::as_str).collect();
-        let mut ultimo: BTreeMap<&str, &Value> = BTreeMap::new();
+        // miembro -> (entrada, acto) del último voto que cuenta
+        let mut ultimo: BTreeMap<&str, (usize, &Value)> = BTreeMap::new();
         for hv in &contados {
             match votos_validos.get(*hv) {
                 None => inf
                     .fallos
                     .push(format!("cierre {i}: cuenta un voto que no es válido o no existe")),
-                Some((_, v)) if v.get("ronda").and_then(Value::as_i64) == Some(ronda) => {
+                Some((j, v)) if v.get("ronda").and_then(Value::as_i64) == Some(ronda) => {
                     // si se permite cambiar el voto, vale el último
-                    ultimo.insert(texto(v, "miembro")?, v);
+                    ultimo.insert(texto(v, "miembro")?, (*j, v));
                 }
                 Some(_) => {}
             }
@@ -305,7 +412,7 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
                 .push(format!("cierre {i}: deja fuera votos válidos de la ronda"));
         }
         let mut recuento: BTreeMap<&str, u64> = [("a_favor", 0), ("en_contra", 0), ("abstencion", 0)].into();
-        for v in ultimo.values() {
+        for (_, v) in ultimo.values() {
             match recuento.get_mut(texto(v, "opcion")?) {
                 Some(n) => *n += 1,
                 None => inf
@@ -315,13 +422,20 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
         }
         let votos = ultimo
             .iter()
-            .map(|(m, v)| Ok(((*m).to_string(), texto(v, "opcion")?.to_string())))
+            .map(|(m, (_, v))| Ok(((*m).to_string(), texto(v, "opcion")?.to_string())))
             .collect::<Result<_, Fallo>>()?;
+        // La fecha de cada voto que cuenta: la de la cabecera de su entrada.
+        let fechas_votos = ultimo
+            .iter()
+            .map(|(m, (j, _))| ((*m).to_string(), fecha_de(*j)))
+            .collect();
         cierres.push(CierreLeido {
             i,
             ronda,
             cierre,
             votos,
+            fecha: fecha_de(i),
+            fechas_votos,
         });
         let recuento = json!(recuento);
         if Some(&recuento) != cierre.get("recuento") {
@@ -404,8 +518,9 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
         ));
     }
 
-    // Nivel 2: el resultado de cada cierre
-    nivel2::comprobar(inf, reglas_validas.as_ref(), a, &cierres, &conflictos);
+    // Nivel 2: los plazos y el resultado de cada cierre
+    hechos.cierres = cierres;
+    nivel2::comprobar(inf, reglas_validas.as_ref(), &hechos);
     Ok(())
 }
 

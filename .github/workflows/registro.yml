@@ -24,12 +24,12 @@ jobs:
       - run: python3 -m venv /tmp/venv && /tmp/venv/bin/pip install cryptography==50.0.2
       - run: /tmp/venv/bin/python docs/registro/ejemplos/registro_ejemplo.py comprobar
       - run: /tmp/venv/bin/python docs/registro/ejemplos/registro_ejemplo.py manipular
-      - name: el ejemplo es el que genera el script
+      - name: los ejemplos son los que genera el script
         run: |
           /tmp/venv/bin/python docs/registro/ejemplos/registro_ejemplo.py generar --salida /tmp/regenerado
-          diff docs/registro/ejemplos/v1-a1.json /tmp/regenerado/v1-a1.json
-          diff docs/registro/ejemplos/v1-a1-acta.txt /tmp/regenerado/v1-a1-acta.txt
-          diff docs/registro/ejemplos/confianza-de-prueba.json /tmp/regenerado/confianza-de-prueba.json
+          for f in v1-a1.json v1-a1-acta.txt v2-a1.json v2-a1-acta.txt confianza-de-prueba.json; do
+            diff docs/registro/ejemplos/$f /tmp/regenerado/$f
+          done
       - name: los vectores de manipulación son los que genera el script
         run: |
           /tmp/venv/bin/python docs/registro/ejemplos/registro_ejemplo.py manipular --salida /tmp/manipulaciones

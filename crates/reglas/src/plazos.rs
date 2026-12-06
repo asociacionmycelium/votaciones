@@ -99,6 +99,9 @@ pub struct ConvocatoriaLeida {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VotacionEnSesion {
+    /// El número de la ronda en el asunto. Si no se da, el orden en la sesión.
+    #[serde(default)]
+    pub ronda: Option<u32>,
     /// En qué convocatoria se vota.
     pub convocatoria: NumeroDeConvocatoria,
     /// Cuándo se abre.
@@ -436,7 +439,7 @@ pub fn comprobar_sesion(reglas: &Reglas, s: &SesionLeida) -> Comprobacion {
         }
     }
     for (n, v) in s.votaciones.iter().enumerate() {
-        let ronda = n + 1;
+        let ronda = v.ronda.map_or(n + 1, |r| usize::try_from(r).unwrap_or(usize::MAX));
         let Some(apertura) = leer_fecha(&mut c, &v.apertura) else {
             continue;
         };

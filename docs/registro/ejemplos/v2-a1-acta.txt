@@ -1,0 +1,20 @@
+Acta del acuerdo A-1 · Junta de prueba · Asociación de Ejemplo
+(Ejemplo con datos inventados.)
+
+Sistema seguido: sesión telemática. El asunto se abrió por procedimiento escrito;
+  M2 se opuso dentro del plazo y el asunto pasó a sesión.
+Convocatoria: la Presidencia (M1), el 2026-03-03T11:00:00Z, para el 2026-03-06T18:00:00Z, en primera
+  convocatoria.
+Asunto: contratar un servicio de alojamiento para la web de la asociación.
+Propuesta votada: versión v1 (entrada 1 del registro).
+Asistentes: M1, Presidencia; M2, Secretaría. No asiste: M3, Tesorería.
+Votos (nominal):
+  M1, Presidencia: a favor
+  M2, Secretaría: a favor
+Exclusiones por conflicto de intereses: ninguna.
+Oposiciones al procedimiento escrito: M2.
+Quórum: 2 de 3 miembros con derecho a voto.
+Resultado: acuerdo adoptado por mayoría (2 a favor, 0 en contra).
+Fecha del último voto: 2026-03-06T18:16:00Z.
+Levanta el acta: la Secretaría (M2). Visto bueno: la Presidencia (M1).
+Integridad: registro 7def0c4da3c5b33d0bb5c0ca0943e19d33b32521f8f576b1ae84be77e5e0a9b5 · sello 16390afc76c58a0619a8fd81b2e0a7e924da2c14faee5b3763edbf0b29325456

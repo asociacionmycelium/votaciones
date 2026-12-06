@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """Ejemplo del registro de un asunto (docs/registro/README.md).
 
-Genera y comprueba la exportación del asunto A-1 en la variante V1 del
-escenario de referencia (docs/escenarios/acuerdo-de-referencia.md).
+Genera y comprueba la exportación del asunto A-1 en dos variantes del
+escenario de referencia (docs/escenarios/acuerdo-de-referencia.md):
+- V1: por escrito, sin oposición;
+- V2: M2 se opone, el asunto pasa a sesión y se vota en ella (D23).
 
 Todo es inventado. Las claves, los certificados y los valores secretos salen
 de semillas de prueba publicadas aquí, para que el ejemplo se pueda
 reproducir byte a byte. NO SON SECRETOS: nunca se usan fuera de este ejemplo.
 
 Uso:
-  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json, v1-a1-acta.txt y
-                                                confianza-de-prueba.json
+  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json, v2-a1.json, sus actas
+                                                y confianza-de-prueba.json
   registro_ejemplo.py comprobar [EXPORTACION] [--acta FICHERO]
-                                                verificador de nivel 1
+                                                verificador de nivel 1; sin argumentos,
+                                                comprueba los dos ejemplos
   registro_ejemplo.py manipular [--salida DIR]  cambia el ejemplo de varias formas
                                                 y comprueba que cada cambio se detecta;
                                                 con --salida, escribe cada caso como
@@ -45,10 +48,7 @@ from cryptography.x509.oid import NameOID
 
 AQUI = Path(__file__).resolve().parent
 REGLAS = AQUI.parent.parent / "modelo-de-reglas" / "ejemplos" / "junta-de-prueba-a.yaml"
-EXPORTACION = "v1-a1.json"
-ACTA = "v1-a1-acta.txt"
 CONFIANZA = "confianza-de-prueba.json"
-MANIPULACIONES = "manipulaciones"
 
 
 def escribir_json(ruta: Path, obj) -> None:
@@ -284,143 +284,243 @@ COMENTARIO_M2 = ("Propongo una enmienda: exigir copias de seguridad diarias y qu
                  "servidores estén en la Unión Europea.")
 
 
-def generar(salida: Path) -> None:
-    ac_cert, ac_clave = ac_de_prueba()
-    claves = {m: clave_ec(f"webauthn/{m}") for m in ("M1", "M2")}
-    credenciales = {m: b64u(bytes_de(f"credencial/{m}", 16)) for m in ("M1", "M2")}
-    clave_m3 = clave_rsa("certificado/M3")
-    cert_m3 = certificado("M3 (miembro inventado)", clave_m3, NOMBRE_AC, ac_clave, 1001, ca=False)
-    contadores = {"M1": 0, "M2": 0}
+class Material:
+    """Las claves, el censo y la AC del ejemplo: los mismos en todas las variantes."""
 
-    def firmar(acto: dict) -> dict:
+    def __init__(self) -> None:
+        self.ac_cert, self.ac_clave = ac_de_prueba()
+        self.claves = {m: clave_ec(f"webauthn/{m}") for m in ("M1", "M2")}
+        self.credenciales = {m: b64u(bytes_de(f"credencial/{m}", 16)) for m in ("M1", "M2")}
+        self.clave_m3 = clave_rsa("certificado/M3")
+        self.cert_m3 = certificado("M3 (miembro inventado)", self.clave_m3, NOMBRE_AC, self.ac_clave, 1001, ca=False)
+        self.reglas_yaml = REGLAS.read_text(encoding="utf-8")
+        self.censo = [
+            {"miembro": "M1", "cargo": "presidencia", "voto": True, "credenciales": [
+                {"metodo": "webauthn", "id": self.credenciales["M1"], "alg": "ES256",
+                 "clave_publica": spki(self.claves["M1"])}]},
+            {"miembro": "M2", "cargo": "secretaria", "voto": True, "credenciales": [
+                {"metodo": "webauthn", "id": self.credenciales["M2"], "alg": "ES256",
+                 "clave_publica": spki(self.claves["M2"])}]},
+            {"miembro": "M3", "cargo": "tesoreria", "voto": True, "credenciales": [
+                {"metodo": "certificado", "certificado": b64u(self.cert_m3.public_bytes(serialization.Encoding.DER))}]},
+        ]
+
+
+class Asunto:
+    """El registro de un asunto mientras se construye.
+
+    `prefijo` separa los nonces de cada variante. La V1 no lleva prefijo, para
+    que su exportación siga igual byte a byte.
+    """
+
+    def __init__(self, mat: Material, prefijo: str = "") -> None:
+        self.mat = mat
+        self.prefijo = prefijo
+        self.contadores = {"M1": 0, "M2": 0}
+        self.entradas: list[dict] = []
+        self.sellos: list[dict] = []
+        self.base = {"formato": ETIQUETA_ACTO, "organo": "junta_de_prueba", "asunto": "A-1"}
+        self.h_apertura = ""
+
+    def firmar(self, acto: dict) -> dict:
         m = acto["miembro"]
         if m == "M3":
-            return firmar_certificado(acto, cert_m3, clave_m3)
-        contadores[m] += 1
-        return firmar_webauthn(acto, claves[m], credenciales[m], contadores[m])
+            return firmar_certificado(acto, self.mat.cert_m3, self.mat.clave_m3)
+        self.contadores[m] += 1
+        return firmar_webauthn(acto, self.mat.claves[m], self.mat.credenciales[m], self.contadores[m])
 
-    reglas_yaml = REGLAS.read_text(encoding="utf-8")
-    censo = [
-        {"miembro": "M1", "cargo": "presidencia", "voto": True, "credenciales": [
-            {"metodo": "webauthn", "id": credenciales["M1"], "alg": "ES256", "clave_publica": spki(claves["M1"])}]},
-        {"miembro": "M2", "cargo": "secretaria", "voto": True, "credenciales": [
-            {"metodo": "webauthn", "id": credenciales["M2"], "alg": "ES256", "clave_publica": spki(claves["M2"])}]},
-        {"miembro": "M3", "cargo": "tesoreria", "voto": True, "credenciales": [
-            {"metodo": "certificado", "certificado": b64u(cert_m3.public_bytes(serialization.Encoding.DER))}]},
-    ]
-
-    entradas: list[dict] = []
-    sellos: list[dict] = []
-
-    def anadir(tipo: str, cuando: str, contenido: dict) -> str:
-        n = len(entradas)
-        nonce = bytes_de(f"nonce/entrada/{n}", 32)
+    def anadir(self, tipo: str, cuando: str, contenido: dict) -> str:
+        n = len(self.entradas)
+        nonce = bytes_de(f"{self.prefijo}nonce/entrada/{n}", 32)
         cabecera = {
             "organo": "junta_de_prueba", "asunto": "A-1", "n": n, "tipo": tipo, "fecha": cuando,
-            "anterior": hash_entrada(entradas[-1]["cabecera"]) if entradas else None,
+            "anterior": hash_entrada(self.entradas[-1]["cabecera"]) if self.entradas else None,
             "contenido": compromiso_contenido(nonce, contenido),
         }
-        entradas.append({"cabecera": cabecera, "contenido": contenido, "nonce": nonce.hex()})
+        self.entradas.append({"cabecera": cabecera, "contenido": contenido, "nonce": nonce.hex()})
         return hash_entrada(cabecera)
 
-    def cabeza() -> str:
+    def cabeza(self) -> str:
         # La cabeza del registro que la interfaz enseña a quien va a firmar (D18)
-        return hash_entrada(entradas[-1]["cabecera"])
+        return hash_entrada(self.entradas[-1]["cabecera"])
 
-    def sellar(fase: str, cuando: str) -> dict:
-        cabeza = hash_entrada(entradas[-1]["cabecera"])
-        nonce = bytes_de(f"nonce/sello/{fase}", 32)
+    def acto(self, tipo: str, cuando: str, campos: dict) -> str:
+        """Un acto firmado por `campos["miembro"]`, que vio la cabeza actual.
+
+        Los campos van en el orden en que se dan (el JSON del ejemplo lo conserva).
+        """
+        acto = {**self.base, "tipo": tipo, "apertura": self.h_apertura, "cabeza": self.cabeza(),
+                **campos, "fecha": cuando}
+        return self.anadir(tipo, cuando, {"acto": acto, "firma": self.firmar(acto)})
+
+    def sellar(self, fase: str, cuando: str) -> dict:
+        cabeza = self.cabeza()
+        nonce = bytes_de(f"{self.prefijo}nonce/sello/{fase}", 32)
         sello = {
-            "fase": fase, "fecha": cuando, "hasta_n": len(entradas) - 1, "cabeza": cabeza,
+            "fase": fase, "fecha": cuando, "hasta_n": len(self.entradas) - 1, "cabeza": cabeza,
             "nonce": nonce.hex(), "compromiso": compromiso_sello(nonce, cabeza),
             "pruebas": [{"servicio": "opentimestamps", "prueba": None,
                          "nota": "no sellado en el ejemplo: no se envía nada a servicios públicos"}],
         }
-        sellos.append(sello)
+        self.sellos.append(sello)
         return sello
 
-    base = {"formato": ETIQUETA_ACTO, "organo": "junta_de_prueba", "asunto": "A-1"}
+    def abrir(self, cuando: str, **campos) -> None:
+        """La apertura, firmada por quien abre (M1)."""
+        acto = {**self.base, "tipo": "apertura", "miembro": "M1", "fecha": cuando,
+                "asunto_detalle": {"tipo_de_asunto": "acuerdo",
+                                   "titulo": "Contratar un servicio de alojamiento para la web de la asociación"},
+                **campos,
+                "reglas": {"fichero": REGLAS.name, "sha256": sha256_hex(self.mat.reglas_yaml.encode()),
+                           "version_esquema": 1},
+                "instancia": {"origen": ORIGEN, "rp_id": RP_ID},
+                "deliberacion": {"herramienta": "loomio", "hilo": "threads/41"},
+                "censo": self.mat.censo}
+        self.h_apertura = self.anadir("apertura", cuando, {"acto": acto, "firma": self.firmar(acto)})
 
-    # 0. Apertura, firmada por quien abre (M1)
-    acto = {**base, "tipo": "apertura", "miembro": "M1", "fecha": fecha(0),
-            "asunto_detalle": {"tipo_de_asunto": "acuerdo",
-                               "titulo": "Contratar un servicio de alojamiento para la web de la asociación"},
-            "modalidad": "procedimiento_escrito",
-            "calendario": {"deliberacion_hasta": fecha(3), "votacion_hasta": fecha(5)},
-            "reglas": {"fichero": REGLAS.name, "sha256": sha256_hex(reglas_yaml.encode()), "version_esquema": 1},
-            "instancia": {"origen": ORIGEN, "rp_id": RP_ID},
-            "deliberacion": {"herramienta": "loomio", "hilo": "threads/41"},
-            "censo": censo}
-    h_apertura = anadir("apertura", fecha(0), {"acto": acto, "firma": firmar(acto)})
-    sellar("apertura", fecha(0, minutos=1))
+    def version(self, version: str, texto: str, cuando: str) -> str:
+        """Una versión de la propuesta que la capa lee de la deliberación (D10)."""
+        return self.anadir("version_propuesta", cuando, {
+            "version": version, "texto": texto, "sha256_texto": sha256_hex(texto.encode()),
+            "origen": {"herramienta": "loomio", "recurso": "polls/7", "leido": cuando}})
+
+    def cerrar_con_acta(self, cierre: dict, cuando: str, plantilla: str, **datos_acta) -> str:
+        """El cierre, el acta y sus dos firmas: la levanta M2 y la visa M1. Devuelve el acta."""
+        self.anadir("cierre", cuando, cierre)
+        sello_cierre = self.sellar("cierre", desplazar(cuando, minutos=1))
+        acta = plantilla.format(cabeza=sello_cierre["cabeza"], compromiso=sello_cierre["compromiso"], **datos_acta)
+        sha_acta = sha256_hex(acta.encode())
+        self.anadir("acta", desplazar(cuando, horas=1), {"sha256_acta": sha_acta, "cierre_cabeza": sello_cierre["cabeza"]})
+        for m, papel, horas in (("M2", "levanta", 2), ("M1", "visa", 3)):
+            self.acto("firma_acta", desplazar(cuando, horas=horas),
+                      {"sha256_acta": sha_acta, "papel": papel, "miembro": m})
+        self.sellar("acta_visada", desplazar(cuando, horas=3, minutos=1))
+        return acta
+
+    def exportacion(self) -> dict:
+        return {
+            "formato": "votaciones/v1/exportacion",
+            "nota": "Ejemplo con datos inventados. Claves y valores secretos derivados de semillas publicadas: no son secretos.",
+            "organo": "junta_de_prueba", "asunto": "A-1",
+            "reglas": {"fichero": REGLAS.name, "yaml": self.mat.reglas_yaml},
+            "entradas": self.entradas,
+            "sellos": self.sellos,
+        }
+
+
+def desplazar(fecha_rfc: str, horas: int = 0, minutos: int = 0) -> str:
+    f = dt.datetime.strptime(fecha_rfc, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+    return (f + dt.timedelta(hours=horas, minutes=minutos)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def variante_v1(mat: Material) -> tuple[dict, str]:
+    """V1: sin oposición, por escrito; el acuerdo se adopta."""
+    a = Asunto(mat)
+    # 0. Apertura
+    a.abrir(fecha(0), modalidad="procedimiento_escrito",
+            calendario={"deliberacion_hasta": fecha(3), "votacion_hasta": fecha(5)})
+    a.sellar("apertura", fecha(0, minutos=1))
 
     # 1-3. Lo que la capa lee de la deliberación (D10)
-    anadir("version_propuesta", fecha(0, minutos=5), {
-        "version": "v1", "texto": TEXTO_V1, "sha256_texto": sha256_hex(TEXTO_V1.encode()),
-        "origen": {"herramienta": "loomio", "recurso": "polls/7", "leido": fecha(0, minutos=5)}})
-    anadir("lectura_deliberacion", fecha(1, horas=1), {
+    a.version("v1", TEXTO_V1, fecha(0, minutos=5))
+    a.anadir("lectura_deliberacion", fecha(1, horas=1), {
         "origen": {"herramienta": "loomio", "recurso": "threads/41/items", "leido": fecha(1, horas=1)},
         "elementos": [{"id": "comments/5", "tipo": "comentario", "autor": "M2", "fecha": fecha(1, minutos=30),
                        "texto": COMENTARIO_M2, "sha256_texto": sha256_hex(COMENTARIO_M2.encode())}]})
-    h_v2 = anadir("version_propuesta", fecha(2, horas=1), {
-        "version": "v2", "texto": TEXTO_V2, "sha256_texto": sha256_hex(TEXTO_V2.encode()),
-        "origen": {"herramienta": "loomio", "recurso": "polls/7", "leido": fecha(2, horas=1)}})
+    h_v2 = a.version("v2", TEXTO_V2, fecha(2, horas=1))
 
     # 4. Apertura de la votación: fija el texto
-    anadir("apertura_votacion", fecha(3), {
+    a.anadir("apertura_votacion", fecha(3), {
         "ronda": 1, "version": "v2", "entrada_version": h_v2, "sha256_texto": sha256_hex(TEXTO_V2.encode()),
         "hasta": fecha(5), "oposiciones_en_plazo": 0})
-    sellar("apertura_votacion", fecha(3, minutos=1))
+    a.sellar("apertura_votacion", fecha(3, minutos=1))
 
     # 5-7. Votos firmados
-    votos = []
-    for m, opcion, cuando in (("M1", "a_favor", fecha(3, horas=2)),
-                              ("M2", "a_favor", fecha(4, horas=1)),
-                              ("M3", "en_contra", fecha(4, horas=5))):
-        acto = {**base, "tipo": "voto", "apertura": h_apertura, "cabeza": cabeza(), "ronda": 1,
-                "sha256_texto": sha256_hex(TEXTO_V2.encode()), "miembro": m, "opcion": opcion, "fecha": cuando}
-        votos.append(anadir("voto", cuando, {"acto": acto, "firma": firmar(acto)}))
+    votos = [a.acto("voto", cuando, {"ronda": 1, "sha256_texto": sha256_hex(TEXTO_V2.encode()),
+                                     "miembro": m, "opcion": opcion})
+             for m, opcion, cuando in (("M1", "a_favor", fecha(3, horas=2)),
+                                       ("M2", "a_favor", fecha(4, horas=1)),
+                                       ("M3", "en_contra", fecha(4, horas=5)))]
 
-    # 8. Cierre: recuento y resultado (el resultado se recalcula en el nivel 2)
-    anadir("cierre", fecha(5), {
+    # 8-11. Cierre (el resultado se recalcula en el nivel 2), acta y sus firmas
+    acta = a.cerrar_con_acta({
         "ronda": 1, "votos": votos,
         "recuento": {"a_favor": 2, "en_contra": 1, "abstencion": 0},
         "quorum": {"base": 3, "asistentes": 3, "cumple": True},
         "mayoria": {"cumple": True},
-        "resultado": "adoptado"})
-    sello_cierre = sellar("cierre", fecha(5, minutos=1))
+        "resultado": "adoptado"}, fecha(5), ACTA_PLANTILLA, ultimo_voto=fecha(4, horas=5))
+    return a.exportacion(), acta
 
-    # 9-11. Acta, que se levanta y se visa
-    acta = ACTA_PLANTILLA.format(cabeza=sello_cierre["cabeza"], compromiso=sello_cierre["compromiso"],
-                                 ultimo_voto=fecha(4, horas=5))
-    sha_acta = sha256_hex(acta.encode())
-    anadir("acta", fecha(5, horas=1), {"sha256_acta": sha_acta, "cierre_cabeza": sello_cierre["cabeza"]})
-    for m, papel, cuando in (("M2", "levanta", fecha(5, horas=2)), ("M1", "visa", fecha(5, horas=3))):
-        acto = {**base, "tipo": "firma_acta", "apertura": h_apertura, "cabeza": cabeza(), "sha256_acta": sha_acta,
-                "papel": papel, "miembro": m, "fecha": cuando}
-        anadir("firma_acta", cuando, {"acto": acto, "firma": firmar(acto)})
-    sellar("acta_visada", fecha(5, horas=3, minutos=1))
 
-    exportacion = {
-        "formato": "votaciones/v1/exportacion",
-        "nota": "Ejemplo con datos inventados. Claves y valores secretos derivados de semillas publicadas: no son secretos.",
-        "organo": "junta_de_prueba", "asunto": "A-1",
-        "reglas": {"fichero": REGLAS.name, "yaml": reglas_yaml},
-        "entradas": entradas,
-        "sellos": sellos,
-    }
+def variante_v2(mat: Material) -> tuple[dict, str]:
+    """V2: M2 se opone, el asunto pasa a sesión y se adopta en ella. M3 no asiste."""
+    a = Asunto(mat, prefijo="v2/")
+    # 0-1. Apertura por escrito y la propuesta
+    a.abrir(fecha(0), modalidad="procedimiento_escrito",
+            calendario={"deliberacion_hasta": fecha(3), "votacion_hasta": fecha(5)})
+    a.sellar("apertura", fecha(0, minutos=1))
+    h_v1 = a.version("v1", TEXTO_V1, fecha(0, minutos=5))
+
+    # 2-3. M2 se opone, y el procedimiento escrito termina: el asunto pasa a sesión
+    h_oposicion = a.acto("oposicion", fecha(1, horas=1), {"miembro": "M2"})
+    a.anadir("fin_procedimiento_escrito", fecha(1, horas=1, minutos=5),
+             {"efecto": "pasa_a_sesion", "oposiciones": [h_oposicion]})
+    a.sellar("fin_procedimiento_escrito", fecha(1, horas=1, minutos=6))
+
+    # 4. La Presidencia convoca una sesión telemática con más de 72 horas de antelación
+    sesion = fecha(4, horas=9)
+    h_convocatoria = a.acto("convocatoria", fecha(1, horas=2), {
+        "miembro": "M1", "forma": "telematica", "primera": sesion, "canales": ["plataforma", "correo_electronico"]})
+
+    # 5-6. Asisten M1 y M2; M3 no
+    for m, minuto in (("M1", 0), ("M2", 1)):
+        a.acto("asistencia", desplazar(sesion, minutos=minuto), {"convocatoria": h_convocatoria, "miembro": m})
+
+    # 7. Apertura de la votación en sesión, en primera convocatoria
+    a.anadir("apertura_votacion", desplazar(sesion, minutos=10), {
+        "ronda": 1, "version": "v1", "entrada_version": h_v1, "sha256_texto": sha256_hex(TEXTO_V1.encode()),
+        "convocatoria": "primera"})
+    a.sellar("apertura_votacion", desplazar(sesion, minutos=11))
+
+    # 8-9. Votos
+    votos = [a.acto("voto", desplazar(sesion, minutos=minuto), {
+        "ronda": 1, "sha256_texto": sha256_hex(TEXTO_V1.encode()), "miembro": m, "opcion": "a_favor"})
+             for m, minuto in (("M1", 15), ("M2", 16))]
+
+    # 10-13. Cierre, acta y sus firmas
+    acta = a.cerrar_con_acta({
+        "ronda": 1, "votos": votos,
+        "recuento": {"a_favor": 2, "en_contra": 0, "abstencion": 0},
+        "quorum": {"base": 3, "asistentes": 2, "cumple": True},
+        "mayoria": {"cumple": True},
+        "resultado": "adoptado"}, desplazar(sesion, minutos=30), ACTA_PLANTILLA_V2,
+        convocatoria=fecha(1, horas=2), sesion=sesion, ultimo_voto=desplazar(sesion, minutos=16))
+    return a.exportacion(), acta
+
+
+VARIANTES = {
+    "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt"),
+    "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt"),
+}
+
+
+def generar(salida: Path) -> None:
+    mat = Material()
+    salida.mkdir(parents=True, exist_ok=True)
+    for construir, fichero, fichero_acta in VARIANTES.values():
+        exportacion, acta = construir(mat)
+        escribir_json(salida / fichero, exportacion)
+        (salida / fichero_acta).write_text(acta, encoding="utf-8")
+        print(f"escrito {salida / fichero} y {salida / fichero_acta}")
     # El ancla de confianza va aparte de la exportación: quien verifica no la toma
     # de lo que le da el servidor. En producción es la Lista de confianza de la UE.
     confianza = {
         "formato": "votaciones/v1/confianza",
         "nota": "AC inventada para el ejemplo. No es real ni sirve fuera de él.",
-        "certificados": [b64u(ac_cert.public_bytes(serialization.Encoding.DER))],
+        "certificados": [b64u(mat.ac_cert.public_bytes(serialization.Encoding.DER))],
     }
-    salida.mkdir(parents=True, exist_ok=True)
-    escribir_json(salida / EXPORTACION, exportacion)
-    (salida / ACTA).write_text(acta, encoding="utf-8")
     escribir_json(salida / CONFIANZA, confianza)
-    print(f"escrito {salida / EXPORTACION}, {salida / ACTA} y {salida / CONFIANZA}")
+    print(f"escrito {salida / CONFIANZA}")
 
 
 ACTA_PLANTILLA = """\
@@ -438,6 +538,29 @@ Votos (nominal):
 Exclusiones por conflicto de intereses: ninguna.
 Quórum: 3 de 3 miembros con derecho a voto.
 Resultado: acuerdo adoptado por mayoría (2 a favor, 1 en contra).
+Fecha del último voto: {ultimo_voto}.
+Levanta el acta: la Secretaría (M2). Visto bueno: la Presidencia (M1).
+Integridad: registro {cabeza} · sello {compromiso}
+"""
+
+ACTA_PLANTILLA_V2 = """\
+Acta del acuerdo A-1 · Junta de prueba · Asociación de Ejemplo
+(Ejemplo con datos inventados.)
+
+Sistema seguido: sesión telemática. El asunto se abrió por procedimiento escrito;
+  M2 se opuso dentro del plazo y el asunto pasó a sesión.
+Convocatoria: la Presidencia (M1), el {convocatoria}, para el {sesion}, en primera
+  convocatoria.
+Asunto: contratar un servicio de alojamiento para la web de la asociación.
+Propuesta votada: versión v1 (entrada 1 del registro).
+Asistentes: M1, Presidencia; M2, Secretaría. No asiste: M3, Tesorería.
+Votos (nominal):
+  M1, Presidencia: a favor
+  M2, Secretaría: a favor
+Exclusiones por conflicto de intereses: ninguna.
+Oposiciones al procedimiento escrito: M2.
+Quórum: 2 de 3 miembros con derecho a voto.
+Resultado: acuerdo adoptado por mayoría (2 a favor, 0 en contra).
 Fecha del último voto: {ultimo_voto}.
 Levanta el acta: la Secretaría (M2). Visto bueno: la Presidencia (M1).
 Integridad: registro {cabeza} · sello {compromiso}
@@ -551,6 +674,8 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, silencioso: bool = Fals
     rondas_desde: dict[int, int] = {}  # ronda -> entrada de su apertura_votacion
     ultima_acta = -1
     votos_validos: dict[str, dict] = {}
+    oposiciones_validas: dict[str, int] = {}  # hash de la entrada -> número
+    convocatorias: dict[str, int] = {}  # hash de la entrada -> número (D23)
     for i, e in enumerate(entradas):
         tipo = e["cabecera"]["tipo"]
         if e["contenido"] is None:
@@ -579,6 +704,11 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, silencioso: bool = Fals
                     raise Fallo("quien vota no vio la apertura de su ronda")
                 if tipo == "firma_acta" and vista < ultima_acta:
                     raise Fallo("quien firma el acta no vio su entrada")
+                if tipo in ("asistencia", "retirada", "delegacion"):
+                    if acto.get("convocatoria") not in convocatorias:
+                        raise Fallo("el acto no apunta a una convocatoria anterior del registro")
+                    if vista < convocatorias[acto["convocatoria"]]:
+                        raise Fallo("quien firma no vio su convocatoria")
             miembro = censo.get(acto["miembro"])
             if miembro is None:
                 raise Fallo("quien firma no está en el censo")
@@ -600,9 +730,28 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, silencioso: bool = Fals
                 if rondas.get(acto["ronda"]) != acto["sha256_texto"]:
                     raise Fallo("el voto no es sobre el texto fijado en su ronda")
                 votos_validos[cabezas[i]] = acto
+            if tipo == "delegacion":
+                if not miembro["voto"]:
+                    raise Fallo("delega quien no tiene voto")
+                if acto.get("en") not in censo:
+                    raise Fallo("delega en quien no está en el censo")
+            if tipo == "oposicion":
+                oposiciones_validas[cabezas[i]] = i
+            if tipo == "convocatoria":
+                convocatorias[cabezas[i]] = i
             ok(f"entrada {i} ({tipo}): firma de {acto['miembro']} con {firma['metodo']}")
         except Fallo as ex:
             falla(f"entrada {i} ({tipo}): {ex}")
+
+    # El fin del procedimiento escrito cita oposiciones válidas y anteriores (D23)
+    for i, e in enumerate(entradas):
+        if e["cabecera"]["tipo"] != "fin_procedimiento_escrito" or e["contenido"] is None:
+            continue
+        if any(oposiciones_validas.get(ho, i) >= i for ho in e["contenido"]["oposiciones"]):
+            falla(f"entrada {i} (fin_procedimiento_escrito): cita una oposición que no es válida o no existe")
+        else:
+            ok(f"entrada {i} (fin_procedimiento_escrito): {e['contenido']['efecto']}; "
+               "cita oposiciones firmadas y anteriores")
 
     # 6. Recuento del cierre
     for i, e in enumerate(entradas):
@@ -670,9 +819,9 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, silencioso: bool = Fals
 # manipular: cada cambio tiene que detectarse
 # ---------------------------------------------------------------------------
 
-def manipular(ruta: Path, acta_ruta: Path, salida: Path | None = None) -> int:
-    original = json.loads(ruta.read_text(encoding="utf-8"))
-    acta = acta_ruta.read_bytes()
+def manipular(salida: Path | None = None) -> int:
+    originales = {v: json.loads((AQUI / f).read_text(encoding="utf-8")) for v, (_, f, _) in VARIANTES.items()}
+    actas = {v: (AQUI / a).read_bytes() for v, (_, _, a) in VARIANTES.items()}
 
     def recomprometer(exp, i):
         e = exp["entradas"][i]
@@ -683,16 +832,35 @@ def manipular(ruta: Path, acta_ruta: Path, salida: Path | None = None) -> int:
         for j in range(max(desde, 1), len(ent)):
             ent[j]["cabecera"]["anterior"] = hash_entrada(ent[j - 1]["cabecera"])
 
+    def renumerar(exp):
+        for j, e in enumerate(exp["entradas"]):
+            e["cabecera"]["n"] = j
+
+    def resellar(exp):
+        # como si se rehiciera antes de sellar
+        for s in exp["sellos"]:
+            s["cabeza"] = hash_entrada(exp["entradas"][s["hasta_n"]]["cabecera"])
+            s["compromiso"] = compromiso_sello(bytes.fromhex(s["nonce"]), s["cabeza"])
+
+    def truncar(exp, hasta):
+        """El asunto va por la entrada `hasta`: quita lo de después y sus sellos."""
+        exp["entradas"] = exp["entradas"][:hasta + 1]
+        exp["sellos"] = [s for s in exp["sellos"] if s["hasta_n"] <= hasta]
+
     def idx(exp, tipo, k=0):
         return [i for i, e in enumerate(exp["entradas"]) if e["cabecera"]["tipo"] == tipo][k]
 
     casos = {}
 
-    def caso(clave, nombre):
+    def caso(clave, nombre, original="v1"):
         def registrar(f):
-            casos[clave] = (nombre, f)
+            casos[clave] = (nombre, original, f)
             return f
         return registrar
+
+    # Una función de caso devuelve, si hace falta, {"sin_acta": True} y, para los de
+    # nivel 2, {"nivel": 2, "primer_fallo": ...}: el script no tiene nivel 2 y el
+    # primer fallo lo da el verificador en Rust (crates/registro).
 
     @caso("voto-cambiado", "cambiar el sentido de un voto sin más")
     def _(exp):
@@ -716,8 +884,7 @@ def manipular(ruta: Path, acta_ruta: Path, salida: Path | None = None) -> int:
     def _(exp):
         i = idx(exp, "voto", 2)
         del exp["entradas"][i]
-        for j, e in enumerate(exp["entradas"]):
-            e["cabecera"]["n"] = j
+        renumerar(exp)
 
     @caso("recuento-inflado", "inflar el recuento del cierre y rehacer la cadena")
     def _(exp):
@@ -751,9 +918,7 @@ def manipular(ruta: Path, acta_ruta: Path, salida: Path | None = None) -> int:
     @caso("comentario-cambiado-sin-acta", "con el asunto en curso, sin acta: cambiar un comentario leído y rehacer la cadena y los sellos")
     def _(exp):
         # El asunto va por los votos: todavía no hay cierre, acta ni sus sellos.
-        fin = idx(exp, "cierre")
-        exp["entradas"] = exp["entradas"][:fin]
-        exp["sellos"] = [s for s in exp["sellos"] if s["hasta_n"] < fin]
+        truncar(exp, idx(exp, "cierre") - 1)
         i = idx(exp, "lectura_deliberacion")
         exp["entradas"][i]["contenido"]["elementos"][0]["texto"] += " (cambiado)"
         recomprometer(exp, i)
@@ -763,43 +928,100 @@ def manipular(ruta: Path, acta_ruta: Path, salida: Path | None = None) -> int:
         exp["entradas"][j]["contenido"]["entrada_version"] = hash_entrada(exp["entradas"][v]["cabecera"])
         recomprometer(exp, j)
         reencadenar(exp, j + 1)
-        for s in exp["sellos"]:  # como si se rehiciera antes de sellar
-            s["cabeza"] = hash_entrada(exp["entradas"][s["hasta_n"]]["cabecera"])
-            s["compromiso"] = compromiso_sello(bytes.fromhex(s["nonce"]), s["cabeza"])
-        return "sin_acta"
+        resellar(exp)
+        return {"sin_acta": True}
+
+    @caso("v2-asistencia-con-firma-ajena", "en sesión: añadir la asistencia de quien no asistió, con la firma de otro, y rehacer la cadena", "v2")
+    def _(exp):
+        i = idx(exp, "asistencia", 1)
+        falsa = copy.deepcopy(exp["entradas"][i])
+        falsa["contenido"]["acto"]["miembro"] = "M3"
+        exp["entradas"].insert(i + 1, falsa)
+        renumerar(exp)
+        recomprometer(exp, i + 1)
+        reencadenar(exp, i + 1)
+
+    @caso("v2-quorum-con-un-ausente", "en sesión, sin acta: contar en el quórum a quien no firmó su asistencia", "v2")
+    def _(exp):
+        i = idx(exp, "cierre")
+        truncar(exp, i)
+        exp["entradas"][i]["contenido"]["quorum"]["asistentes"] = 3
+        recomprometer(exp, i)
+        resellar(exp)
+        return {"sin_acta": True, "nivel": 2,
+                "primer_fallo": f"cierre {i}: nivel 2: según las reglas, el quórum es 2 de 3 y se cumple"}
+
+    @caso("v2-votacion-antes-de-la-hora", "en sesión, sin acta: abrir la votación antes de la hora convocada", "v2")
+    def _(exp):
+        j = idx(exp, "apertura_votacion")
+        truncar(exp, j)
+        exp["entradas"][j]["cabecera"]["fecha"] = fecha(4, horas=8)
+        resellar(exp)
+        return {"sin_acta": True, "nivel": 2,
+                "primer_fallo": "nivel 2: plazos: la ronda 1 se abre antes de la hora convocada"}
+
+    @caso("v2-votacion-pese-a-la-oposicion", "abrir la votación por escrito pese a la oposición, sin terminar el procedimiento", "v2")
+    def _(exp):
+        truncar(exp, idx(exp, "fin_procedimiento_escrito") - 1)
+        v = idx(exp, "version_propuesta")
+        contenido = {"ronda": 1, "version": "v1", "entrada_version": hash_entrada(exp["entradas"][v]["cabecera"]),
+                     "sha256_texto": sha256_hex(TEXTO_V1.encode()), "hasta": fecha(5), "oposiciones_en_plazo": 0}
+        n = len(exp["entradas"])
+        nonce = bytes_de(f"v2/manipulacion/nonce/entrada/{n}", 32)
+        exp["entradas"].append({"cabecera": {
+            "organo": "junta_de_prueba", "asunto": "A-1", "n": n, "tipo": "apertura_votacion", "fecha": fecha(3),
+            "anterior": hash_entrada(exp["entradas"][-1]["cabecera"]),
+            "contenido": compromiso_contenido(nonce, contenido)}, "contenido": contenido, "nonce": nonce.hex()})
+        return {"nivel": 2, "sin_acta": True,
+                "primer_fallo": "nivel 2: plazos: las oposiciones en plazo (1) llegan al mínimo (1): "
+                                "no se puede abrir la votación"}
 
     errores = 0
-    print("Comprobación del original:")
-    if comprobar_exportacion(copy.deepcopy(original), acta, silencioso=True):
-        print("  MAL el original no verifica")
-        return 1
-    print("  ok  el original verifica")
+    print("Comprobación de los originales:")
+    for v, exp in originales.items():
+        if comprobar_exportacion(copy.deepcopy(exp), actas[v], silencioso=True):
+            print(f"  MAL {VARIANTES[v][1]} no verifica")
+            return 1
+        print(f"  ok  {VARIANTES[v][1]} verifica")
     print("Manipulaciones (todas tienen que detectarse):")
     indice = []
     if salida is not None:
         salida.mkdir(parents=True, exist_ok=True)
-    for k, (clave, (nombre, f)) in enumerate(casos.items(), start=1):
-        exp = copy.deepcopy(original)
-        sin_acta = f(exp) == "sin_acta"
-        fallos = comprobar_exportacion(exp, None if sin_acta else acta, silencioso=True)
+    for k, (clave, (nombre, original, f)) in enumerate(casos.items(), start=1):
+        exp = copy.deepcopy(originales[original])
+        meta = f(exp) or {}
+        sin_acta = meta.get("sin_acta", False)
+        nivel = meta.get("nivel", 1)
+        fallos = comprobar_exportacion(exp, None if sin_acta else actas[original], silencioso=True)
+        if nivel == 1:
+            # El primer fallo, sin el detalle de openssl: otra implementación tiene que dar el mismo.
+            primero = re.sub(r"^(.*firma con certificado no válida): .*$", r"\1", fallos[0]) if fallos else None
+            if fallos:
+                print(f"  ok  {nombre}: {fallos[0]}")
+            else:
+                print(f"  MAL {nombre}: NO se detecta")
+                errores += 1
+        else:
+            # De nivel 2: la integridad está bien, y lo detecta el motor de reglas.
+            primero = meta["primer_fallo"]
+            if fallos:
+                print(f"  MAL {nombre}: el nivel 1 lo detecta ({fallos[0]}); el caso tiene que ser de nivel 2")
+                errores += 1
+            else:
+                print(f"  ok  {nombre}: pasa el nivel 1; nivel 2 (verificador en Rust): {primero}")
         if salida is not None:
             fichero = f"{k:02d}-{clave}.json"
             escribir_json(salida / fichero, exp)
-            # El primer fallo, sin el detalle de openssl: otra implementación tiene que dar el mismo.
-            primero = re.sub(r"^(.*firma con certificado no válida): .*$", r"\1", fallos[0]) if fallos else None
-            indice.append({"fichero": fichero, "descripcion": nombre, "con_acta": not sin_acta,
+            indice.append({"fichero": fichero, "descripcion": nombre, "original": VARIANTES[original][1],
+                           "acta": None if sin_acta else VARIANTES[original][2], "nivel": nivel,
                            "primer_fallo": primero})
-        if fallos:
-            print(f"  ok  {nombre}: {fallos[0]}")
-        else:
-            print(f"  MAL {nombre}: NO se detecta")
-            errores += 1
     if salida is not None:
         escribir_json(salida / "indice.json", {
             "formato": "votaciones/v1/vectores_manipulacion",
-            "nota": "Cada fichero es v1-a1.json manipulado. Un verificador tiene que rechazarlos todos, "
-                    "y el primer fallo que da tiene que ser «primer_fallo».",
-            "exportacion_original": EXPORTACION,
+            "nota": "Cada fichero es la exportación «original» manipulada. Un verificador tiene que rechazarlos "
+                    "todos, y el primer fallo que da tiene que ser «primer_fallo». Los de nivel 1 los detecta la "
+                    "integridad; los de nivel 2, el motor de reglas (el resultado y los plazos), y el script de "
+                    "referencia, que solo hace el nivel 1, no los comprueba.",
             "casos": indice,
         })
         print(f"escritos {len(indice)} casos en {salida}")
@@ -813,8 +1035,8 @@ def main() -> int:
     g = sub.add_parser("generar")
     g.add_argument("--salida", type=Path, default=AQUI)
     c = sub.add_parser("comprobar")
-    c.add_argument("exportacion", type=Path, nargs="?", default=AQUI / EXPORTACION)
-    c.add_argument("--acta", type=Path, default=AQUI / ACTA)
+    c.add_argument("exportacion", type=Path, nargs="?", default=None)
+    c.add_argument("--acta", type=Path, default=None)
     m = sub.add_parser("manipular")
     m.add_argument("--salida", type=Path, default=None)
     a = p.parse_args()
@@ -822,8 +1044,15 @@ def main() -> int:
         generar(a.salida)
         return 0
     if a.orden == "comprobar":
-        return 1 if comprobar(a.exportacion, a.acta) else 0
-    return manipular(AQUI / EXPORTACION, AQUI / ACTA, a.salida)
+        if a.exportacion is not None:
+            return 1 if comprobar(a.exportacion, a.acta) else 0
+        # Sin exportación: los ejemplos, cada uno con su acta.
+        mal = False
+        for _, fichero, fichero_acta in VARIANTES.values():
+            print(f"{fichero}:")
+            mal |= bool(comprobar(AQUI / fichero, AQUI / fichero_acta))
+        return 1 if mal else 0
+    return manipular(a.salida)
 
 
 if __name__ == "__main__":

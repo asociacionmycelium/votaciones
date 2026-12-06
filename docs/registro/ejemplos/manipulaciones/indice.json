@@ -1,61 +1,110 @@
 {
   "formato": "votaciones/v1/vectores_manipulacion",
-  "nota": "Cada fichero es v1-a1.json manipulado. Un verificador tiene que rechazarlos todos, y el primer fallo que da tiene que ser «primer_fallo».",
-  "exportacion_original": "v1-a1.json",
+  "nota": "Cada fichero es la exportación «original» manipulada. Un verificador tiene que rechazarlos todos, y el primer fallo que da tiene que ser «primer_fallo». Los de nivel 1 los detecta la integridad; los de nivel 2, el motor de reglas (el resultado y los plazos), y el script de referencia, que solo hace el nivel 1, no los comprueba.",
   "casos": [
     {
       "fichero": "01-voto-cambiado.json",
       "descripcion": "cambiar el sentido de un voto sin más",
-      "con_acta": true,
+      "original": "v1-a1.json",
+      "acta": "v1-a1-acta.txt",
+      "nivel": 1,
       "primer_fallo": "entrada 7 (voto): el contenido no coincide con su compromiso"
     },
     {
       "fichero": "02-voto-passkey-recomprometido.json",
       "descripcion": "cambiar un voto con passkey y rehacer su compromiso y la cadena (como haría el administrador)",
-      "con_acta": true,
+      "original": "v1-a1.json",
+      "acta": "v1-a1-acta.txt",
+      "nivel": 1,
       "primer_fallo": "entrada 5 (voto): el challenge no es la huella del acto"
     },
     {
       "fichero": "03-voto-certificado-recomprometido.json",
       "descripcion": "cambiar un voto con certificado y rehacer todo",
-      "con_acta": true,
+      "original": "v1-a1.json",
+      "acta": "v1-a1-acta.txt",
+      "nivel": 1,
       "primer_fallo": "entrada 7 (voto): firma con certificado no válida"
     },
     {
       "fichero": "04-voto-quitado.json",
       "descripcion": "quitar un voto del registro",
-      "con_acta": true,
+      "original": "v1-a1.json",
+      "acta": "v1-a1-acta.txt",
+      "nivel": 1,
       "primer_fallo": "entrada 7: no se encadena con la anterior"
     },
     {
       "fichero": "05-recuento-inflado.json",
       "descripcion": "inflar el recuento del cierre y rehacer la cadena",
-      "con_acta": true,
+      "original": "v1-a1.json",
+      "acta": "v1-a1-acta.txt",
+      "nivel": 1,
       "primer_fallo": "entrada 10 (firma_acta): la cabeza que vio quien firma no es la de una entrada anterior del registro"
     },
     {
       "fichero": "06-texto-votado-cambiado.json",
       "descripcion": "cambiar el texto de la versión votada después de votar",
-      "con_acta": true,
+      "original": "v1-a1.json",
+      "acta": "v1-a1-acta.txt",
+      "nivel": 1,
       "primer_fallo": "entrada 5 (voto): la cabeza que vio quien firma no es la de una entrada anterior del registro"
     },
     {
       "fichero": "07-reglas-cambiadas.json",
       "descripcion": "cambiar las reglas aplicadas",
-      "con_acta": true,
+      "original": "v1-a1.json",
+      "acta": "v1-a1-acta.txt",
+      "nivel": 1,
       "primer_fallo": "las reglas de la exportación no son las de la apertura"
     },
     {
       "fichero": "08-comentario-cambiado.json",
       "descripcion": "cambiar un comentario leído y rehacer la cadena",
-      "con_acta": true,
+      "original": "v1-a1.json",
+      "acta": "v1-a1-acta.txt",
+      "nivel": 1,
       "primer_fallo": "entrada 5 (voto): la cabeza que vio quien firma no es la de una entrada anterior del registro"
     },
     {
       "fichero": "09-comentario-cambiado-sin-acta.json",
       "descripcion": "con el asunto en curso, sin acta: cambiar un comentario leído y rehacer la cadena y los sellos",
-      "con_acta": false,
+      "original": "v1-a1.json",
+      "acta": null,
+      "nivel": 1,
       "primer_fallo": "entrada 5 (voto): la cabeza que vio quien firma no es la de una entrada anterior del registro"
+    },
+    {
+      "fichero": "10-v2-asistencia-con-firma-ajena.json",
+      "descripcion": "en sesión: añadir la asistencia de quien no asistió, con la firma de otro, y rehacer la cadena",
+      "original": "v2-a1.json",
+      "acta": "v2-a1-acta.txt",
+      "nivel": 1,
+      "primer_fallo": "entrada 7 (asistencia): credencial que no está en el censo"
+    },
+    {
+      "fichero": "11-v2-quorum-con-un-ausente.json",
+      "descripcion": "en sesión, sin acta: contar en el quórum a quien no firmó su asistencia",
+      "original": "v2-a1.json",
+      "acta": null,
+      "nivel": 2,
+      "primer_fallo": "cierre 10: nivel 2: según las reglas, el quórum es 2 de 3 y se cumple"
+    },
+    {
+      "fichero": "12-v2-votacion-antes-de-la-hora.json",
+      "descripcion": "en sesión, sin acta: abrir la votación antes de la hora convocada",
+      "original": "v2-a1.json",
+      "acta": null,
+      "nivel": 2,
+      "primer_fallo": "nivel 2: plazos: la ronda 1 se abre antes de la hora convocada"
+    },
+    {
+      "fichero": "13-v2-votacion-pese-a-la-oposicion.json",
+      "descripcion": "abrir la votación por escrito pese a la oposición, sin terminar el procedimiento",
+      "original": "v2-a1.json",
+      "acta": null,
+      "nivel": 2,
+      "primer_fallo": "nivel 2: plazos: las oposiciones en plazo (1) llegan al mínimo (1): no se puede abrir la votación"
     }
   ]
 }

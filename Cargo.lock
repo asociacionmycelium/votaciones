@@ -1099,6 +1099,7 @@ dependencies = [
  "der",
  "p256",
  "rsa",
+ "serde",
  "serde_json",
  "sha2",
  "spki",

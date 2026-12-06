@@ -11,8 +11,10 @@ Las decisiones son D11 (registro), D12 (actos firmados), D13 (sellado), D15 (reg
 
 | Fichero | Qué es |
 |---|---|
-| [`ejemplos/v1-a1.json`](ejemplos/v1-a1.json) | Exportación del asunto A-1 en la variante V1 del [escenario de referencia](../escenarios/acuerdo-de-referencia.md) |
+| [`ejemplos/v1-a1.json`](ejemplos/v1-a1.json) | Exportación del asunto A-1 en la variante V1 del [escenario de referencia](../escenarios/acuerdo-de-referencia.md): por escrito, sin oposición |
 | [`ejemplos/v1-a1-acta.txt`](ejemplos/v1-a1-acta.txt) | Su acta |
+| [`ejemplos/v2-a1.json`](ejemplos/v2-a1.json) | El mismo asunto en la variante V2: un miembro se opone y el asunto se decide en sesión |
+| [`ejemplos/v2-a1-acta.txt`](ejemplos/v2-a1-acta.txt) | Su acta |
 | [`ejemplos/registro_ejemplo.py`](ejemplos/registro_ejemplo.py) | Genera el ejemplo y lo comprueba: es un verificador de nivel 1 de referencia |
 
 Todo el ejemplo es inventado.
@@ -307,7 +309,7 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
 **Nivel 2: resultado y plazos.** Con el motor de reglas y el YAML de la apertura se recalcula cada cierre. Los datos son el censo de la apertura, las exclusiones de los actos `conflicto` firmados antes del cierre y el último voto válido de cada miembro (paso 6). En sesión, también quién asiste a la ronda y las delegaciones (ver «La sesión»).
 
 12. El quórum (`base`, `asistentes`, `cumple`), la mayoría (`cumple`) y el `resultado` del cierre son los que dan las reglas.
-13. Las reglas admiten la entrada: nadie vota estando excluido por un conflicto que le quita el voto, y no hay más rondas de las que permite la cadena de empate.
+13. Las reglas admiten la entrada: nadie vota estando excluido por un conflicto que le quita el voto, y no hay más rondas de las que permite la cadena de empate. En sesión, nadie vota sin asistir ni estar representado, y las delegaciones son las que permiten las reglas.
 14. La primera ronda es la 1, y cada ronda siguiente sigue a un cierre que dice `repetir`.
 15. Los plazos ([modelo de reglas](../modelo-de-reglas/README.md#plazos)):
     - por escrito, la deliberación y la votación mínimas, los votos dentro del plazo, las oposiciones en plazo y el efecto de la oposición: si llegan al mínimo, no hay votación con resultado y el procedimiento termina como dicen las reglas;
@@ -319,28 +321,29 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
 
 ## El ejemplo
 
-`ejemplos/v1-a1.json` es la exportación de la variante V1 del escenario. Tiene 12 entradas y 4 sellos:
-- M1 y M2 firman con passkey (ES256);
-- M3 firma con certificado;
-- M2 levanta el acta y M1 la visa.
+Hay dos exportaciones del asunto A-1, una por variante del escenario. En las dos, M1 y M2 firman con passkey (ES256), M3 firma con certificado, y M2 levanta el acta y M1 la visa.
+- `ejemplos/v1-a1.json`, la variante V1: por escrito y sin oposición. Tiene 12 entradas y 4 sellos.
+- `ejemplos/v2-a1.json`, la variante V2 (D23): M2 se opone, el procedimiento escrito termina y el asunto pasa a sesión. M1, que tiene el cargo que convoca, convoca una sesión telemática. Asisten M1 y M2, y M3 no: el quórum es de 2 de 3. Tiene 14 entradas y 5 sellos; el fin del procedimiento escrito también se sella.
 
 ```bash
 pip install cryptography==50.0.2   # y el programa openssl
-python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1
-python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 9 manipulaciones; todas se detectan
-python3 docs/registro/ejemplos/registro_ejemplo.py generar     # lo regenera, igual byte a byte
+python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los dos ejemplos
+python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 13 manipulaciones; todas se detectan
+python3 docs/registro/ejemplos/registro_ejemplo.py generar     # los regenera, igual byte a byte
 ```
 
-`manipular --salida ejemplos/manipulaciones` escribe cada manipulación como vector de test, con un `indice.json` que dice si va con acta y cuál es el primer fallo que se espera. `generar` escribe también `confianza-de-prueba.json`, la AC inventada que hace de lista de confianza. Quien verifica la da desde fuera, nunca la toma de la exportación. El CI hace todo eso en cada cambio y comprueba que los ficheros son los que genera el script (workflow `registro`).
+`manipular --salida ejemplos/manipulaciones` escribe cada manipulación como vector de test, con un `indice.json` que dice de qué exportación sale, con qué acta va y cuál es el primer fallo que se espera. Cada vector dice también su nivel:
+- **nivel 1**: lo detecta la integridad. El script y el verificador en Rust dan el mismo primer fallo;
+- **nivel 2**: la integridad está bien y lo detecta el motor de reglas, por el resultado o por los plazos. Por ejemplo, un quórum que cuenta a quien no firmó su asistencia, o una votación abierta pese a la oposición. El script, que solo hace el nivel 1, comprueba que pasan la integridad, y el primer fallo lo da el verificador en Rust. `generar` escribe también `confianza-de-prueba.json`, la AC inventada que hace de lista de confianza. Quien verifica la da desde fuera, nunca la toma de la exportación. El CI hace todo eso en cada cambio y comprueba que los ficheros son los que genera el script (workflow `registro`).
 
-**El verificador en Rust** (D20), en `crates/`, es la segunda implementación, independiente del script. Pasa el mismo ejemplo y detecta las mismas manipulaciones, con el mismo primer fallo (workflow `nucleo`):
+**El verificador en Rust** (D20), en `crates/`, es la segunda implementación, independiente del script. Pasa los mismos ejemplos y detecta las mismas manipulaciones, con el mismo primer fallo (workflow `nucleo`):
 
 ```bash
 cargo run -p votaciones-verificador -- docs/registro/ejemplos/v1-a1.json \
   --acta docs/registro/ejemplos/v1-a1-acta.txt --confianza docs/registro/ejemplos/confianza-de-prueba.json
 ```
 
-Además de lo que hace el script, valida las reglas de la apertura contra el esquema y con la comprobación semántica del motor de reglas (paso 3), y avisa de las firmas con un algoritmo en cuestión (D21). También hace el nivel 2, después del nivel 1, para que el primer fallo de cada manipulación sea el mismo en las dos implementaciones.
+Además de lo que hace el script, valida las reglas de la apertura contra el esquema y con la comprobación semántica del motor de reglas (paso 3), y avisa de las firmas con un algoritmo en cuestión (D21). También hace el nivel 2 (pasos 12 a 15), después del nivel 1, para que el primer fallo de cada manipulación sea el mismo en las dos implementaciones.
 
 **Qué tiene de ejemplo:**
 - Las claves, el certificado, la AC y los nonces salen de una semilla publicada en el script, para que se pueda reproducir. **No son secretos**, y en producción todo eso es aleatorio.
@@ -348,15 +351,14 @@ Además de lo que hace el script, valida las reglas de la apertura contra el esq
 - La firma con certificado es CMS sin atributos firmados (para que sea reproducible), no CAdES-B. La AC de prueba hace de lista de confianza.
 - Las aserciones WebAuthn están construidas por el script, no por un navegador. Siguen el formato de la especificación.
 - No tiene registro del órgano ni recibos. Su apertura no cita ninguna posición del registro del órgano, y el verificador no hace los pasos 9 a 11.
-- El script no valida el YAML contra el esquema (paso 3); el verificador en Rust sí. Ninguno de los dos comprueba que quien levanta y quien visa el acta tengan el cargo que piden las reglas (R9), ni verifica pruebas de sello (paso 8). El script no tiene nivel 2; para él están los casos de [`casos/resultado.json`](../modelo-de-reglas/casos/resultado.json).
+- No usa la retirada ni la delegación: la Junta del escenario no admite la delegación. Las prueban los tests del verificador y los casos del motor.
+- El script no valida el YAML contra el esquema (paso 3); el verificador en Rust sí. Ninguno de los dos comprueba que quien levanta y quien visa el acta tengan el cargo que piden las reglas (R9), ni verifica pruebas de sello (paso 8). El script no tiene nivel 2; para él están los casos de [`casos/resultado.json`](../modelo-de-reglas/casos/resultado.json) y [`casos/plazos.json`](../modelo-de-reglas/casos/plazos.json).
 
-Es el **vector de test** de cualquier implementación: tiene que verificar este fichero y detectar las mismas manipulaciones.
+Son los **vectores de test** de cualquier implementación: tiene que verificar los dos ficheros y detectar las mismas manipulaciones.
 
 ## Lo que queda del stack (#6)
 
-Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y valida la configuración y calcula el resultado (D22), y el verificador de niveles 1 y 2 en Rust. Queda:
-- en el motor, los plazos: que un voto o una oposición estén dentro del plazo, y los plazos mínimos del procedimiento escrito;
-- la sesión en el registro (presentes, delegaciones y convocatoria), para que el nivel 2 también la verifique;
+Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y valida la configuración, calcula el resultado (D22) y comprueba los plazos, la sesión en el registro (D23), y el verificador de niveles 1 y 2 en Rust. Queda:
 - el servidor, el almacenamiento y la configuración de la instancia: los plazos de conservación (D19) y los algoritmos que acepta (D21);
 - lo que pide el [modelo de amenazas](../modelo-de-amenazas.md), §5: una interfaz que se pueda verificar, una credencial nueva en un asunto ya abierto, dónde se guardan los nonces y la clave de la instancia, y los avisos;
 - el registro del órgano y los recibos (ML-DSA-87) en el ejemplo;

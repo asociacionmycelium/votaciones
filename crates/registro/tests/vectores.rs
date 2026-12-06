@@ -1,5 +1,6 @@
-//! El vector de test del registro: `v1-a1.json` verifica, y cada manipulación
-//! que genera el script de referencia en Python se detecta (D20).
+//! Los vectores de test del registro: `v1-a1.json` y `v2-a1.json` verifican, y
+//! cada manipulación que genera el script de referencia en Python se detecta
+//! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use std::path::PathBuf;
@@ -69,6 +70,34 @@ fn el_ejemplo_verifica() {
 }
 
 #[test]
+fn el_ejemplo_en_sesion_verifica() {
+    // V2: M2 se opone, el asunto pasa a sesión y se adopta con M1 y M2 presentes.
+    let informe = verificar(&leer("v2-a1.json"), Some(&leer("v2-a1-acta.txt")), &confianza());
+    assert!(informe.verifica(), "fallos: {:#?}", informe.fallos);
+    for esperado in [
+        "entrada 2 (oposicion): firma de M2 con webauthn",
+        "entrada 3 (fin_procedimiento_escrito): pasa_a_sesion",
+        "entrada 4 (convocatoria): firma de M1 con webauthn",
+        "entrada 6 (asistencia): firma de M2 con webauthn",
+        "nivel 2: plazos del procedimiento escrito",
+        "nivel 2: plazos de la sesión convocada en la entrada 4",
+        "cierre 10: nivel 2: el resultado «adoptado» es el que dan las reglas",
+        "acta firmada: levanta, visa",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m.contains(esperado)),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+    assert!(
+        !informe.avisos.iter().any(|a| a.contains("nivel 2")),
+        "{:#?}",
+        informe.avisos
+    );
+}
+
+#[test]
 fn las_cabeceras_dan_la_misma_cadena_que_python() {
     // Dos implementaciones independientes: el hash que calcula Rust de cada
     // cabecera es el «anterior» que escribió Python en la siguiente.
@@ -104,24 +133,27 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 9);
-    let acta = leer("v1-a1-acta.txt");
+    assert_eq!(casos.len(), 13);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
-        let con_acta = caso["con_acta"].as_bool().unwrap();
-        let informe = verificar(
-            &leer(&format!("manipulaciones/{fichero}")),
-            con_acta.then_some(&acta[..]),
-            &confianza,
-        );
+        assert!(!leer(caso["original"].as_str().unwrap()).is_empty(), "{fichero}");
+        let acta = caso["acta"].as_str().map(leer);
+        let informe = verificar(&leer(&format!("manipulaciones/{fichero}")), acta.as_deref(), &confianza);
         assert!(
             !informe.verifica(),
             "NO se detecta: {} ({fichero})",
             caso["descripcion"]
         );
-        // Las dos implementaciones lo detectan por el mismo motivo.
+        // Las dos implementaciones lo detectan por el mismo motivo. Los de nivel
+        // 2 los detecta solo el motor de reglas: el script no tiene nivel 2.
         assert_eq!(informe.fallos[0], caso["primer_fallo"].as_str().unwrap(), "{fichero}");
+        let nivel = caso["nivel"].as_u64().unwrap();
+        assert_eq!(
+            informe.fallos[0].contains("nivel 2"),
+            nivel == 2,
+            "{fichero}: nivel {nivel}"
+        );
     }
 }
 
