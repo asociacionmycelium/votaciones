@@ -1,6 +1,7 @@
-# Núcleo en Rust (D20): formato, motor de reglas y verificador.
-# Formato, lints, tests contra los vectores del registro, compilación a
-# WebAssembly y dependencias (licencias y avisos de seguridad).
+# Núcleo en Rust (D20): formato, motor de reglas, verificador y servidor (D24).
+# Formato, lints, tests contra los vectores del registro, el almacenamiento con
+# SQLite y con PostgreSQL, compilación a WebAssembly y dependencias (licencias y
+# avisos de seguridad).
 name: nucleo
 
 on:
@@ -10,6 +11,7 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "rustfmt.toml"
+      - ".cargo/**"
       - "deny.toml"
       - "crates/**"
       - "docs/modelo-de-reglas/**"
@@ -21,6 +23,7 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "rustfmt.toml"
+      - ".cargo/**"
       - "deny.toml"
       - "crates/**"
       - "docs/modelo-de-reglas/**"
@@ -36,6 +39,23 @@ env:
 jobs:
   nucleo:
     runs-on: ubuntu-latest
+    # PostgreSQL para la batería del almacenamiento (D24). Solo hay datos
+    # inventados, y la contraseña es la de este contenedor de pruebas.
+    services:
+      postgres:
+        image: postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+        env:
+          POSTGRES_PASSWORD: prueba-inventada
+          POSTGRES_DB: votaciones_pruebas
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d votaciones_pruebas"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      VOTACIONES_PG_URL_PRUEBAS: postgres://postgres:prueba-inventada@localhost:5432/votaciones_pruebas
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: toolchain de rust-toolchain.toml
