@@ -22,7 +22,7 @@ fn error(yaml: &str) -> String {
 #[test]
 fn el_ejemplo_carga() {
     let config = Config::cargar(&ejemplos().join("instancia-de-prueba.yaml")).unwrap();
-    assert_eq!(config.instancia.rp_id, "votaciones.example.org");
+    assert_eq!(config.instancia.rp_id, "votaciones.example");
     assert_eq!(config.organos.len(), 2);
     assert_eq!(config.organos[0].id, "junta_de_prueba");
     assert_eq!(config.organos[0].fichero_reglas, "junta-de-prueba-a.yaml");
@@ -120,4 +120,40 @@ fn organos_y_sus_reglas() {
     let mismo = ejemplo().replace("datos/contenidos.sqlite", "datos/registro.sqlite");
     assert!(error(&mismo).contains("distintos"), "{}", error(&mismo));
     let _ = Path::new(".");
+}
+
+#[test]
+fn escucha_solo_en_local_mientras_no_haya_autenticacion() {
+    let sin_escucha = ejemplo().replace("escucha: 127.0.0.1:8080\n", "");
+    let config = Config::desde_yaml(&sin_escucha, &ejemplos()).unwrap();
+    assert_eq!(config.escucha.to_string(), "127.0.0.1:8080");
+    let ipv6 = ejemplo().replace("escucha: 127.0.0.1:8080", "escucha: \"[::1]:9000\"");
+    assert_eq!(
+        Config::desde_yaml(&ipv6, &ejemplos()).unwrap().escucha.to_string(),
+        "[::1]:9000"
+    );
+    for (malo, esperado) in [
+        ("escucha: 0.0.0.0:8080", "no es una dirección local"),
+        ("escucha: 192.0.2.10:8080", "no es una dirección local"),
+        ("escucha: localhost", "no es una dirección y un puerto"),
+    ] {
+        let yaml = ejemplo().replace("escucha: 127.0.0.1:8080", malo);
+        assert!(error(&yaml).contains(esperado), "{malo}: {}", error(&yaml));
+    }
+}
+
+#[test]
+fn la_confianza_es_opcional_y_se_comprueba() {
+    let sin = ejemplo().replace(
+        "confianza: ../../../docs/registro/ejemplos/confianza-de-prueba.json\n",
+        "",
+    );
+    assert!(Config::desde_yaml(&sin, &ejemplos()).is_ok());
+    let no_existe = ejemplo().replace("confianza-de-prueba.json", "no-existe.json");
+    assert!(error(&no_existe).starts_with("confianza:"), "{}", error(&no_existe));
+    let no_es = ejemplo().replace(
+        "confianza: ../../../docs/registro/ejemplos/confianza-de-prueba.json",
+        "confianza: instancia-de-prueba.yaml",
+    );
+    assert!(error(&no_es).starts_with("confianza:"), "{}", error(&no_es));
 }

@@ -5,13 +5,17 @@
 //! Es un YAML con datos de la instancia, no de personas. La URL de PostgreSQL,
 //! que lleva una contraseña, no va en el fichero: va en una variable de entorno
 //! cuyo nombre dice el fichero.
+//!
+//! La API todavía no autentica (R10), así que solo escucha en una dirección
+//! local (D26).
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use votaciones_registro::ALGORITMOS_EN_CUESTION;
+use votaciones_registro::{ALGORITMOS_EN_CUESTION, Confianza};
 use votaciones_reglas::{Reglas, duracion_segundos};
 
 /// Los algoritmos de firma que conoce el formato (D21). Que el verificador
@@ -43,8 +47,12 @@ impl std::error::Error for Error {}
 #[serde(deny_unknown_fields)]
 struct Fichero {
     instancia: Instancia,
+    #[serde(default)]
+    escucha: Option<String>,
     almacenamiento: Almacenamiento,
     clave_instancia: PathBuf,
+    #[serde(default)]
+    confianza: Option<PathBuf>,
     algoritmos: Vec<String>,
     conservacion: BTreeMap<String, String>,
     organos: Vec<OrganoFichero>,
@@ -62,7 +70,7 @@ struct OrganoFichero {
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Instancia {
-    /// Origen web, como `https://votaciones.example.org`.
+    /// Origen web, como `https://votaciones.example`.
     pub origen: String,
     /// Identificador de la parte que confía (WebAuthn `rp.id`).
     pub rp_id: String,
@@ -191,10 +199,16 @@ pub struct Organo {
 pub struct Config {
     /// Origen web e identificador WebAuthn.
     pub instancia: Instancia,
+    /// Dirección y puerto en los que escucha la API. Solo una dirección local
+    /// mientras la API no autentique (D26).
+    pub escucha: SocketAddr,
     /// Dónde se guardan los registros.
     pub almacenamiento: Almacenamiento,
     /// Fichero de la clave de la instancia, aparte de las bases de datos (K3).
     pub clave_instancia: PathBuf,
+    /// Las autoridades de certificación en las que confía la instancia para
+    /// las firmas con certificado. Sin el fichero, ninguna vale.
+    pub confianza: Confianza,
     /// Algoritmos de firma que acepta la instancia (D21).
     pub algoritmos: Vec<String>,
     /// Plazos de conservación (D19).
@@ -295,10 +309,33 @@ impl Config {
             }
         };
 
+        let escucha = match &f.escucha {
+            None => SocketAddr::from(([127, 0, 0, 1], 8080)),
+            Some(texto) => texto
+                .parse::<SocketAddr>()
+                .map_err(|_| Error(format!("escucha: «{texto}» no es una dirección y un puerto")))?,
+        };
+        if !escucha.ip().is_loopback() {
+            return Err(Error(format!(
+                "escucha: {escucha} no es una dirección local. La API todavía no autentica (R10, D26)"
+            )));
+        }
+        let confianza = match &f.confianza {
+            None => Confianza::vacia(),
+            Some(p) => {
+                let ruta = resolver(p);
+                let texto =
+                    std::fs::read_to_string(&ruta).map_err(|e| Error(format!("confianza: {}: {e}", ruta.display())))?;
+                Confianza::desde_json(&texto).map_err(|e| Error(format!("confianza: {}: {e}", ruta.display())))?
+            }
+        };
+
         Ok(Config {
             instancia: f.instancia,
+            escucha,
             almacenamiento,
             clave_instancia: resolver(&f.clave_instancia),
+            confianza,
             algoritmos: f.algoritmos,
             conservacion,
             organos,
