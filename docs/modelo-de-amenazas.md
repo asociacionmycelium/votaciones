@@ -152,5 +152,5 @@ Lo que este modelo pide a la implementación:
 - **Una credencial nueva en un asunto ya abierto (K1).** El censo de un asunto es el de su apertura. Hay que decidir cómo vale en ese asunto una credencial que se da de alta después.
 - **Dónde se guardan los nonces y la clave de la instancia**, aparte de los datos, con copias de seguridad (K3, K4, D19).
 - **Los avisos**: el canal, y lo que la interfaz enseña al entrar (A8).
-- **El motor de reglas como biblioteca pura**, la misma en la capa y en el verificador (D14), y un verificador que funcione sin la plataforma. Empezado en Rust (D20): el motor valida la configuración, y el verificador hace el nivel 1.
+- **El motor de reglas como biblioteca pura**, la misma en la capa y en el verificador (D14), y un verificador que funcione sin la plataforma. Empezado en Rust (D20): el motor valida la configuración y calcula el resultado (D22), y el verificador hace los niveles 1 y 2. Faltan los plazos (M1).
 - **Los algoritmos (K5, D21)**: la configuración de los algoritmos que acepta la instancia, y la biblioteca de ML-DSA para los recibos y para las passkeys que lo ofrezcan.

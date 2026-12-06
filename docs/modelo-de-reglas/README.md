@@ -8,6 +8,7 @@ Las reglas de procedimiento de un órgano (requisitos R1–R9), y el cargo que d
 | [`ejemplos/junta-de-prueba-a.yaml`](ejemplos/junta-de-prueba-a.yaml) | La Junta del [escenario de referencia](../escenarios/acuerdo-de-referencia.md), con el empate en su configuración A |
 | [`ejemplos/junta-de-prueba-b.yaml`](ejemplos/junta-de-prueba-b.yaml) | La misma Junta, con el empate en su configuración B |
 | [`ejemplos/asamblea-de-prueba.yaml`](ejemplos/asamblea-de-prueba.yaml) | Una asamblea inventada que usa las opciones que la Junta no usa |
+| [`casos/resultado.json`](casos/resultado.json) | Casos del cálculo del resultado: entrada, resultado esperado o error. Sirven para cualquier implementación del motor |
 
 Todos los ejemplos son inventados.
 
@@ -40,11 +41,31 @@ Todos los ejemplos son inventados.
 
 ## Cómo se aplican
 
+El motor de reglas ([`crates/reglas`](../../crates/reglas)) calcula el resultado de cada ronda de votación con estos datos: el censo del asunto (quién es miembro, su cargo y si vota), quién declaró un conflicto, la modalidad (en sesión, quién asiste y las delegaciones) y el voto de cada miembro. No sabe de dónde viene cada dato ni supone un tamaño de órgano (D22). Lo hace en este orden:
+
+1. **Comprueba la entrada.** Si las reglas no la admiten, no hay resultado, sino un error. Por ejemplo: un voto de quien no tiene voto, está excluido o no asiste; una delegación no permitida; una modalidad que el órgano no tiene; o más repeticiones por empate de las que permite la cadena.
+2. **Todos afectados.** Si todos los miembros con voto declararon un conflicto, se aplica `si_todos_afectados` sin votación.
+3. **Convierte el bloqueo** en lo que dice `voto.bloqueo_cuenta_como`, antes de contar nada.
+4. **Quórum.** Si no se cumple, el resultado es `sin_quorum`: no hay acuerdo. Qué se hace después (otra convocatoria, otra ronda) no lo decide el cálculo.
+5. **Mayoría.** Si se cumple, el acuerdo se adopta.
+6. **Empate.** Si hay empate, se aplica la cadena. Si no, la propuesta se rechaza.
+
+El resultado es `adoptado`, `rechazado`, `sin_quorum`, `repetir` o `elevado`, con su motivo: la mayoría, el voto de calidad, el empate o que todos están afectados. Los casos de [`casos/resultado.json`](casos/resultado.json) dan la entrada y el resultado esperado de cada situación, con los ejemplos de esta carpeta.
+
 ### Quórum
 
 - **Base.** `miembros` cuenta a todos los miembros del órgano. `miembros_con_voto` cuenta solo a los que tienen voto. Si `conflicto_de_intereses.cuenta_para_quorum` es `false`, quien declara el conflicto sale de la base en ese asunto.
-- **Asistentes.** En sesión, son los presentes y, si la delegación está permitida, los representados. En el procedimiento escrito, lo dice `asistentes_en_procedimiento_escrito`.
-- **Cómo se cumple.** Los asistentes tienen que superar el umbral sobre la base y, si existe, llegar a `minimo_de_personas`. Con `en_segunda_convocatoria` se aplica otro umbral en la segunda convocatoria. `sin_minimo` quiere decir que no se exige quórum.
+- **Asistentes.** En sesión, son los presentes y, si la delegación está permitida, los representados. En el procedimiento escrito, lo dice `asistentes_en_procedimiento_escrito`. Solo se cuentan los asistentes que están en la base: con la base `miembros_con_voto`, un miembro sin voto que asiste no cuenta.
+- **Cómo se cumple.** Los asistentes tienen que superar el umbral sobre la base y, si existe, llegar a `minimo_de_personas`. Con `en_segunda_convocatoria` se aplica otro umbral en la segunda convocatoria. `sin_minimo` quiere decir que no se exige quórum, tampoco `minimo_de_personas`.
+
+### Delegación
+
+Si la delegación está permitida (R8), cada delegación cumple todo esto:
+- quien delega tiene voto, no asiste y delega una sola vez;
+- quien la recibe asiste y es de quien dice `delegacion.en`;
+- nadie recibe más de `maximo_por_persona`.
+
+El voto de quien delega se registra a su nombre.
 
 ### Mayoría
 
@@ -57,7 +78,7 @@ Se adopta el acuerdo si los votos a favor superan el umbral sobre la base. El bl
 | `asistentes` | Asistentes, voten o no (ver Quórum) |
 | `miembros_con_voto` | Todos los miembros con voto |
 
-Si `conflicto_de_intereses.cuenta_para_mayoria` es `false`, quien declara el conflicto sale de las bases `asistentes` y `miembros_con_voto`. Así se expresan las mayorías habituales:
+Si `conflicto_de_intereses.cuenta_para_mayoria` es `false`, quien declara el conflicto sale de las bases `asistentes` y `miembros_con_voto`, y su voto, si las reglas le dejan votar, no cuenta para la mayoría. En la base `asistentes` solo cuentan los asistentes con voto. Así se expresan las mayorías habituales:
 
 | Mayoría | `minimo` | `base` |
 |---|---|---|

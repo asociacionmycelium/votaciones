@@ -81,7 +81,7 @@ Cada entrada tiene una **cabecera** y un **contenido**:
 | `oposicion` | Un miembro se opone al procedimiento escrito | Quien se opone | El acto firmado |
 | `apertura_votacion` | Se abre una ronda de votación | — (la capa) | Ronda, versión y **SHA-256 del texto fijado**, entrada de la versión, plazo y oposiciones recibidas en plazo |
 | `voto` | Un miembro vota | Quien vota | El acto firmado |
-| `cierre` | Termina la ronda o el procedimiento | — (la capa) | Ronda, votos que se cuentan (hashes de sus entradas), recuento, quórum, mayoría y resultado |
+| `cierre` | Termina la ronda o el procedimiento | — (la capa) | Ronda, votos que se cuentan (hashes de sus entradas), recuento, quórum (`base`, `asistentes`, `cumple`), mayoría (`cumple`) y resultado: `adoptado`, `rechazado`, `sin_quorum`, `repetir` o `elevado` ([modelo de reglas](../modelo-de-reglas/README.md#cómo-se-aplican)) |
 | `acta` | Se genera el acta | — (la capa) | SHA-256 del acta y cabeza del registro en el cierre |
 | `firma_acta` | Se levanta o se visa el acta | El cargo que la levanta o la visa (R9) | El acto firmado |
 
@@ -92,9 +92,9 @@ Cada entrada tiene una **cabecera** y un **contenido**:
   Va en la apertura, firmado por quien abre. Es la base para verificar todas las firmas del asunto. Tiene que ser el estado del registro del órgano en la posición que cita la apertura: quien abre no puede poner otro (D16). El nombre que corresponde a cada seudónimo es un dato de la instancia, fuera del registro.
 - **Las entradas sin firma** (las de la capa) se pueden comprobar de otra forma:
   - las lecturas de la deliberación se contrastan con la herramienta;
-  - el recuento del cierre se recalcula con los votos firmados.
+  - el recuento del cierre se recalcula con los votos firmados, y su resultado con las reglas (nivel 2).
 - **El texto que se vota** queda fijado por su SHA-256 en `apertura_votacion`. Cada voto firma ese mismo SHA-256, así que un voto no vale para otro texto.
-- **El empate con `repetir`** (R6) abre otra ronda: otra entrada `apertura_votacion` con `ronda` 2, sus votos y su cierre.
+- **El empate con `repetir`** (R6) abre otra ronda: otra entrada `apertura_votacion` con `ronda` 2, sus votos y su cierre. Solo hay ronda 2 si el cierre de la ronda 1 dice `repetir`.
 
 ### Borrado (R17)
 
@@ -290,7 +290,13 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
 10. El asunto está en el registro del órgano, con su número, y la entrada `asunto_abierto` lleva el hash de su apertura.
 11. Cada recibo que se aporte está firmado con una clave de la instancia válida en su fecha, y su `n`, su `cabeza` y su `huella_acto` coinciden con el registro.
 
-**Nivel 2: resultado.** Con el motor de reglas (#6) y el YAML de la apertura, se recalculan el quórum, la mayoría y el empate a partir de los votos y las exclusiones, y se compara con el cierre.
+**Nivel 2: resultado.** Con el motor de reglas y el YAML de la apertura se recalcula cada cierre. Los datos son el censo de la apertura, las exclusiones de los actos `conflicto` firmados antes del cierre y el último voto válido de cada miembro (paso 6).
+
+12. El quórum (`base`, `asistentes`, `cumple`), la mayoría (`cumple`) y el `resultado` del cierre son los que dan las reglas.
+13. Las reglas admiten la entrada: nadie vota estando excluido por un conflicto que le quita el voto, y no hay más rondas de las que permite la cadena de empate.
+14. La primera ronda es la 1, y cada ronda siguiente sigue a un cierre que dice `repetir`.
+
+Hoy el registro solo tiene el procedimiento escrito. En una sesión, el verificador avisa y no recalcula el resultado.
 
 **Lo que la verificación no prueba** está en el [modelo de amenazas](../modelo-de-amenazas.md), con lo que lo mitiga. Lo principal: con una passkey, el navegador no enseña el acto que se firma, lo enseña la interfaz de la capa (A7); y lo que la capa no leyó de la deliberación no queda probado (H2).
 
@@ -317,7 +323,7 @@ cargo run -p votaciones-verificador -- docs/registro/ejemplos/v1-a1.json \
   --acta docs/registro/ejemplos/v1-a1-acta.txt --confianza docs/registro/ejemplos/confianza-de-prueba.json
 ```
 
-Además del script, valida las reglas de la apertura contra el esquema y con la comprobación semántica del motor de reglas (paso 3). También avisa de las firmas con un algoritmo en cuestión (D21).
+Además de lo que hace el script, valida las reglas de la apertura contra el esquema y con la comprobación semántica del motor de reglas (paso 3), y avisa de las firmas con un algoritmo en cuestión (D21). También hace el nivel 2, después del nivel 1, para que el primer fallo de cada manipulación sea el mismo en las dos implementaciones.
 
 **Qué tiene de ejemplo:**
 - Las claves, el certificado, la AC y los nonces salen de una semilla publicada en el script, para que se pueda reproducir. **No son secretos**, y en producción todo eso es aleatorio.
@@ -325,14 +331,15 @@ Además del script, valida las reglas de la apertura contra el esquema y con la 
 - La firma con certificado es CMS sin atributos firmados (para que sea reproducible), no CAdES-B. La AC de prueba hace de lista de confianza.
 - Las aserciones WebAuthn están construidas por el script, no por un navegador. Siguen el formato de la especificación.
 - No tiene registro del órgano ni recibos. Su apertura no cita ninguna posición del registro del órgano, y el verificador no hace los pasos 9 a 11.
-- El script no valida el YAML contra el esquema (paso 3); el verificador en Rust sí. Ninguno de los dos comprueba que quien levanta y quien visa el acta tengan el cargo que piden las reglas (R9), ni verifica pruebas de sello (paso 8). No tiene nivel 2.
+- El script no valida el YAML contra el esquema (paso 3); el verificador en Rust sí. Ninguno de los dos comprueba que quien levanta y quien visa el acta tengan el cargo que piden las reglas (R9), ni verifica pruebas de sello (paso 8). El script no tiene nivel 2; para él están los casos de [`casos/resultado.json`](../modelo-de-reglas/casos/resultado.json).
 
 Es el **vector de test** de cualquier implementación: tiene que verificar este fichero y detectar las mismas manipulaciones.
 
 ## Lo que queda del stack (#6)
 
-Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y valida la configuración, y el verificador de nivel 1 en Rust. Queda:
-- el nivel 2: el motor de reglas recalcula el quórum, la mayoría y el empate (D14);
+Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y valida la configuración y calcula el resultado (D22), y el verificador de niveles 1 y 2 en Rust. Queda:
+- en el motor, los plazos: que un voto o una oposición estén dentro del plazo, y los plazos mínimos del procedimiento escrito;
+- la sesión en el registro (presentes, delegaciones y convocatoria), para que el nivel 2 también la verifique;
 - el servidor, el almacenamiento y la configuración de la instancia: los plazos de conservación (D19) y los algoritmos que acepta (D21);
 - lo que pide el [modelo de amenazas](../modelo-de-amenazas.md), §5: una interfaz que se pueda verificar, una credencial nueva en un asunto ya abierto, dónde se guardan los nonces y la clave de la instancia, y los avisos;
 - el registro del órgano y los recibos (ML-DSA-87) en el ejemplo;
