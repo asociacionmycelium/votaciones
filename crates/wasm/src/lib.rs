@@ -1,0 +1,125 @@
+//! El núcleo en WebAssembly para el navegador (D20).
+//!
+//! Exporta dos cosas:
+//! - `verificar`: el verificador de niveles 1 y 2, el mismo que el programa
+//!   `votaciones-verificar`, para una página de verificación sin conexión (R14);
+//! - `huellaActo`: la huella del acto que se va a firmar, que la interfaz
+//!   enseña y pasa como `challenge` a la passkey (A7).
+//!
+//! Las funciones de Rust (`verificar_exportacion`, `huella_del_acto`) no
+//! dependen de JavaScript y se prueban en nativo. Los envoltorios de
+//! `#[wasm_bindgen]` solo convierten los tipos. Se construye con
+//! `crates/wasm/construir.sh` y se prueba en Node con `crates/wasm/tests/node.mjs`.
+
+use serde_json::Value;
+use votaciones_registro::formato::{b64u, hex, huella_acto};
+use votaciones_registro::{Confianza, Informe, verificar};
+use wasm_bindgen::prelude::*;
+
+/// La huella de un acto: en hexadecimal y como `challenge` de WebAuthn (base64url).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Huella {
+    /// SHA-256 etiquetado del acto canónico, en hexadecimal.
+    pub hex: String,
+    /// La misma huella en base64url sin relleno: el `challenge` de la passkey.
+    pub challenge: String,
+}
+
+/// Calcula la huella de un acto dado en JSON (`votaciones/v1/acto`).
+pub fn huella_del_acto(acto_json: &str) -> Result<Huella, String> {
+    let acto: Value = serde_json::from_str(acto_json).map_err(|e| format!("el acto no es JSON: {e}"))?;
+    if !acto.is_object() {
+        return Err("el acto no es un objeto JSON".into());
+    }
+    let huella = huella_acto(&acto).map_err(|e| e.0)?;
+    Ok(Huella {
+        hex: hex(&huella),
+        challenge: b64u(&huella),
+    })
+}
+
+/// Verifica una exportación con su acta y el fichero de confianza, si se dan.
+///
+/// Sin fichero de confianza no vale ninguna firma con certificado, como en el
+/// programa. Solo da error si el fichero de confianza no vale: lo que falla en
+/// la exportación va en el informe.
+pub fn verificar_exportacion(
+    exportacion: &[u8],
+    acta: Option<&[u8]>,
+    confianza_json: Option<&str>,
+) -> Result<Informe, String> {
+    let confianza = match confianza_json {
+        None => Confianza::vacia(),
+        Some(t) => Confianza::desde_json(t).map_err(|e| format!("confianza: {e}"))?,
+    };
+    Ok(verificar(exportacion, acta, &confianza))
+}
+
+/// El informe del verificador, para JavaScript.
+#[wasm_bindgen(js_name = Informe)]
+pub struct InformeJs(Informe);
+
+#[wasm_bindgen(js_class = Informe)]
+impl InformeJs {
+    /// Si la exportación verifica: no hay ningún fallo.
+    #[wasm_bindgen(getter)]
+    pub fn verifica(&self) -> bool {
+        self.0.verifica()
+    }
+
+    /// Lo que se ha comprobado y está bien.
+    #[wasm_bindgen(getter)]
+    pub fn ok(&self) -> Vec<String> {
+        self.0.ok.clone()
+    }
+
+    /// Lo que está mal, en el orden en que se ha encontrado.
+    #[wasm_bindgen(getter)]
+    pub fn fallos(&self) -> Vec<String> {
+        self.0.fallos.clone()
+    }
+
+    /// Lo que no se ha podido comprobar o conviene saber.
+    #[wasm_bindgen(getter)]
+    pub fn avisos(&self) -> Vec<String> {
+        self.0.avisos.clone()
+    }
+}
+
+/// La huella de un acto, para JavaScript.
+#[wasm_bindgen(js_name = Huella)]
+pub struct HuellaJs(Huella);
+
+#[wasm_bindgen(js_class = Huella)]
+impl HuellaJs {
+    /// En hexadecimal, para enseñarla.
+    #[wasm_bindgen(getter)]
+    pub fn hex(&self) -> String {
+        self.0.hex.clone()
+    }
+
+    /// En base64url: el `challenge` de WebAuthn.
+    #[wasm_bindgen(getter)]
+    pub fn challenge(&self) -> String {
+        self.0.challenge.clone()
+    }
+}
+
+/// Verifica una exportación (`votaciones/v1/exportacion`) y, si se dan, su
+/// acta y el fichero de confianza (`votaciones/v1/confianza`).
+#[wasm_bindgen(js_name = verificar)]
+pub fn verificar_js(
+    exportacion: &[u8],
+    acta: Option<Vec<u8>>,
+    confianza: Option<String>,
+) -> Result<InformeJs, JsError> {
+    verificar_exportacion(exportacion, acta.as_deref(), confianza.as_deref())
+        .map(InformeJs)
+        .map_err(|e| JsError::new(&e))
+}
+
+/// La huella del acto que se va a firmar, dado en JSON.
+#[wasm_bindgen(js_name = huellaActo)]
+pub fn huella_acto_js(acto: &str) -> Result<HuellaJs, JsError> {
+    huella_del_acto(acto).map(HuellaJs).map_err(|e| JsError::new(&e))
+}

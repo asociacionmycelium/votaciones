@@ -1,0 +1,21 @@
+[package]
+name = "votaciones-wasm"
+description = "El verificador y la huella del acto, en WebAssembly para el navegador (D20, A7)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# cdylib para el .wasm; rlib para los tests nativos.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+votaciones-registro.workspace = true
+serde_json.workspace = true
+wasm-bindgen.workspace = true
+
+[lints]
+workspace = true

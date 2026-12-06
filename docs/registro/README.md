@@ -345,6 +345,23 @@ cargo run -p votaciones-verificador -- docs/registro/ejemplos/v1-a1.json \
 
 Además de lo que hace el script, valida las reglas de la apertura contra el esquema y con la comprobación semántica del motor de reglas (paso 3), y avisa de las firmas con un algoritmo en cuestión (D21). También hace el nivel 2 (pasos 12 a 15), después del nivel 1, para que el primer fallo de cada manipulación sea el mismo en las dos implementaciones.
 
+**El mismo verificador en WebAssembly** (`crates/wasm`), para el navegador: una página de verificación sin conexión y la interfaz (A7). Exporta dos funciones:
+- `verificar(exportacion, acta?, confianza?)`, que da el mismo informe que el programa;
+- `huellaActo(acto)`, que da la huella del acto en hexadecimal y como `challenge` de WebAuthn. La interfaz la calcula y la enseña antes de pedir la firma a la passkey.
+
+```bash
+cargo install --locked wasm-bindgen-cli@0.2.130   # la versión de wasm-bindgen en Cargo.toml
+crates/wasm/construir.sh                          # target/wasm/web: el .wasm, su pegamento JS, los tipos y el SHA-256
+node --test crates/wasm/tests/node.mjs
+```
+
+La prueba de Node carga el mismo pegamento que el navegador (`wasm-bindgen --target web`). Comprueba tres cosas:
+- los dos ejemplos y las 13 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
+- la huella de cada acto firmado con passkey es el `challenge` que escribió el script de Python;
+- una entrada que no vale da un error de JavaScript, no un pánico.
+
+La aleatoriedad que piden las dependencias del esquema la da `crypto.getRandomValues`. El `.wasm` no lleva las rutas de la máquina que lo construye, y `construir.sh` escribe su SHA-256. Todavía no se ha comprobado que dos máquinas den el mismo hash.
+
 **Qué tiene de ejemplo:**
 - Las claves, el certificado, la AC y los nonces salen de una semilla publicada en el script, para que se pueda reproducir. **No son secretos**, y en producción todo eso es aleatorio.
 - Los sellos no tienen prueba: el ejemplo no envía nada a servicios públicos. El verificador lo avisa.
@@ -358,7 +375,7 @@ Son los **vectores de test** de cualquier implementación: tiene que verificar l
 
 ## Lo que queda del stack (#6)
 
-Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y valida la configuración, calcula el resultado (D22) y comprueba los plazos, la sesión en el registro (D23), y el verificador de niveles 1 y 2 en Rust. Queda:
+Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y valida la configuración, calcula el resultado (D22) y comprueba los plazos, la sesión en el registro (D23), el verificador de niveles 1 y 2 en Rust, y el verificador y la huella del acto en WebAssembly. Queda:
 - el servidor, el almacenamiento y la configuración de la instancia: los plazos de conservación (D19) y los algoritmos que acepta (D21);
 - lo que pide el [modelo de amenazas](../modelo-de-amenazas.md), §5: una interfaz que se pueda verificar, una credencial nueva en un asunto ya abierto, dónde se guardan los nonces y la clave de la instancia, y los avisos;
 - el registro del órgano y los recibos (ML-DSA-87) en el ejemplo;
@@ -366,7 +383,9 @@ Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y v
   - la firma CAdES-B, con atributos firmados, que es la de producción;
   - EdDSA y ML-DSA en las passkeys;
   - los certificados con claves que no sean RSA;
-- los bindings a WebAssembly. Las bibliotecas ya compilan a `wasm32`, pero `jsonschema` usa `getrandom`, que en el navegador necesita un backend.
+- en el WebAssembly:
+  - comprobar que la construcción es reproducible, para que cualquiera compare el hash del `.wasm` que sirve la instancia (A7);
+  - reducir su tamaño: hoy son 4 MB, 1,2 MB comprimido.
 
 ## Lo que el diseño deja fuera a propósito
 

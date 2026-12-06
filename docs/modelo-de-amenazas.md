@@ -152,7 +152,7 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 ## 5. Para la sesión del stack
 
 Lo que este modelo pide a la implementación:
-- **Una interfaz que se pueda verificar (A7).** Por ejemplo, un paquete publicado con su hash, que se pueda construir de forma reproducible. La interfaz recalcula la huella del acto que se va a firmar y la enseña.
+- **Una interfaz que se pueda verificar (A7).** Por ejemplo, un paquete publicado con su hash, que se pueda construir de forma reproducible. La interfaz recalcula la huella del acto que se va a firmar y la enseña. Empezado: el WebAssembly del núcleo calcula esa huella (`huellaActo`) y escribe su SHA-256. Falta la interfaz y comprobar que la construcción es reproducible ([registro](registro/README.md#el-ejemplo)).
 - **Una credencial nueva en un asunto ya abierto (K1).** El censo de un asunto es el de su apertura. Hay que decidir cómo vale en ese asunto una credencial que se da de alta después.
 - **Dónde se guardan los nonces y la clave de la instancia**, aparte de los datos, con copias de seguridad (K3, K4, D19).
 - **Los avisos**: el canal, y lo que la interfaz enseña al entrar (A8).

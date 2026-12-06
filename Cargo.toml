@@ -2,7 +2,7 @@
 # reglas y verificador. Bibliotecas puras que compilan a programa y a WebAssembly.
 [workspace]
 resolver = "3"
-members = ["crates/reglas", "crates/registro", "crates/verificador"]
+members = ["crates/reglas", "crates/registro", "crates/verificador", "crates/wasm"]
 
 [workspace.package]
 version = "0.1.0"
@@ -29,6 +29,9 @@ spki = "0.8.1"
 # Solo hay versión candidata compatible con x509-cert 0.3 y rsa 0.10: se fija exacta.
 cms = { version = "=0.3.0-rc.2", default-features = false }
 const-oid = { version = "0.10.3", features = ["db"] }
+# Exacta: la CLI `wasm-bindgen` que genera el pegamento tiene que ser la misma versión
+# (crates/wasm/construir.sh).
+wasm-bindgen = "=0.2.130"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -38,3 +41,12 @@ missing_docs = "warn"
 unwrap_used = "warn"
 expect_used = "warn"
 panic = "warn"
+
+# El .wasm del navegador (crates/wasm/construir.sh): pequeño, sin información de depuración y
+# con una sola unidad de código, que ayuda a que la construcción sea reproducible (A7).
+[profile.wasm]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = "debuginfo"

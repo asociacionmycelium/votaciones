@@ -1,0 +1,113 @@
+// El núcleo en WebAssembly, probado en Node con el mismo pegamento que usa el
+// navegador (`wasm-bindgen --target web`). Antes: crates/wasm/construir.sh.
+//
+//   node --test crates/wasm/tests/node.mjs
+//
+// Con VOTACIONES_VERIFICAR=<ruta del programa votaciones-verificar>, compara
+// además el informe entero con el del programa nativo.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const raiz = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+const web = join(raiz, "target/wasm/web");
+const ejemplos = join(raiz, "docs/registro/ejemplos");
+
+const { initSync, verificar, huellaActo } = await import(join(web, "votaciones_wasm.js"));
+initSync({ module: readFileSync(join(web, "votaciones_wasm_bg.wasm")) });
+
+const leer = (nombre) => readFileSync(join(ejemplos, nombre));
+const texto = (nombre) => leer(nombre).toString("utf8");
+const confianza = texto("confianza-de-prueba.json");
+
+function informe(exportacion, acta, conConfianza = true) {
+  const i = verificar(leer(exportacion), acta ? leer(acta) : null, conConfianza ? confianza : null);
+  const r = { verifica: i.verifica, ok: i.ok, fallos: i.fallos, avisos: i.avisos };
+  i.free();
+  return r;
+}
+
+test("los dos ejemplos verifican", () => {
+  for (const [ejemplo, esperados] of [
+    ["v1-a1", ["entrada 7 (voto): firma de M3 con certificado", "cierre 8: nivel 2: el resultado «adoptado» es el que dan las reglas", "acta: coincide con el registro y con el sello del cierre"]],
+    ["v2-a1", ["entrada 6 (asistencia): firma de M2 con webauthn", "nivel 2: plazos de la sesión convocada en la entrada 4", "cierre 10: nivel 2: el resultado «adoptado» es el que dan las reglas"]],
+  ]) {
+    const i = informe(`${ejemplo}.json`, `${ejemplo}-acta.txt`);
+    assert.equal(i.verifica, true, `${ejemplo}: ${i.fallos.join("; ")}`);
+    for (const e of esperados) {
+      assert.ok(i.ok.some((m) => m.includes(e)), `${ejemplo}: falta «${e}»`);
+    }
+  }
+});
+
+test("sin ancla de confianza la firma con certificado no vale", () => {
+  const i = informe("v1-a1.json", null, false);
+  assert.equal(i.verifica, false);
+  assert.equal(i.fallos[0], "entrada 7 (voto): el certificado no encadena con ninguna autoridad de confianza");
+});
+
+test("cada manipulación se detecta con su primer fallo", () => {
+  const { casos } = JSON.parse(texto("manipulaciones/indice.json"));
+  assert.equal(casos.length, 13);
+  for (const caso of casos) {
+    const i = informe(`manipulaciones/${caso.fichero}`, caso.acta);
+    assert.equal(i.verifica, false, `NO se detecta: ${caso.descripcion} (${caso.fichero})`);
+    assert.equal(i.fallos[0], caso.primer_fallo, caso.fichero);
+  }
+});
+
+test("la huella del acto es el challenge que firmó la passkey (A7)", () => {
+  let firmas = 0;
+  for (const ejemplo of ["v1-a1.json", "v2-a1.json"]) {
+    for (const { contenido } of JSON.parse(texto(ejemplo)).entradas) {
+      if (contenido?.firma?.metodo !== "webauthn") continue;
+      const clientData = JSON.parse(Buffer.from(contenido.firma.client_data_json, "base64url").toString("utf8"));
+      const h = huellaActo(JSON.stringify(contenido.acto));
+      assert.equal(h.challenge, clientData.challenge, ejemplo);
+      assert.match(h.hex, /^[0-9a-f]{64}$/);
+      assert.equal(Buffer.from(h.hex, "hex").toString("base64url"), h.challenge);
+      h.free();
+      firmas++;
+    }
+  }
+  assert.ok(firmas >= 8, `solo ${firmas} firmas con passkey`);
+});
+
+test("lo que no vale da un error de JavaScript, no un pánico", () => {
+  assert.throws(() => huellaActo("no es json"), /el acto no es JSON/);
+  assert.throws(() => huellaActo("[1, 2]"), /no es un objeto/);
+  assert.throws(() => huellaActo('{"n": 1.5}'), /decimales/);
+  assert.throws(() => verificar(leer("v1-a1.json"), null, "{}"), /confianza/);
+  // Una exportación que no es JSON no es un error: es un informe que no verifica.
+  const i = verificar(Buffer.from("no es json"), null, null);
+  assert.equal(i.verifica, false);
+  // Y el módulo sigue funcionando después.
+  assert.equal(informe("v1-a1.json", "v1-a1-acta.txt").verifica, true);
+});
+
+test("el mismo informe que el programa nativo", { skip: !process.env.VOTACIONES_VERIFICAR }, () => {
+  const casos = [
+    ["v1-a1.json", "v1-a1-acta.txt"],
+    ["v2-a1.json", "v2-a1-acta.txt"],
+    ...JSON.parse(texto("manipulaciones/indice.json")).casos.map((c) => [`manipulaciones/${c.fichero}`, c.acta]),
+  ];
+  for (const [exportacion, acta] of casos) {
+    const args = [join(ejemplos, exportacion), "--confianza", join(ejemplos, "confianza-de-prueba.json")];
+    if (acta) args.push("--acta", join(ejemplos, acta));
+    let salida;
+    try {
+      salida = execFileSync(process.env.VOTACIONES_VERIFICAR, args, { encoding: "utf8" });
+    } catch (e) {
+      salida = e.stdout; // sale con 1 si no verifica
+    }
+    const lineas = salida.split("\n");
+    const con = (prefijo) => lineas.filter((l) => l.startsWith(prefijo)).map((l) => l.slice(prefijo.length));
+    const i = informe(exportacion, acta);
+    assert.deepEqual(i.ok, con("  ok  "), `${exportacion}: ok`);
+    assert.deepEqual(i.fallos, con("  MAL "), `${exportacion}: fallos`);
+    assert.deepEqual(i.avisos, con("  --  "), `${exportacion}: avisos`);
+  }
+});

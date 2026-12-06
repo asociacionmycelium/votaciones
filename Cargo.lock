@@ -1125,6 +1125,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "votaciones-wasm"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "votaciones-registro",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "vsimd"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

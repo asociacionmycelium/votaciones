@@ -1,0 +1,64 @@
+//! Las funciones que exporta el WebAssembly, probadas en nativo. La misma
+//! prueba, a través del `.wasm` y su pegamento de JavaScript, está en `node.mjs`.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
+use std::path::PathBuf;
+
+use serde_json::Value;
+use votaciones_registro::formato::de_b64u;
+use votaciones_wasm::{huella_del_acto, verificar_exportacion};
+
+fn ejemplos() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/registro/ejemplos")
+}
+
+fn leer(nombre: &str) -> Vec<u8> {
+    std::fs::read(ejemplos().join(nombre)).unwrap_or_else(|e| panic!("{nombre}: {e}"))
+}
+
+#[test]
+fn la_huella_es_el_challenge_que_firmo_la_passkey() {
+    // A7: la huella que enseña la interfaz es la que firma la passkey. Los
+    // `challenge` los escribió el script de Python, otra implementación.
+    let mut firmas = 0;
+    for ejemplo in ["v1-a1.json", "v2-a1.json"] {
+        let exp: Value = serde_json::from_slice(&leer(ejemplo)).unwrap();
+        for entrada in exp["entradas"].as_array().unwrap() {
+            let contenido = &entrada["contenido"];
+            if contenido["firma"]["metodo"] != "webauthn" {
+                continue;
+            }
+            let client_data = de_b64u(contenido["firma"]["client_data_json"].as_str().unwrap()).unwrap();
+            let client_data: Value = serde_json::from_slice(&client_data).unwrap();
+            let huella = huella_del_acto(&contenido["acto"].to_string()).unwrap();
+            assert_eq!(
+                huella.challenge,
+                client_data["challenge"].as_str().unwrap(),
+                "{ejemplo}"
+            );
+            assert_eq!(huella.hex.len(), 64);
+            firmas += 1;
+        }
+    }
+    assert!(firmas >= 8, "solo {firmas} firmas con passkey");
+}
+
+#[test]
+fn un_acto_que_no_vale_da_error() {
+    assert!(huella_del_acto("no es json").is_err());
+    assert!(huella_del_acto("[1, 2]").is_err());
+    // JCS no admite números no enteros en el formato del registro.
+    assert!(huella_del_acto(r#"{"n": 1.5}"#).is_err());
+}
+
+#[test]
+fn verifica_como_el_programa() {
+    let confianza = String::from_utf8(leer("confianza-de-prueba.json")).unwrap();
+    let informe = verificar_exportacion(&leer("v1-a1.json"), Some(&leer("v1-a1-acta.txt")), Some(&confianza)).unwrap();
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    // Sin confianza, el voto con certificado no vale.
+    let informe = verificar_exportacion(&leer("v1-a1.json"), None, None).unwrap();
+    assert!(!informe.verifica());
+    // Un fichero de confianza que no vale es un error, no un informe.
+    assert!(verificar_exportacion(&leer("v1-a1.json"), None, Some("{}")).is_err());
+}
