@@ -9,11 +9,14 @@ de semillas de prueba publicadas aquí, para que el ejemplo se pueda
 reproducir byte a byte. NO SON SECRETOS: nunca se usan fuera de este ejemplo.
 
 Uso:
-  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json y v1-a1-acta.txt
+  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json, v1-a1-acta.txt y
+                                                confianza-de-prueba.json
   registro_ejemplo.py comprobar [EXPORTACION] [--acta FICHERO]
                                                 verificador de nivel 1
-  registro_ejemplo.py manipular                 cambia el ejemplo de varias formas
-                                                y comprueba que cada cambio se detecta
+  registro_ejemplo.py manipular [--salida DIR]  cambia el ejemplo de varias formas
+                                                y comprueba que cada cambio se detecta;
+                                                con --salida, escribe cada caso como
+                                                vector de test para otras implementaciones
 
 Necesita Python 3.11 o posterior, la biblioteca `cryptography` y el programa
 `openssl` (para las firmas con certificado).
@@ -44,6 +47,12 @@ AQUI = Path(__file__).resolve().parent
 REGLAS = AQUI.parent.parent / "modelo-de-reglas" / "ejemplos" / "junta-de-prueba-a.yaml"
 EXPORTACION = "v1-a1.json"
 ACTA = "v1-a1-acta.txt"
+CONFIANZA = "confianza-de-prueba.json"
+MANIPULACIONES = "manipulaciones"
+
+
+def escribir_json(ruta: Path, obj) -> None:
+    ruta.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 # ---------------------------------------------------------------------------
 # Formato común (README, «Formato común»)
@@ -400,10 +409,18 @@ def generar(salida: Path) -> None:
         "entradas": entradas,
         "sellos": sellos,
     }
+    # El ancla de confianza va aparte de la exportación: quien verifica no la toma
+    # de lo que le da el servidor. En producción es la Lista de confianza de la UE.
+    confianza = {
+        "formato": "votaciones/v1/confianza",
+        "nota": "AC inventada para el ejemplo. No es real ni sirve fuera de él.",
+        "certificados": [b64u(ac_cert.public_bytes(serialization.Encoding.DER))],
+    }
     salida.mkdir(parents=True, exist_ok=True)
-    (salida / EXPORTACION).write_text(json.dumps(exportacion, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    escribir_json(salida / EXPORTACION, exportacion)
     (salida / ACTA).write_text(acta, encoding="utf-8")
-    print(f"escrito {salida / EXPORTACION} y {salida / ACTA}")
+    escribir_json(salida / CONFIANZA, confianza)
+    print(f"escrito {salida / EXPORTACION}, {salida / ACTA} y {salida / CONFIANZA}")
 
 
 ACTA_PLANTILLA = """\
@@ -653,7 +670,7 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, silencioso: bool = Fals
 # manipular: cada cambio tiene que detectarse
 # ---------------------------------------------------------------------------
 
-def manipular(ruta: Path, acta_ruta: Path) -> int:
+def manipular(ruta: Path, acta_ruta: Path, salida: Path | None = None) -> int:
     original = json.loads(ruta.read_text(encoding="utf-8"))
     acta = acta_ruta.read_bytes()
 
@@ -671,45 +688,45 @@ def manipular(ruta: Path, acta_ruta: Path) -> int:
 
     casos = {}
 
-    def caso(nombre):
+    def caso(clave, nombre):
         def registrar(f):
-            casos[nombre] = f
+            casos[clave] = (nombre, f)
             return f
         return registrar
 
-    @caso("cambiar el sentido de un voto sin más")
+    @caso("voto-cambiado", "cambiar el sentido de un voto sin más")
     def _(exp):
         exp["entradas"][idx(exp, "voto", 2)]["contenido"]["acto"]["opcion"] = "a_favor"
 
-    @caso("cambiar un voto con passkey y rehacer su compromiso y la cadena (como haría el administrador)")
+    @caso("voto-passkey-recomprometido", "cambiar un voto con passkey y rehacer su compromiso y la cadena (como haría el administrador)")
     def _(exp):
         i = idx(exp, "voto", 0)
         exp["entradas"][i]["contenido"]["acto"]["opcion"] = "en_contra"
         recomprometer(exp, i)
         reencadenar(exp, i + 1)
 
-    @caso("cambiar un voto con certificado y rehacer todo")
+    @caso("voto-certificado-recomprometido", "cambiar un voto con certificado y rehacer todo")
     def _(exp):
         i = idx(exp, "voto", 2)
         exp["entradas"][i]["contenido"]["acto"]["fecha"] = fecha(4, horas=6)
         recomprometer(exp, i)
         reencadenar(exp, i + 1)
 
-    @caso("quitar un voto del registro")
+    @caso("voto-quitado", "quitar un voto del registro")
     def _(exp):
         i = idx(exp, "voto", 2)
         del exp["entradas"][i]
         for j, e in enumerate(exp["entradas"]):
             e["cabecera"]["n"] = j
 
-    @caso("inflar el recuento del cierre y rehacer la cadena")
+    @caso("recuento-inflado", "inflar el recuento del cierre y rehacer la cadena")
     def _(exp):
         i = idx(exp, "cierre")
         exp["entradas"][i]["contenido"]["recuento"] = {"a_favor": 3, "en_contra": 0, "abstencion": 0}
         recomprometer(exp, i)
         reencadenar(exp, i + 1)
 
-    @caso("cambiar el texto de la versión votada después de votar")
+    @caso("texto-votado-cambiado", "cambiar el texto de la versión votada después de votar")
     def _(exp):
         i = idx(exp, "version_propuesta", 1)
         exp["entradas"][i]["contenido"]["texto"] = TEXTO_V1
@@ -720,18 +737,18 @@ def manipular(ruta: Path, acta_ruta: Path) -> int:
         recomprometer(exp, j)
         reencadenar(exp, i + 1)
 
-    @caso("cambiar las reglas aplicadas")
+    @caso("reglas-cambiadas", "cambiar las reglas aplicadas")
     def _(exp):
         exp["reglas"]["yaml"] = exp["reglas"]["yaml"].replace('"1/2"', '"2/3"', 1)
 
-    @caso("cambiar un comentario leído y rehacer la cadena")
+    @caso("comentario-cambiado", "cambiar un comentario leído y rehacer la cadena")
     def _(exp):
         i = idx(exp, "lectura_deliberacion")
         exp["entradas"][i]["contenido"]["elementos"][0]["texto"] += " (cambiado)"
         recomprometer(exp, i)
         reencadenar(exp, i + 1)
 
-    @caso("con el asunto en curso, sin acta: cambiar un comentario leído y rehacer la cadena y los sellos")
+    @caso("comentario-cambiado-sin-acta", "con el asunto en curso, sin acta: cambiar un comentario leído y rehacer la cadena y los sellos")
     def _(exp):
         # El asunto va por los votos: todavía no hay cierre, acta ni sus sellos.
         fin = idx(exp, "cierre")
@@ -758,15 +775,34 @@ def manipular(ruta: Path, acta_ruta: Path) -> int:
         return 1
     print("  ok  el original verifica")
     print("Manipulaciones (todas tienen que detectarse):")
-    for nombre, f in casos.items():
+    indice = []
+    if salida is not None:
+        salida.mkdir(parents=True, exist_ok=True)
+    for k, (clave, (nombre, f)) in enumerate(casos.items(), start=1):
         exp = copy.deepcopy(original)
         sin_acta = f(exp) == "sin_acta"
         fallos = comprobar_exportacion(exp, None if sin_acta else acta, silencioso=True)
+        if salida is not None:
+            fichero = f"{k:02d}-{clave}.json"
+            escribir_json(salida / fichero, exp)
+            # El primer fallo, sin el detalle de openssl: otra implementación tiene que dar el mismo.
+            primero = re.sub(r"^(.*firma con certificado no válida): .*$", r"\1", fallos[0]) if fallos else None
+            indice.append({"fichero": fichero, "descripcion": nombre, "con_acta": not sin_acta,
+                           "primer_fallo": primero})
         if fallos:
             print(f"  ok  {nombre}: {fallos[0]}")
         else:
             print(f"  MAL {nombre}: NO se detecta")
             errores += 1
+    if salida is not None:
+        escribir_json(salida / "indice.json", {
+            "formato": "votaciones/v1/vectores_manipulacion",
+            "nota": "Cada fichero es v1-a1.json manipulado. Un verificador tiene que rechazarlos todos, "
+                    "y el primer fallo que da tiene que ser «primer_fallo».",
+            "exportacion_original": EXPORTACION,
+            "casos": indice,
+        })
+        print(f"escritos {len(indice)} casos en {salida}")
     print("RESULTADO:", "MAL" if errores else "OK")
     return 1 if errores else 0
 
@@ -779,14 +815,15 @@ def main() -> int:
     c = sub.add_parser("comprobar")
     c.add_argument("exportacion", type=Path, nargs="?", default=AQUI / EXPORTACION)
     c.add_argument("--acta", type=Path, default=AQUI / ACTA)
-    sub.add_parser("manipular")
+    m = sub.add_parser("manipular")
+    m.add_argument("--salida", type=Path, default=None)
     a = p.parse_args()
     if a.orden == "generar":
         generar(a.salida)
         return 0
     if a.orden == "comprobar":
         return 1 if comprobar(a.exportacion, a.acta) else 0
-    return manipular(AQUI / EXPORTACION, AQUI / ACTA)
+    return manipular(AQUI / EXPORTACION, AQUI / ACTA, a.salida)
 
 
 if __name__ == "__main__":

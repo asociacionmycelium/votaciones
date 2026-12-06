@@ -29,3 +29,8 @@ jobs:
           /tmp/venv/bin/python docs/registro/ejemplos/registro_ejemplo.py generar --salida /tmp/regenerado
           diff docs/registro/ejemplos/v1-a1.json /tmp/regenerado/v1-a1.json
           diff docs/registro/ejemplos/v1-a1-acta.txt /tmp/regenerado/v1-a1-acta.txt
+          diff docs/registro/ejemplos/confianza-de-prueba.json /tmp/regenerado/confianza-de-prueba.json
+      - name: los vectores de manipulación son los que genera el script
+        run: |
+          /tmp/venv/bin/python docs/registro/ejemplos/registro_ejemplo.py manipular --salida /tmp/manipulaciones
+          diff -r docs/registro/ejemplos/manipulaciones /tmp/manipulaciones
