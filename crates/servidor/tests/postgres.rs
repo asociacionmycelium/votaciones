@@ -57,6 +57,10 @@ con_postgres!(rechaza_lo_que_rompe_la_cadena, |a| {
 });
 con_postgres!(registro_del_organo, |a| comun::registro_del_organo(&*a));
 con_postgres!(entradas_a_la_vez, |a| comun::entradas_a_la_vez(a));
+con_postgres!(aceptar_el_ejemplo_v1, |a| comun::aceptar_el_ejemplo(&*a, "v1-a1"));
+con_postgres!(aceptar_el_ejemplo_v2, |a| comun::aceptar_el_ejemplo(&*a, "v2-a1"));
+con_postgres!(rechazar_actos, |a| comun::rechazar_actos(&*a));
+con_postgres!(voto_con_la_ronda_cerrada, |a| comun::voto_con_la_ronda_cerrada(&*a));
 
 // La base de datos no deja cambiar, borrar ni vaciar las cabeceras.
 con_postgres!(las_cabeceras_no_se_cambian, |a| async move {

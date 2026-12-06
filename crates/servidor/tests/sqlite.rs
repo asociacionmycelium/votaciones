@@ -79,6 +79,26 @@ async fn entradas_a_la_vez() {
     comun::entradas_a_la_vez(Arc::new(dir.sqlite())).await;
 }
 
+#[tokio::test]
+async fn aceptar_el_ejemplo() {
+    for ejemplo in comun::EJEMPLOS {
+        let dir = Directorio::nuevo();
+        comun::aceptar_el_ejemplo(&dir.sqlite(), ejemplo).await;
+    }
+}
+
+#[tokio::test]
+async fn rechazar_actos() {
+    let dir = Directorio::nuevo();
+    comun::rechazar_actos(&dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn voto_con_la_ronda_cerrada() {
+    let dir = Directorio::nuevo();
+    comun::voto_con_la_ronda_cerrada(&dir.sqlite()).await;
+}
+
 /// Lo borrado no queda en ninguno de los dos ficheros: `secure_delete` lo pone
 /// a cero. Se comprueba también que antes sí estaba.
 #[tokio::test]

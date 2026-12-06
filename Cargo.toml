@@ -40,6 +40,12 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 tokio-postgres = "0.7.19"
 getrandom = "0.4.3"
+# API HTTP (D26): solo HTTP/1.1, sin TLS ni HTTP/2 (D24). RustSec, a 05/12/2026, no
+# tiene avisos de 2025-2026 para axum, hyper, http, httparse ni tower; h2 (RUSTSEC-2026-0258)
+# no entra en el árbol.
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
+http-body-util = "0.1.5"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

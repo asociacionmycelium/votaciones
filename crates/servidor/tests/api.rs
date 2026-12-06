@@ -1,0 +1,182 @@
+//! La API HTTP (D26), con SQLite y sin abrir un puerto: cada petición va
+//! directa al enrutador.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
+mod comun;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use votaciones_reglas::fecha_unix;
+use votaciones_servidor::Sqlite;
+use votaciones_servidor::almacen::Resultado;
+use votaciones_servidor::api::{CUERPO_MAXIMO, Estado, rutas};
+
+/// Un directorio nuevo para cada prueba, que se borra al terminar.
+struct Directorio(PathBuf);
+
+impl Directorio {
+    fn nuevo() -> Directorio {
+        let mut azar = [0u8; 8];
+        getrandom::fill(&mut azar).unwrap();
+        let nombre: String = azar.iter().map(|b| format!("{b:02x}")).collect();
+        let ruta = std::env::temp_dir().join(format!("votaciones-api-{nombre}"));
+        std::fs::create_dir_all(&ruta).unwrap();
+        Directorio(ruta)
+    }
+
+    fn sqlite(&self) -> Sqlite {
+        Sqlite::abrir(&self.0.join("registro.sqlite"), &self.0.join("contenidos.sqlite")).unwrap()
+    }
+}
+
+impl Drop for Directorio {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const ACTOS: &str = "/v1/organos/junta_de_prueba/asuntos/A-1/actos";
+const EXPORTACION: &str = "/v1/organos/junta_de_prueba/asuntos/A-1/exportacion";
+
+fn primer_voto(original: &Value) -> (usize, Value) {
+    let entradas = original["entradas"].as_array().unwrap();
+    let i = entradas.iter().position(|e| e["cabecera"]["tipo"] == "voto").unwrap();
+    (i, entradas[i].clone())
+}
+
+/// El reloj de la API, parado en la fecha del primer voto de v1-a1.
+fn reloj_del_primer_voto() -> Resultado<i64> {
+    let (_, voto) = primer_voto(&comun::exportacion("v1-a1"));
+    Ok(fecha_unix(voto["cabecera"]["fecha"].as_str().unwrap()).unwrap())
+}
+
+/// Un asunto con las entradas de v1-a1 hasta antes de su primer voto.
+async fn preparado(dir: &Directorio) -> Arc<Estado<Sqlite>> {
+    let almacen = dir.sqlite();
+    let config = comun::config();
+    let original = comun::exportacion("v1-a1");
+    let (i, _) = primer_voto(&original);
+    comun::reproducir(&almacen, &config, &original, 0, i).await;
+    let mut estado = Estado::new(almacen, config);
+    estado.reloj = reloj_del_primer_voto;
+    Arc::new(estado)
+}
+
+async fn pedir(estado: &Arc<Estado<Sqlite>>, peticion: Request<Body>) -> (StatusCode, Value) {
+    let respuesta = rutas(Arc::clone(estado)).oneshot(peticion).await.unwrap();
+    let codigo = respuesta.status();
+    let bytes = respuesta.into_body().collect().await.unwrap().to_bytes();
+    let cuerpo = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!(String::from_utf8_lossy(&bytes)));
+    (codigo, cuerpo)
+}
+
+fn post(ruta: &str, cuerpo: impl Into<Body>) -> Request<Body> {
+    Request::post(ruta)
+        .header("content-type", "application/json")
+        .body(cuerpo.into())
+        .unwrap()
+}
+
+fn get(ruta: &str) -> Request<Body> {
+    Request::get(ruta).body(Body::empty()).unwrap()
+}
+
+#[tokio::test]
+async fn un_voto_firmado_entra_y_uno_cambiado_no() {
+    let dir = Directorio::nuevo();
+    let estado = preparado(&dir).await;
+    let (i, voto) = primer_voto(&comun::exportacion("v1-a1"));
+
+    let mut cambiado = voto["contenido"].clone();
+    cambiado["acto"]["opcion"] = json!("en_contra");
+    let (codigo, cuerpo) = pedir(&estado, post(ACTOS, cambiado.to_string())).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
+    let fallos = cuerpo["fallos"].as_array().unwrap();
+    assert!(
+        fallos
+            .iter()
+            .any(|f| f.as_str().unwrap().starts_with(&format!("entrada {i} (voto)"))),
+        "{cuerpo}"
+    );
+
+    let (codigo, cuerpo) = pedir(&estado, post(ACTOS, voto["contenido"].to_string())).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    assert_eq!(cuerpo["cabecera"]["n"], json!(i));
+    assert_eq!(cuerpo["cabecera"]["fecha"], voto["cabecera"]["fecha"]);
+    // El nonce es nuevo: el compromiso no es el del ejemplo.
+    assert_ne!(cuerpo["cabecera"]["contenido"], voto["cabecera"]["contenido"]);
+}
+
+#[tokio::test]
+async fn la_exportacion_es_la_del_almacen() {
+    let dir = Directorio::nuevo();
+    let estado = preparado(&dir).await;
+    let (codigo, cuerpo) = pedir(&estado, get(EXPORTACION)).await;
+    assert_eq!(codigo, StatusCode::OK);
+    use votaciones_servidor::Almacen;
+    assert_eq!(
+        cuerpo,
+        estado.almacen.exportar("junta_de_prueba", Some("A-1")).await.unwrap()
+    );
+}
+
+#[tokio::test]
+async fn lo_que_no_existe_da_404() {
+    let dir = Directorio::nuevo();
+    let estado = preparado(&dir).await;
+    let (_, voto) = primer_voto(&comun::exportacion("v1-a1"));
+    for peticion in [
+        get("/v1/organos/junta_de_prueba/asuntos/A-9/exportacion"),
+        get("/v1/organos/organo_x/asuntos/A-1/exportacion"),
+        post("/v1/organos/organo_x/asuntos/A-1/actos", voto["contenido"].to_string()),
+        post(
+            "/v1/organos/junta_de_prueba/asuntos/A-9/actos",
+            voto["contenido"].to_string(),
+        ),
+        get("/v1/otra/cosa"),
+    ] {
+        let ruta = peticion.uri().to_string();
+        let (codigo, cuerpo) = pedir(&estado, peticion).await;
+        assert_eq!(codigo, StatusCode::NOT_FOUND, "{ruta}: {cuerpo}");
+    }
+}
+
+#[tokio::test]
+async fn peticiones_que_no_son_un_acto() {
+    let dir = Directorio::nuevo();
+    let estado = preparado(&dir).await;
+    let apertura = comun::exportacion("v1-a1")["entradas"][0]["contenido"].clone();
+
+    let (codigo, cuerpo) = pedir(&estado, post(ACTOS, "{no es json")).await;
+    assert_eq!(codigo, StatusCode::BAD_REQUEST, "{cuerpo}");
+    assert!(cuerpo["error"].is_string());
+
+    let (codigo, _) = pedir(
+        &estado,
+        post(ACTOS, json!({"acto": {"tipo": "cierre"}, "firma": {}}).to_string()),
+    )
+    .await;
+    assert_eq!(codigo, StatusCode::BAD_REQUEST);
+
+    let sin_tipo = Request::post(ACTOS).body(Body::from(apertura.to_string())).unwrap();
+    let (codigo, _) = pedir(&estado, sin_tipo).await;
+    assert_eq!(codigo, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+    let enorme = format!("{{\"relleno\": \"{}\"}}", "x".repeat(CUERPO_MAXIMO));
+    let (codigo, _) = pedir(&estado, post(ACTOS, enorme)).await;
+    assert_eq!(codigo, StatusCode::PAYLOAD_TOO_LARGE);
+
+    let (codigo, cuerpo) = pedir(&estado, post(ACTOS, apertura.to_string())).await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "{cuerpo}");
+
+    // Nada de lo anterior ha tocado la cadena.
+    let (_, exportada) = pedir(&estado, get(EXPORTACION)).await;
+    let (i, _) = primer_voto(&comun::exportacion("v1-a1"));
+    assert_eq!(exportada["entradas"].as_array().unwrap().len(), i);
+}

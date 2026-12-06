@@ -9,9 +9,9 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use votaciones_registro::formato::hash_entrada;
 use votaciones_registro::{Confianza, Informe, verificar};
-use votaciones_servidor::almacen::{ReglasExportadas, nonce_de_texto};
+use votaciones_servidor::almacen::{Error as StoreError, ReglasExportadas, nonce_de_texto};
 use votaciones_servidor::config::Conservacion;
-use votaciones_servidor::{Almacen, borrar_vencidos, importar};
+use votaciones_servidor::{Almacen, Config, Rechazo, aceptar_acto, borrar_vencidos, importar};
 
 pub const EJEMPLOS: [&str; 2] = ["v1-a1", "v2-a1"];
 
@@ -337,4 +337,203 @@ pub async fn entradas_a_la_vez<A: Almacen + 'static>(almacen: Arc<A>) {
         anterior = json!(hash_entrada(&e["cabecera"]).unwrap());
     }
     assert_eq!(entradas(&v).len(), 16);
+}
+
+// ---------------------------------------------------------------------------
+// Aceptar actos firmados (D26)
+// ---------------------------------------------------------------------------
+
+/// La configuración de la instancia de prueba (`ejemplos/instancia-de-prueba.yaml`).
+pub fn config() -> Config {
+    Config::cargar(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ejemplos/instancia-de-prueba.yaml")).unwrap()
+}
+
+fn tiene_acto(e: &Value) -> bool {
+    e["contenido"].get("acto").is_some()
+}
+
+/// Añade a una cadena las entradas `desde..hasta` del ejemplo, con sus fechas
+/// y sus nonces: los actos firmados por `aceptar_acto`, y las entradas de la
+/// capa directamente. Comprueba que cada cabecera es la del ejemplo.
+pub async fn reproducir<A: Almacen>(almacen: &A, config: &Config, original: &Value, desde: usize, hasta: usize) {
+    let (organo, asunto) = organo_y_asunto(original);
+    for (i, e) in entradas(original)[desde..hasta].iter().enumerate() {
+        let c = &e["cabecera"];
+        let fecha = c["fecha"].as_str().unwrap();
+        let nonce = nonce_de_texto(e["nonce"].as_str().unwrap()).unwrap();
+        let cabecera = if tiene_acto(e) {
+            aceptar_acto(almacen, config, &organo, &asunto, &e["contenido"], fecha, &nonce)
+                .await
+                .unwrap_or_else(|r| panic!("entrada {}: {r}", desde + i))
+        } else {
+            almacen
+                .anadir(
+                    &organo,
+                    Some(&asunto),
+                    c["tipo"].as_str().unwrap(),
+                    fecha,
+                    &e["contenido"],
+                    &nonce,
+                )
+                .await
+                .unwrap()
+        };
+        assert_eq!(&cabecera, c, "entrada {}", desde + i);
+    }
+}
+
+/// 8. Cada acto firmado del ejemplo pasa por `aceptar_acto` y se acepta.
+///
+/// La exportación final es el ejemplo y da el mismo informe.
+pub async fn aceptar_el_ejemplo<A: Almacen>(almacen: &A, ejemplo: &str) {
+    let original = exportacion(ejemplo);
+    let (organo, asunto) = organo_y_asunto(&original);
+    reproducir(almacen, &config(), &original, 0, entradas(&original).len()).await;
+    for s in original["sellos"].as_array().unwrap() {
+        almacen.guardar_sello(&organo, Some(&asunto), s).await.unwrap();
+    }
+    let exportada = almacen.exportar(&organo, Some(&asunto)).await.unwrap();
+    assert_eq!(exportada, original, "{ejemplo}");
+    mismo_informe(&informe(&exportada, ejemplo), &informe(&original, ejemplo));
+}
+
+/// 9. Lo que el verificador rechazaría no se guarda, y la cadena queda igual.
+pub async fn rechazar_actos<A: Almacen>(almacen: &A) {
+    let config = config();
+    let original = exportacion("v1-a1");
+    let (organo, asunto) = organo_y_asunto(&original);
+    // Hasta el primer voto (la entrada 5).
+    let i_voto = entradas(&original)
+        .iter()
+        .position(|e| e["cabecera"]["tipo"] == "voto")
+        .unwrap();
+    reproducir(almacen, &config, &original, 0, i_voto).await;
+    let antes = almacen.exportar(&organo, Some(&asunto)).await.unwrap();
+    let voto = &entradas(&original)[i_voto];
+    let fecha = voto["cabecera"]["fecha"].as_str().unwrap();
+    let nonce = [7u8; 32];
+    let aceptar = |contenido: Value, organo: String, asunto: String, config: Config| async move {
+        aceptar_acto(almacen, &config, &organo, &asunto, &contenido, fecha, &nonce).await
+    };
+    let fallos = |r: Result<Value, Rechazo>| match r {
+        Err(Rechazo::Acto(f)) => f,
+        otro => panic!("tocaba Rechazo::Acto: {otro:?}"),
+    };
+
+    // La opción cambiada: la firma ya no vale.
+    let mut cambiado = voto["contenido"].clone();
+    cambiado["acto"]["opcion"] = json!("en_contra");
+    let f = fallos(aceptar(cambiado, organo.clone(), asunto.clone(), config.clone()).await);
+    assert!(
+        f.iter().any(|x| x.starts_with(&format!("entrada {i_voto} (voto)"))),
+        "{f:?}"
+    );
+
+    // Un acto de otro asunto.
+    let mut otro = voto["contenido"].clone();
+    otro["acto"]["asunto"] = json!("A-9");
+    let f = fallos(aceptar(otro, organo.clone(), asunto.clone(), config.clone()).await);
+    assert!(f.iter().any(|x| x.contains("otro asunto")), "{f:?}");
+
+    // Un voto que llega fuera de su plazo (nivel 2): el mismo acto, un año después.
+    let tarde = aceptar_acto(
+        almacen,
+        &config,
+        &organo,
+        &asunto,
+        &voto["contenido"],
+        "2027-03-02T09:00:00Z",
+        &nonce,
+    )
+    .await;
+    let f = fallos(tarde);
+    assert!(f.iter().any(|x| x.contains("fuera de plazo")), "{f:?}");
+
+    // Abrir otra vez el mismo asunto.
+    let apertura = entradas(&original)[0]["contenido"].clone();
+    let r = aceptar(apertura.clone(), organo.clone(), asunto.clone(), config.clone()).await;
+    assert!(matches!(r, Err(Rechazo::Conflicto(_))), "{r:?}");
+
+    // Una apertura para otra instancia.
+    let mut otra_instancia = apertura.clone();
+    otra_instancia["acto"]["instancia"]["origen"] = json!("https://otra.example");
+    let f = fallos(aceptar(otra_instancia, organo.clone(), "A-2".into(), config.clone()).await);
+    assert!(f.iter().any(|x| x.contains("otra instancia")), "{f:?}");
+
+    // Una apertura con un algoritmo que la instancia no acepta (D21).
+    let mut solo_rsa = config.clone();
+    solo_rsa.algoritmos = vec!["RSA".into()];
+    let f = fallos(aceptar(apertura.clone(), organo.clone(), "A-2".into(), solo_rsa).await);
+    assert!(f.iter().any(|x| x.contains("ES256")), "{f:?}");
+
+    // Una apertura válida bajo otro identificador de asunto: su acto dice A-1.
+    let f = fallos(aceptar(apertura.clone(), organo.clone(), "A-2".into(), config.clone()).await);
+    assert!(!f.is_empty());
+    assert!(matches!(
+        almacen.exportar(&organo, Some("A-2")).await,
+        Err(StoreError::NoExiste(_))
+    ));
+
+    // Lo que no es un acto firmado por un miembro.
+    for cuerpo in [
+        json!({"acto": {"tipo": "cierre"}, "firma": {}}),
+        json!({"acto": voto["contenido"]["acto"].clone()}),
+        json!({"acto": voto["contenido"]["acto"].clone(), "firma": {}, "otra": 1}),
+        json!([1, 2]),
+    ] {
+        let r = aceptar(cuerpo.clone(), organo.clone(), asunto.clone(), config.clone()).await;
+        assert!(matches!(r, Err(Rechazo::Peticion(_))), "{cuerpo}: {r:?}");
+    }
+
+    // Un órgano o un asunto que no existen.
+    let r = aceptar(
+        voto["contenido"].clone(),
+        "organo_x".into(),
+        asunto.clone(),
+        config.clone(),
+    )
+    .await;
+    assert!(matches!(r, Err(Rechazo::NoExiste(_))), "{r:?}");
+    let r = aceptar(voto["contenido"].clone(), organo.clone(), "A-3".into(), config.clone()).await;
+    assert!(matches!(r, Err(Rechazo::NoExiste(_))), "{r:?}");
+
+    assert_eq!(almacen.exportar(&organo, Some(&asunto)).await.unwrap(), antes);
+
+    // Y el voto bueno, con su fecha, sí entra.
+    let r = aceptar(
+        voto["contenido"].clone(),
+        organo.clone(),
+        asunto.clone(),
+        config.clone(),
+    )
+    .await;
+    assert_eq!(r.unwrap()["n"], json!(i_voto));
+}
+
+/// 10. Con la ronda cerrada, un voto ya no entra: el cierre no lo contaría.
+pub async fn voto_con_la_ronda_cerrada<A: Almacen>(almacen: &A) {
+    let config = config();
+    let original = exportacion("v1-a1");
+    let (organo, asunto) = organo_y_asunto(&original);
+    let i_cierre = entradas(&original)
+        .iter()
+        .position(|e| e["cabecera"]["tipo"] == "cierre")
+        .unwrap();
+    reproducir(almacen, &config, &original, 0, i_cierre + 1).await;
+    let voto = entradas(&original)
+        .iter()
+        .find(|e| e["cabecera"]["tipo"] == "voto")
+        .unwrap();
+    let fecha = entradas(&original)[i_cierre]["cabecera"]["fecha"].as_str().unwrap();
+    let r = aceptar_acto(
+        almacen,
+        &config,
+        &organo,
+        &asunto,
+        &voto["contenido"],
+        fecha,
+        &[8u8; 32],
+    )
+    .await;
+    assert_eq!(r, Err(Rechazo::Acto(vec!["la ronda 1 ya está cerrada".into()])));
 }

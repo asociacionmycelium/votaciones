@@ -142,17 +142,30 @@ pub async fn anadir_ahora<A: Almacen>(
     tipo: &str,
     contenido: &Value,
 ) -> Resultado<Value> {
+    let fecha = fecha_de(segundos_ahora()?)?;
+    let nonce = nonce_nuevo()?;
+    almacen.anadir(organo, asunto, tipo, &fecha, contenido, &nonce).await
+}
+
+/// Los segundos desde 1970 según el reloj del sistema.
+pub fn segundos_ahora() -> Resultado<i64> {
     let segundos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| Error::Base(format!("reloj del sistema: {e}")))?
         .as_secs();
-    let fecha = i64::try_from(segundos)
-        .ok()
-        .and_then(fecha_rfc3339)
-        .ok_or_else(|| Error::Base("reloj del sistema fuera de rango".into()))?;
+    i64::try_from(segundos).map_err(|_| Error::Base("reloj del sistema fuera de rango".into()))
+}
+
+/// La fecha de una cabecera (RFC 3339 en UTC) para unos segundos desde 1970.
+pub fn fecha_de(segundos: i64) -> Resultado<String> {
+    fecha_rfc3339(segundos).ok_or_else(|| Error::Base("fecha fuera de rango".into()))
+}
+
+/// Un nonce de 256 bits del generador del sistema operativo.
+pub fn nonce_nuevo() -> Resultado<[u8; 32]> {
     let mut nonce = [0u8; 32];
     getrandom::fill(&mut nonce).map_err(|e| Error::Base(format!("generador aleatorio: {e}")))?;
-    almacen.anadir(organo, asunto, tipo, &fecha, contenido, &nonce).await
+    Ok(nonce)
 }
 
 /// Carga una exportación entera en una cadena nueva y comprueba que encaja.

@@ -1,0 +1,322 @@
+//! Aceptar un acto firmado por un miembro (D26).
+//!
+//! El servidor no es de confianza para la integridad (D14), pero no guarda lo
+//! que el verificador rechazaría. Antes de escribir un acto, monta la
+//! exportación que quedaría con él y la pasa por el verificador entero, el
+//! mismo que usa cualquiera sin el servidor: la cadena, la firma, el censo, los
+//! plazos y la sesión (niveles 1 y 2). El acto se acepta si su firma vale y no
+//! aparece ningún fallo que no estuviera ya. No hay una segunda implementación
+//! de las comprobaciones que se pueda separar de la del verificador.
+//!
+//! Solo hay una comprobación más, porque el verificador la hace en el cierre:
+//! un voto entra si su ronda está abierta. El nivel 2 mira la fecha de los
+//! votos que cuenta el cierre, y el cierre tiene que contar todos los votos
+//! válidos de la ronda que lo preceden. Un voto fuera de plazo guardado antes
+//! del cierre dejaría el asunto sin un cierre válido.
+//!
+//! Entre la comprobación y la escritura no puede entrar otra entrada en la
+//! misma cadena: quien llama lo garantiza (la API, con un cerrojo de escritura).
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+use votaciones_registro::{Informe, verificar};
+use votaciones_reglas::fecha_unix;
+
+use crate::almacen::{self, Almacen, Error, ReglasExportadas, montar_exportacion, nonce_hex, nueva_cabecera};
+use crate::config::{Config, Organo};
+
+/// Los tipos de entrada que firma un miembro y llegan por la API. Las
+/// entradas de la capa (versiones, lecturas, apertura de votación, cierre,
+/// acta) las escribe el servidor, no quien llama.
+pub const TIPOS_FIRMADOS: &[&str] = &[
+    "apertura",
+    "conflicto",
+    "oposicion",
+    "convocatoria",
+    "asistencia",
+    "retirada",
+    "delegacion",
+    "voto",
+    "firma_acta",
+];
+
+/// Por qué no se acepta un acto.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rechazo {
+    /// La petición no tiene la forma de un acto firmado.
+    Peticion(String),
+    /// El órgano o el asunto no existen.
+    NoExiste(String),
+    /// El asunto ya existe y se pide abrirlo otra vez.
+    Conflicto(String),
+    /// El verificador rechazaría el registro con este acto: sus fallos nuevos.
+    Acto(Vec<String>),
+    /// Error del almacenamiento.
+    Almacen(Error),
+}
+
+impl std::fmt::Display for Rechazo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Rechazo::Peticion(m) => write!(f, "petición no válida: {m}"),
+            Rechazo::NoExiste(m) => write!(f, "no existe: {m}"),
+            Rechazo::Conflicto(m) => write!(f, "conflicto: {m}"),
+            Rechazo::Acto(fallos) => write!(f, "el verificador lo rechazaría: {}", fallos.join("; ")),
+            Rechazo::Almacen(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for Rechazo {}
+
+impl From<Error> for Rechazo {
+    fn from(e: Error) -> Self {
+        match e {
+            Error::NoExiste(m) => Rechazo::NoExiste(m),
+            otro => Rechazo::Almacen(otro),
+        }
+    }
+}
+
+/// Comprueba un acto firmado con el verificador y, si vale, lo añade a la
+/// cadena del asunto con esta fecha y este nonce. Una `apertura` crea la
+/// cadena con las reglas del órgano en la configuración. Devuelve la cabecera.
+#[allow(clippy::too_many_arguments)]
+pub async fn aceptar_acto<A: Almacen>(
+    almacen: &A,
+    config: &Config,
+    organo: &str,
+    asunto: &str,
+    contenido: &Value,
+    fecha: &str,
+    nonce: &[u8; 32],
+) -> Result<Value, Rechazo> {
+    let tipo = forma(contenido)?;
+    let org = config
+        .organos
+        .iter()
+        .find(|o| o.id == organo)
+        .ok_or_else(|| Rechazo::NoExiste(format!("el órgano {organo}")))?;
+    if asunto.is_empty() {
+        return Err(Rechazo::Peticion("el identificador del asunto está vacío".into()));
+    }
+    let reglas = ReglasExportadas {
+        fichero: org.fichero_reglas.clone(),
+        yaml: org.yaml.clone(),
+    };
+
+    let actual = match almacen.exportar(organo, Some(asunto)).await {
+        Ok(e) => Some(e),
+        Err(Error::NoExiste(_)) => None,
+        Err(e) => return Err(Rechazo::Almacen(e)),
+    };
+    let entradas_actuales = actual
+        .as_ref()
+        .and_then(|e| e.get("entradas"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if tipo == "apertura" {
+        if !entradas_actuales.is_empty() {
+            return Err(Rechazo::Conflicto(format!(
+                "el asunto {organo}/{asunto} ya está abierto"
+            )));
+        }
+        comprobar_apertura(config, org, contenido)?;
+    } else if entradas_actuales.is_empty() {
+        return Err(Rechazo::NoExiste(format!("el asunto {organo}/{asunto}")));
+    }
+    if tipo == "voto" {
+        ronda_abierta(&entradas_actuales, contenido, fecha)?;
+    }
+
+    let previa = entradas_actuales.last().and_then(|e| e.get("cabecera"));
+    let cabecera = nueva_cabecera(organo, Some(asunto), previa, tipo, fecha, contenido, nonce)
+        .map_err(|e| Rechazo::Peticion(e.to_string()))?;
+    let i = entradas_actuales.len();
+    let mut entradas: Vec<(Value, Option<(Value, String)>)> = entradas_actuales
+        .iter()
+        .map(|e| {
+            let cabecera = e.get("cabecera").cloned().unwrap_or(Value::Null);
+            let contenido = match (e.get("contenido"), e.get("nonce").and_then(Value::as_str)) {
+                (Some(c), Some(n)) if !c.is_null() => Some((c.clone(), n.to_string())),
+                _ => None,
+            };
+            (cabecera, contenido)
+        })
+        .collect();
+    let sellos = actual
+        .as_ref()
+        .and_then(|e| e.get("sellos"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let antes = match &actual {
+        Some(e) if i > 0 => Some(informe(e, config)?),
+        _ => None,
+    };
+    entradas.push((cabecera.clone(), Some((contenido.clone(), nonce_hex(nonce)))));
+    let candidata = montar_exportacion(organo, Some(asunto), Some(reglas.clone()), entradas, sellos);
+    let despues = informe(&candidata, config)?;
+    let nuevos = fallos_nuevos(antes.as_ref(), &despues);
+    let firmado = format!("entrada {i} ({tipo}): firma de ");
+    if !nuevos.is_empty() || !despues.ok.iter().any(|l| l.starts_with(&firmado)) {
+        let mut fallos = nuevos;
+        if fallos.is_empty() {
+            fallos.push(format!(
+                "entrada {i} ({tipo}): el verificador no da su firma por válida"
+            ));
+        }
+        return Err(Rechazo::Acto(fallos));
+    }
+
+    if actual.is_none() {
+        almacen.crear_cadena(organo, Some(asunto), Some(&reglas)).await?;
+    }
+    let guardada = almacen
+        .anadir(organo, Some(asunto), tipo, fecha, contenido, nonce)
+        .await
+        .map_err(|e| match e {
+            Error::Cadena(m) => Rechazo::Conflicto(m),
+            otro => Rechazo::from(otro),
+        })?;
+    if guardada != cabecera {
+        // Solo pasa si otra escritura entró a la vez, que quien llama tiene
+        // que impedir. La entrada ya está guardada: se avisa.
+        return Err(Rechazo::Almacen(Error::Base(format!(
+            "la cadena {organo}/{asunto} cambió durante la comprobación; la entrada {} se guardó sin comprobar",
+            guardada.get("n").and_then(Value::as_i64).unwrap_or(-1)
+        ))));
+    }
+    Ok(guardada)
+}
+
+/// Comprueba la forma `{acto, firma}` y devuelve el tipo del acto.
+fn forma(contenido: &Value) -> Result<&str, Rechazo> {
+    let campos = contenido
+        .as_object()
+        .ok_or_else(|| Rechazo::Peticion("el cuerpo no es un objeto JSON".into()))?;
+    let mut claves: Vec<&str> = campos.keys().map(String::as_str).collect();
+    claves.sort_unstable();
+    if claves != ["acto", "firma"] {
+        return Err(Rechazo::Peticion(format!(
+            "el cuerpo lleva «acto» y «firma», y nada más; lleva {claves:?}"
+        )));
+    }
+    let tipo = contenido
+        .get("acto")
+        .and_then(|a| a.get("tipo"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| Rechazo::Peticion("el acto no dice su tipo".into()))?;
+    if !TIPOS_FIRMADOS.contains(&tipo) {
+        return Err(Rechazo::Peticion(format!(
+            "«{tipo}» no es un acto que firme un miembro ({})",
+            TIPOS_FIRMADOS.join(", ")
+        )));
+    }
+    Ok(tipo)
+}
+
+/// Lo que el verificador no puede saber de la apertura y la instancia sí: que
+/// es para esta instancia y que sus credenciales usan algoritmos que acepta
+/// (D21).
+fn comprobar_apertura(config: &Config, organo: &Organo, contenido: &Value) -> Result<(), Rechazo> {
+    let acto = contenido.get("acto").unwrap_or(&Value::Null);
+    let instancia = acto.get("instancia");
+    let origen = instancia.and_then(|i| i.get("origen")).and_then(Value::as_str);
+    let rp_id = instancia.and_then(|i| i.get("rp_id")).and_then(Value::as_str);
+    if origen != Some(config.instancia.origen.as_str()) || rp_id != Some(config.instancia.rp_id.as_str()) {
+        return Err(Rechazo::Acto(vec![format!(
+            "la apertura es para otra instancia; la de esta es {} ({})",
+            config.instancia.origen, config.instancia.rp_id
+        )]));
+    }
+    let fichero = acto
+        .get("reglas")
+        .and_then(|r| r.get("fichero"))
+        .and_then(Value::as_str);
+    if fichero != Some(organo.fichero_reglas.as_str()) {
+        return Err(Rechazo::Acto(vec![format!(
+            "la apertura no cita las reglas del órgano en esta instancia ({})",
+            organo.fichero_reglas
+        )]));
+    }
+    let censo = acto.get("censo").and_then(Value::as_array).cloned().unwrap_or_default();
+    for miembro in &censo {
+        let credenciales = miembro.get("credenciales").and_then(Value::as_array);
+        for c in credenciales.into_iter().flatten() {
+            if c.get("metodo").and_then(Value::as_str) != Some("webauthn") {
+                continue;
+            }
+            let alg = c.get("alg").and_then(Value::as_str).unwrap_or("?");
+            if !config.algoritmos.iter().any(|a| a == alg) {
+                let quien = miembro.get("miembro").and_then(Value::as_str).unwrap_or("?");
+                return Err(Rechazo::Acto(vec![format!(
+                    "una credencial de {quien} usa {alg}, que esta instancia no acepta ({})",
+                    config.algoritmos.join(", ")
+                )]));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Un voto entra si su ronda está abierta: no tiene cierre y, por escrito, no
+/// ha pasado su `hasta`. Si el voto no dice su ronda o la ronda no existe, lo
+/// rechaza el verificador.
+fn ronda_abierta(entradas: &[Value], contenido: &Value, fecha: &str) -> Result<(), Rechazo> {
+    let Some(ronda) = contenido
+        .get("acto")
+        .and_then(|a| a.get("ronda"))
+        .and_then(Value::as_i64)
+    else {
+        return Ok(());
+    };
+    if de_la_ronda(entradas, "cierre", ronda).next().is_some() {
+        return Err(Rechazo::Acto(vec![format!("la ronda {ronda} ya está cerrada")]));
+    }
+    let hasta = de_la_ronda(entradas, "apertura_votacion", ronda)
+        .last()
+        .and_then(|a| a.get("hasta"))
+        .and_then(Value::as_str);
+    if let Some(hasta) = hasta
+        && fecha_unix(fecha).zip(fecha_unix(hasta)).is_none_or(|(f, h)| f > h)
+    {
+        return Err(Rechazo::Acto(vec![format!(
+            "la votación de la ronda {ronda} terminó el {hasta}: el voto llega fuera de plazo"
+        )]));
+    }
+    Ok(())
+}
+
+/// Los contenidos de las entradas de un tipo que son de una ronda.
+fn de_la_ronda<'a>(entradas: &'a [Value], tipo: &'a str, ronda: i64) -> impl Iterator<Item = &'a Value> + 'a {
+    entradas
+        .iter()
+        .filter(move |e| e.get("cabecera").and_then(|c| c.get("tipo")).and_then(Value::as_str) == Some(tipo))
+        .filter_map(|e| e.get("contenido").filter(|c| !c.is_null()))
+        .filter(move |c| c.get("ronda").and_then(Value::as_i64) == Some(ronda))
+}
+
+fn informe(exportacion: &Value, config: &Config) -> Result<Informe, Rechazo> {
+    let bytes = serde_json::to_vec(exportacion).map_err(|e| Rechazo::Almacen(almacen::base(e)))?;
+    Ok(verificar(&bytes, None, &config.confianza))
+}
+
+/// Los fallos de `despues` que no estaban en `antes`, contando repeticiones.
+fn fallos_nuevos(antes: Option<&Informe>, despues: &Informe) -> Vec<String> {
+    let mut previos: BTreeMap<&str, usize> = BTreeMap::new();
+    for f in antes.map(|a| a.fallos.as_slice()).unwrap_or_default() {
+        *previos.entry(f.as_str()).or_default() += 1;
+    }
+    let mut nuevos = Vec::new();
+    for f in &despues.fallos {
+        match previos.get_mut(f.as_str()) {
+            Some(n) if *n > 0 => *n -= 1,
+            _ => nuevos.push(f.clone()),
+        }
+    }
+    nuevos
+}
