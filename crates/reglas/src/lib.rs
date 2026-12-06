@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-pub use fecha::{duracion_segundos, fecha_unix};
+pub use fecha::{duracion_segundos, fecha_rfc3339, fecha_unix};
 pub use fraccion::Fraccion;
 pub use plazos::{
     ActoFechado, Comprobacion, ConvocatoriaLeida, FinPorOposicion, ProcedimientoEscritoLeido, SesionLeida,
