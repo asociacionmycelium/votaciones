@@ -1,6 +1,6 @@
 # CLAUDE.md — votaciones
 
-Plataforma libre de deliberación, votación y acuerdos verificables para cualquier organización. Repositorio **público** (AGPL-3.0-or-later; titular, la Asociación Mycelium). Fase de diseño: lee `README.md`, `docs/requisitos.md`, `docs/decisiones.md` y `docs/marco-legal/README.md`.
+Plataforma libre de deliberación, votación y acuerdos verificables para cualquier organización. Repositorio **público** (AGPL-3.0-or-later; titular, la Asociación Mycelium). Lee `README.md`, `docs/requisitos.md`, `docs/decisiones.md` y `docs/marco-legal/README.md`.
 
 ## Reglas
 1. **El producto es genérico.** Nada de las reglas concretas de una organización entra en el código ni en `docs/`: sus estatutos son configuración de su instancia. Si una regla sale de un caso concreto, se escribe como opción configurable (`docs/requisitos.md`).
@@ -12,8 +12,25 @@ Plataforma libre de deliberación, votación y acuerdos verificables para cualqu
 7. **Contexto de la primera organización usuaria:** usa la skill `instancia-mycelium`. Lee esas fuentes; no las copies aquí.
 8. **Backlog (D8):** issues con una sola `prioridad-1..4` y épicas con sub-issues. Al empezar sin tarea, skill `revisar-backlog`; al terminar, skill `cerrar-sesion`.
 
-## Estado a 05/12/2026
-Fase de diseño, sin código del producto. Decisiones D1–D19 y requisitos R1–R18. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo», con #2 (escenario de referencia), #3 (modelo de reglas, D9), #4 (prueba de Loomio, D10) y #5 (registro de un asunto, D11–D13) hechas. #6 va por la mitad: ya están el modelo de amenazas (`docs/modelo-de-amenazas.md`) y las decisiones D14–D19. Son las piezas de la capa (el servidor no es de confianza para la integridad; el motor de reglas es una biblioteca pura que comparten la capa y el verificador), el registro del órgano, las altas de credenciales con doble firma (`credenciales.da_fe` en el modelo de reglas), los recibos firmados por la instancia, la cabeza vista en cada acto (el ejemplo se regeneró, con 9 manipulaciones) y la conservación. Sueltas: #7 (contrato con transparencia, espera al primer acuerdo real) y #8 (lo NO VERIFICADO). **Siguiente paso:** el resto de #6, que es el lenguaje y el stack, el almacenamiento y el primer código: el motor de reglas y un verificador que pase `v1-a1.json` y sus manipulaciones. Lo que pide está en «Para la sesión del stack» de `docs/registro/README.md` y en el §5 del modelo de amenazas. El riesgo principal abierto es A7 (la interfaz que engaña con una passkey).
+## Estado a 06/12/2026
+Primer código. Decisiones D1–D21 y requisitos R1–R18. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo», con #2–#5 hechas y #6 (stack) abierta. De #6 ya están:
+- el modelo de amenazas y D14–D19;
+- D20: el núcleo en Rust (formato, motor de reglas y verificador), que compila a programa y a WebAssembly, con la interfaz en TypeScript;
+- D21: la agilidad criptográfica. El 02/12/2026, ONCD, NSA y CISA avisaron de descubrimientos de IA que afectan a «some cryptography»; P-256 y Ed25519 quedan en cuestión (amenaza K5). El verificador avisa de ellos y los recibos pasan a ML-DSA-87;
+- el código en `crates/`: el motor de reglas, que carga el YAML y hace el esquema y la comprobación semántica, y el verificador de nivel 1 (`votaciones-verificar`). El verificador pasa `v1-a1.json` y rechaza las 9 manipulaciones de `docs/registro/ejemplos/manipulaciones/` con el mismo primer fallo que el script de Python. CI `nucleo` y `cargo-deny`.
+
+Sueltas: #7 (contrato con transparencia, espera al primer acuerdo real) y #8 (lo NO VERIFICADO).
+
+**Siguiente paso:** el resto de #6, listado en «Lo que queda del stack» de `docs/registro/README.md`:
+- el nivel 2 del motor (quórum, mayoría, empate);
+- el servidor y el almacenamiento;
+- la interfaz verificable (A7, el riesgo principal);
+- los recibos ML-DSA y el registro del órgano en el ejemplo;
+- CAdES-B en el verificador;
+- los bindings WASM: `jsonschema` usa `getrandom`, que en el navegador necesita un backend.
+
+## Código
+El núcleo está en `crates/` (D20), con la versión de Rust fijada en `rust-toolchain.toml`. Antes de cada commit de código: `cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`. Los vectores del registro los genera `docs/registro/ejemplos/registro_ejemplo.py` (`generar` y `manipular --salida`). No se editan a mano.
 
 ## Antes de cada push (obligatorio)
 1. Invoca el subagente `revisor-publicacion` con el rango que se va a subir (`git log origin/main..HEAD`; en el primer push, todo el árbol). Si devuelve BLOQUEAR, corrige antes de seguir.
