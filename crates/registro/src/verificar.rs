@@ -17,8 +17,9 @@ use crate::formato::{
     ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, de_hex, fecha_unix, hash_entrada, jcs, sha256_hex,
 };
 use crate::nivel2::{
-    self, ActoDeSesion, AperturaLeida, CierreLeido, ConvocatoriaDelRegistro, Fechado, FinLeido, Hechos,
+    self, ActoDeSesion, AperturaLeida, CierreLeido, ConvocatoriaDelRegistro, Fechado, FinLeido, Hechos, NoCalculado,
 };
+use votaciones_reglas::Reglas;
 
 /// El resultado de verificar una exportación.
 #[derive(Debug, Clone, Default)]
@@ -68,13 +69,151 @@ fn hex_bytes(v: &Value, clave: &str) -> Result<Vec<u8>, Fallo> {
 /// si se da, su acta.
 pub fn verificar(exportacion: &[u8], acta: Option<&[u8]>, confianza: &Confianza) -> Informe {
     let mut informe = Informe::default();
-    if let Err(f) = verificar_en(&mut informe, exportacion, acta, confianza) {
+    if let Err(f) = verificar_en(&mut informe, exportacion, acta, confianza, None) {
         informe.fallos.push(f.0);
     }
     informe
 }
 
-fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza: &Confianza) -> Result<(), Fallo> {
+/// El contenido del cierre de la ronda `ronda` que toca escribir ahora al
+/// final de la exportación de un asunto: los votos válidos de la ronda, su
+/// recuento, el quórum, la mayoría y el resultado que dan las reglas de la
+/// apertura (D27).
+///
+/// Sale de la misma lectura del registro y del mismo cálculo con los que el
+/// verificador comprueba un cierre (pasos 6 y 12): lo que propone el servidor
+/// y lo que comprueba el verificador no pueden divergir. No dice si el
+/// registro verifica ni si toca cerrar: eso lo comprueba quien escribe, con
+/// [`verificar`], antes de guardar el cierre.
+pub fn cierre_propuesto(exportacion: &[u8], confianza: &Confianza, ronda: i64) -> Result<Value, String> {
+    let mut informe = Informe::default();
+    let mut propuesta = Propuesta { ronda, cierre: None };
+    verificar_en(&mut informe, exportacion, None, confianza, Some(&mut propuesta)).map_err(|f| f.0)?;
+    propuesta
+        .cierre
+        .unwrap_or_else(|| Err("no se ha podido leer el registro".into()))
+}
+
+/// Lo que pide [`cierre_propuesto`] y lo que obtiene.
+struct Propuesta {
+    ronda: i64,
+    cierre: Option<Result<Value, String>>,
+}
+
+/// Lo que cuenta un cierre a partir del último voto válido de cada miembro.
+struct Contados {
+    /// `a_favor`, `en_contra` y `abstencion`, como va en el cierre.
+    recuento: Value,
+    /// Si algún voto tiene una opción que el nivel 1 no sabe contar.
+    desconocidas: bool,
+    /// Miembro y opción, para el motor de reglas.
+    votos: BTreeMap<String, String>,
+    /// La fecha de cada voto que cuenta: la de la cabecera de su entrada.
+    fechas_votos: BTreeMap<String, String>,
+}
+
+fn contar(ultimo: &BTreeMap<&str, (usize, &Value)>, fecha_de: &impl Fn(usize) -> String) -> Result<Contados, Fallo> {
+    let mut recuento: BTreeMap<&str, u64> = [("a_favor", 0), ("en_contra", 0), ("abstencion", 0)].into();
+    let mut desconocidas = false;
+    for (_, v) in ultimo.values() {
+        match recuento.get_mut(texto(v, "opcion")?) {
+            Some(n) => *n += 1,
+            None => desconocidas = true,
+        }
+    }
+    let votos = ultimo
+        .iter()
+        .map(|(m, (_, v))| Ok(((*m).to_string(), texto(v, "opcion")?.to_string())))
+        .collect::<Result<_, Fallo>>()?;
+    let fechas_votos = ultimo
+        .iter()
+        .map(|(m, (j, _))| ((*m).to_string(), fecha_de(*j)))
+        .collect();
+    Ok(Contados {
+        recuento: json!(recuento),
+        desconocidas,
+        votos,
+        fechas_votos,
+    })
+}
+
+/// El cierre de `ronda` como entrada `i`, la siguiente de la cadena.
+fn proponer(
+    reglas: Option<&Reglas>,
+    h: &Hechos<'_>,
+    votos_validos: &BTreeMap<String, (usize, &Value)>,
+    i: usize,
+    ronda: i64,
+    fecha_de: &impl Fn(usize) -> String,
+) -> Result<Value, String> {
+    let reglas = reglas.ok_or("las reglas de la apertura no valen")?;
+    if !h
+        .votaciones
+        .iter()
+        .any(|v| v.contenido.get("ronda").and_then(Value::as_i64) == Some(ronda))
+    {
+        return Err(format!("la ronda {ronda} no tiene apertura de votación"));
+    }
+    // Todos los votos válidos de la ronda, en el orden de la cadena: si se
+    // puede cambiar el voto, vale el último de cada miembro.
+    let mut de_la_ronda: Vec<(&String, usize, &Value)> = votos_validos
+        .iter()
+        .filter(|(_, (_, v))| v.get("ronda").and_then(Value::as_i64) == Some(ronda))
+        .map(|(hv, (j, v))| (hv, *j, *v))
+        .collect();
+    de_la_ronda.sort_by_key(|(_, j, _)| *j);
+    let mut ultimo: BTreeMap<&str, (usize, &Value)> = BTreeMap::new();
+    for (_, j, v) in &de_la_ronda {
+        ultimo.insert(texto(v, "miembro").map_err(|f| f.0)?, (*j, v));
+    }
+    let contados = contar(&ultimo, fecha_de).map_err(|f| f.0)?;
+    if contados.desconocidas {
+        return Err("un voto tiene una opción que el nivel 1 no sabe contar".into());
+    }
+    let sin_contenido = Value::Null;
+    let c = CierreLeido {
+        i,
+        ronda,
+        cierre: &sin_contenido,
+        votos: contados.votos,
+        fecha: String::new(),
+        fechas_votos: contados.fechas_votos,
+    };
+    let mut informe = Informe::default();
+    let Some(b) = nivel2::base(&mut informe, h) else {
+        return Err(informe
+            .fallos
+            .into_iter()
+            .chain(informe.avisos)
+            .collect::<Vec<_>>()
+            .join("; "));
+    };
+    let calculo = nivel2::calcular_cierre(reglas, h, &b, &c).map_err(|e| match e {
+        NoCalculado::Fallo(m) => m,
+        NoCalculado::YaAnotado => "la ronda en sesión no tiene convocatoria o no dice en cuál se vota".into(),
+    })?;
+    let mut cierre = json!({
+        "ronda": ronda,
+        "votos": de_la_ronda.iter().map(|(hv, _, _)| hv.as_str()).collect::<Vec<_>>(),
+        "recuento": contados.recuento,
+        "resultado": calculo.resultado.nombre(),
+    });
+    if let Some(q) = calculo.quorum {
+        cierre["quorum"] = json!({ "base": q.base, "asistentes": q.asistentes, "cumple": q.cumple });
+    }
+    if let Some(m) = calculo.mayoria {
+        cierre["mayoria"] = json!({ "cumple": m.cumple });
+    }
+    Ok(cierre)
+}
+
+fn verificar_en(
+    inf: &mut Informe,
+    bytes: &[u8],
+    acta: Option<&[u8]>,
+    confianza: &Confianza,
+    propuesta: Option<&mut Propuesta>,
+) -> Result<(), Fallo> {
     let exp: Value = serde_json::from_slice(bytes).map_err(|_| Fallo::new("la exportación no es JSON"))?;
     if exp.get("formato").and_then(Value::as_str) != Some("votaciones/v1/exportacion") {
         return Err(Fallo::new("formato de exportación desconocido"));
@@ -411,24 +550,16 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
             inf.fallos
                 .push(format!("cierre {i}: deja fuera votos válidos de la ronda"));
         }
-        let mut recuento: BTreeMap<&str, u64> = [("a_favor", 0), ("en_contra", 0), ("abstencion", 0)].into();
-        for (_, v) in ultimo.values() {
-            match recuento.get_mut(texto(v, "opcion")?) {
-                Some(n) => *n += 1,
-                None => inf
-                    .fallos
-                    .push(format!("cierre {i}: opción de voto que el nivel 1 no sabe contar")),
-            }
+        let Contados {
+            recuento,
+            desconocidas,
+            votos,
+            fechas_votos,
+        } = contar(&ultimo, &fecha_de)?;
+        if desconocidas {
+            inf.fallos
+                .push(format!("cierre {i}: opción de voto que el nivel 1 no sabe contar"));
         }
-        let votos = ultimo
-            .iter()
-            .map(|(m, (_, v))| Ok(((*m).to_string(), texto(v, "opcion")?.to_string())))
-            .collect::<Result<_, Fallo>>()?;
-        // La fecha de cada voto que cuenta: la de la cabecera de su entrada.
-        let fechas_votos = ultimo
-            .iter()
-            .map(|(m, (j, _))| ((*m).to_string(), fecha_de(*j)))
-            .collect();
         cierres.push(CierreLeido {
             i,
             ronda,
@@ -437,7 +568,6 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
             fecha: fecha_de(i),
             fechas_votos,
         });
-        let recuento = json!(recuento);
         if Some(&recuento) != cierre.get("recuento") {
             inf.fallos
                 .push(format!("cierre {i}: el recuento no cuadra con los votos firmados"));
@@ -520,6 +650,17 @@ fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza:
 
     // Nivel 2: los plazos y el resultado de cada cierre
     hechos.cierres = cierres;
+    if let Some(p) = propuesta {
+        p.cierre = Some(proponer(
+            reglas_validas.as_ref(),
+            &hechos,
+            &votos_validos,
+            entradas.len(),
+            p.ronda,
+            &fecha_de,
+        ));
+        return Ok(());
+    }
     nivel2::comprobar(inf, reglas_validas.as_ref(), &hechos);
     Ok(())
 }

@@ -10,4 +10,4 @@ mod nivel2;
 mod verificar;
 
 pub use firmas::{ALGORITMOS_EN_CUESTION, Confianza};
-pub use verificar::{Informe, verificar};
+pub use verificar::{Informe, cierre_propuesto, verificar};

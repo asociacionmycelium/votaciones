@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use votaciones_reglas::{
-    ActoFechado, Comprobacion, ConvocatoriaLeida, DelegacionDeVoto, Entrada, FinPorOposicion, FormaDeSesion,
+    ActoFechado, Calculo, Comprobacion, ConvocatoriaLeida, DelegacionDeVoto, Entrada, FinPorOposicion, FormaDeSesion,
     MiembroDelCenso, Modalidad, NumeroDeConvocatoria, OpcionDeVoto, ProcedimientoEscritoLeido, Reglas, SesionLeida,
     VotacionEnSesion, VotacionEscrita, calcular, comprobar_procedimiento_escrito, comprobar_sesion,
 };
@@ -148,6 +148,164 @@ fn anotar(inf: &mut Informe, que: &str, c: Comprobacion) {
         .extend(c.avisos.into_iter().map(|a| format!("nivel 2: plazos: {a}")));
 }
 
+/// Lo que la apertura dice para todo el asunto.
+pub(crate) struct Base<'h> {
+    tipo_de_asunto: String,
+    censo: Vec<MiembroDelCenso>,
+    /// Si el asunto se abrió por procedimiento escrito.
+    escrito: bool,
+    /// El fin del procedimiento escrito, si lo hay.
+    fin: Option<&'h FinLeido>,
+}
+
+impl Base<'_> {
+    /// Si una votación es de la sesión: el asunto se abrió en sesión o la
+    /// votación es posterior al fin del procedimiento escrito.
+    fn en_sesion(&self, v: &AperturaLeida<'_>) -> bool {
+        !self.escrito || self.fin.is_some_and(|f| v.i > f.i)
+    }
+}
+
+/// Lee de la apertura el tipo de asunto, el censo y la modalidad. Si no se
+/// puede, lo anota y devuelve `None`.
+pub(crate) fn base<'h>(inf: &mut Informe, h: &'h Hechos<'_>) -> Option<Base<'h>> {
+    let Some(tipo_de_asunto) = h
+        .apertura
+        .get("asunto_detalle")
+        .and_then(|d| d.get("tipo_de_asunto"))
+        .and_then(Value::as_str)
+    else {
+        inf.fallos.push("nivel 2: la apertura no dice el tipo de asunto".into());
+        return None;
+    };
+    let censo: Option<Vec<MiembroDelCenso>> = h
+        .apertura
+        .get("censo")
+        .and_then(Value::as_array)
+        .and_then(|c| c.iter().map(|m| serde_json::from_value(m.clone()).ok()).collect());
+    let Some(censo) = censo else {
+        inf.fallos
+            .push("nivel 2: el censo de la apertura no se puede leer".into());
+        return None;
+    };
+    let escrito = match h.apertura.get("modalidad").and_then(Value::as_str) {
+        Some("procedimiento_escrito") => true,
+        Some("sesion") => false,
+        otra => {
+            inf.avisos.push(format!(
+                "nivel 2: la modalidad «{}» no se conoce; no se comprueba",
+                otra.unwrap_or("?")
+            ));
+            return None;
+        }
+    };
+    Some(Base {
+        tipo_de_asunto: tipo_de_asunto.to_string(),
+        censo,
+        escrito,
+        fin: h.fines.first(),
+    })
+}
+
+/// Por qué no se calcula el resultado de un cierre.
+pub(crate) enum NoCalculado {
+    /// Lo que falla, sin el prefijo del cierre.
+    Fallo(String),
+    /// Lo que falla ya está anotado en otra comprobación.
+    YaAnotado,
+}
+
+/// El resultado que dan las reglas para un cierre `c`, con los hechos
+/// anteriores a él. Es el mismo cálculo para comprobar un cierre del registro
+/// y para proponer uno nuevo ([`crate::cierre_propuesto`]).
+pub(crate) fn calcular_cierre(
+    reglas: &Reglas,
+    h: &Hechos<'_>,
+    b: &Base<'_>,
+    c: &CierreLeido<'_>,
+) -> Result<Calculo, NoCalculado> {
+    let i = c.i;
+    let votos: Option<BTreeMap<String, OpcionDeVoto>> = c
+        .votos
+        .iter()
+        .map(|(m, o)| Some((m.clone(), leer(Some(&Value::String(o.clone())))?)))
+        .collect();
+    let Some(votos) = votos else {
+        return Err(NoCalculado::Fallo("una opción de voto que no existe".into()));
+    };
+    let excluidos: BTreeSet<String> = h
+        .conflictos
+        .iter()
+        .filter(|x| x.i < i)
+        .map(|x| x.miembro.clone())
+        .collect();
+    let apertura = h
+        .votaciones
+        .iter()
+        .rev()
+        .find(|v| v.i < i && ronda_de(v) == Some(c.ronda));
+    let modalidad = match apertura {
+        Some(v) if b.en_sesion(v) => {
+            // La convocatoria de una ronda en sesión: la última anterior a su apertura.
+            let Some(conv) = h.convocatorias.iter().rev().find(|x| x.i < v.i) else {
+                return Err(NoCalculado::YaAnotado); // sin convocatoria
+            };
+            let Some(numero) = leer::<NumeroDeConvocatoria>(v.contenido.get("convocatoria")) else {
+                return Err(NoCalculado::YaAnotado);
+            };
+            // Asisten quienes firmaron su asistencia antes de la apertura,
+            // menos quienes firmaron después su retirada, también antes.
+            let mut eventos: Vec<(usize, &str, bool)> = h
+                .asistencias
+                .iter()
+                .map(|a| (a, true))
+                .chain(h.retiradas.iter().map(|r| (r, false)))
+                .filter(|(a, _)| a.convocatoria == conv.hash && a.i < v.i)
+                .map(|(a, entra)| (a.i, a.miembro.as_str(), entra))
+                .collect();
+            eventos.sort_by_key(|(j, _, _)| *j);
+            let mut presentes: BTreeSet<String> = BTreeSet::new();
+            for (_, m, entra) in eventos {
+                if entra {
+                    presentes.insert(m.to_string());
+                } else {
+                    presentes.remove(m);
+                }
+            }
+            let delegaciones = h
+                .delegaciones
+                .iter()
+                .filter(|d| d.convocatoria == conv.hash && d.i < v.i)
+                .map(|d| DelegacionDeVoto {
+                    de: d.miembro.clone(),
+                    en: d.en.clone().unwrap_or_default(),
+                })
+                .collect();
+            Modalidad::Sesion {
+                convocatoria: numero,
+                presentes,
+                delegaciones,
+            }
+        }
+        None if !b.escrito => {
+            return Err(NoCalculado::Fallo(format!(
+                "la ronda {} no tiene apertura de votación",
+                c.ronda
+            )));
+        }
+        _ => Modalidad::ProcedimientoEscrito,
+    };
+    let entrada = Entrada {
+        tipo_de_asunto: b.tipo_de_asunto.clone(),
+        censo: b.censo.clone(),
+        excluidos,
+        modalidad,
+        repeticiones_hechas: u32::try_from(c.ronda - 1).unwrap_or(u32::MAX),
+        votos,
+    };
+    calcular(reglas, &entrada).map_err(|e| NoCalculado::Fallo(e.to_string()))
+}
+
 /// Comprueba los plazos y recalcula cada cierre.
 pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'_>) {
     if !h.hay_algo() {
@@ -160,39 +318,15 @@ pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'
         );
         return;
     };
-    let Some(tipo_de_asunto) = h
-        .apertura
-        .get("asunto_detalle")
-        .and_then(|d| d.get("tipo_de_asunto"))
-        .and_then(Value::as_str)
-    else {
-        inf.fallos.push("nivel 2: la apertura no dice el tipo de asunto".into());
+    let Some(b) = base(inf, h) else {
         return;
     };
-    let censo: Option<Vec<MiembroDelCenso>> = h
-        .apertura
-        .get("censo")
-        .and_then(Value::as_array)
-        .and_then(|c| c.iter().map(|m| serde_json::from_value(m.clone()).ok()).collect());
-    let Some(censo) = censo else {
-        inf.fallos
-            .push("nivel 2: el censo de la apertura no se puede leer".into());
-        return;
-    };
-    let escrito = match h.apertura.get("modalidad").and_then(Value::as_str) {
-        Some("procedimiento_escrito") => true,
-        Some("sesion") => false,
-        otra => {
-            inf.avisos.push(format!(
-                "nivel 2: la modalidad «{}» no se conoce; no se comprueba",
-                otra.unwrap_or("?")
-            ));
-            return;
-        }
-    };
+    let tipo_de_asunto = b.tipo_de_asunto.as_str();
+    let censo = &b.censo;
+    let escrito = b.escrito;
 
     // Las fases: el procedimiento escrito termina con su fin; después, la sesión.
-    let fin = h.fines.first();
+    let fin = b.fin;
     if h.fines.len() > 1 {
         inf.fallos
             .push("nivel 2: el procedimiento escrito termina más de una vez".into());
@@ -361,90 +495,11 @@ pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'
             ));
             continue;
         }
-        let votos: Option<BTreeMap<String, OpcionDeVoto>> = c
-            .votos
-            .iter()
-            .map(|(m, o)| Some((m.clone(), leer(Some(&Value::String(o.clone())))?)))
-            .collect();
-        let Some(votos) = votos else {
-            inf.fallos
-                .push(format!("cierre {i}: nivel 2: una opción de voto que no existe"));
-            continue;
-        };
-        let excluidos: BTreeSet<String> = h
-            .conflictos
-            .iter()
-            .filter(|x| x.i < i)
-            .map(|x| x.miembro.clone())
-            .collect();
-        let apertura = h
-            .votaciones
-            .iter()
-            .rev()
-            .find(|v| v.i < i && ronda_de(v) == Some(c.ronda));
-        let modalidad = match apertura {
-            Some(v) if en_sesion(v) => {
-                let Some(conv) = convocatoria_de(v) else {
-                    continue; // ya anotado: sin convocatoria
-                };
-                let Some(numero) = leer::<NumeroDeConvocatoria>(v.contenido.get("convocatoria")) else {
-                    continue; // ya anotado
-                };
-                // Asisten quienes firmaron su asistencia antes de la apertura,
-                // menos quienes firmaron después su retirada, también antes.
-                let mut eventos: Vec<(usize, &str, bool)> = h
-                    .asistencias
-                    .iter()
-                    .map(|a| (a, true))
-                    .chain(h.retiradas.iter().map(|r| (r, false)))
-                    .filter(|(a, _)| a.convocatoria == conv.hash && a.i < v.i)
-                    .map(|(a, entra)| (a.i, a.miembro.as_str(), entra))
-                    .collect();
-                eventos.sort_by_key(|(j, _, _)| *j);
-                let mut presentes: BTreeSet<String> = BTreeSet::new();
-                for (_, m, entra) in eventos {
-                    if entra {
-                        presentes.insert(m.to_string());
-                    } else {
-                        presentes.remove(m);
-                    }
-                }
-                let delegaciones = h
-                    .delegaciones
-                    .iter()
-                    .filter(|d| d.convocatoria == conv.hash && d.i < v.i)
-                    .map(|d| DelegacionDeVoto {
-                        de: d.miembro.clone(),
-                        en: d.en.clone().unwrap_or_default(),
-                    })
-                    .collect();
-                Modalidad::Sesion {
-                    convocatoria: numero,
-                    presentes,
-                    delegaciones,
-                }
-            }
-            None if !escrito => {
-                inf.fallos.push(format!(
-                    "cierre {i}: nivel 2: la ronda {} no tiene apertura de votación",
-                    c.ronda
-                ));
-                continue;
-            }
-            _ => Modalidad::ProcedimientoEscrito,
-        };
-        let entrada = Entrada {
-            tipo_de_asunto: tipo_de_asunto.to_string(),
-            censo: censo.clone(),
-            excluidos,
-            modalidad,
-            repeticiones_hechas: u32::try_from(c.ronda - 1).unwrap_or(u32::MAX),
-            votos,
-        };
-        let calculo = match calcular(reglas, &entrada) {
+        let calculo = match calcular_cierre(reglas, h, &b, c) {
             Ok(calculo) => calculo,
-            Err(e) => {
-                inf.fallos.push(format!("cierre {i}: nivel 2: {e}"));
+            Err(NoCalculado::YaAnotado) => continue,
+            Err(NoCalculado::Fallo(m)) => {
+                inf.fallos.push(format!("cierre {i}: nivel 2: {m}"));
                 continue;
             }
         };
