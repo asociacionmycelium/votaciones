@@ -125,8 +125,8 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 
 | Id | Amenaza | Qué la impide o la detecta | Qué queda |
 |---|---|---|---|
-| K1 | Un miembro pierde su passkey | Firma con otra credencial suya, o pide un alta nueva (D16). Conviene que cada miembro tenga dos | Cómo se usa en un asunto ya abierto una credencial dada de alta después: §5 |
-| K2 | Roban una passkey o un certificado | La baja en el registro del órgano (D16). Los actos firmados con esa credencial después de la baja no valen | Los actos firmados antes de la baja. La fecha de la baja la fija el registro del órgano |
+| K1 | Un miembro pierde su passkey | Firma con otra credencial suya, o pide un alta nueva (D16). Conviene que cada miembro tenga dos | Nada: en un asunto ya abierto, la credencial nueva vale desde la entrada `credencial` que copia su alta (D25) |
+| K2 | Roban una passkey o un certificado | La baja en el registro del órgano (D16), copiada a cada asunto abierto (D25). Los actos firmados con esa credencial después de la baja no valen | Los actos firmados antes de la baja. La fecha de la baja la fija el registro del órgano |
 | K3 | Se filtra la clave de la instancia | Una entrada `clave_instancia` la rota. Los recibos con la clave anterior y fecha posterior no valen | Recibos falsos con fecha anterior a la rotación |
 | K4 | Se pierden los nonces de los contenidos | Copias de seguridad. Perderlos equivale a borrar el contenido: el verificador lo avisa | — |
 | K5 | Un algoritmo de firma deja de ser seguro. Hoy están en cuestión las curvas de 256 bits, con las que firman casi todas las passkeys (ES256) | El sello de cada fase (D13) solo depende de SHA-256: lo firmado y sellado antes conserva su prueba de fecha. Los recibos con ML-DSA (D21). La firma con certificado como alternativa. La instancia elige qué algoritmos acepta, y el verificador avisa de cada firma hecha con un algoritmo en cuestión | Hasta que haya passkeys con ML-DSA, quien tenga la clave pública de un miembro podría falsificar sus firmas si el algoritmo cae. La clave pública está en el censo, así que la tiene también quien administra. Lo más expuesto es lo firmado después del último sello |
@@ -153,8 +153,8 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 
 Lo que este modelo pide a la implementación:
 - **Una interfaz que se pueda verificar (A7).** Por ejemplo, un paquete publicado con su hash, que se pueda construir de forma reproducible. La interfaz recalcula la huella del acto que se va a firmar y la enseña. Empezado: el WebAssembly del núcleo calcula esa huella (`huellaActo`) y escribe su SHA-256. Falta la interfaz y comprobar que la construcción es reproducible ([registro](registro/README.md#el-ejemplo)).
-- **Una credencial nueva en un asunto ya abierto (K1).** El censo de un asunto es el de su apertura. Hay que decidir cómo vale en ese asunto una credencial que se da de alta después.
-- **Dónde se guardan los nonces y la clave de la instancia**, aparte de los datos, con copias de seguridad (K3, K4, D19).
+- **Una credencial nueva en un asunto ya abierto (K1).** Decidido en D25: la capa copia el alta y la baja al asunto, en una entrada `credencial`. Se implementa con el registro del órgano.
+- **Dónde se guardan los nonces y la clave de la instancia** (K3, K4, D19). Decidido en D24: los contenidos y sus nonces, aparte de las cabeceras; la clave, en un fichero aparte de las dos bases de datos. Las copias de seguridad de los contenidos tienen que caducar con su plazo, o el borrado no es real.
 - **Los avisos**: el canal, y lo que la interfaz enseña al entrar (A8).
 - **El motor de reglas como biblioteca pura**, la misma en la capa y en el verificador (D14), y un verificador que funcione sin la plataforma. Empezado en Rust (D20): el motor valida la configuración y calcula el resultado (D22), y el verificador hace los niveles 1 y 2, con los plazos (D23).
 - **Los algoritmos (K5, D21)**: la configuración de los algoritmos que acepta la instancia, y la biblioteca de ML-DSA para los recibos y para las passkeys que lo ofrezcan.

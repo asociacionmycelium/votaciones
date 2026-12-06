@@ -7,7 +7,7 @@ Cómo guarda la capa de procedimiento (D4) lo que pasa en un asunto, de modo que
 - la exportación (R16);
 - el registro del órgano, las credenciales y los recibos.
 
-Las decisiones son D11 (registro), D12 (actos firmados), D13 (sellado), D15 (registro del órgano), D16 (credenciales), D17 (recibos), D18 (cabeza vista), D19 (conservación), D21 (algoritmos) y D23 (sesión y plazos), en [`decisiones.md`](../decisiones.md). Lo que puede salir mal y qué lo detecta está en el [modelo de amenazas](../modelo-de-amenazas.md).
+Las decisiones son D11 (registro), D12 (actos firmados), D13 (sellado), D15 (registro del órgano), D16 (credenciales), D17 (recibos), D18 (cabeza vista), D19 (conservación), D21 (algoritmos), D23 (sesión y plazos), D24 (almacenamiento) y D25 (credenciales en un asunto abierto), en [`decisiones.md`](../decisiones.md). Lo que puede salir mal y qué lo detecta está en el [modelo de amenazas](../modelo-de-amenazas.md).
 
 | Fichero | Qué es |
 |---|---|
@@ -91,8 +91,9 @@ Cada entrada tiene una **cabecera** y un **contenido**:
 | `cierre` | Termina la ronda o el procedimiento | — (la capa) | Ronda, votos que se cuentan (hashes de sus entradas), recuento, quórum (`base`, `asistentes`, `cumple`), mayoría (`cumple`) y resultado: `adoptado`, `rechazado`, `sin_quorum`, `repetir` o `elevado` ([modelo de reglas](../modelo-de-reglas/README.md#cómo-se-aplican)) |
 | `acta` | Se genera el acta | — (la capa) | SHA-256 del acta y cabeza del registro en el cierre |
 | `firma_acta` | Se levanta o se visa el acta | El cargo que la levanta o la visa (R9) | El acto firmado |
+| `credencial` | El registro del órgano recibe un alta o una baja de credencial con el asunto abierto (D25) | — (la capa copia un acto ya firmado) | La copia del acto `alta_credencial` o `baja_credencial` con sus firmas, y la posición del registro del órgano en la que está (número y cabeza). **Previsto**: todavía no está en el ejemplo ni en el verificador |
 
-- **El censo** es la lista de miembros del órgano en ese asunto:
+- **El censo** es la lista de miembros del órgano en ese asunto. Las credenciales pueden cambiar con el asunto abierto, con entradas `credencial` (D25); los miembros, su cargo y su voto, no:
   - el seudónimo de cada uno en la instancia (`M1`), su cargo y si vota;
   - sus credenciales públicas: una o varias, cada una con su método (ver «Actos firmados»).
 
@@ -290,7 +291,7 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
 4. Cada acto firmado:
    - es del tipo de su entrada, de este asunto y apunta a esta apertura;
    - su `cabeza` es la de una entrada anterior de la cadena. La de un voto es, como pronto, la de la apertura de su ronda; la de una firma del acta, como pronto, la de la entrada `acta`; la de una asistencia, una retirada o una delegación, como pronto, la de su convocatoria;
-   - quien firma está en el censo, y su firma es válida con una credencial suya del censo;
+   - quien firma está en el censo, y su firma es válida con una credencial suya del censo o de un alta en una entrada `credencial` anterior, y no dada de baja en otra anterior (D25, previsto);
    - si el algoritmo de la firma está en cuestión, se avisa (D21).
 5. Cada voto lo emite alguien con voto y es sobre el texto fijado en su ronda. Cada delegación la hace alguien con voto. La asistencia, la retirada y la delegación apuntan a una convocatoria del registro.
 6. El recuento de cada cierre sale de los votos firmados de la ronda (el último de cada miembro), sin votos de más ni de menos.
@@ -302,7 +303,7 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
 
 **Con el registro del órgano** (cuando se tenga su exportación):
 
-9. El censo de la apertura es el estado del registro del órgano en la posición que cita.
+9. El censo de la apertura es el estado del registro del órgano en la posición que cita. Cada entrada `credencial` copia un acto que está en el registro del órgano, en la posición que dice (D25).
 10. El asunto está en el registro del órgano, con su número, y la entrada `asunto_abierto` lleva el hash de su apertura.
 11. Cada recibo que se aporte está firmado con una clave de la instancia válida en su fecha, y su `n`, su `cabeza` y su `huella_acto` coinciden con el registro.
 
@@ -376,8 +377,8 @@ Son los **vectores de test** de cualquier implementación: tiene que verificar l
 ## Lo que queda del stack (#6)
 
 Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y valida la configuración, calcula el resultado (D22) y comprueba los plazos, la sesión en el registro (D23), el verificador de niveles 1 y 2 en Rust, y el verificador y la huella del acto en WebAssembly. Queda:
-- el servidor, el almacenamiento y la configuración de la instancia: los plazos de conservación (D19) y los algoritmos que acepta (D21);
-- lo que pide el [modelo de amenazas](../modelo-de-amenazas.md), §5: una interfaz que se pueda verificar, una credencial nueva en un asunto ya abierto, dónde se guardan los nonces y la clave de la instancia, y los avisos;
+- el servidor (D24): el almacenamiento con SQLite y PostgreSQL, la configuración de la instancia, con los plazos de conservación (D19) y los algoritmos que acepta (D21), la API, el sellador, el adaptador de deliberación y los avisos;
+- lo que pide el [modelo de amenazas](../modelo-de-amenazas.md), §5: una interfaz que se pueda verificar y los avisos. La credencial nueva en un asunto ya abierto está decidida (D25), y se implementa con el registro del órgano; dónde se guardan los nonces y la clave, también (D24);
 - el registro del órgano y los recibos (ML-DSA-87) en el ejemplo;
 - en el verificador:
   - la firma CAdES-B, con atributos firmados, que es la de producción;
