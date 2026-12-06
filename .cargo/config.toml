@@ -1,0 +1,7 @@
+# SQLite va compilado dentro del servidor (D24), sin las extensiones que no usa:
+# casi todos los fallos de SQLite de 2026 estaban en FTS3/FTS5, R-Tree o en la
+# carga de extensiones (https://www.sqlite.org/cves.html). `secure_delete` se
+# activa por defecto, y además lo pide cada conexión. Lo comprueba el test
+# `sqlite_compilado_sin_extensiones` con `PRAGMA compile_options`.
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_FTS5 -USQLITE_ENABLE_RTREE -USQLITE_ENABLE_DBSTAT_VTAB -USQLITE_ENABLE_LOAD_EXTENSION -DSQLITE_OMIT_LOAD_EXTENSION -USQLITE_SOUNDEX -DSQLITE_SECURE_DELETE -DSQLITE_DQS=0"

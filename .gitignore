@@ -24,3 +24,8 @@ __pycache__/
 
 # Rust
 target/
+
+# Bases de datos locales del servidor: pueden tener datos personales (D24)
+*.sqlite
+*.sqlite3
+*.db

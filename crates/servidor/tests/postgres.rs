@@ -1,0 +1,77 @@
+//! La batería del almacenamiento con PostgreSQL (D24). Necesita una base de
+//! datos de pruebas en `VOTACIONES_PG_URL_PRUEBAS`. Sin ella, cada prueba dice
+//! que se salta. Cada prueba usa sus propios esquemas y los borra al acabar.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
+mod comun;
+
+use std::sync::Arc;
+
+use votaciones_servidor::{Almacen, Postgres, importar};
+
+async fn postgres() -> Option<Postgres> {
+    let Ok(url) = std::env::var("VOTACIONES_PG_URL_PRUEBAS") else {
+        eprintln!("sin VOTACIONES_PG_URL_PRUEBAS: se salta la prueba de PostgreSQL");
+        return None;
+    };
+    let mut azar = [0u8; 6];
+    getrandom::fill(&mut azar).unwrap();
+    let sufijo: String = azar.iter().map(|b| format!("{b:02x}")).collect();
+    Some(
+        Postgres::conectar_con_esquemas(&url, &format!("prueba_r_{sufijo}"), &format!("prueba_c_{sufijo}"))
+            .await
+            .unwrap(),
+    )
+}
+
+/// Ejecuta una prueba de la batería con esquemas nuevos y los borra después.
+macro_rules! con_postgres {
+    ($nombre:ident, |$a:ident| $cuerpo:expr) => {
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn $nombre() {
+            let Some(pg) = postgres().await else { return };
+            let pg = Arc::new(pg);
+            {
+                let $a = Arc::clone(&pg);
+                $cuerpo.await;
+            }
+            pg.borrar_esquemas().await.unwrap();
+        }
+    };
+}
+
+con_postgres!(importar_y_exportar_v1, |a| comun::importar_y_exportar(&*a, "v1-a1"));
+con_postgres!(importar_y_exportar_v2, |a| comun::importar_y_exportar(&*a, "v2-a1"));
+con_postgres!(reconstruir_con_anadir_v1, |a| comun::reconstruir_con_anadir(
+    &*a, "v1-a1"
+));
+con_postgres!(reconstruir_con_anadir_v2, |a| comun::reconstruir_con_anadir(
+    &*a, "v2-a1"
+));
+con_postgres!(borrar_un_contenido, |a| comun::borrar_un_contenido(&*a));
+con_postgres!(borrar_vencidos_por_categoria, |a| comun::borrar_vencidos_por_categoria(
+    &*a
+));
+con_postgres!(rechaza_lo_que_rompe_la_cadena, |a| {
+    comun::rechaza_lo_que_rompe_la_cadena(&*a)
+});
+con_postgres!(registro_del_organo, |a| comun::registro_del_organo(&*a));
+con_postgres!(entradas_a_la_vez, |a| comun::entradas_a_la_vez(a));
+
+// La base de datos no deja cambiar, borrar ni vaciar las cabeceras.
+con_postgres!(las_cabeceras_no_se_cambian, |a| async move {
+    importar(&*a, &comun::exportacion("v1-a1")).await.unwrap();
+    for sql in [
+        "UPDATE {r}.cabeceras SET tipo = 'voto' WHERE n = 2",
+        "DELETE FROM {r}.cabeceras WHERE n = 11",
+        "TRUNCATE {r}.cabeceras CASCADE",
+        "DELETE FROM {r}.cadenas",
+    ] {
+        let err = a.sql_directo(sql).await.unwrap_err();
+        assert!(err.to_string().contains("(D24)"), "{sql}: {err}");
+    }
+    assert_eq!(
+        a.exportar("junta_de_prueba", Some("A-1")).await.unwrap(),
+        comun::exportacion("v1-a1")
+    );
+});

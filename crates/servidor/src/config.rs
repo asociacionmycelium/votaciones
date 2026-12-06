@@ -1,0 +1,317 @@
+//! La configuración de una instancia (D24): dónde guarda los registros, qué
+//! algoritmos de firma acepta (D21), cuánto conserva cada contenido (D19) y las
+//! reglas de cada órgano (D9).
+//!
+//! Es un YAML con datos de la instancia, no de personas. La URL de PostgreSQL,
+//! que lleva una contraseña, no va en el fichero: va en una variable de entorno
+//! cuyo nombre dice el fichero.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use votaciones_registro::ALGORITMOS_EN_CUESTION;
+use votaciones_reglas::{Reglas, duracion_segundos};
+
+/// Los algoritmos de firma que conoce el formato (D21). Que el verificador
+/// los implemente ya o no es otra cosa (#14).
+pub const ALGORITMOS_CONOCIDOS: &[&str] = &[
+    "ES256",
+    "EdDSA",
+    "ML-DSA-44",
+    "ML-DSA-65",
+    "ML-DSA-87",
+    "RSA",
+    "ECDSA-P384",
+];
+
+/// Un problema de la configuración. Los mensajes están en español.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error(pub String);
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// El fichero tal como se escribe.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fichero {
+    instancia: Instancia,
+    almacenamiento: Almacenamiento,
+    clave_instancia: PathBuf,
+    algoritmos: Vec<String>,
+    conservacion: BTreeMap<String, String>,
+    organos: Vec<OrganoFichero>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OrganoFichero {
+    id: String,
+    reglas: PathBuf,
+}
+
+/// El origen web y el identificador WebAuthn de la instancia: los que lleva
+/// la apertura de cada asunto y comprueba el verificador.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Instancia {
+    /// Origen web, como `https://votaciones.example.org`.
+    pub origen: String,
+    /// Identificador de la parte que confía (WebAuthn `rp.id`).
+    pub rp_id: String,
+}
+
+/// Dónde se guardan los registros (D24).
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub enum Almacenamiento {
+    /// Dos ficheros: las cabeceras y los sellos, y los contenidos con sus nonces.
+    Sqlite {
+        /// Fichero de las cabeceras y los sellos. No se borra nunca.
+        registro: PathBuf,
+        /// Fichero de los contenidos y sus nonces. Es lo que se borra (R17).
+        contenidos: PathBuf,
+    },
+    /// Una base de datos con dos esquemas, `registro` y `contenidos`.
+    Postgres {
+        /// Nombre de la variable de entorno que tiene la URL de conexión.
+        url_en: String,
+    },
+}
+
+/// A qué plazo de conservación va cada tipo de entrada (D19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Categoria {
+    /// Lo que la capa lee de la herramienta de deliberación.
+    Deliberacion,
+    /// Las entradas con un acto firmado, o con la copia de uno.
+    Actos,
+    /// Las entradas que escribe la capa sin firma.
+    Capa,
+}
+
+impl Categoria {
+    const TODAS: [(Categoria, &'static str); 3] = [
+        (Categoria::Deliberacion, "deliberacion"),
+        (Categoria::Actos, "actos"),
+        (Categoria::Capa, "capa"),
+    ];
+
+    /// La categoría de un tipo de entrada, del registro de un asunto o del de
+    /// un órgano (`docs/registro/README.md`). `None` si no es un tipo conocido.
+    pub fn de_tipo(tipo: &str) -> Option<Categoria> {
+        match tipo {
+            "version_propuesta" | "lectura_deliberacion" => Some(Categoria::Deliberacion),
+            "apertura" | "conflicto" | "oposicion" | "convocatoria" | "asistencia" | "retirada" | "delegacion"
+            | "voto" | "firma_acta" | "credencial" | "constitucion" | "alta_credencial" | "baja_credencial"
+            | "composicion" | "clave_instancia" => Some(Categoria::Actos),
+            "fin_procedimiento_escrito"
+            | "apertura_votacion"
+            | "cierre"
+            | "acta"
+            | "asunto_abierto"
+            | "asunto_cerrado" => Some(Categoria::Capa),
+            _ => None,
+        }
+    }
+}
+
+/// El plazo de conservación de una categoría.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plazo {
+    /// Se borra cuando pasan estos segundos desde la fecha de la entrada.
+    Segundos(i64),
+    /// No se borra. Se tiene que escribir a propósito: no hay valor por defecto.
+    SinLimite,
+}
+
+/// Los plazos de conservación de la instancia: uno por categoría, sin valor
+/// por defecto (D19).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conservacion(BTreeMap<Categoria, Plazo>);
+
+impl Conservacion {
+    /// Lee los plazos: las tres categorías, cada una con una duración ISO 8601
+    /// o `sin_limite`.
+    pub fn desde(plazos: &BTreeMap<String, String>) -> Result<Conservacion, Error> {
+        let mut mapa = BTreeMap::new();
+        for clave in plazos.keys() {
+            if !Categoria::TODAS.iter().any(|(_, n)| n == clave) {
+                return Err(Error(format!("conservacion: categoría desconocida «{clave}»")));
+            }
+        }
+        for (categoria, nombre) in Categoria::TODAS {
+            let Some(valor) = plazos.get(nombre) else {
+                return Err(Error(format!(
+                    "conservacion: falta «{nombre}». No hay valor por defecto: cada organización lo fija según su base jurídica (D19)"
+                )));
+            };
+            let plazo = if valor == "sin_limite" {
+                Plazo::SinLimite
+            } else {
+                Plazo::Segundos(duracion_segundos(valor).ok_or_else(|| {
+                    Error(format!(
+                        "conservacion.{nombre}: «{valor}» no es una duración ISO 8601 en semanas, días u horas, ni `sin_limite`"
+                    ))
+                })?)
+            };
+            mapa.insert(categoria, plazo);
+        }
+        Ok(Conservacion(mapa))
+    }
+
+    /// El plazo de una categoría.
+    pub fn plazo(&self, categoria: Categoria) -> Plazo {
+        self.0.get(&categoria).copied().unwrap_or(Plazo::SinLimite)
+    }
+}
+
+/// Un órgano de la instancia, con sus reglas ya validadas.
+#[derive(Debug, Clone)]
+pub struct Organo {
+    /// Identificador del órgano, el de las cabeceras del registro.
+    pub id: String,
+    /// Nombre del fichero de reglas, como va en la exportación.
+    pub fichero_reglas: String,
+    /// El YAML tal cual, como va en la exportación.
+    pub yaml: String,
+    /// Las reglas cargadas y comprobadas.
+    pub reglas: Reglas,
+}
+
+/// La configuración de la instancia, ya comprobada.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// Origen web e identificador WebAuthn.
+    pub instancia: Instancia,
+    /// Dónde se guardan los registros.
+    pub almacenamiento: Almacenamiento,
+    /// Fichero de la clave de la instancia, aparte de las bases de datos (K3).
+    pub clave_instancia: PathBuf,
+    /// Algoritmos de firma que acepta la instancia (D21).
+    pub algoritmos: Vec<String>,
+    /// Plazos de conservación (D19).
+    pub conservacion: Conservacion,
+    /// Los órganos, con sus reglas.
+    pub organos: Vec<Organo>,
+}
+
+impl Config {
+    /// Lee y comprueba la configuración. Las rutas relativas son relativas al
+    /// directorio del fichero.
+    pub fn cargar(ruta: &Path) -> Result<Config, Error> {
+        let texto = std::fs::read_to_string(ruta).map_err(|e| Error(format!("{}: {e}", ruta.display())))?;
+        Config::desde_yaml(&texto, ruta.parent().unwrap_or(Path::new(".")))
+    }
+
+    /// Lee y comprueba la configuración desde su texto. `base` es el directorio
+    /// contra el que se resuelven las rutas relativas.
+    pub fn desde_yaml(yaml: &str, base: &Path) -> Result<Config, Error> {
+        let f: Fichero = serde_saphyr::from_str(yaml).map_err(|e| Error(format!("configuración no válida: {e}")))?;
+        let resolver = |p: &Path| if p.is_absolute() { p.to_path_buf() } else { base.join(p) };
+
+        if f.algoritmos.is_empty() {
+            return Err(Error("algoritmos: la instancia tiene que aceptar al menos uno".into()));
+        }
+        for (i, alg) in f.algoritmos.iter().enumerate() {
+            if !ALGORITMOS_CONOCIDOS.contains(&alg.as_str()) {
+                return Err(Error(format!(
+                    "algoritmos: «{alg}» no es un algoritmo conocido ({})",
+                    ALGORITMOS_CONOCIDOS.join(", ")
+                )));
+            }
+            if f.algoritmos[..i].contains(alg) {
+                return Err(Error(format!("algoritmos: «{alg}» está repetido")));
+            }
+        }
+        let conservacion = Conservacion::desde(&f.conservacion)?;
+
+        if f.organos.is_empty() {
+            return Err(Error("organos: la instancia tiene que tener al menos uno".into()));
+        }
+        let ids: Vec<&str> = f.organos.iter().map(|o| o.id.as_str()).collect();
+        let mut organos = Vec::new();
+        for (i, o) in f.organos.iter().enumerate() {
+            if o.id.is_empty() || ids[..i].contains(&o.id.as_str()) {
+                return Err(Error(format!("organos: identificador vacío o repetido: «{}»", o.id)));
+            }
+            let ruta = resolver(&o.reglas);
+            let yaml = std::fs::read_to_string(&ruta)
+                .map_err(|e| Error(format!("organo {}: {}: {e}", o.id, ruta.display())))?;
+            let reglas = votaciones_reglas::cargar(&yaml).map_err(|errores| {
+                let lista: Vec<String> = errores.iter().map(ToString::to_string).collect();
+                Error(format!("organo {}: reglas no válidas: {}", o.id, lista.join("; ")))
+            })?;
+            if reglas.organo.id != o.id {
+                return Err(Error(format!(
+                    "organo {}: sus reglas son de otro órgano ({})",
+                    o.id, reglas.organo.id
+                )));
+            }
+            let errores = reglas.comprobar_organos(&ids);
+            if !errores.is_empty() {
+                let lista: Vec<String> = errores.iter().map(ToString::to_string).collect();
+                return Err(Error(format!("organo {}: {}", o.id, lista.join("; "))));
+            }
+            let fichero_reglas = o
+                .reglas
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            organos.push(Organo {
+                id: o.id.clone(),
+                fichero_reglas,
+                yaml,
+                reglas,
+            });
+        }
+
+        let almacenamiento = match f.almacenamiento {
+            Almacenamiento::Sqlite { registro, contenidos } => {
+                if registro == contenidos {
+                    return Err(Error(
+                        "almacenamiento.sqlite: el registro y los contenidos van en ficheros distintos (D24)".into(),
+                    ));
+                }
+                Almacenamiento::Sqlite {
+                    registro: resolver(&registro),
+                    contenidos: resolver(&contenidos),
+                }
+            }
+            Almacenamiento::Postgres { url_en } => {
+                if url_en.is_empty() {
+                    return Err(Error(
+                        "almacenamiento.postgres.url_en: falta el nombre de la variable".into(),
+                    ));
+                }
+                Almacenamiento::Postgres { url_en }
+            }
+        };
+
+        Ok(Config {
+            instancia: f.instancia,
+            almacenamiento,
+            clave_instancia: resolver(&f.clave_instancia),
+            algoritmos: f.algoritmos,
+            conservacion,
+            organos,
+        })
+    }
+
+    /// Los algoritmos aceptados que están en cuestión (D21, K5): el verificador
+    /// avisa de cada firma hecha con uno de ellos.
+    pub fn algoritmos_en_cuestion(&self) -> Vec<&str> {
+        self.algoritmos
+            .iter()
+            .map(String::as_str)
+            .filter(|a| ALGORITMOS_EN_CUESTION.contains(a))
+            .collect()
+    }
+}

@@ -377,7 +377,7 @@ Son los **vectores de test** de cualquier implementación: tiene que verificar l
 ## Lo que queda del stack (#6)
 
 Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y valida la configuración, calcula el resultado (D22) y comprueba los plazos, la sesión en el registro (D23), el verificador de niveles 1 y 2 en Rust, y el verificador y la huella del acto en WebAssembly. Queda:
-- el servidor (D24): el almacenamiento con SQLite y PostgreSQL, la configuración de la instancia, con los plazos de conservación (D19) y los algoritmos que acepta (D21), la API, el sellador, el adaptador de deliberación y los avisos;
+- el servidor (D24): la API, el sellador, el adaptador de deliberación y los avisos. Empezado en `crates/servidor`: el almacenamiento con SQLite y con PostgreSQL, que carga los dos ejemplos y los exporta iguales, y borra un contenido sin romper la cadena, y la configuración de la instancia, con los plazos de conservación (D19) y los algoritmos que acepta (D21);
 - lo que pide el [modelo de amenazas](../modelo-de-amenazas.md), §5: una interfaz que se pueda verificar y los avisos. La credencial nueva en un asunto ya abierto está decidida (D25), y se implementa con el registro del órgano; dónde se guardan los nonces y la clave, también (D24);
 - el registro del órgano y los recibos (ML-DSA-87) en el ejemplo;
 - en el verificador:

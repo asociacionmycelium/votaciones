@@ -1,0 +1,24 @@
+# Configuración de una instancia de prueba (D24). Datos inventados.
+#
+# Los plazos de conservación no tienen valor por defecto (D19): cada
+# organización los fija según su base jurídica. Los de aquí son de ejemplo.
+instancia:
+  origen: https://votaciones.example.org
+  rp_id: votaciones.example.org
+almacenamiento:
+  sqlite:
+    registro: datos/registro.sqlite
+    contenidos: datos/contenidos.sqlite
+# La clave de la instancia firma los recibos (D17, D21): va aparte de las bases
+# de datos (K3).
+clave_instancia: secretos/clave-instancia.key
+algoritmos: [ES256, EdDSA, ML-DSA-65, RSA]
+conservacion:
+  deliberacion: P26W
+  actos: sin_limite
+  capa: sin_limite
+organos:
+  - id: junta_de_prueba
+    reglas: ../../../docs/modelo-de-reglas/ejemplos/junta-de-prueba-a.yaml
+  - id: asamblea_de_prueba
+    reglas: ../../../docs/modelo-de-reglas/ejemplos/asamblea-de-prueba.yaml

@@ -1,0 +1,123 @@
+//! La configuración de la instancia (D24): el ejemplo carga, y lo que no
+//! tiene valor por defecto o no es válido se rechaza.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
+use std::path::{Path, PathBuf};
+
+use votaciones_servidor::Config;
+use votaciones_servidor::config::{Almacenamiento, Categoria, Plazo};
+
+fn ejemplos() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ejemplos")
+}
+
+fn ejemplo() -> String {
+    std::fs::read_to_string(ejemplos().join("instancia-de-prueba.yaml")).unwrap()
+}
+
+fn error(yaml: &str) -> String {
+    Config::desde_yaml(yaml, &ejemplos()).unwrap_err().to_string()
+}
+
+#[test]
+fn el_ejemplo_carga() {
+    let config = Config::cargar(&ejemplos().join("instancia-de-prueba.yaml")).unwrap();
+    assert_eq!(config.instancia.rp_id, "votaciones.example.org");
+    assert_eq!(config.organos.len(), 2);
+    assert_eq!(config.organos[0].id, "junta_de_prueba");
+    assert_eq!(config.organos[0].fichero_reglas, "junta-de-prueba-a.yaml");
+    assert_eq!(config.algoritmos_en_cuestion(), ["ES256", "EdDSA"]);
+    assert_eq!(
+        config.conservacion.plazo(Categoria::Deliberacion),
+        Plazo::Segundos(26 * 7 * 86_400)
+    );
+    assert_eq!(config.conservacion.plazo(Categoria::Actos), Plazo::SinLimite);
+    let Almacenamiento::Sqlite { registro, contenidos } = &config.almacenamiento else {
+        panic!("{:?}", config.almacenamiento);
+    };
+    assert!(registro.starts_with(ejemplos()) && contenidos.starts_with(ejemplos()));
+    assert!(config.clave_instancia.starts_with(ejemplos()));
+}
+
+#[test]
+fn postgres_con_la_url_en_una_variable() {
+    let yaml = ejemplo().replace(
+        "  sqlite:\n    registro: datos/registro.sqlite\n    contenidos: datos/contenidos.sqlite\n",
+        "  postgres:\n    url_en: VOTACIONES_PG_URL\n",
+    );
+    let config = Config::desde_yaml(&yaml, &ejemplos()).unwrap();
+    assert_eq!(
+        config.almacenamiento,
+        Almacenamiento::Postgres {
+            url_en: "VOTACIONES_PG_URL".into()
+        }
+    );
+    // La URL no va en el fichero.
+    let con_url = yaml.replace("url_en: VOTACIONES_PG_URL", "url: postgres://u:p@localhost/x");
+    assert!(error(&con_url).contains("url"), "{}", error(&con_url));
+}
+
+#[test]
+fn la_conservacion_no_tiene_valor_por_defecto() {
+    let sin_capa = ejemplo().replace("  capa: sin_limite\n", "");
+    assert!(error(&sin_capa).contains("falta «capa»"), "{}", error(&sin_capa));
+    let sin_nada = ejemplo().replace(
+        "conservacion:\n  deliberacion: P26W\n  actos: sin_limite\n  capa: sin_limite\n",
+        "",
+    );
+    assert!(error(&sin_nada).contains("conservacion"), "{}", error(&sin_nada));
+    for (malo, esperado) in [
+        ("deliberacion: P6M", "no es una duración"),
+        ("deliberacion: siempre", "no es una duración"),
+        ("deliberacion: P26W\n  otros: P1D", "categoría desconocida"),
+    ] {
+        let yaml = ejemplo().replace("deliberacion: P26W", malo);
+        assert!(error(&yaml).contains(esperado), "{malo}: {}", error(&yaml));
+    }
+}
+
+#[test]
+fn algoritmos_conocidos_y_sin_repetir() {
+    for (malo, esperado) in [
+        ("[ES256, MD5]", "no es un algoritmo conocido"),
+        ("[ES256, ES256]", "repetido"),
+        ("[]", "al menos uno"),
+    ] {
+        let yaml = ejemplo().replace("[ES256, EdDSA, ML-DSA-65, RSA]", malo);
+        assert!(error(&yaml).contains(esperado), "{malo}: {}", error(&yaml));
+    }
+}
+
+#[test]
+fn organos_y_sus_reglas() {
+    // Las reglas de la junta citan a la asamblea como órgano superior.
+    let sin_asamblea = ejemplo().replace(
+        "  - id: asamblea_de_prueba\n    reglas: ../../../docs/modelo-de-reglas/ejemplos/asamblea-de-prueba.yaml\n",
+        "",
+    );
+    assert!(
+        error(&sin_asamblea).contains("asamblea_de_prueba"),
+        "{}",
+        error(&sin_asamblea)
+    );
+    // Unas reglas que son de otro órgano.
+    let cambiado = ejemplo().replace("- id: junta_de_prueba", "- id: junta_b");
+    assert!(error(&cambiado).contains("otro órgano"), "{}", error(&cambiado));
+    // Unas reglas que no validan contra el esquema.
+    let dir = std::env::temp_dir().join(format!("votaciones-prueba-config-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("malas.yaml"), "version: 1\norgano: {id: junta_de_prueba}\n").unwrap();
+    let yaml = ejemplo().replace(
+        "../../../docs/modelo-de-reglas/ejemplos/junta-de-prueba-a.yaml",
+        &dir.join("malas.yaml").display().to_string(),
+    );
+    let e = error(&yaml);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(e.contains("reglas no válidas"), "{e}");
+    // Un campo desconocido.
+    assert!(!error(&format!("{}otro: 1\n", ejemplo())).is_empty());
+    // Los dos ficheros de SQLite tienen que ser distintos.
+    let mismo = ejemplo().replace("datos/contenidos.sqlite", "datos/registro.sqlite");
+    assert!(error(&mismo).contains("distintos"), "{}", error(&mismo));
+    let _ = Path::new(".");
+}
