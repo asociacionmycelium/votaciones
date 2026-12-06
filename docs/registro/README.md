@@ -7,7 +7,7 @@ Cómo guarda la capa de procedimiento (D4) lo que pasa en un asunto, de modo que
 - la exportación (R16);
 - el registro del órgano, las credenciales y los recibos.
 
-Las decisiones son D11 (registro), D12 (actos firmados), D13 (sellado), D15 (registro del órgano), D16 (credenciales), D17 (recibos), D18 (cabeza vista), D19 (conservación), D21 (algoritmos), D23 (sesión y plazos), D24 (almacenamiento) y D25 (credenciales en un asunto abierto), en [`decisiones.md`](../decisiones.md). Lo que puede salir mal y qué lo detecta está en el [modelo de amenazas](../modelo-de-amenazas.md).
+Las decisiones son D11 (registro), D12 (actos firmados), D13 (sellado), D15 (registro del órgano), D16 (credenciales), D17 (recibos), D18 (cabeza vista), D19 (conservación), D21 (algoritmos), D23 (sesión y plazos), D24 (almacenamiento), D25 (credenciales en un asunto abierto), D26 (la API) y D27 (las entradas de la capa), en [`decisiones.md`](../decisiones.md). Lo que puede salir mal y qué lo detecta está en el [modelo de amenazas](../modelo-de-amenazas.md).
 
 | Fichero | Qué es |
 |---|---|
@@ -77,7 +77,7 @@ Cada entrada tiene una **cabecera** y un **contenido**:
 | Tipo | Cuándo | Quién la firma | Qué lleva el contenido |
 |---|---|---|---|
 | `apertura` | Se abre el asunto | Quien lo abre | Tipo de asunto, título, modalidad y calendario. Las **reglas aplicadas**: fichero, SHA-256 y versión del esquema (D9). La instancia (origen web e identificador WebAuthn). El hilo de la herramienta de deliberación. La posición del [registro del órgano](#el-registro-del-órgano) en la que se abre (`registro_organo`: número y cabeza). El **censo** del asunto (ver abajo) |
-| `version_propuesta` | La capa lee una versión nueva del texto | — (la capa) | Versión, texto, su SHA-256 y de dónde y cuándo se leyó (D10) |
+| `version_propuesta` | La capa lee una versión nueva del texto | — (la capa) | Versión, texto, su SHA-256 y de dónde y cuándo se leyó (D10). Sin adaptador de deliberación, el origen es `manual` (D27) |
 | `lectura_deliberacion` | La capa lee comentarios nuevos | — (la capa) | Los elementos leídos: id de origen, autor (con su seudónimo de la instancia), fecha, texto y su SHA-256 (D10) |
 | `conflicto` | Un miembro declara un conflicto de intereses | Quien lo declara | El acto firmado |
 | `oposicion` | Un miembro se opone al procedimiento escrito | Quien se opone | El acto firmado |
@@ -211,7 +211,7 @@ Un voto firmado identifica a quien vota. Con voto secreto (R7) no se puede usar 
   `c = H("votaciones/v1/sello", nonce_sello ‖ cabeza)`
 
   `nonce_sello` es un valor aleatorio de 256 bits, nuevo en cada sello, que se guarda fuera de la cadena, en la exportación.
-- **Cuándo.** En la apertura, en la apertura de cada votación, en cada cierre y cuando el acta está visada.
+- **Cuándo.** En la apertura, en el fin del procedimiento escrito, en la apertura de cada votación, en cada cierre y cuando el acta está visada. La `fase` del sello es `apertura`, `fin_procedimiento_escrito`, `apertura_votacion`, `cierre` o `acta_visada`.
 - **Dónde.**
   - Por defecto, en **OpenTimestamps**: la capa envía `c` a sus servidores de calendario, que lo agregan con otros y anclan la raíz en Bitcoin.
   - Opcionalmente, en cada instancia, también un **sello de tiempo RFC 3161** de un prestador cualificado.
@@ -377,10 +377,11 @@ Son los **vectores de test** de cualquier implementación: tiene que verificar l
 ## Lo que queda del stack (#6)
 
 Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y valida la configuración, calcula el resultado (D22) y comprueba los plazos, la sesión en el registro (D23), el verificador de niveles 1 y 2 en Rust, y el verificador y la huella del acto en WebAssembly. Queda:
-- el servidor (D24): las entradas de la capa por la API, el sellador, el adaptador de deliberación, los avisos y la autenticación. Empezado en `crates/servidor`:
+- el servidor (D24): las rutas de la sesión, OpenTimestamps, el adaptador de deliberación, los avisos y la autenticación. Empezado en `crates/servidor`:
   - el almacenamiento con SQLite y con PostgreSQL, que carga los dos ejemplos y los exporta iguales, y borra un contenido sin romper la cadena;
   - la configuración de la instancia, con los plazos de conservación (D19) y los algoritmos que acepta (D21);
   - la API (D26): recibe un acto firmado, lo comprueba con el verificador antes de guardarlo y sirve la exportación. Los actos firmados de los dos ejemplos entran todos por ella;
+  - la capa (D27): por escrito, abre la votación, la cierra con el resultado del motor, escribe el acta y sella cada fase según el calendario, y cada entrada pasa antes por el verificador. La versión de la propuesta llega por una ruta local. Un asunto de prueba con passkeys recorre todo el procedimiento escrito en los tests, y su exportación y su acta pasan el verificador. El sellador todavía no envía nada;
 - lo que pide el [modelo de amenazas](../modelo-de-amenazas.md), §5: una interfaz que se pueda verificar y los avisos. La credencial nueva en un asunto ya abierto está decidida (D25), y se implementa con el registro del órgano; dónde se guardan los nonces y la clave, también (D24);
 - el registro del órgano y los recibos (ML-DSA-87) en el ejemplo;
 - en el verificador:
