@@ -2,6 +2,9 @@
 //! para PostgreSQL: cada fichero de tests la ejecuta con su implementación.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs, dead_code)]
 
+pub mod extremo;
+pub mod passkey;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -22,6 +22,7 @@ axum.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+p256.workspace = true
 tower.workspace = true
 http-body-util.workspace = true
 

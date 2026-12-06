@@ -175,3 +175,27 @@ async fn sqlite_compilado_sin_extensiones() {
         assert!(opciones.iter().any(|o| o == necesaria), "{necesaria}: {opciones:?}");
     }
 }
+
+#[tokio::test]
+async fn extremo_a_extremo() {
+    let dir = Directorio::nuevo();
+    comun::extremo::extremo_a_extremo(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn empate_repite_la_votacion() {
+    let dir = Directorio::nuevo();
+    comun::extremo::empate_repite_la_votacion(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn la_votacion_abre_tarde() {
+    let dir = Directorio::nuevo();
+    comun::extremo::la_votacion_abre_tarde(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn la_deliberacion_dura_el_minimo() {
+    let dir = Directorio::nuevo();
+    comun::extremo::la_deliberacion_dura_el_minimo(dir.sqlite()).await;
+}

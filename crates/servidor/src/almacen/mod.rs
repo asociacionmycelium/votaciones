@@ -120,6 +120,9 @@ pub trait Almacen: Send + Sync {
     /// `"contenido": null, "nonce": null`.
     fn exportar(&self, organo: &str, asunto: Option<&str>) -> impl Future<Output = Resultado<Value>> + Send;
 
+    /// Los asuntos de un órgano que tienen cadena, en orden.
+    fn asuntos(&self, organo: &str) -> impl Future<Output = Resultado<Vec<String>>> + Send;
+
     /// Las entradas que todavía tienen su contenido.
     fn con_contenido(&self) -> impl Future<Output = Resultado<Vec<ConContenido>>> + Send;
 
@@ -131,6 +134,69 @@ pub trait Almacen: Send + Sync {
         asunto: Option<&str>,
         n: i64,
     ) -> impl Future<Output = Resultado<bool>> + Send;
+}
+
+/// Un almacenamiento compartido es un almacenamiento: así la API y otras
+/// tareas pueden usar el mismo.
+impl<A: Almacen> Almacen for std::sync::Arc<A> {
+    fn crear_cadena(
+        &self,
+        organo: &str,
+        asunto: Option<&str>,
+        reglas: Option<&ReglasExportadas>,
+    ) -> impl Future<Output = Resultado<()>> + Send {
+        (**self).crear_cadena(organo, asunto, reglas)
+    }
+
+    fn anadir(
+        &self,
+        organo: &str,
+        asunto: Option<&str>,
+        tipo: &str,
+        fecha: &str,
+        contenido: &Value,
+        nonce: &[u8; 32],
+    ) -> impl Future<Output = Resultado<Value>> + Send {
+        (**self).anadir(organo, asunto, tipo, fecha, contenido, nonce)
+    }
+
+    fn anadir_hecha(
+        &self,
+        cabecera: &Value,
+        contenido: Option<(&Value, &[u8; 32])>,
+    ) -> impl Future<Output = Resultado<()>> + Send {
+        (**self).anadir_hecha(cabecera, contenido)
+    }
+
+    fn guardar_sello(
+        &self,
+        organo: &str,
+        asunto: Option<&str>,
+        sello: &Value,
+    ) -> impl Future<Output = Resultado<()>> + Send {
+        (**self).guardar_sello(organo, asunto, sello)
+    }
+
+    fn exportar(&self, organo: &str, asunto: Option<&str>) -> impl Future<Output = Resultado<Value>> + Send {
+        (**self).exportar(organo, asunto)
+    }
+
+    fn asuntos(&self, organo: &str) -> impl Future<Output = Resultado<Vec<String>>> + Send {
+        (**self).asuntos(organo)
+    }
+
+    fn con_contenido(&self) -> impl Future<Output = Resultado<Vec<ConContenido>>> + Send {
+        (**self).con_contenido()
+    }
+
+    fn borrar_contenido(
+        &self,
+        organo: &str,
+        asunto: Option<&str>,
+        n: i64,
+    ) -> impl Future<Output = Resultado<bool>> + Send {
+        (**self).borrar_contenido(organo, asunto, n)
+    }
 }
 
 /// Añade una entrada con la hora del sistema y un nonce de 256 bits del

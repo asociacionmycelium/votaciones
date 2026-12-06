@@ -381,6 +381,20 @@ impl Almacen for Sqlite {
         .await
     }
 
+    async fn asuntos(&self, organo: &str) -> Resultado<Vec<String>> {
+        let organo = organo.to_string();
+        self.con(move |c| {
+            let mut st = c
+                .prepare("SELECT asunto FROM cadenas WHERE organo = ?1 AND asunto <> '' ORDER BY asunto")
+                .map_err(base)?;
+            st.query_map(params![organo], |r| r.get(0))
+                .map_err(base)?
+                .collect::<Result<Vec<String>, _>>()
+                .map_err(base)
+        })
+        .await
+    }
+
     async fn con_contenido(&self) -> Resultado<Vec<ConContenido>> {
         self.con(|c| {
             let mut st = c

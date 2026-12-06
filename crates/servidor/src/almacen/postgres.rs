@@ -374,6 +374,21 @@ impl Almacen for Postgres {
         Ok(montar_exportacion(organo, asunto, reglas, entradas, sellos))
     }
 
+    async fn asuntos(&self, organo: &str) -> Resultado<Vec<String>> {
+        let r = &self.r;
+        let filas = self
+            .cliente
+            .lock()
+            .await
+            .query(
+                &format!("SELECT asunto FROM {r}.cadenas WHERE organo = $1 AND asunto <> '' ORDER BY asunto"),
+                &[&organo],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(filas.iter().map(|f| f.get(0)).collect())
+    }
+
     async fn con_contenido(&self) -> Resultado<Vec<ConContenido>> {
         let (r, c) = (&self.r, &self.c);
         let filas = self

@@ -93,11 +93,7 @@ pub async fn aceptar_acto<A: Almacen>(
     nonce: &[u8; 32],
 ) -> Result<Value, Rechazo> {
     let tipo = forma(contenido)?;
-    let org = config
-        .organos
-        .iter()
-        .find(|o| o.id == organo)
-        .ok_or_else(|| Rechazo::NoExiste(format!("el órgano {organo}")))?;
+    let org = organo_de(config, organo)?;
     if asunto.is_empty() {
         return Err(Rechazo::Peticion("el identificador del asunto está vacío".into()));
     }
@@ -131,6 +127,141 @@ pub async fn aceptar_acto<A: Almacen>(
         ronda_abierta(&entradas_actuales, contenido, fecha)?;
     }
 
+    let exigido = format!("entrada {} ({tipo}): firma de ", entradas_actuales.len());
+    let cabecera = escribir_comprobado(
+        almacen,
+        config,
+        Destino {
+            organo,
+            asunto,
+            reglas: &reglas,
+            actual: actual.as_ref(),
+        },
+        tipo,
+        contenido,
+        fecha,
+        nonce,
+        Exigencia {
+            acta: None,
+            linea: Some(&exigido),
+            si_falta: "el verificador no da su firma por válida",
+        },
+    )
+    .await?;
+    Ok(cabecera)
+}
+
+/// Los tipos de entrada que escribe la capa, sin firma (D27).
+pub const TIPOS_DE_LA_CAPA: &[&str] = &[
+    "version_propuesta",
+    "lectura_deliberacion",
+    "fin_procedimiento_escrito",
+    "apertura_votacion",
+    "cierre",
+    "acta",
+];
+
+/// Comprueba una entrada de la capa con el verificador y, si no le añade
+/// ningún fallo, la escribe al final de la cadena del asunto, que ya existe.
+/// Si es una entrada `acta`, el verificador comprueba también el acta: que su
+/// SHA-256 es el de la entrada y que su línea «Integridad» es la de un sello
+/// del registro. Devuelve la cabecera.
+///
+/// Igual que con un acto, entre la comprobación y la escritura no puede
+/// entrar otra entrada: quien llama lo garantiza.
+#[allow(clippy::too_many_arguments)]
+pub async fn anadir_de_la_capa<A: Almacen>(
+    almacen: &A,
+    config: &Config,
+    organo: &str,
+    asunto: &str,
+    tipo: &str,
+    contenido: &Value,
+    acta: Option<&[u8]>,
+    fecha: &str,
+    nonce: &[u8; 32],
+) -> Result<Value, Rechazo> {
+    if !TIPOS_DE_LA_CAPA.contains(&tipo) {
+        return Err(Rechazo::Peticion(format!("«{tipo}» no es una entrada de la capa")));
+    }
+    if (tipo == "acta") != acta.is_some() {
+        return Err(Rechazo::Peticion(
+            "una entrada «acta» se comprueba con su acta, y solo ella".into(),
+        ));
+    }
+    let org = organo_de(config, organo)?;
+    let reglas = ReglasExportadas {
+        fichero: org.fichero_reglas.clone(),
+        yaml: org.yaml.clone(),
+    };
+    let actual = almacen.exportar(organo, Some(asunto)).await?;
+    escribir_comprobado(
+        almacen,
+        config,
+        Destino {
+            organo,
+            asunto,
+            reglas: &reglas,
+            actual: Some(&actual),
+        },
+        tipo,
+        contenido,
+        fecha,
+        nonce,
+        Exigencia {
+            acta,
+            linea: acta.map(|_| "acta: coincide con el registro y con el sello del cierre"),
+            si_falta: "el acta no coincide con el registro o con el sello del cierre",
+        },
+    )
+    .await
+}
+
+/// La cadena en la que se escribe.
+struct Destino<'a> {
+    organo: &'a str,
+    asunto: &'a str,
+    reglas: &'a ReglasExportadas,
+    /// La exportación actual, o `None` si la cadena no existe todavía.
+    actual: Option<&'a Value>,
+}
+
+/// Lo que el verificador tiene que dar por bueno, además de no encontrar
+/// fallos nuevos.
+struct Exigencia<'a> {
+    /// El acta con la que se verifica.
+    acta: Option<&'a [u8]>,
+    /// El principio de una línea que tiene que estar entre lo que va bien.
+    linea: Option<&'a str>,
+    /// El fallo que se da si falta esa línea.
+    si_falta: &'a str,
+}
+
+/// Monta la exportación que quedaría con la entrada, la pasa por el
+/// verificador entero y, si no aparece ningún fallo nuevo y está lo exigido,
+/// la escribe. Si la cadena no existe, la crea.
+#[allow(clippy::too_many_arguments)]
+async fn escribir_comprobado<A: Almacen>(
+    almacen: &A,
+    config: &Config,
+    destino: Destino<'_>,
+    tipo: &str,
+    contenido: &Value,
+    fecha: &str,
+    nonce: &[u8; 32],
+    exigencia: Exigencia<'_>,
+) -> Result<Value, Rechazo> {
+    let Destino {
+        organo,
+        asunto,
+        reglas,
+        actual,
+    } = destino;
+    let entradas_actuales = actual
+        .and_then(|e| e.get("entradas"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let previa = entradas_actuales.last().and_then(|e| e.get("cabecera"));
     let cabecera = nueva_cabecera(organo, Some(asunto), previa, tipo, fecha, contenido, nonce)
         .map_err(|e| Rechazo::Peticion(e.to_string()))?;
@@ -147,33 +278,32 @@ pub async fn aceptar_acto<A: Almacen>(
         })
         .collect();
     let sellos = actual
-        .as_ref()
         .and_then(|e| e.get("sellos"))
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
 
-    let antes = match &actual {
-        Some(e) if i > 0 => Some(informe(e, config)?),
+    let antes = match actual {
+        Some(e) if i > 0 => Some(informe(e, None, config)?),
         _ => None,
     };
     entradas.push((cabecera.clone(), Some((contenido.clone(), nonce_hex(nonce)))));
     let candidata = montar_exportacion(organo, Some(asunto), Some(reglas.clone()), entradas, sellos);
-    let despues = informe(&candidata, config)?;
+    let despues = informe(&candidata, exigencia.acta, config)?;
     let nuevos = fallos_nuevos(antes.as_ref(), &despues);
-    let firmado = format!("entrada {i} ({tipo}): firma de ");
-    if !nuevos.is_empty() || !despues.ok.iter().any(|l| l.starts_with(&firmado)) {
+    let falta = exigencia
+        .linea
+        .is_some_and(|l| !despues.ok.iter().any(|ok| ok.starts_with(l)));
+    if !nuevos.is_empty() || falta {
         let mut fallos = nuevos;
         if fallos.is_empty() {
-            fallos.push(format!(
-                "entrada {i} ({tipo}): el verificador no da su firma por válida"
-            ));
+            fallos.push(format!("entrada {i} ({tipo}): {}", exigencia.si_falta));
         }
         return Err(Rechazo::Acto(fallos));
     }
 
     if actual.is_none() {
-        almacen.crear_cadena(organo, Some(asunto), Some(&reglas)).await?;
+        almacen.crear_cadena(organo, Some(asunto), Some(reglas)).await?;
     }
     let guardada = almacen
         .anadir(organo, Some(asunto), tipo, fecha, contenido, nonce)
@@ -191,6 +321,15 @@ pub async fn aceptar_acto<A: Almacen>(
         ))));
     }
     Ok(guardada)
+}
+
+/// El órgano de la configuración.
+pub(crate) fn organo_de<'c>(config: &'c Config, organo: &str) -> Result<&'c Organo, Rechazo> {
+    config
+        .organos
+        .iter()
+        .find(|o| o.id == organo)
+        .ok_or_else(|| Rechazo::NoExiste(format!("el órgano {organo}")))
 }
 
 /// Comprueba la forma `{acto, firma}` y devuelve el tipo del acto.
@@ -300,9 +439,9 @@ fn de_la_ronda<'a>(entradas: &'a [Value], tipo: &'a str, ronda: i64) -> impl Ite
         .filter(move |c| c.get("ronda").and_then(Value::as_i64) == Some(ronda))
 }
 
-fn informe(exportacion: &Value, config: &Config) -> Result<Informe, Rechazo> {
+fn informe(exportacion: &Value, acta: Option<&[u8]>, config: &Config) -> Result<Informe, Rechazo> {
     let bytes = serde_json::to_vec(exportacion).map_err(|e| Rechazo::Almacen(almacen::base(e)))?;
-    Ok(verificar(&bytes, None, &config.confianza))
+    Ok(verificar(&bytes, acta, &config.confianza))
 }
 
 /// Los fallos de `despues` que no estaban en `antes`, contando repeticiones.

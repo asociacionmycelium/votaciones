@@ -1,20 +1,28 @@
 //! El servidor de la capa (D24): la configuración de la instancia, el
 //! almacenamiento de los registros, con SQLite y con PostgreSQL, y la API HTTP
-//! (D26). Por ahora la API acepta los actos que firman los miembros y sirve la
-//! exportación. El sellador, las entradas de la capa, el adaptador de
-//! deliberación, los avisos y la autenticación vienen después (#11).
+//! (D26). La API acepta los actos que firman los miembros y sirve la
+//! exportación y el acta. La capa escribe sus propias entradas (D27): la versión
+//! de la propuesta, y, por escrito, la apertura de la votación, el cierre y el
+//! acta según el calendario, con un sello en cada fase. Las rutas de la sesión,
+//! OpenTimestamps, el adaptador de deliberación, los avisos y la autenticación
+//! vienen después (#11).
 //!
 //! El servidor no es de confianza para la integridad (D14): todo lo que guarda
 //! se comprueba con el verificador, que usa el mismo núcleo. Antes de guardar
 //! un acto, el servidor lo pasa por ese mismo verificador ([`aceptar`]).
 
 pub mod aceptar;
+pub mod acta;
 pub mod almacen;
 pub mod api;
+pub mod capa;
 pub mod config;
+pub mod sellador;
 
-pub use aceptar::{Rechazo, aceptar_acto};
+pub use aceptar::{Rechazo, aceptar_acto, anadir_de_la_capa};
 pub use almacen::postgres::Postgres;
 pub use almacen::sqlite::Sqlite;
 pub use almacen::{Almacen, anadir_ahora, borrar_vencidos, importar};
+pub use capa::{Avance, avanzar, proponer_version};
 pub use config::Config;
+pub use sellador::{Sellador, SinPrueba};

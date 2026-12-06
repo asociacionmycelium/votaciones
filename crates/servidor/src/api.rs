@@ -7,6 +7,16 @@
 //!   antes de guardarlo ([`aceptar_acto`]). Responde 201 con la cabecera.
 //! - `GET /v1/organos/{organo}/asuntos/{asunto}/exportacion`: la exportación
 //!   del asunto (R16).
+//! - `POST /v1/organos/{organo}/asuntos/{asunto}/propuesta`: una versión de la
+//!   propuesta, `{"texto": …}`, con origen `manual` (D27). Es una entrada de la
+//!   capa: cuando haya autenticación, solo la podrá pedir quien opere la
+//!   instancia.
+//! - `GET /v1/organos/{organo}/asuntos/{asunto}/acta`: el borrador del acta
+//!   que está en el registro, en texto. Es el que firman quien la levanta y
+//!   quien la visa.
+//!
+//! Después de cada escritura, y cada cierto tiempo ([`avanzar_todos`]), la capa
+//! escribe lo que toca según el calendario ([`avanzar`]).
 //!
 //! Los errores son `{"error": "…"}`, y un acto que el verificador rechazaría
 //! lleva además `"fallos"`.
@@ -16,7 +26,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, extract::FromRequest};
@@ -25,46 +35,61 @@ use tokio::sync::Mutex;
 
 use crate::aceptar::{Rechazo, aceptar_acto};
 use crate::almacen::{self, Almacen, Error, fecha_de, nonce_nuevo};
+use crate::capa::{acta_del_registro, avanzar, proponer_version};
 use crate::config::Config;
+use crate::sellador::{Sellador, SinPrueba};
+use votaciones_registro::formato::sha256_hex;
 
 /// El tamaño máximo del cuerpo de una petición. Un acto con una firma con
 /// certificado ocupa unos pocos KiB.
 pub const CUERPO_MAXIMO: usize = 256 * 1024;
 
 /// Lo que comparten las peticiones.
-pub struct Estado<A> {
+pub struct Estado<A, S = SinPrueba> {
     /// El almacenamiento de los registros.
     pub almacen: A,
     /// La configuración de la instancia.
     pub config: Config,
+    /// El servicio de sellado de cada fase (D13).
+    pub sellador: S,
     /// Las escrituras van de una en una: entre la comprobación de un acto y su
     /// escritura no entra otra entrada. Por eso escribe un solo proceso (D26).
     pub escritura: Mutex<()>,
     /// Los segundos desde 1970 con los que se fecha cada entrada. Es el reloj
     /// del sistema; los tests ponen otro.
-    pub reloj: fn() -> almacen::Resultado<i64>,
+    pub reloj: Reloj,
 }
 
+/// Un reloj: los segundos desde 1970.
+pub type Reloj = Arc<dyn Fn() -> almacen::Resultado<i64> + Send + Sync>;
+
 impl<A> Estado<A> {
-    /// El estado con el reloj del sistema.
+    /// El estado con el reloj del sistema y sin enviar nada a servicios de
+    /// sellado.
     pub fn new(almacen: A, config: Config) -> Self {
         Estado {
             almacen,
             config,
+            sellador: SinPrueba,
             escritura: Mutex::new(()),
-            reloj: almacen::segundos_ahora,
+            reloj: Arc::new(almacen::segundos_ahora),
         }
     }
 }
 
 /// Las rutas de la API.
-pub fn rutas<A: Almacen + 'static>(estado: Arc<Estado<A>>) -> Router {
+pub fn rutas<A: Almacen + 'static, S: Sellador + 'static>(estado: Arc<Estado<A, S>>) -> Router {
     Router::new()
-        .route("/v1/organos/{organo}/asuntos/{asunto}/actos", post(actos::<A>))
+        .route("/v1/organos/{organo}/asuntos/{asunto}/actos", post(actos::<A, S>))
         .route(
             "/v1/organos/{organo}/asuntos/{asunto}/exportacion",
-            get(exportacion::<A>),
+            get(exportacion::<A, S>),
         )
+        .route(
+            "/v1/organos/{organo}/asuntos/{asunto}/propuesta",
+            post(propuesta::<A, S>),
+        )
+        .route("/v1/organos/{organo}/asuntos/{asunto}/acta", get(acta::<A, S>))
         .layer(DefaultBodyLimit::max(CUERPO_MAXIMO))
         .with_state(estado)
 }
@@ -87,16 +112,14 @@ fn rechazo_json(r: &JsonRejection) -> Response {
     error(r.status(), &format!("cuerpo no válido: {}", r.body_text()))
 }
 
-async fn actos<A: Almacen + 'static>(
-    State(estado): State<Arc<Estado<A>>>,
+async fn actos<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
     Path((organo, asunto)): Path<(String, String)>,
     Cuerpo(contenido): Cuerpo,
 ) -> Response {
     let _turno = estado.escritura.lock().await;
-    let fecha_y_nonce = (estado.reloj)()
-        .and_then(fecha_de)
-        .and_then(|f| Ok((f, nonce_nuevo()?)));
-    let (fecha, nonce) = match fecha_y_nonce {
+    let ahora_y_nonce = (estado.reloj)().and_then(|s| Ok((s, fecha_de(s)?, nonce_nuevo()?)));
+    let (ahora, fecha, nonce) = match ahora_y_nonce {
         Ok(x) => x,
         Err(e) => return interno(&e.to_string()),
     };
@@ -111,13 +134,42 @@ async fn actos<A: Almacen + 'static>(
     )
     .await
     {
-        Ok(cabecera) => (StatusCode::CREATED, Json(json!({ "cabecera": cabecera }))).into_response(),
+        Ok(cabecera) => {
+            avanzar_y_anotar(&estado, &organo, &asunto, ahora).await;
+            (StatusCode::CREATED, Json(json!({ "cabecera": cabecera }))).into_response()
+        }
         Err(r) => rechazo(&r),
     }
 }
 
-async fn exportacion<A: Almacen + 'static>(
-    State(estado): State<Arc<Estado<A>>>,
+async fn propuesta<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    Path((organo, asunto)): Path<(String, String)>,
+    Cuerpo(cuerpo): Cuerpo,
+) -> Response {
+    let Some(texto) = cuerpo.get("texto").and_then(Value::as_str) else {
+        return error(StatusCode::BAD_REQUEST, "petición no válida: falta «texto»");
+    };
+    let _turno = estado.escritura.lock().await;
+    let ahora = match (estado.reloj)() {
+        Ok(s) => s,
+        Err(e) => return interno(&e.to_string()),
+    };
+    let fecha = match fecha_de(ahora) {
+        Ok(f) => f,
+        Err(e) => return interno(&e.to_string()),
+    };
+    match proponer_version(&estado.almacen, &estado.config, &organo, &asunto, texto, &fecha).await {
+        Ok(cabecera) => {
+            avanzar_y_anotar(&estado, &organo, &asunto, ahora).await;
+            (StatusCode::CREATED, Json(json!({ "cabecera": cabecera }))).into_response()
+        }
+        Err(r) => rechazo(&r),
+    }
+}
+
+async fn exportacion<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
     Path((organo, asunto)): Path<(String, String)>,
 ) -> Response {
     if !estado.config.organos.iter().any(|o| o.id == organo) {
@@ -129,6 +181,94 @@ async fn exportacion<A: Almacen + 'static>(
         Err(Error::Cadena(m)) => error(StatusCode::BAD_REQUEST, &m),
         Err(e) => interno(&e.to_string()),
     }
+}
+
+async fn acta<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    Path((organo, asunto)): Path<(String, String)>,
+) -> Response {
+    let exportacion = match estado.almacen.exportar(&organo, Some(&asunto)).await {
+        Ok(v) => v,
+        Err(e) => return rechazo(&Rechazo::from(e)),
+    };
+    // El acta que está en el registro: la de su última entrada `acta`.
+    let en_el_registro = exportacion
+        .get("entradas")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .rfind(|e| e.pointer("/cabecera/tipo").and_then(Value::as_str) == Some("acta"))
+        .and_then(|e| e.pointer("/contenido/sha256_acta"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let Some(sha) = en_el_registro else {
+        return error(StatusCode::NOT_FOUND, "no existe: el acta del asunto");
+    };
+    match acta_del_registro(&exportacion, &estado.config, &organo) {
+        Ok(texto) if sha256_hex(texto.as_bytes()) == sha => {
+            ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], texto).into_response()
+        }
+        Ok(_) => interno("el acta generada no es la del registro"),
+        Err(r) => rechazo(&r),
+    }
+}
+
+/// Después de una escritura, la capa escribe lo que toque. Un fallo aquí no
+/// deshace lo escrito: va al registro del proceso.
+async fn avanzar_y_anotar<A: Almacen, S: Sellador>(estado: &Estado<A, S>, organo: &str, asunto: &str, ahora: i64) {
+    match avanzar(&estado.almacen, &estado.config, &estado.sellador, organo, asunto, ahora).await {
+        Ok(avance) => {
+            for a in avance.avisos {
+                eprintln!("votaciones-servidor: {organo}/{asunto}: {a}");
+            }
+        }
+        Err(r) => eprintln!("votaciones-servidor: {organo}/{asunto}: la capa no avanza: {r}"),
+    }
+}
+
+/// Hace avanzar todos los asuntos de la instancia a la hora del reloj, uno a
+/// uno y con el cerrojo de escritura. Lo llama una tarea cada cierto tiempo
+/// (`votaciones-servidor`). Devuelve cuántas entradas y sellos ha escrito.
+pub async fn avanzar_todos<A: Almacen, S: Sellador>(estado: &Estado<A, S>) -> usize {
+    let mut escritos = 0;
+    for organo in estado.config.organos.iter().map(|o| o.id.clone()) {
+        let asuntos = match estado.almacen.asuntos(&organo).await {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("votaciones-servidor: {organo}: {e}");
+                continue;
+            }
+        };
+        for asunto in asuntos {
+            let _turno = estado.escritura.lock().await;
+            let ahora = match (estado.reloj)() {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("votaciones-servidor: {e}");
+                    return escritos;
+                }
+            };
+            match avanzar(
+                &estado.almacen,
+                &estado.config,
+                &estado.sellador,
+                &organo,
+                &asunto,
+                ahora,
+            )
+            .await
+            {
+                Ok(avance) => {
+                    escritos += avance.hecho.len();
+                    for a in avance.avisos {
+                        eprintln!("votaciones-servidor: {organo}/{asunto}: {a}");
+                    }
+                }
+                Err(r) => eprintln!("votaciones-servidor: {organo}/{asunto}: la capa no avanza: {r}"),
+            }
+        }
+    }
+    escritos
 }
 
 fn rechazo(r: &Rechazo) -> Response {

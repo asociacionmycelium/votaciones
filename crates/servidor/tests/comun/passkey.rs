@@ -1,0 +1,76 @@
+//! Una passkey de prueba (ES256): firma un acto como lo haría un navegador
+//! con WebAuthn, con `challenge` igual a la huella del acto
+//! (`docs/registro/README.md`, «Métodos de firma»). Es la misma construcción
+//! que `firmar_webauthn` del script de referencia. Las claves son nuevas en
+//! cada prueba: no sirven fuera de ella.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use p256::ecdsa::signature::Signer as _;
+use p256::ecdsa::{Signature, SigningKey};
+use serde_json::{Value, json};
+use votaciones_registro::formato::{b64u, huella_acto, sha256};
+
+/// La cabecera DER de una clave pública P-256 en SPKI (id-ecPublicKey,
+/// prime256v1), antes del punto sin comprimir.
+const SPKI_P256: [u8; 26] = [
+    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce,
+    0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+];
+
+pub struct Passkey {
+    pub id: String,
+    clave: SigningKey,
+    contador: AtomicU32,
+}
+
+impl Passkey {
+    pub fn nueva() -> Passkey {
+        let clave = loop {
+            let mut semilla = [0u8; 32];
+            getrandom::fill(&mut semilla).unwrap();
+            if let Ok(k) = SigningKey::from_slice(&semilla) {
+                break k;
+            }
+        };
+        let mut id = [0u8; 16];
+        getrandom::fill(&mut id).unwrap();
+        Passkey {
+            id: b64u(&id),
+            clave,
+            contador: AtomicU32::new(0),
+        }
+    }
+
+    /// La credencial pública, como va en el censo.
+    pub fn credencial(&self) -> Value {
+        let mut spki = SPKI_P256.to_vec();
+        spki.extend_from_slice(self.clave.verifying_key().to_sec1_point(false).as_bytes());
+        json!({ "metodo": "webauthn", "id": self.id, "alg": "ES256", "clave_publica": b64u(&spki) })
+    }
+
+    /// La firma de un acto para la instancia `origen` (`rp_id`).
+    pub fn firmar(&self, acto: &Value, origen: &str, rp_id: &str) -> Value {
+        let client_data = serde_json::to_vec(&json!({
+            "type": "webauthn.get",
+            "challenge": b64u(&huella_acto(acto).unwrap()),
+            "origin": origen,
+            "crossOrigin": false,
+        }))
+        .unwrap();
+        let contador = self.contador.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut auth_data = sha256(rp_id.as_bytes()).to_vec();
+        auth_data.push(0x01 | 0x04); // UP y UV
+        auth_data.extend_from_slice(&contador.to_be_bytes());
+        let mut mensaje = auth_data.clone();
+        mensaje.extend_from_slice(&sha256(&client_data));
+        let firma: Signature = self.clave.sign(&mensaje);
+        json!({
+            "metodo": "webauthn",
+            "credencial": self.id,
+            "authenticator_data": b64u(&auth_data),
+            "client_data_json": b64u(&client_data),
+            "firma": b64u(firma.to_der().as_bytes()),
+        })
+    }
+}

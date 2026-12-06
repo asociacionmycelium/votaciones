@@ -1761,6 +1761,7 @@ dependencies = [
  "axum",
  "getrandom 0.4.3",
  "http-body-util",
+ "p256",
  "rusqlite",
  "serde",
  "serde-saphyr",
