@@ -1,0 +1,255 @@
+//! Verificación de las firmas de los actos (`docs/registro/README.md`,
+//! «Actos firmados»): passkey (WebAuthn) y certificado (CMS).
+
+use const_oid::ObjectIdentifier;
+use const_oid::db::rfc5912::{ID_SHA_256, RSA_ENCRYPTION, SHA_256_WITH_RSA_ENCRYPTION};
+use der::{Decode, Encode};
+use p256::ecdsa::signature::Verifier;
+use serde_json::Value;
+use x509_cert::Certificate;
+use x509_cert::ext::pkix::{BasicConstraints, KeyUsage};
+
+use crate::formato::{b64u, de_b64u, huella_acto, sha256};
+
+/// Por qué una firma no vale. El texto va al informe del verificador.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fallo(pub String);
+
+impl Fallo {
+    pub(crate) fn new(m: impl Into<String>) -> Self {
+        Fallo(m.into())
+    }
+}
+
+/// Los algoritmos de firma que están en cuestión (D21, K5). Una firma con uno
+/// de ellos vale, pero el verificador lo avisa.
+pub const ALGORITMOS_EN_CUESTION: &[&str] = &["ES256", "EdDSA"];
+
+/// Las autoridades de certificación en las que confía quien verifica.
+///
+/// Las da quien verifica, nunca la exportación: en producción, la Lista de
+/// confianza de la UE; en el ejemplo, una AC inventada.
+#[derive(Debug, Clone, Default)]
+pub struct Confianza {
+    anclas: Vec<Certificate>,
+}
+
+impl Confianza {
+    /// Sin ninguna autoridad: ninguna firma con certificado valdrá.
+    pub fn vacia() -> Self {
+        Self::default()
+    }
+
+    /// Lee el fichero JSON de confianza (`formato: votaciones/v1/confianza`).
+    pub fn desde_json(texto: &str) -> Result<Self, String> {
+        let v: Value = serde_json::from_str(texto).map_err(|e| format!("no es JSON: {e}"))?;
+        if v.get("formato").and_then(Value::as_str) != Some("votaciones/v1/confianza") {
+            return Err("no es un fichero de confianza (votaciones/v1/confianza)".into());
+        }
+        let lista = v
+            .get("certificados")
+            .and_then(Value::as_array)
+            .ok_or("falta «certificados»")?;
+        let mut anclas = Vec::new();
+        for (i, c) in lista.iter().enumerate() {
+            let der = c
+                .as_str()
+                .and_then(de_b64u)
+                .ok_or(format!("certificado {i}: no es base64url"))?;
+            anclas.push(Certificate::from_der(&der).map_err(|e| format!("certificado {i}: {e}"))?);
+        }
+        Ok(Self { anclas })
+    }
+}
+
+/// Las dos credenciales públicas de la apertura que necesita WebAuthn.
+pub struct Instancia<'a> {
+    /// Origen web, como `https://votaciones.example`.
+    pub origen: &'a str,
+    /// Identificador WebAuthn (`rp_id`).
+    pub rp_id: &'a str,
+}
+
+fn texto<'a>(v: &'a Value, clave: &str) -> Result<&'a str, Fallo> {
+    v.get(clave)
+        .and_then(Value::as_str)
+        .ok_or_else(|| Fallo::new(format!("falta «{clave}»")))
+}
+
+fn binario(v: &Value, clave: &str) -> Result<Vec<u8>, Fallo> {
+    de_b64u(texto(v, clave)?).ok_or_else(|| Fallo::new(format!("«{clave}» no es base64url")))
+}
+
+/// Passkey: `challenge` = huella del acto, origen y `rpIdHash` de la apertura,
+/// banderas UP y UV, y la firma con la clave pública del censo.
+pub fn verificar_webauthn(acto: &Value, firma: &Value, credencial: &Value, instancia: &Instancia) -> Result<(), Fallo> {
+    let client_data_bytes = binario(firma, "client_data_json")?;
+    let client_data: Value =
+        serde_json::from_slice(&client_data_bytes).map_err(|_| Fallo::new("clientDataJSON no es JSON"))?;
+    let auth_data = binario(firma, "authenticator_data")?;
+    if client_data.get("type").and_then(Value::as_str) != Some("webauthn.get") {
+        return Err(Fallo::new("clientDataJSON no es de tipo webauthn.get"));
+    }
+    let huella = huella_acto(acto).map_err(|e| Fallo::new(e.0))?;
+    if client_data.get("challenge").and_then(Value::as_str) != Some(b64u(&huella).as_str()) {
+        return Err(Fallo::new("el challenge no es la huella del acto"));
+    }
+    if client_data.get("origin").and_then(Value::as_str) != Some(instancia.origen) {
+        return Err(Fallo::new("origen distinto del de la apertura"));
+    }
+    if auth_data.len() < 37 {
+        return Err(Fallo::new("authenticatorData demasiado corto"));
+    }
+    if auth_data[..32] != sha256(instancia.rp_id.as_bytes()) {
+        return Err(Fallo::new("rpIdHash distinto del de la apertura"));
+    }
+    if auth_data[32] & 0x05 != 0x05 {
+        return Err(Fallo::new("faltan las banderas UP y UV"));
+    }
+    let alg = texto(credencial, "alg")?;
+    if alg != "ES256" {
+        return Err(Fallo::new(format!(
+            "algoritmo que este verificador todavía no implementa: {alg}"
+        )));
+    }
+    let spki = binario(credencial, "clave_publica")?;
+    let clave = <p256::ecdsa::VerifyingKey as p256::pkcs8::DecodePublicKey>::from_public_key_der(&spki)
+        .map_err(|_| Fallo::new("la clave pública del censo no es P-256 en SPKI"))?;
+    let firma_der = binario(firma, "firma")?;
+    let sig =
+        p256::ecdsa::DerSignature::from_bytes(&firma_der).map_err(|_| Fallo::new("la firma WebAuthn no es DER"))?;
+    let mut mensaje = auth_data;
+    mensaje.extend_from_slice(&sha256(&client_data_bytes));
+    clave
+        .verify(&mensaje, &sig)
+        .map_err(|_| Fallo::new("firma WebAuthn no válida"))
+}
+
+/// Comprueba una firma RSA PKCS#1 v1.5 con SHA-256.
+fn verificar_rsa(spki: &spki::SubjectPublicKeyInfoOwned, mensaje: &[u8], firma: &[u8]) -> Result<(), Fallo> {
+    use rsa::signature::Verifier as _;
+    if spki.algorithm.oid != RSA_ENCRYPTION {
+        return Err(Fallo::new(
+            "clave que no es RSA: este verificador todavía no la implementa",
+        ));
+    }
+    let der = spki.to_der().map_err(|_| Fallo::new("clave pública mal codificada"))?;
+    let spki_ref = spki::SubjectPublicKeyInfoRef::try_from(der.as_slice())
+        .map_err(|_| Fallo::new("clave pública mal codificada"))?;
+    let clave = rsa::PublicKey::try_from(spki_ref).map_err(|_| Fallo::new("clave RSA no válida"))?;
+    let verificador = rsa::pkcs1v15::VerifyingKey::<rsa::sha2::Sha256>::new(clave);
+    let firma = rsa::pkcs1v15::Signature::try_from(firma).map_err(|_| Fallo::new("firma RSA mal formada"))?;
+    verificador
+        .verify(mensaje, &firma)
+        .map_err(|_| Fallo::new("firma RSA no válida"))
+}
+
+fn vigente(cert: &Certificate, cuando: i64) -> bool {
+    let validez = cert.tbs_certificate().validity();
+    let segundos = |t: x509_cert::time::Time| i64::try_from(t.to_unix_duration().as_secs()).unwrap_or(i64::MAX);
+    segundos(validez.not_before) <= cuando && cuando <= segundos(validez.not_after)
+}
+
+/// El certificado encadena con un ancla de confianza: lo emite ella, la firma
+/// es válida, ella es una AC y los dos están vigentes en la fecha del acto.
+fn encadena(cert: &Certificate, confianza: &Confianza, cuando: i64) -> Result<(), Fallo> {
+    let emisor = cert.tbs_certificate().issuer();
+    let ancla = confianza
+        .anclas
+        .iter()
+        .find(|a| a.tbs_certificate().subject() == emisor)
+        .ok_or_else(|| Fallo::new("el certificado no encadena con ninguna autoridad de confianza"))?;
+    let es_ac = matches!(ancla.tbs_certificate().get_extension::<BasicConstraints>(), Ok(Some((_, bc))) if bc.ca);
+    if !es_ac {
+        return Err(Fallo::new("el ancla de confianza no es una autoridad de certificación"));
+    }
+    if cert.signature_algorithm().oid != SHA_256_WITH_RSA_ENCRYPTION {
+        return Err(Fallo::new(
+            "el certificado está firmado con un algoritmo que este verificador no implementa",
+        ));
+    }
+    let tbs = cert
+        .tbs_certificate()
+        .to_der()
+        .map_err(|_| Fallo::new("certificado mal codificado"))?;
+    let firma = cert
+        .signature()
+        .as_bytes()
+        .ok_or_else(|| Fallo::new("firma del certificado mal codificada"))?;
+    verificar_rsa(ancla.tbs_certificate().subject_public_key_info(), &tbs, firma)
+        .map_err(|_| Fallo::new("la firma de la autoridad sobre el certificado no es válida"))?;
+    if !vigente(cert, cuando) || !vigente(ancla, cuando) {
+        return Err(Fallo::new("el certificado no estaba vigente en la fecha del acto"));
+    }
+    let uso = cert.tbs_certificate().get_extension::<KeyUsage>();
+    if let Ok(Some((_, uso))) = uso
+        && !(uso.digital_signature() || uso.non_repudiation())
+    {
+        return Err(Fallo::new("el certificado no es para firmar"));
+    }
+    Ok(())
+}
+
+/// Certificado: firma CMS separada sobre `JCS(acto)`, del certificado del
+/// censo, que encadena con una autoridad de `confianza` en la fecha del acto.
+///
+/// Hoy solo admite CMS sin atributos firmados, que es lo que lleva el ejemplo.
+/// CAdES-B, el de producción, lleva atributos firmados: está pendiente.
+pub fn verificar_certificado(
+    contenido: &[u8],
+    firma: &Value,
+    credencial: &Value,
+    confianza: &Confianza,
+    cuando: i64,
+) -> Result<(), Fallo> {
+    let cms_der = binario(firma, "cms")?;
+    let info = cms::content_info::ContentInfo::from_der(&cms_der).map_err(|_| Fallo::new("la firma no es CMS"))?;
+    if info.content_type != const_oid::db::rfc5911::ID_SIGNED_DATA {
+        return Err(Fallo::new("la firma CMS no es SignedData"));
+    }
+    let datos: cms::signed_data::SignedData = info
+        .content
+        .decode_as()
+        .map_err(|_| Fallo::new("SignedData mal formado"))?;
+    if datos.encap_content_info.econtent.is_some() {
+        return Err(Fallo::new("la firma CMS no es separada: lleva el contenido dentro"));
+    }
+    let firmantes: Vec<_> = datos.signer_infos.0.iter().collect();
+    let [firmante] = firmantes.as_slice() else {
+        return Err(Fallo::new("la firma CMS tiene que tener un solo firmante"));
+    };
+    if firmante.signed_attrs.is_some() {
+        return Err(Fallo::new(
+            "firma CMS con atributos firmados (CAdES): este verificador todavía no la implementa",
+        ));
+    }
+    if firmante.digest_alg.oid != ID_SHA_256 {
+        return Err(Fallo::new("la firma CMS no usa SHA-256"));
+    }
+    let alg: ObjectIdentifier = firmante.signature_algorithm.oid;
+    if alg != RSA_ENCRYPTION && alg != SHA_256_WITH_RSA_ENCRYPTION {
+        return Err(Fallo::new(
+            "la firma CMS usa un algoritmo que este verificador no implementa",
+        ));
+    }
+
+    let cert_der = binario(credencial, "certificado")?;
+    let cert = Certificate::from_der(&cert_der).map_err(|_| Fallo::new("el certificado del censo no es X.509"))?;
+    let cms::signed_data::SignerIdentifier::IssuerAndSerialNumber(id) = &firmante.sid else {
+        return Err(Fallo::new(
+            "la firma CMS no identifica al firmante por emisor y número de serie",
+        ));
+    };
+    if &id.issuer != cert.tbs_certificate().issuer()
+        || id.serial_number.as_bytes() != cert.tbs_certificate().serial_number().as_bytes()
+    {
+        return Err(Fallo::new("el certificado firmante no es el del censo"));
+    }
+    verificar_rsa(
+        cert.tbs_certificate().subject_public_key_info(),
+        contenido,
+        firmante.signature.as_bytes(),
+    )
+    .map_err(|_| Fallo::new("firma con certificado no válida"))?;
+    encadena(&cert, confianza, cuando)
+}

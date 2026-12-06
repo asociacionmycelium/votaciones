@@ -1,0 +1,6 @@
+# Versión fijada de Rust para el núcleo (D20). Se actualiza a mano, con su commit.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

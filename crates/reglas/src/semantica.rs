@@ -1,0 +1,195 @@
+//! Comprobación semántica: lo que el esquema no puede expresar
+//! (`docs/modelo-de-reglas/README.md`, «Validación», punto 2).
+
+use crate::{Convocante, Error, Fraccion, ReglaEmpate, Reglas, TipoDeVoto};
+
+fn error(mensaje: String) -> Error {
+    Error::Semantica(mensaje)
+}
+
+/// Las cadenas de empate: la del órgano y la de cada tipo de asunto que tenga una.
+fn cadenas_de_empate(r: &Reglas) -> Vec<(String, &[ReglaEmpate])> {
+    let mut cadenas = vec![("empate".to_string(), r.empate.as_slice())];
+    for (id, tipo) in &r.tipos_de_asunto {
+        if let Some(e) = &tipo.empate {
+            cadenas.push((format!("tipos_de_asunto.{id}.empate"), e.as_slice()));
+        }
+    }
+    cadenas
+}
+
+/// Todas las comprobaciones menos la de los órganos de la instancia.
+pub(crate) fn comprobar(r: &Reglas) -> Vec<Error> {
+    let mut errores = Vec::new();
+    cargos_citados(r, &mut errores);
+    fracciones(r, &mut errores);
+    elevar_con_organo_superior(r, &mut errores);
+    cadenas_terminan(r, &mut errores);
+    voto_secreto(r, &mut errores);
+    segunda_convocatoria(r, &mut errores);
+    puede_decidir(r, &mut errores);
+    errores
+}
+
+/// Cada cargo que se cita está en `cargos`.
+fn cargos_citados(r: &Reglas, errores: &mut Vec<Error>) {
+    let mut citados: Vec<(String, &str)> = Vec::new();
+    for (i, c) in r.convocatoria.quien_convoca.iter().enumerate() {
+        if let Convocante::Cargo(cargo) = c {
+            citados.push((format!("convocatoria.quien_convoca[{i}]"), cargo));
+        }
+    }
+    citados.push(("acta.levanta".into(), &r.acta.levanta.cargo));
+    if let Some(visa) = &r.acta.visa {
+        citados.push(("acta.visa".into(), &visa.cargo));
+    }
+    citados.push(("credenciales.da_fe".into(), &r.credenciales.da_fe.cargo));
+    for (donde, cadena) in cadenas_de_empate(r) {
+        for regla in cadena {
+            if let ReglaEmpate::VotoDeCalidad(ref_cargo) = regla {
+                citados.push((format!("{donde}: voto_de_calidad"), &ref_cargo.cargo));
+            }
+        }
+    }
+    for (donde, cargo) in citados {
+        if !r.cargos.iter().any(|c| c == cargo) {
+            errores.push(error(format!(
+                "{donde} cita el cargo «{cargo}», que no está en «cargos»"
+            )));
+        }
+    }
+}
+
+/// Ninguna fracción pasa de 1.
+fn fracciones(r: &Reglas, errores: &mut Vec<Error>) {
+    let mut todas: Vec<(String, Fraccion)> = Vec::new();
+    for (i, c) in r.convocatoria.quien_convoca.iter().enumerate() {
+        if let Convocante::PeticionDeMiembros(u) = c {
+            todas.push((format!("convocatoria.quien_convoca[{i}]"), u.fraccion()));
+        }
+    }
+    if let Some(p) = &r.convocatoria.peticion_de_puntos {
+        todas.push(("convocatoria.peticion_de_puntos.quien".into(), p.quien.fraccion()));
+    }
+    if let Some(f) = r.quorum.minimo.fraccion() {
+        todas.push(("quorum.minimo".into(), f));
+    }
+    if let Some(f) = r.quorum.en_segunda_convocatoria.and_then(|q| q.fraccion()) {
+        todas.push(("quorum.en_segunda_convocatoria".into(), f));
+    }
+    todas.push(("mayoria.minimo".into(), r.mayoria.minimo.fraccion()));
+    for (id, tipo) in &r.tipos_de_asunto {
+        if let Some(m) = &tipo.mayoria {
+            todas.push((format!("tipos_de_asunto.{id}.mayoria.minimo"), m.minimo.fraccion()));
+        }
+    }
+    for (donde, f) in todas {
+        if f.mayor_que_uno() {
+            errores.push(error(format!("{donde}: la fracción {f} pasa de 1")));
+        }
+    }
+}
+
+/// Si un tipo de asunto usa `elevar` en su empate, el órgano tiene `organo_superior`.
+/// (Para el empate del órgano y el conflicto de intereses ya lo exige el esquema.)
+fn elevar_con_organo_superior(r: &Reglas, errores: &mut Vec<Error>) {
+    if r.organo.organo_superior.is_some() {
+        return;
+    }
+    for (id, tipo) in &r.tipos_de_asunto {
+        if let Some(e) = &tipo.empate
+            && e.iter().any(|regla| matches!(regla, ReglaEmpate::Elevar))
+        {
+            errores.push(error(format!(
+                "tipos_de_asunto.{id}.empate usa «elevar», pero el órgano no tiene «organo_superior»"
+            )));
+        }
+    }
+}
+
+/// La última regla de cada cadena de empate es `elevar` o `rechazar`.
+fn cadenas_terminan(r: &Reglas, errores: &mut Vec<Error>) {
+    for (donde, cadena) in cadenas_de_empate(r) {
+        if !matches!(cadena.last(), Some(ReglaEmpate::Elevar | ReglaEmpate::Rechazar)) {
+            errores.push(error(format!(
+                "{donde} tiene que terminar en «elevar» o «rechazar», para que el empate siempre se decida"
+            )));
+        }
+    }
+}
+
+/// Con voto secreto, ni voto de cada miembro en el acta ni voto de calidad.
+fn voto_secreto(r: &Reglas, errores: &mut Vec<Error>) {
+    if r.voto.tipo != TipoDeVoto::Secreto {
+        return;
+    }
+    if r.acta.contenido_minimo.iter().any(|c| c == "voto_de_cada_miembro") {
+        errores.push(error(
+            "con voto secreto, el acta no puede llevar «voto_de_cada_miembro»".to_string(),
+        ));
+    }
+    for (donde, cadena) in cadenas_de_empate(r) {
+        if cadena
+            .iter()
+            .any(|regla| matches!(regla, ReglaEmpate::VotoDeCalidad(_)))
+        {
+            errores.push(error(format!(
+                "{donde}: con voto secreto no se puede usar «voto_de_calidad», que revelaría el voto del cargo"
+            )));
+        }
+    }
+}
+
+/// `quorum.en_segunda_convocatoria` y `convocatoria.segunda_convocatoria` van juntos.
+fn segunda_convocatoria(r: &Reglas, errores: &mut Vec<Error>) {
+    match (
+        r.quorum.en_segunda_convocatoria.is_some(),
+        r.convocatoria.segunda_convocatoria.is_some(),
+    ) {
+        (true, false) => errores.push(error(
+            "hay «quorum.en_segunda_convocatoria» sin «convocatoria.segunda_convocatoria»".to_string(),
+        )),
+        (false, true) => errores.push(error(
+            "hay «convocatoria.segunda_convocatoria» sin «quorum.en_segunda_convocatoria»".to_string(),
+        )),
+        _ => {}
+    }
+}
+
+/// El órgano puede decidir de algún modo, y la oposición tiene adónde llevar el asunto.
+fn puede_decidir(r: &Reglas, errores: &mut Vec<Error>) {
+    let escrito = &r.modalidades.procedimiento_escrito;
+    if r.modalidades.sesion.is_empty() && !escrito.permitido {
+        errores.push(error(
+            "el órgano no puede decidir: no tiene ninguna forma de sesión y no permite el procedimiento escrito"
+                .to_string(),
+        ));
+    }
+    if let Some(o) = &escrito.oposicion
+        && o.efecto == crate::EfectoOposicion::PasaASesion
+        && r.modalidades.sesion.is_empty()
+    {
+        errores.push(error(
+            "la oposición hace que el asunto pase a sesión, pero el órgano no tiene ninguna forma de sesión"
+                .to_string(),
+        ));
+    }
+}
+
+/// Los órganos que se citan existen en la instancia.
+pub(crate) fn comprobar_organos(r: &Reglas, organos: &[&str]) -> Vec<Error> {
+    let mut citados: Vec<(String, &str)> = Vec::new();
+    if let Some(sup) = &r.organo.organo_superior {
+        citados.push(("organo.organo_superior".into(), sup));
+    }
+    for (i, c) in r.convocatoria.quien_convoca.iter().enumerate() {
+        if let Convocante::Organo(o) = c {
+            citados.push((format!("convocatoria.quien_convoca[{i}]"), o));
+        }
+    }
+    citados
+        .into_iter()
+        .filter(|(_, o)| !organos.contains(o))
+        .map(|(donde, o)| error(format!("{donde} cita el órgano «{o}», que no existe en la instancia")))
+        .collect()
+}

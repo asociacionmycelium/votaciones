@@ -1,0 +1,398 @@
+//! Verificador de nivel 1: integridad (`docs/registro/README.md`, «Verificación»).
+//!
+//! Sigue los pasos 1 a 8 del diseño, en el mismo orden que el verificador de
+//! referencia en Python (`docs/registro/ejemplos/registro_ejemplo.py`). Además
+//! valida las reglas con el motor (paso 3) y avisa de los algoritmos en
+//! cuestión (D21).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Value, json};
+
+use crate::firmas::{ALGORITMOS_EN_CUESTION, Confianza, Fallo, Instancia, verificar_certificado, verificar_webauthn};
+use crate::formato::{
+    ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, de_hex, fecha_unix, hash_entrada, jcs, sha256_hex,
+};
+
+/// El resultado de verificar una exportación.
+#[derive(Debug, Clone, Default)]
+pub struct Informe {
+    /// Lo que se ha comprobado y está bien.
+    pub ok: Vec<String>,
+    /// Lo que está mal. Si hay alguno, la exportación no verifica.
+    pub fallos: Vec<String>,
+    /// Lo que no se ha podido comprobar o conviene saber.
+    pub avisos: Vec<String>,
+}
+
+impl Informe {
+    /// Si la exportación verifica (nivel 1).
+    pub fn verifica(&self) -> bool {
+        self.fallos.is_empty()
+    }
+}
+
+fn campo<'a>(v: &'a Value, clave: &str) -> Result<&'a Value, Fallo> {
+    v.get(clave).ok_or_else(|| Fallo::new(format!("falta «{clave}»")))
+}
+
+fn texto<'a>(v: &'a Value, clave: &str) -> Result<&'a str, Fallo> {
+    campo(v, clave)?
+        .as_str()
+        .ok_or_else(|| Fallo::new(format!("«{clave}» no es texto")))
+}
+
+fn entero(v: &Value, clave: &str) -> Result<i64, Fallo> {
+    campo(v, clave)?
+        .as_i64()
+        .ok_or_else(|| Fallo::new(format!("«{clave}» no es un entero")))
+}
+
+fn lista<'a>(v: &'a Value, clave: &str) -> Result<&'a Vec<Value>, Fallo> {
+    campo(v, clave)?
+        .as_array()
+        .ok_or_else(|| Fallo::new(format!("«{clave}» no es una lista")))
+}
+
+fn hex_bytes(v: &Value, clave: &str) -> Result<Vec<u8>, Fallo> {
+    de_hex(texto(v, clave)?).ok_or_else(|| Fallo::new(format!("«{clave}» no es hexadecimal")))
+}
+
+/// Verifica una exportación de un asunto (`votaciones/v1/exportacion`) y,
+/// si se da, su acta.
+pub fn verificar(exportacion: &[u8], acta: Option<&[u8]>, confianza: &Confianza) -> Informe {
+    let mut informe = Informe::default();
+    if let Err(f) = verificar_en(&mut informe, exportacion, acta, confianza) {
+        informe.fallos.push(f.0);
+    }
+    informe
+}
+
+fn verificar_en(inf: &mut Informe, bytes: &[u8], acta: Option<&[u8]>, confianza: &Confianza) -> Result<(), Fallo> {
+    let exp: Value = serde_json::from_slice(bytes).map_err(|_| Fallo::new("la exportación no es JSON"))?;
+    if exp.get("formato").and_then(Value::as_str) != Some("votaciones/v1/exportacion") {
+        return Err(Fallo::new("formato de exportación desconocido"));
+    }
+    let organo = texto(&exp, "organo")?;
+    let asunto = texto(&exp, "asunto")?;
+    let entradas = lista(&exp, "entradas")?;
+    if entradas.is_empty() {
+        return Err(Fallo::new("la exportación no tiene entradas"));
+    }
+
+    // 1 y 2. Compromisos de contenido y cadena
+    let mut cabezas: Vec<String> = Vec::with_capacity(entradas.len());
+    let mut tipos: Vec<&str> = Vec::with_capacity(entradas.len());
+    for (i, e) in entradas.iter().enumerate() {
+        let c = campo(e, "cabecera").map_err(|f| Fallo::new(format!("entrada {i}: {}", f.0)))?;
+        let tipo = texto(c, "tipo").map_err(|f| Fallo::new(format!("entrada {i}: {}", f.0)))?;
+        let n = c.get("n").and_then(Value::as_u64);
+        if n != u64::try_from(i).ok()
+            || c.get("asunto").and_then(Value::as_str) != Some(asunto)
+            || c.get("organo").and_then(Value::as_str) != Some(organo)
+        {
+            inf.fallos
+                .push(format!("entrada {i}: número, asunto u órgano no cuadran"));
+        }
+        let anterior = c.get("anterior").and_then(Value::as_str);
+        if anterior != cabezas.last().map(String::as_str) {
+            inf.fallos.push(format!("entrada {i}: no se encadena con la anterior"));
+        }
+        match e.get("contenido") {
+            None | Some(Value::Null) => inf.avisos.push(format!(
+                "entrada {i} ({tipo}): contenido borrado; solo se comprueba la cadena"
+            )),
+            Some(contenido) => {
+                let nonce = hex_bytes(e, "nonce").map_err(|f| Fallo::new(format!("entrada {i}: {}", f.0)))?;
+                let compromiso = compromiso_contenido(&nonce, contenido).map_err(|x| Fallo::new(x.0))?;
+                if c.get("contenido").and_then(Value::as_str) != Some(compromiso.as_str()) {
+                    inf.fallos.push(format!(
+                        "entrada {i} ({tipo}): el contenido no coincide con su compromiso"
+                    ));
+                }
+            }
+        }
+        cabezas.push(hash_entrada(c).map_err(|x| Fallo::new(x.0))?);
+        tipos.push(tipo);
+    }
+    inf.ok
+        .push(format!("cadena y compromisos de {} entradas", entradas.len()));
+
+    // 3. Reglas aplicadas (D9)
+    let apertura = entradas[0].get("contenido").filter(|c| !c.is_null());
+    let (true, Some(apertura)) = (tipos[0] == "apertura", apertura) else {
+        return Err(Fallo::new("la primera entrada no es una apertura legible"));
+    };
+    let a = campo(apertura, "acto")?;
+    let reglas_apertura = campo(a, "reglas")?;
+    let reglas_exp = campo(&exp, "reglas")?;
+    let yaml = texto(reglas_exp, "yaml")?;
+    if sha256_hex(yaml.as_bytes()) != texto(reglas_apertura, "sha256")? {
+        inf.fallos
+            .push("las reglas de la exportación no son las de la apertura".into());
+    } else {
+        match votaciones_reglas::cargar(yaml) {
+            Err(errores) => {
+                for e in errores {
+                    inf.fallos.push(format!("reglas de la apertura: {e}"));
+                }
+            }
+            Ok(reglas) => {
+                if i64::from(reglas.version) != entero(reglas_apertura, "version_esquema")? {
+                    inf.fallos
+                        .push("la versión de esquema de la apertura no es la de las reglas".into());
+                } else {
+                    inf.ok.push(format!(
+                        "reglas: {}, versión de esquema {}; cumplen el esquema y la comprobación semántica",
+                        texto(reglas_apertura, "fichero")?,
+                        reglas.version
+                    ));
+                }
+            }
+        }
+    }
+    let censo: BTreeMap<&str, &Value> = lista(a, "censo")?
+        .iter()
+        .filter_map(|m| Some((m.get("miembro")?.as_str()?, m)))
+        .collect();
+    let instancia_v = campo(a, "instancia")?;
+    let instancia = Instancia {
+        origen: texto(instancia_v, "origen")?,
+        rp_id: texto(instancia_v, "rp_id")?,
+    };
+    let h_apertura = cabezas[0].clone();
+
+    // 4 y 5. Actos firmados
+    let mut rondas: BTreeMap<i64, String> = BTreeMap::new();
+    let mut rondas_desde: BTreeMap<i64, usize> = BTreeMap::new();
+    let mut ultima_acta: Option<usize> = None;
+    let mut votos_validos: BTreeMap<String, (usize, &Value)> = BTreeMap::new();
+    let mut en_cuestion: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for (i, e) in entradas.iter().enumerate() {
+        let tipo = tipos[i];
+        let Some(contenido) = e.get("contenido").filter(|c| !c.is_null()) else {
+            continue;
+        };
+        if tipo == "apertura_votacion" {
+            let ronda = entero(contenido, "ronda")?;
+            rondas.insert(ronda, texto(contenido, "sha256_texto")?.to_string());
+            rondas_desde.insert(ronda, i);
+        }
+        if tipo == "acta" {
+            ultima_acta = Some(i);
+        }
+        let Some(acto) = contenido.get("acto") else { continue };
+        let resultado = (|| -> Result<String, Fallo> {
+            let firma = campo(contenido, "firma")?;
+            if acto.get("formato").and_then(Value::as_str) != Some(ETIQUETA_ACTO) || texto(acto, "tipo")? != tipo {
+                return Err(Fallo::new("el acto no es del tipo de la entrada"));
+            }
+            if texto(acto, "asunto")? != asunto || texto(acto, "organo")? != organo {
+                return Err(Fallo::new("el acto es de otro asunto"));
+            }
+            if tipo != "apertura" {
+                if acto.get("apertura").and_then(Value::as_str) != Some(h_apertura.as_str()) {
+                    return Err(Fallo::new("el acto no apunta a la apertura de este asunto"));
+                }
+                // D18: la cabeza que vio quien firma es la de una entrada anterior
+                let vista = cabezas[..i]
+                    .iter()
+                    .position(|c| Some(c.as_str()) == acto.get("cabeza").and_then(Value::as_str))
+                    .ok_or_else(|| {
+                        Fallo::new("la cabeza que vio quien firma no es la de una entrada anterior del registro")
+                    })?;
+                if tipo == "voto" && vista < rondas_desde.get(&entero(acto, "ronda")?).copied().unwrap_or(i) {
+                    return Err(Fallo::new("quien vota no vio la apertura de su ronda"));
+                }
+                if tipo == "firma_acta" && ultima_acta.is_some_and(|u| vista < u) {
+                    return Err(Fallo::new("quien firma el acta no vio su entrada"));
+                }
+            }
+            let miembro_id = texto(acto, "miembro")?;
+            let miembro = censo
+                .get(miembro_id)
+                .ok_or_else(|| Fallo::new("quien firma no está en el censo"))?;
+            let metodo = texto(firma, "metodo")?;
+            let credenciales: Vec<&Value> = lista(miembro, "credenciales")?
+                .iter()
+                .filter(|c| c.get("metodo").and_then(Value::as_str) == Some(metodo))
+                .collect();
+            match metodo {
+                "webauthn" => {
+                    let id = texto(firma, "credencial")?;
+                    let cred = credenciales
+                        .iter()
+                        .find(|c| c.get("id").and_then(Value::as_str) == Some(id))
+                        .ok_or_else(|| Fallo::new("credencial que no está en el censo"))?;
+                    verificar_webauthn(acto, firma, cred, &instancia)?;
+                    let alg = texto(cred, "alg")?;
+                    if ALGORITMOS_EN_CUESTION.contains(&alg) {
+                        *en_cuestion
+                            .entry((miembro_id.to_string(), alg.to_string()))
+                            .or_default() += 1;
+                    }
+                }
+                "certificado" => {
+                    let cred = credenciales
+                        .first()
+                        .ok_or_else(|| Fallo::new("el miembro no tiene certificado en el censo"))?;
+                    let cuando = fecha_unix(texto(acto, "fecha")?)
+                        .ok_or_else(|| Fallo::new("la fecha del acto no es RFC 3339 en UTC"))?;
+                    let contenido_firmado = jcs(acto).map_err(|x| Fallo::new(x.0))?;
+                    verificar_certificado(&contenido_firmado, firma, cred, confianza, cuando)?;
+                }
+                otro => return Err(Fallo::new(format!("método de firma desconocido: {otro}"))),
+            }
+            if tipo == "voto" {
+                if miembro.get("voto").and_then(Value::as_bool) != Some(true) {
+                    return Err(Fallo::new("vota quien no tiene voto"));
+                }
+                if rondas.get(&entero(acto, "ronda")?).map(String::as_str) != Some(texto(acto, "sha256_texto")?) {
+                    return Err(Fallo::new("el voto no es sobre el texto fijado en su ronda"));
+                }
+                votos_validos.insert(cabezas[i].clone(), (i, acto));
+            }
+            Ok(format!("entrada {i} ({tipo}): firma de {miembro_id} con {metodo}"))
+        })();
+        match resultado {
+            Ok(m) => inf.ok.push(m),
+            Err(f) => inf.fallos.push(format!("entrada {i} ({tipo}): {}", f.0)),
+        }
+    }
+    for ((miembro, alg), n) in en_cuestion {
+        inf.avisos.push(format!(
+            "{n} firma(s) de {miembro} con {alg}: algoritmo en cuestión (D21); su prueba de fecha es el sello"
+        ));
+    }
+
+    // 6. Recuento del cierre
+    for (i, e) in entradas.iter().enumerate() {
+        let Some(cierre) = e.get("contenido").filter(|c| !c.is_null() && tipos[i] == "cierre") else {
+            continue;
+        };
+        let ronda = entero(cierre, "ronda")?;
+        let contados: Vec<&str> = lista(cierre, "votos")?.iter().filter_map(Value::as_str).collect();
+        let mut ultimo: BTreeMap<&str, &Value> = BTreeMap::new();
+        for hv in &contados {
+            match votos_validos.get(*hv) {
+                None => inf
+                    .fallos
+                    .push(format!("cierre {i}: cuenta un voto que no es válido o no existe")),
+                Some((_, v)) if v.get("ronda").and_then(Value::as_i64) == Some(ronda) => {
+                    // si se permite cambiar el voto, vale el último
+                    ultimo.insert(texto(v, "miembro")?, v);
+                }
+                Some(_) => {}
+            }
+        }
+        let omitidos = votos_validos.iter().any(|(hv, (j, v))| {
+            v.get("ronda").and_then(Value::as_i64) == Some(ronda) && *j < i && !contados.contains(&hv.as_str())
+        });
+        if omitidos {
+            inf.fallos
+                .push(format!("cierre {i}: deja fuera votos válidos de la ronda"));
+        }
+        let mut recuento: BTreeMap<&str, u64> = [("a_favor", 0), ("en_contra", 0), ("abstencion", 0)].into();
+        for v in ultimo.values() {
+            match recuento.get_mut(texto(v, "opcion")?) {
+                Some(n) => *n += 1,
+                None => inf
+                    .fallos
+                    .push(format!("cierre {i}: opción de voto que el nivel 1 no sabe contar")),
+            }
+        }
+        let recuento = json!(recuento);
+        if Some(&recuento) != cierre.get("recuento") {
+            inf.fallos
+                .push(format!("cierre {i}: el recuento no cuadra con los votos firmados"));
+        } else {
+            inf.ok.push(format!(
+                "cierre {i}: recuento {recuento} (el resultado se recalcula en el nivel 2)"
+            ));
+        }
+    }
+
+    // 8. Sellos: el compromiso corresponde a la cabeza de la cadena
+    let sellos = lista(&exp, "sellos")?;
+    for s in sellos {
+        let fase = texto(s, "fase")?;
+        let n = usize::try_from(entero(s, "hasta_n")?).unwrap_or(usize::MAX);
+        let cabeza = texto(s, "cabeza")?;
+        if cabezas.get(n).map(String::as_str) != Some(cabeza) {
+            inf.fallos
+                .push(format!("sello {fase}: la cabeza no es la de la entrada {n}"));
+        } else if compromiso_sello(&hex_bytes(s, "nonce")?, &hex_bytes(s, "cabeza")?) != texto(s, "compromiso")? {
+            inf.fallos
+                .push(format!("sello {fase}: el compromiso no corresponde a la cabeza"));
+        } else {
+            inf.ok
+                .push(format!("sello {fase}: compromiso de la cabeza en la entrada {n}"));
+        }
+        for p in lista(s, "pruebas")? {
+            if p.get("prueba").is_none_or(Value::is_null) {
+                let servicio = p.get("servicio").and_then(Value::as_str).unwrap_or("?");
+                let nota = p.get("nota").and_then(Value::as_str).unwrap_or("");
+                inf.avisos
+                    .push(format!("sello {fase}: sin prueba de {servicio} ({nota})"));
+            }
+        }
+    }
+
+    // 7. Acta
+    if let Some(acta) = acta {
+        let sha_acta = sha256_hex(acta);
+        let ultima = entradas
+            .iter()
+            .zip(&tipos)
+            .rfind(|(e, t)| **t == "acta" && e.get("contenido").is_some_and(|c| !c.is_null()));
+        let coincide = ultima
+            .and_then(|(e, _)| e.get("contenido")?.get("sha256_acta")?.as_str())
+            .is_some_and(|s| s == sha_acta);
+        if !coincide {
+            inf.fallos.push("el acta no es la del registro".into());
+        } else {
+            let sellados: BTreeSet<(&str, &str)> = sellos
+                .iter()
+                .filter_map(|s| Some((s.get("cabeza")?.as_str()?, s.get("compromiso")?.as_str()?)))
+                .collect();
+            match linea_integridad(acta) {
+                Some((cabeza, compromiso)) if sellados.contains(&(cabeza.as_str(), compromiso.as_str())) => {
+                    inf.ok
+                        .push("acta: coincide con el registro y con el sello del cierre".into());
+                }
+                _ => inf
+                    .fallos
+                    .push("la línea «Integridad» del acta no corresponde a un sello del registro".into()),
+            }
+        }
+        let papeles: BTreeSet<&str> = entradas
+            .iter()
+            .zip(&tipos)
+            .filter(|(_, t)| **t == "firma_acta")
+            .filter_map(|(e, _)| e.get("contenido")?.get("acto"))
+            .filter(|acto| acto.get("sha256_acta").and_then(Value::as_str) == Some(sha_acta.as_str()))
+            .filter_map(|acto| acto.get("papel")?.as_str())
+            .collect();
+        let papeles: Vec<&str> = papeles.into_iter().collect();
+        inf.ok.push(format!(
+            "acta firmada: {}",
+            if papeles.is_empty() {
+                "sin firmas".to_string()
+            } else {
+                papeles.join(", ")
+            }
+        ));
+    }
+    Ok(())
+}
+
+/// La línea «Integridad: registro <64 hex> · sello <64 hex>» del acta.
+fn linea_integridad(acta: &[u8]) -> Option<(String, String)> {
+    let acta = std::str::from_utf8(acta).ok()?;
+    let resto = &acta[acta.find("Integridad: registro ")? + "Integridad: registro ".len()..];
+    let es_hex64 = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+    let cabeza = resto.get(..64)?;
+    let resto = resto.get(64..)?.strip_prefix(" · sello ")?;
+    let compromiso = resto.get(..64)?;
+    (es_hex64(cabeza) && es_hex64(compromiso)).then(|| (cabeza.to_string(), compromiso.to_string()))
+}

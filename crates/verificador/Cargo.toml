@@ -1,0 +1,19 @@
+[package]
+name = "votaciones-verificador"
+description = "Verificador independiente de una exportación, sin la plataforma (R14)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "votaciones-verificar"
+path = "src/main.rs"
+
+[dependencies]
+votaciones-registro.workspace = true
+
+[lints]
+workspace = true

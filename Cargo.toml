@@ -1,0 +1,40 @@
+# Núcleo de la capa de procedimiento y sellado (D20): formato común, motor de
+# reglas y verificador. Bibliotecas puras que compilan a programa y a WebAssembly.
+[workspace]
+resolver = "3"
+members = ["crates/reglas", "crates/registro", "crates/verificador"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/asociacionmycelium/votaciones"
+publish = false
+
+[workspace.dependencies]
+votaciones-reglas = { path = "crates/reglas" }
+votaciones-registro = { path = "crates/registro" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0.154"
+serde-saphyr = "2.2.0"
+jsonschema = { version = "0.64.1", default-features = false }
+sha2 = "0.11.3"
+base64 = "0.23.1"
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8"] }
+rsa = { version = "0.10.0", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
+x509-cert = { version = "0.3.1", default-features = false }
+der = { version = "0.8.3", features = ["alloc", "oid"] }
+spki = "0.8.1"
+# Solo hay versión candidata compatible con x509-cert 0.3 y rsa 0.10: se fija exacta.
+cms = { version = "=0.3.0-rc.2", default-features = false }
+const-oid = { version = "0.10.3", features = ["db"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"

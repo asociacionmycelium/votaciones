@@ -1,0 +1,160 @@
+//! Los ejemplos del modelo de reglas cargan, y cada comprobación semántica
+//! rechaza una variante hecha para romperla. Todos los datos son inventados.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+
+use votaciones_reglas::{Error, cargar};
+
+const JUNTA_A: &str = include_str!("../../../docs/modelo-de-reglas/ejemplos/junta-de-prueba-a.yaml");
+const JUNTA_B: &str = include_str!("../../../docs/modelo-de-reglas/ejemplos/junta-de-prueba-b.yaml");
+const ASAMBLEA: &str = include_str!("../../../docs/modelo-de-reglas/ejemplos/asamblea-de-prueba.yaml");
+
+const ORGANOS: &[&str] = &["junta_de_prueba", "asamblea_de_prueba"];
+
+/// Cambia un trozo del YAML, que tiene que estar exactamente una vez.
+fn cambiar(yaml: &str, de: &str, a: &str) -> String {
+    assert_eq!(yaml.matches(de).count(), 1, "«{de}» no está una sola vez");
+    yaml.replace(de, a)
+}
+
+/// Carga una variante que tiene que fallar, y devuelve sus errores semánticos.
+fn errores_semanticos(yaml: &str) -> Vec<String> {
+    let errores = cargar(yaml).expect_err("la variante tenía que fallar");
+    errores
+        .iter()
+        .map(|e| match e {
+            Error::Semantica(m) => m.clone(),
+            otro => panic!("se esperaba un error semántico, no: {otro}"),
+        })
+        .collect()
+}
+
+fn contiene(errores: &[String], trozo: &str) {
+    assert!(
+        errores.iter().any(|e| e.contains(trozo)),
+        "ningún error dice «{trozo}»: {errores:?}"
+    );
+}
+
+#[test]
+fn los_ejemplos_cargan() {
+    for yaml in [JUNTA_A, JUNTA_B, ASAMBLEA] {
+        let reglas = cargar(yaml).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(reglas.version, 1);
+        assert!(reglas.comprobar_organos(ORGANOS).is_empty());
+    }
+    let junta = cargar(JUNTA_A).unwrap();
+    assert_eq!(junta.organo.id, "junta_de_prueba");
+    assert_eq!(junta.mayoria.minimo.fraccion().to_string(), "1/2");
+}
+
+#[test]
+fn yaml_roto() {
+    let errores = cargar("version: [1").unwrap_err();
+    assert!(matches!(errores[0], Error::Yaml(_)));
+}
+
+#[test]
+fn el_esquema_rechaza_una_clave_desconocida() {
+    let yaml = cambiar(JUNTA_A, "version: 1\n", "version: 1\ninventada: true\n");
+    let errores = cargar(&yaml).unwrap_err();
+    assert!(
+        errores.iter().all(|e| matches!(e, Error::Esquema { .. })),
+        "{errores:?}"
+    );
+}
+
+#[test]
+fn el_esquema_rechaza_un_decimal() {
+    let yaml = cambiar(
+        JUNTA_A,
+        r#"minimo: { mas_de: "1/2" }
+  base: votos_a_favor_y_en_contra"#,
+        "minimo: { mas_de: 0.5 }\n  base: votos_a_favor_y_en_contra",
+    );
+    assert!(matches!(cargar(&yaml).unwrap_err()[0], Error::Esquema { .. }));
+}
+
+#[test]
+fn cargo_citado_que_no_existe() {
+    let yaml = cambiar(
+        JUNTA_B,
+        "voto_de_calidad: { cargo: presidencia }",
+        "voto_de_calidad: { cargo: vocalia }",
+    );
+    contiene(&errores_semanticos(&yaml), "cita el cargo «vocalia»");
+    let yaml = cambiar(JUNTA_A, "da_fe: { cargo: secretaria }", "da_fe: { cargo: vocalia }");
+    contiene(&errores_semanticos(&yaml), "credenciales.da_fe cita el cargo «vocalia»");
+}
+
+#[test]
+fn fraccion_mayor_que_uno() {
+    let yaml = cambiar(
+        ASAMBLEA,
+        r#"minimo: { al_menos: "3/5" }"#,
+        r#"minimo: { al_menos: "5/3" }"#,
+    );
+    contiene(&errores_semanticos(&yaml), "la fracción 5/3 pasa de 1");
+}
+
+#[test]
+fn tipo_de_asunto_que_eleva_sin_organo_superior() {
+    let yaml = cambiar(ASAMBLEA, "empate: [rechazar]", "empate: [elevar]");
+    contiene(
+        &errores_semanticos(&yaml),
+        "tipos_de_asunto.cambio_de_estatutos.empate usa «elevar»",
+    );
+}
+
+#[test]
+fn cadena_de_empate_que_no_termina() {
+    let yaml = cambiar(
+        JUNTA_A,
+        "  - repetir: { veces: 1, cuando: mismo_procedimiento }\n  - elevar\n",
+        "  - repetir: { veces: 1, cuando: mismo_procedimiento }\n",
+    );
+    contiene(
+        &errores_semanticos(&yaml),
+        "empate tiene que terminar en «elevar» o «rechazar»",
+    );
+}
+
+#[test]
+fn voto_secreto_que_se_revelaria() {
+    let yaml = cambiar(JUNTA_B, "tipo: nominal", "tipo: secreto");
+    let errores = errores_semanticos(&yaml);
+    contiene(&errores, "no puede llevar «voto_de_cada_miembro»");
+    contiene(&errores, "no se puede usar «voto_de_calidad»");
+}
+
+#[test]
+fn segunda_convocatoria_a_medias() {
+    let yaml = cambiar(ASAMBLEA, "  segunda_convocatoria:\n    separacion_minima: PT1H\n", "");
+    contiene(&errores_semanticos(&yaml), "sin «convocatoria.segunda_convocatoria»");
+    let yaml = cambiar(ASAMBLEA, "  en_segunda_convocatoria: sin_minimo\n", "");
+    contiene(&errores_semanticos(&yaml), "sin «quorum.en_segunda_convocatoria»");
+}
+
+#[test]
+fn organo_que_no_puede_decidir() {
+    let yaml = cambiar(ASAMBLEA, "sesion: [presencial, telematica, mixta]", "sesion: []");
+    contiene(&errores_semanticos(&yaml), "el órgano no puede decidir");
+    let yaml = cambiar(JUNTA_A, "sesion: [telematica]", "sesion: []");
+    contiene(
+        &errores_semanticos(&yaml),
+        "la oposición hace que el asunto pase a sesión",
+    );
+}
+
+#[test]
+fn organo_citado_que_no_existe_en_la_instancia() {
+    let junta = cargar(JUNTA_A).unwrap();
+    let errores = junta.comprobar_organos(&["junta_de_prueba"]);
+    assert_eq!(errores.len(), 1);
+    assert!(
+        errores[0]
+            .to_string()
+            .contains("«asamblea_de_prueba», que no existe en la instancia")
+    );
+    let asamblea = cargar(ASAMBLEA).unwrap();
+    assert_eq!(asamblea.comprobar_organos(&["asamblea_de_prueba"]).len(), 1);
+}
