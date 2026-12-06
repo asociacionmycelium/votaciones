@@ -7,7 +7,7 @@ Cómo guarda la capa de procedimiento (D4) lo que pasa en un asunto, de modo que
 - la exportación (R16);
 - el registro del órgano, las credenciales y los recibos.
 
-Las decisiones son D11 (registro), D12 (actos firmados), D13 (sellado), D15 (registro del órgano), D16 (credenciales), D17 (recibos), D18 (cabeza vista), D19 (conservación) y D21 (algoritmos), en [`decisiones.md`](../decisiones.md). Lo que puede salir mal y qué lo detecta está en el [modelo de amenazas](../modelo-de-amenazas.md).
+Las decisiones son D11 (registro), D12 (actos firmados), D13 (sellado), D15 (registro del órgano), D16 (credenciales), D17 (recibos), D18 (cabeza vista), D19 (conservación), D21 (algoritmos) y D23 (sesión y plazos), en [`decisiones.md`](../decisiones.md). Lo que puede salir mal y qué lo detecta está en el [modelo de amenazas](../modelo-de-amenazas.md).
 
 | Fichero | Qué es |
 |---|---|
@@ -79,7 +79,12 @@ Cada entrada tiene una **cabecera** y un **contenido**:
 | `lectura_deliberacion` | La capa lee comentarios nuevos | — (la capa) | Los elementos leídos: id de origen, autor (con su seudónimo de la instancia), fecha, texto y su SHA-256 (D10) |
 | `conflicto` | Un miembro declara un conflicto de intereses | Quien lo declara | El acto firmado |
 | `oposicion` | Un miembro se opone al procedimiento escrito | Quien se opone | El acto firmado |
-| `apertura_votacion` | Se abre una ronda de votación | — (la capa) | Ronda, versión y **SHA-256 del texto fijado**, entrada de la versión, plazo y oposiciones recibidas en plazo |
+| `fin_procedimiento_escrito` | La oposición termina el procedimiento escrito | — (la capa) | `efecto` (`pasa_a_sesion` o `decae`) y `oposiciones`: los hashes de las entradas `oposicion` que lo causan |
+| `convocatoria` | Se convoca la sesión en la que se trata el asunto | Quien convoca | El acto firmado |
+| `asistencia` | Un miembro asiste a la sesión | Quien asiste | El acto firmado |
+| `retirada` | Un miembro se va de la sesión | Quien se va | El acto firmado |
+| `delegacion` | Un miembro que no asiste delega su voto | Quien delega | El acto firmado |
+| `apertura_votacion` | Se abre una ronda de votación | — (la capa) | Ronda, versión y **SHA-256 del texto fijado** y entrada de la versión. Por escrito, el plazo (`hasta`) y las oposiciones recibidas en plazo. En sesión, la convocatoria en la que se vota (`convocatoria`: `primera` o `segunda`) |
 | `voto` | Un miembro vota | Quien vota | El acto firmado |
 | `cierre` | Termina la ronda o el procedimiento | — (la capa) | Ronda, votos que se cuentan (hashes de sus entradas), recuento, quórum (`base`, `asistentes`, `cumple`), mayoría (`cumple`) y resultado: `adoptado`, `rechazado`, `sin_quorum`, `repetir` o `elevado` ([modelo de reglas](../modelo-de-reglas/README.md#cómo-se-aplican)) |
 | `acta` | Se genera el acta | — (la capa) | SHA-256 del acta y cabeza del registro en el cierre |
@@ -95,6 +100,11 @@ Cada entrada tiene una **cabecera** y un **contenido**:
   - el recuento del cierre se recalcula con los votos firmados, y su resultado con las reglas (nivel 2).
 - **El texto que se vota** queda fijado por su SHA-256 en `apertura_votacion`. Cada voto firma ese mismo SHA-256, así que un voto no vale para otro texto.
 - **El empate con `repetir`** (R6) abre otra ronda: otra entrada `apertura_votacion` con `ronda` 2, sus votos y su cierre. Solo hay ronda 2 si el cierre de la ronda 1 dice `repetir`.
+- **La sesión** (D23) va en la misma cadena del asunto. El asunto se abre con la modalidad `sesion`, o pasa a sesión con `fin_procedimiento_escrito` cuando la oposición lo pide. Después vienen la `convocatoria`, las asistencias y las delegaciones, y cada ronda de votación:
+  - **asisten a una ronda** quienes firmaron su `asistencia` antes de su `apertura_votacion`, menos quienes firmaron después su `retirada`, también antes de esa apertura;
+  - **las delegaciones de una ronda** son los actos `delegacion` anteriores a su apertura.
+
+  Si una sesión trata varios asuntos, cada asistente firma su asistencia en cada uno: el quórum se cuenta en cada votación.
 
 ### Borrado (R17)
 
@@ -134,11 +144,15 @@ Lo que firma quien actúa es un **acto**: un objeto JSON con todo lo que hace fa
 | `apertura` | Todo el contenido de la apertura, censo incluido. Es el único acto sin `apertura` |
 | `conflicto` | — |
 | `oposicion` | — |
+| `convocatoria` | `forma` (`presencial`, `telematica` o `mixta`), `primera` y, si la hay, `segunda` (fechas de cada convocatoria) y `canales` |
+| `asistencia` | `convocatoria`: hash de la entrada `convocatoria` |
+| `retirada` | `convocatoria` |
+| `delegacion` | `convocatoria` y `en`: el miembro que asiste y representa a quien delega |
 | `voto` | `ronda`, `sha256_texto`, `opcion` (`a_favor`, `en_contra`, `abstencion` o `bloqueo`, según R7) |
 | `firma_acta` | `sha256_acta` y `papel` (`levanta` o `visa`) |
 
 - `apertura` ata el acto a un asunto concreto: una firma de un asunto no vale en otro.
-- `cabeza` es la cabeza del registro que la interfaz enseñaba a quien firma: el hash de la última entrada antes de la suya (D18). Todos los actos la llevan, menos la apertura. Así cada firma compromete también la historia anterior:
+- `cabeza` es la cabeza del registro que la interfaz enseñaba a quien firma: el hash de la última entrada antes de la suya (D18). Todos los actos la llevan, menos la apertura. La de una asistencia, una retirada o una delegación es, como pronto, la de su convocatoria. Así cada firma compromete también la historia anterior:
   - si alguien rehace después una entrada sin firma de antes (una lectura de la deliberación, un cierre, un acta), esa cabeza deja de estar en la cadena y se nota, aunque no haya llegado el sello siguiente;
   - si el servidor enseña historias distintas a miembros distintos, sus actos no caben en una sola cadena.
 
@@ -273,10 +287,10 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
 3. Las reglas de la exportación son las de la apertura (SHA-256) y validan contra el esquema de su versión (D9).
 4. Cada acto firmado:
    - es del tipo de su entrada, de este asunto y apunta a esta apertura;
-   - su `cabeza` es la de una entrada anterior de la cadena. La de un voto es, como pronto, la de la apertura de su ronda; la de una firma del acta, como pronto, la de la entrada `acta`;
+   - su `cabeza` es la de una entrada anterior de la cadena. La de un voto es, como pronto, la de la apertura de su ronda; la de una firma del acta, como pronto, la de la entrada `acta`; la de una asistencia, una retirada o una delegación, como pronto, la de su convocatoria;
    - quien firma está en el censo, y su firma es válida con una credencial suya del censo;
    - si el algoritmo de la firma está en cuestión, se avisa (D21).
-5. Cada voto lo emite alguien con voto y es sobre el texto fijado en su ronda.
+5. Cada voto lo emite alguien con voto y es sobre el texto fijado en su ronda. Cada delegación la hace alguien con voto. La asistencia, la retirada y la delegación apuntan a una convocatoria del registro.
 6. El recuento de cada cierre sale de los votos firmados de la ronda (el último de cada miembro), sin votos de más ni de menos.
 7. El acta tiene el SHA-256 de su entrada `acta`, su línea «Integridad» corresponde a un sello del registro y está firmada por quien levanta y quien visa.
 8. Cada sello:
@@ -290,13 +304,16 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
 10. El asunto está en el registro del órgano, con su número, y la entrada `asunto_abierto` lleva el hash de su apertura.
 11. Cada recibo que se aporte está firmado con una clave de la instancia válida en su fecha, y su `n`, su `cabeza` y su `huella_acto` coinciden con el registro.
 
-**Nivel 2: resultado.** Con el motor de reglas y el YAML de la apertura se recalcula cada cierre. Los datos son el censo de la apertura, las exclusiones de los actos `conflicto` firmados antes del cierre y el último voto válido de cada miembro (paso 6).
+**Nivel 2: resultado y plazos.** Con el motor de reglas y el YAML de la apertura se recalcula cada cierre. Los datos son el censo de la apertura, las exclusiones de los actos `conflicto` firmados antes del cierre y el último voto válido de cada miembro (paso 6). En sesión, también quién asiste a la ronda y las delegaciones (ver «La sesión»).
 
 12. El quórum (`base`, `asistentes`, `cumple`), la mayoría (`cumple`) y el `resultado` del cierre son los que dan las reglas.
 13. Las reglas admiten la entrada: nadie vota estando excluido por un conflicto que le quita el voto, y no hay más rondas de las que permite la cadena de empate.
 14. La primera ronda es la 1, y cada ronda siguiente sigue a un cierre que dice `repetir`.
+15. Los plazos ([modelo de reglas](../modelo-de-reglas/README.md#plazos)):
+    - por escrito, la deliberación y la votación mínimas, los votos dentro del plazo, las oposiciones en plazo y el efecto de la oposición: si llegan al mínimo, no hay votación con resultado y el procedimiento termina como dicen las reglas;
+    - en sesión, la forma, quien convoca, la antelación, la segunda convocatoria, y que nadie firma su asistencia ni se abre una votación antes de la hora convocada.
 
-Hoy el registro solo tiene el procedimiento escrito. En una sesión, el verificador avisa y no recalcula el resultado.
+    Las fechas son las de las cabeceras. Las pone el servidor, y las acotan los sellos y los recibos ([modelo de amenazas](../modelo-de-amenazas.md), A13).
 
 **Lo que la verificación no prueba** está en el [modelo de amenazas](../modelo-de-amenazas.md), con lo que lo mitiga. Lo principal: con una passkey, el navegador no enseña el acto que se firma, lo enseña la interfaz de la capa (A7); y lo que la capa no leyó de la deliberación no queda probado (H2).
 

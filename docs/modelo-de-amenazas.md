@@ -79,7 +79,7 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 | Id | Amenaza | Qué la impide o la detecta | Qué queda |
 |---|---|---|---|
 | A1 | Fabricar un acto o cambiarlo | La firma de quien actúa sobre el acto (D12); paso 4 de la [verificación](registro/README.md#verificación-r14) | Nada, salvo que robe una credencial (K2) o que el algoritmo de la firma deje de ser seguro (K5) |
-| A2 | Omitir un acto que recibió, como una oposición en plazo o un voto | El recibo firmado por la instancia (D17): quien actuó prueba que el servidor aceptó el acto, en qué entrada y a qué hora. Un cierre que deja fuera votos del registro se detecta (paso 6 de la verificación) | Quien no guarda el recibo solo tiene su firma, que no prueba la recepción ni la hora. Si el servidor no acepta el acto, no hay recibo, y el miembro lo sabe en el momento |
+| A2 | Omitir un acto que recibió, como una oposición en plazo, un voto o una asistencia | El recibo firmado por la instancia (D17): quien actuó prueba que el servidor aceptó el acto, en qué entrada y a qué hora. Un cierre que deja fuera votos del registro se detecta (paso 6 de la verificación) | Quien no guarda el recibo solo tiene su firma, que no prueba la recepción ni la hora. Si el servidor no acepta el acto, no hay recibo, y el miembro lo sabe en el momento |
 | A3 | Rehacer las entradas sin firma: las lecturas de la deliberación, la apertura de la votación, el cierre y el acta | La cabeza que vio quien firma en cada acto (D18); el sello en cada fase (D13); la firma del acta sobre su SHA-256, con la línea «Integridad» | Lo que se añade después de la última firma y antes del sello siguiente. Una lectura mal hecha desde el principio: se contrasta con la herramienta mientras exista |
 | A4 | Enseñar historias distintas a miembros distintos (bifurcación) | Dos recibos con el mismo número y cabezas distintas son una prueba firmada por la instancia. Los actos cuyas cabezas no caben en una sola cadena. Los sellos | Hay que juntar los recibos o las exportaciones de varios miembros para verlo |
 | A5 | Ocultar un asunto entero | El registro del órgano, con los asuntos numerados uno tras otro y sellado en cada entrada (D15). El aviso de cada apertura a todos los miembros | Que además suprima los avisos (A8) y nadie consulte el registro del órgano |
@@ -89,6 +89,8 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 | A9 | No sellar, o sellar tarde | El verificador avisa de un sello que falta. Las cabezas vistas siguen atando la historia a las firmas | Sin sello, la fecha solo la dicen las firmas y los recibos |
 | A10 | Leer los datos personales: los votos nominales, los comentarios, el censo | No es integridad, es confidencialidad frente a quien aloja la plataforma. La minimización y el borrado (R17, D19). La organización documenta el tratamiento ([marco legal UE](marco-legal/ue.md), §4) | Quien administra ve lo que la plataforma guarda |
 | A11 | Borrar todo o no dar la exportación | Los miembros guardan las exportaciones y las actas (R16). El acta va al libro de actas | La disponibilidad depende de las copias que haya fuera del servidor |
+| A12 | Inflar o rebajar el quórum de una sesión | Cada asistente firma su asistencia, y su retirada si se va (D23). El nivel 2 cuenta los presentes de cada ronda con esas firmas. Quitar una asistencia es omitir un acto (A2) | Quien se va sin firmar su retirada sigue contando como presente. El acta lo puede recoger |
+| A13 | Cambiar las fechas de las entradas para cumplir un plazo, como la deliberación mínima o la antelación de la convocatoria | Los sellos (D13) y los recibos (D17) acotan cada fecha. Los actos firmados llevan la suya | Entre dos sellos, la fecha de una entrada la dice el servidor |
 
 ### Un miembro deshonesto
 
@@ -101,6 +103,7 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 | M5 | Que el cargo que da fe dé de alta una credencial falsa para otro miembro | La credencial nueva también firma el alta, pero quien la crea la tiene. Por eso el aviso a todos y el censo que ve cada miembro antes de firmar | Que además se supriman los avisos y el miembro afectado no mire. La organización puede elegir para `da_fe` un cargo que no sea quien administra |
 | M6 | Que quien abre un asunto ponga un censo que no es el del órgano | El verificador cuadra el censo con el registro del órgano en el punto que cita la apertura (D15, D16) | — |
 | M7 | Abusar del procedimiento, con oposiciones o conflictos para bloquear | No es técnico: lo deciden las reglas del órgano (R1, R5) | — |
+| M8 | Firmar la asistencia sin estar en la sesión, o desde fuera en una sesión presencial | No es técnico: la plataforma prueba quién firma, no dónde está. Lo ven los demás asistentes, y el acta lo recoge | Lo que no se ve en la sesión |
 
 ### La herramienta de deliberación
 
@@ -143,6 +146,7 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 - **Los avisos los envía el servidor (A8).** Dificultan ocultar algo, pero no son una garantía independiente.
 - **Lo que no se lee de la deliberación (H2, A3).** La deliberación es una fuente de solo lectura. Lo que la capa no lee no queda probado.
 - **La confidencialidad frente a quien aloja (A10).** La plataforma minimiza y borra, pero no cifra frente a su propio administrador.
+- **La sesión (A12, A13, M8).** La plataforma prueba quién firmó su asistencia, no que estuviera en la sala ni que se quedara: quien se va sin firmar su retirada sigue contando. Tampoco prueba que la convocatoria llegó por los canales que piden las reglas. Las fechas de los plazos son las del servidor, acotadas por los sellos.
 - **Hace falta que alguien verifique.** Las garantías son de detección: si nadie junta recibos ni pasa el verificador, nadie nota la manipulación.
 
 ## 5. Para la sesión del stack
@@ -152,5 +156,5 @@ Lo que este modelo pide a la implementación:
 - **Una credencial nueva en un asunto ya abierto (K1).** El censo de un asunto es el de su apertura. Hay que decidir cómo vale en ese asunto una credencial que se da de alta después.
 - **Dónde se guardan los nonces y la clave de la instancia**, aparte de los datos, con copias de seguridad (K3, K4, D19).
 - **Los avisos**: el canal, y lo que la interfaz enseña al entrar (A8).
-- **El motor de reglas como biblioteca pura**, la misma en la capa y en el verificador (D14), y un verificador que funcione sin la plataforma. Empezado en Rust (D20): el motor valida la configuración y calcula el resultado (D22), y el verificador hace los niveles 1 y 2. Faltan los plazos (M1).
+- **El motor de reglas como biblioteca pura**, la misma en la capa y en el verificador (D14), y un verificador que funcione sin la plataforma. Empezado en Rust (D20): el motor valida la configuración y calcula el resultado (D22), y el verificador hace los niveles 1 y 2, con los plazos (D23).
 - **Los algoritmos (K5, D21)**: la configuración de los algoritmos que acepta la instancia, y la biblioteca de ML-DSA para los recibos y para las passkeys que lo ofrezcan.
