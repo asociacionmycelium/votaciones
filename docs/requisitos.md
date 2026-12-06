@@ -32,6 +32,8 @@ El [escenario de referencia](escenarios/acuerdo-de-referencia.md) recorre estos 
 | R7 | **Tipo de voto** | Nominal o secreto, por órgano o por asunto. Opciones: a favor, en contra, abstención y, si se quiere, bloqueo como posición informativa, que en el recuento cuenta como voto en contra o como abstención. Si se puede cambiar el voto mientras la votación está abierta |
 | R8 | **Delegación de voto** | Si se permite, en quién, con qué límite por persona, con qué constancia escrita y para qué vale (una reunión, un asunto) |
 | R9 | **Acta** | Contenido mínimo, quién la levanta, quién la visa y con qué firma |
+| R19 | **Votos emitidos fuera de la plataforma:** en papel o a mano alzada, en una sesión presencial o mixta | Si se admiten. Quién los registra (un cargo) y con qué constancia. El registro, el acta y el verificador distinguen esos votos de los que firma quien vota: un voto que registra otra persona no tiene la garantía de R11. El cálculo del resultado no cambia (D22) |
+| R20 | **Votantes que no son miembros del órgano** en un asunto: por ejemplo, personas invitadas con voto | Si se admiten, en qué tipos de asunto, quién los añade al censo del asunto y quién da fe de sus credenciales (R10). El quórum y la mayoría se calculan igual sobre ese censo (D22). Una consulta a todos los miembros de la organización se configura como un órgano propio, con su censo y sus reglas |
 
 ## Requisitos comunes
 

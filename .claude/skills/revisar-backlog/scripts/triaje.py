@@ -60,8 +60,9 @@ REF_EXTERNA = re.compile(r"(?<![\w/])((?:[A-Za-z][\w.-]*/)?[A-Za-z][\w.-]*)#(\d{
 DECISION = re.compile(r"(?<![\w-])D(\d{1,3})\b")
 # Requisitos: «R11», «R1–R9» (cuenta los extremos).
 REQUISITO = re.compile(r"(?<![\w-])R(\d{1,2})\b")
-# Asuntos de la Junta de la primera organización usuaria: «P-014».
-JUNTA = re.compile(r"(?<![\w-])P-(\d{3})\b")
+# Asuntos de la Junta de la primera organización usuaria: «P-014». Las curvas
+# elípticas P-256, P-384 y P-521 (D21) no son asuntos.
+JUNTA = re.compile(r"(?<![\w-])P-(?!(?:256|384|521)\b)(\d{3})\b")
 # Docs del repositorio: «docs/requisitos.md», «docs/marco-legal/ue.md».
 DOC = re.compile(r"\bdocs/([\w./-]+?\.md)\b")
 BLOQUE_CODIGO = re.compile(r"^```.*?^```", re.M | re.S)
