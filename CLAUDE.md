@@ -13,7 +13,7 @@ Plataforma libre de deliberación, votación y acuerdos verificables para cualqu
 8. **Backlog (D8):** issues con una sola `prioridad-1..4` y épicas con sub-issues. Al empezar sin tarea, skill `revisar-backlog`; al terminar, skill `cerrar-sesion`.
 
 ## Estado a 06/12/2026
-Decisiones D1–D25 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo»; hechas #2–#6. Lo hecho en código:
+Decisiones D1–D26 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo»; hechas #2–#6. Lo hecho en código:
 - el núcleo en Rust (D20), en `crates/`:
   - el motor de reglas: el esquema, la semántica, el resultado con datos abstractos (D22) y los plazos;
   - el verificador `votaciones-verificar`, con los niveles 1 y 2. Pasa `v1-a1.json` y `v2-a1.json` y detecta las 13 manipulaciones con el mismo primer fallo que el script de Python;
@@ -25,15 +25,16 @@ Decisiones D1–D25 y requisitos R1–R20. Backlog: épica #1 «Primera prueba d
   - el almacenamiento detrás de la interfaz `Almacen`, con SQLite (por defecto) y PostgreSQL. Las cabeceras van aparte de los contenidos y sus nonces, y no se pueden cambiar. El borrado es real en SQLite (`secure_delete`); en PostgreSQL, la fila sigue en el disco hasta el VACUUM;
   - SQLite 3.54.1, sin FTS, R-Tree ni carga de extensiones (`.cargo/config.toml`);
   - la misma batería de tests para los dos. PostgreSQL se prueba con `VOTACIONES_PG_URL_PRUEBAS`; el CI levanta un servicio `postgres:18.7` para eso;
+  - **la API HTTP (D26)**, con axum 0.8 y solo HTTP/1.1. `POST /v1/organos/{organo}/asuntos/{asunto}/actos` comprueba cada acto firmado con el verificador entero (`aceptar_acto`) antes de guardarlo. Un voto entra solo con su ronda abierta. `GET …/exportacion` sirve la exportación. El binario es `votaciones-servidor <config.yaml>`. Sin autenticación (R10), solo escucha en local. Todos los actos de v1 y v2 entran por ella;
 - D25: el alta y la baja de una credencial se copian, firmadas, a cada asunto abierto (K1, K2). Está decidido, pero falta el código, que va con #13;
 - el SHA-256 del `.wasm` cambió el 06/12/2026 por `fecha_rfc3339` en `reglas`. El CI y una máquina local dan el mismo, pero el CI todavía no lo compara.
 
 Sueltas: #7 (contrato con transparencia, espera al primer acuerdo real), #8 (lo NO VERIFICADO), #9 (R19, votos fuera de la plataforma) y #10 (R20, votantes que no son del órgano).
 
-**Siguiente paso:** seguir con #11, la API HTTP de la capa:
-- aceptar un acto firmado comprobado con el núcleo y añadirlo con `anadir_ahora`;
-- la exportación;
-- después, el sellador, el adaptador de deliberación, los avisos y el asunto de prueba de extremo a extremo.
+**Siguiente paso:** seguir con #11, hacia el asunto de prueba de extremo a extremo:
+- las entradas de la capa por el servidor: la versión de la propuesta, la apertura de votación, el cierre (recuento y resultado con el motor) y el acta;
+- el sellador de cada fase (D13);
+- después, el adaptador de deliberación, los avisos y la autenticación (R10).
 
 En paralelo, #12 (la interfaz verificable), #13 (el registro del órgano, los recibos y la entrada `credencial` de D25) y #14 (CAdES-B, EdDSA y ML-DSA en el verificador).
 
