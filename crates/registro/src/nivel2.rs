@@ -478,21 +478,43 @@ pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'
         );
     }
 
-    // El resultado de cada cierre. (ronda, resultado) del cierre anterior:
-    let mut anterior: Option<(i64, &str)> = None;
+    // Las rondas van seguidas en todo el asunto (D28). La primera ronda que se
+    // cierra después del fin del procedimiento escrito es la siguiente a la
+    // última que se abrió por escrito, aunque esa se quedara sin cierre.
+    let primera_tras_el_fin = fin.map(|f| {
+        h.votaciones
+            .iter()
+            .filter(|v| v.i < f.i)
+            .filter_map(ronda_de)
+            .max()
+            .unwrap_or(0)
+            + 1
+    });
+
+    // El resultado de cada cierre. (entrada, ronda, resultado) del cierre anterior:
+    let mut anterior: Option<(usize, i64, &str)> = None;
     for c in &h.cierres {
         let i = c.i;
         let dice = c.cierre.get("resultado").and_then(Value::as_str).unwrap_or("?");
-        let sigue = match anterior {
-            None => c.ronda == 1,
-            Some((ronda, resultado)) => c.ronda == ronda + 1 && resultado == "repetir",
+        let primero_tras_el_fin = fin.is_some_and(|f| c.i > f.i && anterior.is_none_or(|(j, _, _)| j < f.i));
+        let fallo = match (primero_tras_el_fin, primera_tras_el_fin, anterior) {
+            (true, Some(primera), _) => (c.ronda != primera).then(|| {
+                format!(
+                    "la ronda {} no es la siguiente a las del procedimiento escrito ({primera})",
+                    c.ronda
+                )
+            }),
+            (_, _, None) => (c.ronda != 1).then(|| "la primera ronda no es la 1".to_string()),
+            (_, _, Some((_, ronda, resultado))) => (c.ronda != ronda + 1 || resultado != "repetir").then(|| {
+                format!(
+                    "la ronda {} no sigue a un cierre que mande repetir la votación",
+                    c.ronda
+                )
+            }),
         };
-        anterior = Some((c.ronda, dice));
-        if !sigue {
-            inf.fallos.push(format!(
-                "cierre {i}: nivel 2: la ronda {} no sigue a un cierre que mande repetir la votación",
-                c.ronda
-            ));
+        anterior = Some((i, c.ronda, dice));
+        if let Some(m) = fallo {
+            inf.fallos.push(format!("cierre {i}: nivel 2: {m}"));
             continue;
         }
         let calculo = match calcular_cierre(reglas, h, &b, c) {
@@ -934,6 +956,68 @@ mod tests {
         h.convocatorias.clear();
         let inf = informe(JUNTA_A, &h);
         assert_eq!(inf.fallos, ["nivel 2: la ronda 1 se vota en sesión sin convocatoria"]);
+    }
+
+    /// Con la oposición hasta cerrar la votación: la ronda 1 por escrito se abre
+    /// (1), M2 se opone con la votación abierta (2) y el procedimiento pasa a
+    /// sesión (3). La ronda 1 se queda sin cierre, y en sesión se vota la
+    /// ronda `ronda_en_sesion`.
+    fn sesion_tras_una_ronda_escrita<'a>(
+        a: &'a Value,
+        conv: &'a Value,
+        escrita: &'a Value,
+        av: &'a Value,
+        c: &'a Value,
+        ronda_en_sesion: i64,
+    ) -> Hechos<'a> {
+        let mut h = sesion_v2(a, conv, av, c, V2);
+        h.votaciones.insert(
+            0,
+            AperturaLeida {
+                i: 1,
+                contenido: escrita,
+                fecha: "2026-03-05T09:00:00Z".into(),
+            },
+        );
+        h.oposiciones[0].fecha = "2026-03-05T10:00:00Z".into();
+        h.fines[0].fecha = "2026-03-05T10:05:00Z".into();
+        h.cierres[0].ronda = ronda_en_sesion;
+        h
+    }
+
+    #[test]
+    fn la_sesion_sigue_a_una_ronda_escrita_sin_cierre() {
+        let yaml = JUNTA_A.replace("plazo: hasta_abrir_votacion", "plazo: hasta_cerrar_votacion");
+        let (a, conv) = (apertura("procedimiento_escrito"), convocatoria("telematica"));
+        let escrita = ronda_escrita(1, "2026-03-05T09:00:00Z", "2026-03-07T09:00:00Z");
+        let av = json!({ "ronda": 2, "convocatoria": "primera" });
+        let c = cierre(3, 2, true, true, "adoptado");
+        let inf = informe(&yaml, &sesion_tras_una_ronda_escrita(&a, &conv, &escrita, &av, &c, 2));
+        assert!(inf.fallos.is_empty(), "{:?}", inf.fallos);
+        assert!(
+            inf.ok
+                .iter()
+                .any(|m| m == "cierre 10: nivel 2: el resultado «adoptado» es el que dan las reglas"),
+            "{:?}",
+            inf.ok
+        );
+    }
+
+    #[test]
+    fn la_sesion_no_repite_el_numero_de_una_ronda_escrita() {
+        let yaml = JUNTA_A.replace("plazo: hasta_abrir_votacion", "plazo: hasta_cerrar_votacion");
+        let (a, conv) = (apertura("procedimiento_escrito"), convocatoria("telematica"));
+        let escrita = ronda_escrita(1, "2026-03-05T09:00:00Z", "2026-03-07T09:00:00Z");
+        let av = json!({ "ronda": 1, "convocatoria": "primera" });
+        let c = cierre(3, 2, true, true, "adoptado");
+        let inf = informe(&yaml, &sesion_tras_una_ronda_escrita(&a, &conv, &escrita, &av, &c, 1));
+        assert!(
+            inf.fallos
+                .iter()
+                .any(|m| m == "cierre 10: nivel 2: la ronda 1 no es la siguiente a las del procedimiento escrito (2)"),
+            "{:?}",
+            inf.fallos
+        );
     }
 
     #[test]

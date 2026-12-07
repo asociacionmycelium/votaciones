@@ -105,7 +105,8 @@ Cada entrada tiene una **cabecera** y un **contenido**:
 - **El empate con `repetir`** (R6) abre otra ronda: otra entrada `apertura_votacion` con `ronda` 2, sus votos y su cierre. Solo hay ronda 2 si el cierre de la ronda 1 dice `repetir`.
 - **La sesión** (D23) va en la misma cadena del asunto. El asunto se abre con la modalidad `sesion`, o pasa a sesión con `fin_procedimiento_escrito` cuando la oposición lo pide. Después vienen la `convocatoria`, las asistencias y las delegaciones, y cada ronda de votación:
   - **asisten a una ronda** quienes firmaron su `asistencia` antes de su `apertura_votacion`, menos quienes firmaron después su `retirada`, también antes de esa apertura;
-  - **las delegaciones de una ronda** son los actos `delegacion` anteriores a su apertura.
+  - **las delegaciones de una ronda** son los actos `delegacion` anteriores a su apertura;
+  - **las rondas van seguidas** en todo el asunto (D28). Con la oposición `hasta_cerrar_votacion`, el fin del procedimiento escrito puede dejar abierta una ronda por escrito: esa ronda no tiene cierre y sus votos no cuentan. La primera ronda de la sesión es la siguiente a ella.
 
   Si una sesión trata varios asuntos, cada asistente firma su asistencia en cada uno: el quórum se cuenta en cada votación.
 
@@ -311,7 +312,7 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
 
 12. El quórum (`base`, `asistentes`, `cumple`), la mayoría (`cumple`) y el `resultado` del cierre son los que dan las reglas.
 13. Las reglas admiten la entrada: nadie vota estando excluido por un conflicto que le quita el voto, y no hay más rondas de las que permite la cadena de empate. En sesión, nadie vota sin asistir ni estar representado, y las delegaciones son las que permiten las reglas.
-14. La primera ronda es la 1, y cada ronda siguiente sigue a un cierre que dice `repetir`.
+14. La primera ronda es la 1, y cada ronda siguiente sigue a un cierre que dice `repetir`. Después del fin del procedimiento escrito, la primera ronda que se cierra es la siguiente a la última que se abrió por escrito, aunque esa no tenga cierre (D28).
 15. Los plazos ([modelo de reglas](../modelo-de-reglas/README.md#plazos)):
     - por escrito, la deliberación y la votación mínimas, los votos dentro del plazo, las oposiciones en plazo y el efecto de la oposición: si llegan al mínimo, no hay votación con resultado y el procedimiento termina como dicen las reglas;
     - en sesión, la forma, quien convoca, la antelación, la segunda convocatoria, y que nadie firma su asistencia ni se abre una votación antes de la hora convocada.
