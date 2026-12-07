@@ -1,18 +1,21 @@
 //! El núcleo en WebAssembly para el navegador (D20).
 //!
-//! Exporta dos cosas:
+//! Exporta tres cosas:
 //! - `verificar`: el verificador de niveles 1 y 2, el mismo que el programa
 //!   `votaciones-verificar`, para una página de verificación sin conexión (R14);
 //! - `huellaActo`: la huella del acto que se va a firmar, que la interfaz
-//!   enseña y pasa como `challenge` a la passkey (A7).
+//!   enseña y pasa como `challenge` a la passkey (A7);
+//! - `hashEntrada`: el hash de la cabecera de una entrada, con el que la
+//!   interfaz que firma saca la `apertura` y la `cabeza` del acto (D31).
 //!
-//! Las funciones de Rust (`verificar_exportacion`, `huella_del_acto`) no
+//! Las funciones de Rust (`verificar_exportacion`, `huella_del_acto`,
+//! `hash_de_entrada`) no
 //! dependen de JavaScript y se prueban en nativo. Los envoltorios de
 //! `#[wasm_bindgen]` solo convierten los tipos. Se construye con
 //! `crates/wasm/construir.sh` y se prueba en Node con `crates/wasm/tests/node.mjs`.
 
 use serde_json::Value;
-use votaciones_registro::formato::{b64u, hex, huella_acto};
+use votaciones_registro::formato::{b64u, hash_entrada, hex, huella_acto};
 use votaciones_registro::{Confianza, Informe, verificar};
 use wasm_bindgen::prelude::*;
 
@@ -36,6 +39,16 @@ pub fn huella_del_acto(acto_json: &str) -> Result<Huella, String> {
         hex: hex(&huella),
         challenge: b64u(&huella),
     })
+}
+
+/// El hash de una entrada, en hexadecimal, a partir de su cabecera en JSON:
+/// el que va en `anterior` de la siguiente y en `apertura` y `cabeza` de un acto.
+pub fn hash_de_entrada(cabecera_json: &str) -> Result<String, String> {
+    let cabecera: Value = serde_json::from_str(cabecera_json).map_err(|e| format!("la cabecera no es JSON: {e}"))?;
+    if !cabecera.is_object() {
+        return Err("la cabecera no es un objeto JSON".into());
+    }
+    hash_entrada(&cabecera).map_err(|e| e.0)
 }
 
 /// Verifica una exportación con su acta y el fichero de confianza, si se dan.
@@ -122,4 +135,10 @@ pub fn verificar_js(
 #[wasm_bindgen(js_name = huellaActo)]
 pub fn huella_acto_js(acto: &str) -> Result<HuellaJs, JsError> {
     huella_del_acto(acto).map(HuellaJs).map_err(|e| JsError::new(&e))
+}
+
+/// El hash de una entrada, dada su cabecera en JSON.
+#[wasm_bindgen(js_name = hashEntrada)]
+pub fn hash_entrada_js(cabecera: &str) -> Result<String, JsError> {
+    hash_de_entrada(cabecera).map_err(|e| JsError::new(&e))
 }

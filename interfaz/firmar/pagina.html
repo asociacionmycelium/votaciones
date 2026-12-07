@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{CSP}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Firmar en un asunto</title>
+<style>
+:root {
+  --papel: #f6f8f7;
+  --tinta: #182531;
+  --tinta-suave: #4a5a68;
+  --regla: #cfd8d5;
+  --bien: #1d6b47;
+  --mal: #a12a2e;
+  --aviso: #6f5300;
+  --foco: #2457a6;
+  --texto: "Charter", "Bitstream Charter", "Iowan Old Style", "Sitka Text", "Source Serif 4", Cambria, Georgia, serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html { background: var(--papel); color: var(--tinta); }
+html.soltando { outline: 3px dashed var(--foco); outline-offset: -12px; }
+body {
+  margin: 0 auto;
+  max-width: 44rem;
+  padding: 3rem 1.25rem 4rem;
+  font: 1.0625rem/1.6 var(--texto);
+}
+h1 { font-size: 2.1rem; line-height: 1.15; font-weight: 700; margin: 0 0 .75rem; letter-spacing: -.01em; }
+h2 { font-size: 1.3rem; margin: 2.5rem 0 .75rem; font-weight: 700; }
+h3 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; font-weight: 700; }
+p { margin: 0 0 1rem; }
+.entrada { color: var(--tinta-suave); max-width: 38rem; }
+code, .huella { font-family: var(--mono); font-size: .8125rem; }
+
+.ficheros { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--regla); }
+.ficheros > li { padding: 1rem 0; border-bottom: 1px solid var(--regla); display: grid; gap: .35rem; }
+.ficheros label { font-weight: 700; }
+.ficheros .para { color: var(--tinta-suave); font-size: .9375rem; }
+.ficheros .fila { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
+.info { display: grid; gap: .1rem; min-width: 0; }
+.info .nombre { font-weight: 600; overflow-wrap: anywhere; }
+.info .huella { color: var(--tinta-suave); overflow-wrap: anywhere; }
+.info .vacio { color: var(--tinta-suave); font-style: italic; }
+input[type="file"] { font: inherit; font-size: .9375rem; max-width: 100%; }
+button {
+  font: inherit; font-size: .9375rem; color: var(--tinta); background: transparent;
+  border: 1px solid var(--tinta-suave); border-radius: 3px; padding: .15rem .6rem; cursor: pointer;
+}
+:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
+
+#estado { margin-top: 1rem; color: var(--tinta-suave); font-size: .9375rem; }
+
+#resultado { margin-top: 2rem; }
+.sello {
+  display: inline-block;
+  margin: .5rem 0 1.25rem;
+  padding: .45rem 1.4rem .5rem;
+  font-size: 2rem; font-weight: 700; letter-spacing: .02em;
+  border: 3px double currentColor; border-radius: 6px;
+  transform: rotate(-2deg);
+  animation: estampar .28s ease-out both;
+}
+.sello.bien { color: var(--bien); }
+.sello.mal { color: var(--mal); }
+@keyframes estampar { from { transform: rotate(-2deg) scale(1.12); opacity: 0; } to { transform: rotate(-2deg) scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .sello { animation: none; } }
+.resumen { font-size: 1.125rem; }
+.fallos, .avisos, .ok ul { padding-left: 1.4rem; margin: 0 0 1rem; }
+.fallos li, .avisos li, .ok li { margin: .3rem 0; overflow-wrap: anywhere; }
+.fallos li { color: var(--mal); }
+.fallos li.primero { font-weight: 700; }
+.avisos li { color: var(--aviso); }
+.nota { color: var(--tinta-suave); font-size: .9375rem; margin-bottom: .4rem; }
+details.ok { margin-top: 1.5rem; }
+details.ok summary { cursor: pointer; font-weight: 700; }
+
+footer { margin-top: 3.5rem; padding-top: 1rem; border-top: 1px solid var(--regla); color: var(--tinta-suave); font-size: .9375rem; }
+footer .huella { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
+
+@media (max-width: 30rem) {
+  body { padding-top: 2rem; }
+  h1 { font-size: 1.75rem; }
+  .sello { font-size: 1.6rem; }
+}
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+legend { font-weight: 700; padding: 0; margin-bottom: .35rem; }
+.opciones { display: flex; flex-wrap: wrap; gap: .35rem 1.1rem; }
+.opciones label { font-weight: 400; display: inline-flex; gap: .35rem; align-items: baseline; }
+select, textarea, input[type="text"] { font: inherit; font-size: .9375rem; color: var(--tinta); background: #fff; border: 1px solid var(--tinta-suave); border-radius: 3px; padding: .25rem .4rem; max-width: 100%; }
+textarea { width: 100%; min-height: 9rem; font-family: var(--mono); font-size: .8125rem; }
+.pasos { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--regla); }
+.pasos > li { padding: 1rem 0; border-bottom: 1px solid var(--regla); display: grid; gap: .5rem; }
+.dato { color: var(--tinta-suave); font-size: .9375rem; }
+.dato strong { color: var(--tinta); }
+.texto-propuesta { white-space: pre-wrap; border-left: 3px solid var(--regla); padding: .25rem 0 .25rem .9rem; margin: 0; }
+pre.acto { font-family: var(--mono); font-size: .8125rem; background: #fff; border: 1px solid var(--regla); padding: .75rem; overflow-x: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.huella-grande { font-family: var(--mono); font-size: 1.15rem; line-height: 1.7; letter-spacing: .04em; word-spacing: .3em; overflow-wrap: anywhere; border: 2px solid var(--tinta); padding: .6rem .8rem; margin: 0; background: #fff; }
+button.principal { font-weight: 700; padding: .45rem 1.1rem; border-width: 2px; border-color: var(--tinta); }
+button:disabled { opacity: .5; cursor: default; }
+.error { color: var(--mal); }
+#resultado .bien, #resultado .mal { font-weight: 700; }
+</style>
+</head>
+<body>
+<main>
+<h1>Firmar en un asunto</h1>
+<p class="entrada">Antes de pedir la firma a tu passkey, esta página te enseña el acto que vas a firmar y su huella. La huella la calcula aquí el núcleo en WebAssembly, no el servidor. Después, la página vuelve a leer el registro del asunto, lo verifica y te dice si lo registrado es lo que firmaste.</p>
+<p id="estado" role="status">Cargando el núcleo…</p>
+
+<section id="asunto" aria-label="El asunto" hidden>
+<h2 id="titulo-asunto">El asunto</h2>
+<p class="dato" id="datos-asunto"></p>
+</section>
+
+<section id="preparar" hidden>
+<h2>Qué vas a firmar</h2>
+<ol class="pasos">
+  <li>
+    <label for="miembro">Quién firma</label>
+    <select id="miembro"></select>
+  </li>
+  <li>
+    <fieldset>
+      <legend>El acto</legend>
+      <div class="opciones" id="tipos"></div>
+    </fieldset>
+    <div id="detalle-voto" hidden>
+      <p class="dato" id="ronda-voto"></p>
+      <p class="texto-propuesta" id="texto-voto"></p>
+      <fieldset>
+        <legend>Tu voto</legend>
+        <div class="opciones" id="opciones-voto"></div>
+      </fieldset>
+    </div>
+    <div id="detalle-acta" hidden>
+      <p class="texto-propuesta" id="texto-acta"></p>
+      <p class="dato" id="sha-acta"></p>
+      <fieldset>
+        <legend>Firmas el acta como</legend>
+        <div class="opciones">
+          <label><input type="radio" name="papel" value="levanta"> quien la levanta</label>
+          <label><input type="radio" name="papel" value="visa"> quien la visa</label>
+        </div>
+      </fieldset>
+    </div>
+    <div id="detalle-pegado" hidden>
+      <label for="acto-pegado">El acto, en JSON</label>
+      <textarea id="acto-pegado" spellcheck="false"></textarea>
+    </div>
+  </li>
+</ol>
+<p><button type="button" id="boton-preparar">Preparar el acto</button></p>
+</section>
+
+<section id="revisar" hidden>
+<h2>Revisa antes de firmar</h2>
+<p class="entrada">Esto es exactamente lo que firma tu passkey. Si alguien cambiara una sola letra, la huella sería otra.</p>
+<pre class="acto" id="acto-json"></pre>
+<h3>La huella del acto</h3>
+<p class="huella-grande" id="huella"></p>
+<p class="dato">Es el <code>challenge</code> que recibe tu passkey. La misma huella sale en la página de verificación sin conexión.</p>
+<p><button type="button" class="principal" id="boton-firmar">Firmar con mi passkey</button></p>
+</section>
+
+<section id="resultado" aria-live="polite" aria-label="Resultado" hidden></section>
+
+<details id="alta">
+<summary>Crear mi passkey</summary>
+<p class="entrada">Crea una passkey para esta instancia y copia su credencial pública. Quien abre el asunto la pone en el censo, junto a tu seudónimo. No sale nada de tu dispositivo más que la clave pública.</p>
+<p><label for="seudonimo">Tu seudónimo en el censo</label><br><input type="text" id="seudonimo" autocomplete="off"></p>
+<p><button type="button" id="boton-alta">Crear la passkey</button></p>
+<pre class="acto" id="credencial" hidden></pre>
+</details>
+</main>
+
+<footer>
+  <p>Esta página es la interfaz de votaciones {{VERSION}}, con el núcleo en WebAssembly. Solo se conecta a esta instancia: su política de seguridad no le deja más. Para saber que es la publicada, compara su SHA-256 con el de <code>firmar.html</code> en <code>interfaz/SHA256SUMS</code> del repositorio, en esta versión (<code>curl -s ORIGEN/firmar | sha256sum</code>).
+  <span class="huella">SHA-256 del núcleo que lleva dentro: {{SHA_NUCLEO}}</span></p>
+</footer>
+<script type="application/octet-stream" id="nucleo">{{NUCLEO}}</script>
+<script type="module">{{MODULO}}</script>
+</body>
+</html>

@@ -19,5 +19,5 @@
       "votaciones-wasm": ["../target/wasm/web/votaciones_wasm.d.ts"]
     }
   },
-  "include": ["verificar/*.js"]
+  "include": ["verificar/*.js", "firmar/*.js"]
 }

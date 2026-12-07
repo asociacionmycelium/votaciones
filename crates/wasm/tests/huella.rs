@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 use votaciones_registro::formato::de_b64u;
-use votaciones_wasm::{huella_del_acto, verificar_exportacion};
+use votaciones_wasm::{hash_de_entrada, huella_del_acto, verificar_exportacion};
 
 fn ejemplos() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/registro/ejemplos")
@@ -41,6 +41,20 @@ fn la_huella_es_el_challenge_que_firmo_la_passkey() {
         }
     }
     assert!(firmas >= 8, "solo {firmas} firmas con passkey");
+}
+
+#[test]
+fn el_hash_de_cada_entrada_es_el_anterior_de_la_siguiente() {
+    for ejemplo in ["v1-a1.json", "v2-a1.json"] {
+        let exp: Value = serde_json::from_slice(&leer(ejemplo)).unwrap();
+        let entradas = exp["entradas"].as_array().unwrap();
+        for par in entradas.windows(2) {
+            let hash = hash_de_entrada(&par[0]["cabecera"].to_string()).unwrap();
+            assert_eq!(hash, par[1]["cabecera"]["anterior"].as_str().unwrap(), "{ejemplo}");
+        }
+    }
+    assert!(hash_de_entrada("no es json").is_err());
+    assert!(hash_de_entrada("[1]").is_err());
 }
 
 #[test]

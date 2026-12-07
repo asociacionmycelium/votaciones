@@ -16,7 +16,7 @@ const raiz = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const web = join(raiz, "target/wasm/web");
 const ejemplos = join(raiz, "docs/registro/ejemplos");
 
-const { initSync, verificar, huellaActo } = await import(join(web, "votaciones_wasm.js"));
+const { initSync, verificar, huellaActo, hashEntrada } = await import(join(web, "votaciones_wasm.js"));
 initSync({ module: readFileSync(join(web, "votaciones_wasm_bg.wasm")) });
 
 const leer = (nombre) => readFileSync(join(ejemplos, nombre));
@@ -74,6 +74,16 @@ test("la huella del acto es el challenge que firmó la passkey (A7)", () => {
     }
   }
   assert.ok(firmas >= 8, `solo ${firmas} firmas con passkey`);
+});
+
+test("el hash de cada entrada es el anterior de la siguiente (D31)", () => {
+  for (const ejemplo of ["v1-a1.json", "v2-a1.json"]) {
+    const { entradas } = JSON.parse(texto(ejemplo));
+    for (let i = 1; i < entradas.length; i++) {
+      assert.equal(hashEntrada(JSON.stringify(entradas[i - 1].cabecera)), entradas[i].cabecera.anterior, ejemplo);
+    }
+  }
+  assert.throws(() => hashEntrada("[1]"), /no es un objeto/);
 });
 
 test("lo que no vale da un error de JavaScript, no un pánico", () => {
