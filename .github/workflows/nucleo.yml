@@ -78,6 +78,11 @@ jobs:
           for v in v1-a1 v2-a1; do
             cargo run -q --locked -p votaciones-verificador -- $E/$v.json --acta $E/$v-acta.txt --confianza $E/confianza-de-prueba.json
           done
+      - name: una instancia local con el reloj real, y su exportación en el verificador (#11)
+        run: |
+          D=$(mktemp -d)
+          VOTACIONES_INSTANCIA_SALIDA=$D cargo test -q --locked -p votaciones-servidor --test instancia_local -- --ignored
+          cargo run -q --locked -p votaciones-verificador -- $D/exportacion.json --acta $D/acta.txt --confianza docs/registro/ejemplos/confianza-de-prueba.json
 
   dependencias:
     runs-on: ubuntu-latest
