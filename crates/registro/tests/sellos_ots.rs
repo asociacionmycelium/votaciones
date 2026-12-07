@@ -115,3 +115,85 @@ fn una_prueba_ilegible_falla() {
         );
     }
 }
+
+// Una prueba real (#19). El 07/12/2026 a las 14:04 (hora peninsular) el
+// sellador del servidor envió un `c` aleatorio, sin ningún registro detrás, a
+// los cuatro calendarios del ejemplo de producción. A las 21:00 la completó
+// (`ots-748be3a5-servidor.ots`), y `ots upgrade` de opentimestamps-client 0.8.0
+// completó la misma prueba pendiente (`ots-748be3a5-referencia.ots`). Las raíces
+// de Merkle coinciden con la cabecera de los bloques 979161 y 979162 en dos
+// exploradores (mempool.space y blockstream.info). Para comprobarlo fuera, con
+// un nodo de Bitcoin: `ots verify -d <C_REAL> <fichero>`.
+//
+// Las dos pruebas son válidas y no son iguales. La del servidor guarda el
+// camino de cada calendario que responde. `ots upgrade` solo une la respuesta de
+// un calendario si trae una atestación que la prueba no tiene, así que descarta
+// el segundo camino al bloque 979162 (el de finney.calendar.eternitywall.com).
+
+const C_REAL: &str = "748be3a545bf5602229529ff730de51e85b7b19aed359f5d2c78eba3bbd1dc3a";
+const RAIZ_979161: &str = "23e4eb0a34099e8cc9863618793a215b58831dca8da72ecb6ff794e1b2ea7197";
+const RAIZ_979162: &str = "633e6c34b32d0f689d22b8f8269ef84f6b598ec54b69cc4701280ac5938d45dc";
+const PENDIENTES_REALES: [&str; 4] = [
+    "https://alice.btc.calendar.opentimestamps.org",
+    "https://bob.btc.calendar.opentimestamps.org",
+    "https://btc.calendar.catallaxy.com",
+    "https://finney.calendar.eternitywall.com",
+];
+
+fn prueba_real(nombre: &str) -> (Vec<u8>, Marca) {
+    let ruta = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/datos")
+        .join(format!("ots-748be3a5-{nombre}.ots"));
+    let bytes = std::fs::read(ruta).unwrap();
+    let marca = ots::leer_fichero(&bytes).unwrap();
+    (bytes, marca)
+}
+
+/// Las atestaciones de Bitcoin, con su raíz mostrada, y las URI pendientes.
+fn atestaciones(m: &Marca) -> (Vec<(u32, String)>, Vec<String>) {
+    let mut bitcoin = Vec::new();
+    let mut pendientes = Vec::new();
+    for (mensaje, a) in m.todas() {
+        match a {
+            Atestacion::Bitcoin(altura) => bitcoin.push((*altura, ots::raiz_merkle_mostrada(mensaje))),
+            Atestacion::Pendiente(uri) => pendientes.push(uri.clone()),
+            otra => panic!("atestación inesperada: {otra:?}"),
+        }
+    }
+    bitcoin.sort();
+    pendientes.sort();
+    (bitcoin, pendientes)
+}
+
+#[test]
+fn una_prueba_real_confirmada() {
+    let c = de_hex(C_REAL).unwrap();
+    let (_, pendiente) = prueba_real("pendiente");
+    assert_eq!(pendiente.mensaje, c);
+    let (b, p) = atestaciones(&pendiente);
+    assert!(b.is_empty());
+    assert_eq!(p, PENDIENTES_REALES);
+
+    let esperadas = [
+        (
+            "servidor",
+            vec![(979_161, RAIZ_979161), (979_162, RAIZ_979162), (979_162, RAIZ_979162)],
+        ),
+        ("referencia", vec![(979_161, RAIZ_979161), (979_162, RAIZ_979162)]),
+    ];
+    for (nombre, bloques) in esperadas {
+        let (bytes, marca) = prueba_real(nombre);
+        assert_eq!(marca.mensaje, c, "{nombre}");
+        // Se escribe igual que se leyó.
+        assert_eq!(ots::escribir_fichero(&marca).unwrap(), bytes, "{nombre}");
+        let (b, p) = atestaciones(&marca);
+        let bloques: Vec<(u32, String)> = bloques.into_iter().map(|(h, r)| (h, r.to_string())).collect();
+        assert_eq!(b, bloques, "{nombre}");
+        // Las atestaciones pendientes se quedan: catallaxy sigue sin confirmar.
+        assert_eq!(p, PENDIENTES_REALES, "{nombre}");
+        // La prueba completada contiene la pendiente de la que sale.
+        let mut unida = marca.clone();
+        unida.fusionar(pendiente.clone()).unwrap();
+        assert_eq!(unida, marca, "{nombre}");
+    }
+}

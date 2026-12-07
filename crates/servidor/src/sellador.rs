@@ -300,6 +300,11 @@ impl<T: Transporte> OpenTimestamps<T> {
         hecho
     }
 
+    /// Pregunta por cada atestación pendiente y une cada respuesta que vale,
+    /// aunque llegue a un bloque que la prueba ya tiene: así el resultado no
+    /// depende del orden en que respondan los calendarios. `ots upgrade` une
+    /// solo las respuestas que traen una atestación nueva, y su prueba sale más
+    /// corta. Las dos valen (`crates/registro/tests/datos/`, #19).
     async fn confirmar(&self, mut marca: Marca) -> Completado {
         let mut hecho = Completado::default();
         let pendientes: Vec<(Vec<u8>, String)> = marca
