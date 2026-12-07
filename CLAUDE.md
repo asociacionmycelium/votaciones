@@ -13,7 +13,7 @@ Plataforma libre de deliberación, votación y acuerdos verificables para cualqu
 8. **Backlog (D8):** issues con una sola `prioridad-1..4` y épicas con sub-issues. Al empezar sin tarea, skill `revisar-backlog`; al terminar, skill `cerrar-sesion`.
 
 ## Estado a 07/12/2026
-Decisiones D1–D29 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo»; hechas #2–#6, #11 y #15. Lo hecho en código:
+Decisiones D1–D30 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo»; hechas #2–#6, #11 y #15. Lo hecho en código:
 - el núcleo en Rust (D20), en `crates/`:
   - el motor de reglas: el esquema, la semántica, el resultado con datos abstractos (D22) y los plazos;
   - el verificador `votaciones-verificar`, con los niveles 1 y 2. Pasa `v1-a1.json` y `v2-a1.json` y detecta las 13 manipulaciones con el mismo primer fallo que el script de Python;
@@ -38,18 +38,23 @@ Decisiones D1–D29 y requisitos R1–R20. Backlog: épica #1 «Primera prueba d
   - en el servidor, `sellado` es obligatorio (`ninguno` u `opentimestamps`). La capa guarda el sello sin salir a la red; `completar_sellos`, fuera del cerrojo de escritura, envía `c` y pregunta por la confirmación, y cada prueba pasa por el verificador antes de guardarse;
   - el cliente es reqwest sin HTTP/2, con rustls y **aws-lc-rs** (≥1.19.0, por GHSA-xv35-xp83-5wrf, que RustSec no recoge todavía). ring no: rustls 0.23.48 lo marca obsoleto y su rama principal lo quita. `deny.toml` admite ISC y, solo para `webpki-root-certs` (wasm32), CDLA-Permissive-2.0;
   - los tests usan un calendario falso en memoria (`tests/comun/calendario.rs`) y no salen a la red. Una prueba a mano el 07/12/2026, con un `c` aleatorio, recibió respuesta de los cuatro calendarios públicos. El camino confirmado con datos reales queda en #19;
-- serde_json 1.0.157, por RUSTSEC-2026-0649 y -0650 (06/12/2026). El SHA-256 del `.wasm` es `fbda95e8…72ba60b` (07/12/2026, en local, con el paso 8 nuevo). El CI todavía no lo compara (#12).
+- serde_json 1.0.157, por RUSTSEC-2026-0649 y -0650 (06/12/2026);
+- **la página de verificación sin conexión (D30, primer trozo de #12)**, en `interfaz/`:
+  - es un solo `verificar.html` con el verificador en WebAssembly dentro. Su CSP no la deja conectarse a nada, y da el mismo informe que `votaciones-verificar`;
+  - es JavaScript con tipos en JSDoc, sin compilar ni empaquetar: lo que está en git es lo que se publica. La arma `interfaz/ensamblar.py`, de forma determinista y sin dependencias. `typescript` 7.0.2 solo comprueba tipos, en un job del CI con `npm ci --ignore-scripts`;
+  - los hashes del `.wasm` (`fbda95e8…72ba60b`) y de la página están en `interfaz/SHA256SUMS`. `interfaz/construir.sh --comprobar` reconstruye y compara: lo hacen el hook `pre-push` y el CI, en el runner y en un contenedor Debian con la imagen oficial de Rust fijada por digest. **Cada cambio del núcleo o de la interfaz cambia el hash**: hay que ejecutar `interfaz/construir.sh` y hacer commit de `SHA256SUMS`;
+  - el host de construcción es `x86_64-unknown-linux-gnu`, porque cargo mete el host de rustc en el hash de metadatos de los crates (Linux arm64 y macOS arm64 dan otro `.wasm`). En otro sistema se construye con Docker (`interfaz/README.md`).
 
-Hijas abiertas de #1: #12, #13, #14 y #19 (el sello confirmado con una prueba real).
+Hijas abiertas de #1: #12, #13, #14, #19 (el sello confirmado con una prueba real; el envío del 07/12/2026 está en su comentario) y #20 (la experiencia de uso de la página de verificación).
 
 Sueltas: #7 (contrato con transparencia, espera al primer acuerdo real), #8 (lo NO VERIFICADO), #9 (R19, votos fuera de la plataforma), #10 (R20, votantes que no son del órgano), #16 (autenticación R10 y avisos A8), #17 (adaptador de deliberación, D10) y #18 (el acta en el libro de actas, R15).
 
-**Siguiente paso:** #12, la interfaz verificable (A7). Es lo que necesita la prueba con los cargos de la primera organización (P-014): la interfaz en TypeScript que enseña la huella del acto antes de firmar con passkey, la página de verificación sin conexión y el hash del `.wasm` comparado en el CI. Un primer trozo que cabe en una sesión: la página de verificación y el hash en el CI.
+**Siguiente paso:** #19 en cuanto el sello del 07/12/2026 esté confirmado: completar la prueba con los datos de su comentario y comparar la raíz con el bloque. Después, el resto de #12, la interfaz que firma con passkey enseñando la huella del acto (A7), que es lo que necesita la prueba con los cargos de la primera organización (P-014). #20 pule la experiencia de uso de la página de verificación para esa prueba.
 
-En paralelo, #13 (el registro del órgano, los recibos y la entrada `credencial` de D25), #14 (CAdES-B, EdDSA y ML-DSA en el verificador) y #19 (unas horas después de un envío real, comprobar la raíz de Merkle con el bloque).
+En paralelo, #13 (el registro del órgano, los recibos y la entrada `credencial` de D25) y #14 (CAdES-B, EdDSA y ML-DSA en el verificador).
 
 ## Código
-El núcleo está en `crates/` (D20), con la versión de Rust fijada en `rust-toolchain.toml`; el servidor, en `crates/servidor` (D24). Antes de cada commit de código: `cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`. Los vectores del registro los genera `docs/registro/ejemplos/registro_ejemplo.py` (`generar` y `manipular --salida`). No se editan a mano.
+El núcleo está en `crates/` (D20), con la versión de Rust fijada en `rust-toolchain.toml`; el servidor, en `crates/servidor` (D24). Antes de cada commit de código: `cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`. Los vectores del registro los genera `docs/registro/ejemplos/registro_ejemplo.py` (`generar` y `manipular --salida`). No se editan a mano. La interfaz está en `interfaz/` (D30): si un commit cambia `crates/` o `interfaz/`, ejecuta antes `interfaz/construir.sh` y `node --test interfaz/tests/*.test.mjs`, y haz commit de `interfaz/SHA256SUMS`.
 
 ## Antes de cada push (obligatorio)
 1. Invoca el subagente `revisor-publicacion` con el rango que se va a subir (`git log origin/main..HEAD`; en el primer push, todo el árbol). Si devuelve BLOQUEAR, corrige antes de seguir.
