@@ -18,10 +18,18 @@ allow = [
   "Apache-2.0 WITH LLVM-exception",
   "BSD-2-Clause",
   "BSD-3-Clause",
+  # aws-lc-rs, aws-lc-sys y rustls-webpki (cliente HTTP de D29). Permisiva y compatible con la AGPL.
+  "ISC",
   "Unicode-3.0",
   "Unlicense",
   "Zlib",
 ]
+
+# La lista de certificados raíz de Mozilla, como datos. Solo entra con rustls-platform-verifier al
+# compilar para wasm32, no en el servidor (D29).
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
 
 [licenses.private]
 # Los crates del propio núcleo (AGPL-3.0-or-later) no se publican.

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use votaciones_servidor::Config;
-use votaciones_servidor::config::{Almacenamiento, Categoria, Plazo};
+use votaciones_servidor::config::{Almacenamiento, Categoria, Plazo, Sellado};
 
 fn ejemplos() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ejemplos")
@@ -37,6 +37,73 @@ fn el_ejemplo_carga() {
     };
     assert!(registro.starts_with(ejemplos()) && contenidos.starts_with(ejemplos()));
     assert!(config.clave_instancia.starts_with(ejemplos()));
+    assert_eq!(config.sellado, Sellado::Ninguno);
+}
+
+const OTS: &str = "sellado:
+  opentimestamps:
+    calendarios: [https://a.pool.opentimestamps.org/, https://b.pool.opentimestamps.org, http://127.0.0.1:9]
+    minimo: 2
+    confianza: [\"https://*.calendar.opentimestamps.org\", \"https://calendario.example\"]
+    revisar_cada: PT1H
+";
+
+fn con_sellado(sellado: &str) -> String {
+    let yaml = ejemplo().replace("sellado: ninguno\n", sellado);
+    assert_ne!(yaml, ejemplo());
+    yaml
+}
+
+#[test]
+fn el_sellado_no_tiene_valor_por_defecto() {
+    let sin = con_sellado("");
+    assert!(error(&sin).contains("sellado"), "{}", error(&sin));
+}
+
+#[test]
+fn sellado_con_opentimestamps() {
+    let config = Config::desde_yaml(&con_sellado(OTS), &ejemplos()).unwrap();
+    let Sellado::OpenTimestamps(ots) = config.sellado else {
+        panic!("{:?}", config.sellado);
+    };
+    assert_eq!(
+        ots.calendarios,
+        [
+            "https://a.pool.opentimestamps.org",
+            "https://b.pool.opentimestamps.org",
+            "http://127.0.0.1:9"
+        ]
+    );
+    assert_eq!(ots.minimo, 2);
+    assert_eq!(ots.revisar_cada, 3_600);
+}
+
+#[test]
+fn sellado_mal_escrito() {
+    for (cambio, por) in [
+        ("http://127.0.0.1:9", "http://calendario.example"),
+        ("http://127.0.0.1:9", "https://u@calendario.example"),
+        ("http://127.0.0.1:9", "https://calendario.example/?x=1"),
+        ("http://127.0.0.1:9", "https://b.pool.opentimestamps.org"),
+        ("http://127.0.0.1:9", "no es una url"),
+        ("minimo: 2", "minimo: 0"),
+        ("minimo: 2", "minimo: 4"),
+        ("revisar_cada: PT1H", "revisar_cada: mañana"),
+        ("\"https://calendario.example\"", "\"http://calendario.example\""),
+        ("\"https://calendario.example\"", "\"https://*\""),
+        ("\"https://calendario.example\"", "\"https://calendario.example:443\""),
+        ("\"https://calendario.example\"", "\"https://calendario.example/ruta\""),
+    ] {
+        let yaml = con_sellado(&OTS.replace(cambio, por));
+        let e = error(&yaml);
+        assert!(e.contains("sellado.opentimestamps"), "{por}: {e}");
+    }
+    let otro = con_sellado("sellado: rfc3161\n");
+    assert!(
+        error(&otro).contains("sellado") || error(&otro).contains("rfc3161"),
+        "{}",
+        error(&otro)
+    );
 }
 
 #[test]

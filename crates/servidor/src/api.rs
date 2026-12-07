@@ -44,7 +44,7 @@ use axum::{Json, extract::FromRequest};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use crate::aceptar::{Rechazo, aceptar_acto};
+use crate::aceptar::{Rechazo, aceptar_acto, comprobar_sello};
 use crate::almacen::{self, Almacen, Error, fecha_de, nonce_nuevo};
 use crate::capa::{abrir_votacion_en_sesion, acta_del_registro, avanzar, cerrar_votacion_en_sesion, proponer_version};
 use crate::config::Config;
@@ -73,6 +73,19 @@ pub struct Estado<A, S = SinPrueba> {
 
 /// Un reloj: los segundos desde 1970.
 pub type Reloj = Arc<dyn Fn() -> almacen::Resultado<i64> + Send + Sync>;
+
+impl<A, S: Sellador> Estado<A, S> {
+    /// El estado con el reloj del sistema y este sellador.
+    pub fn con_sellador(almacen: A, config: Config, sellador: S) -> Self {
+        Estado {
+            almacen,
+            config,
+            sellador,
+            escritura: Mutex::new(()),
+            reloj: Arc::new(almacen::segundos_ahora),
+        }
+    }
+}
 
 impl<A> Estado<A> {
     /// El estado con el reloj del sistema y sin enviar nada a servicios de
@@ -367,4 +380,63 @@ fn error(estado: StatusCode, mensaje: &str) -> Response {
 fn interno(detalle: &str) -> Response {
     eprintln!("votaciones-servidor: {detalle}");
     error(StatusCode::INTERNAL_SERVER_ERROR, "error interno del servidor")
+}
+
+/// Completa las pruebas de los sellos de todos los asuntos (D29): las envía a
+/// los calendarios si faltan y pregunta por su confirmación. Sale a la red
+/// fuera del cerrojo de escritura; con el cerrojo, comprueba el sello nuevo
+/// con el verificador y lo guarda. Lo llama la misma tarea que hace avanzar la
+/// capa. Devuelve cuántos sellos ha cambiado.
+pub async fn completar_sellos<A: Almacen, S: Sellador>(estado: &Estado<A, S>) -> usize {
+    let mut cambiados = 0;
+    let ahora = match (estado.reloj)() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("votaciones-servidor: {e}");
+            return 0;
+        }
+    };
+    for organo in estado.config.organos.iter().map(|o| o.id.clone()) {
+        let asuntos = match estado.almacen.asuntos(&organo).await {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("votaciones-servidor: {organo}: {e}");
+                continue;
+            }
+        };
+        for asunto in asuntos {
+            let sellos = match estado.almacen.exportar(&organo, Some(&asunto)).await {
+                Ok(e) => e.get("sellos").and_then(Value::as_array).cloned().unwrap_or_default(),
+                Err(e) => {
+                    eprintln!("votaciones-servidor: {organo}/{asunto}: {e}");
+                    continue;
+                }
+            };
+            for sello in sellos {
+                let fase = sello.get("fase").and_then(Value::as_str).unwrap_or("?");
+                let hasta_n = sello.get("hasta_n").and_then(Value::as_i64).unwrap_or(-1);
+                let clave = format!("{organo}/{asunto}/{fase}/{hasta_n}");
+                let hecho = estado.sellador.completar(&clave, &sello, ahora).await;
+                for a in &hecho.avisos {
+                    eprintln!("votaciones-servidor: sello {clave}: {a}");
+                }
+                let Some(pruebas) = hecho.pruebas else { continue };
+                let mut nuevo = sello.clone();
+                nuevo["pruebas"] = Value::Array(pruebas);
+                let _turno = estado.escritura.lock().await;
+                let guardado = async {
+                    let actual = estado.almacen.exportar(&organo, Some(&asunto)).await?;
+                    comprobar_sello(&estado.config, &actual, &nuevo)?;
+                    estado.almacen.guardar_sello(&organo, Some(&asunto), &nuevo).await?;
+                    Ok::<(), Rechazo>(())
+                }
+                .await;
+                match guardado {
+                    Ok(()) => cambiados += 1,
+                    Err(r) => eprintln!("votaciones-servidor: sello {clave}: no se guarda: {r}"),
+                }
+            }
+        }
+    }
+    cambiados
 }

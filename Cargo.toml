@@ -48,6 +48,17 @@ getrandom = "0.4.3"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
 http-body-util = "0.1.5"
+# Cliente de los calendarios de OpenTimestamps (D29): reqwest sin HTTP/2 ni proxy del sistema, y
+# rustls con aws-lc-rs, el proveedor que recomienda rustls, con los certificados raíz del sistema.
+# ring no: rustls 0.23.48 lo marca obsoleto y su rama principal lo quita (rustls/rustls#3499,
+# 07/12/2026). Versiones mínimas: rustls 0.23.46 (RUSTSEC-2026-0285 y -0346 a -0349) y aws-lc-rs
+# 1.19.0 con aws-lc-sys 0.47.0 (RUSTSEC-2026-0044 a -0048 y GHSA-xv35-xp83-5wrf, que RustSec no
+# recoge todavía); en Cargo.lock, rustls-webpki 0.103.17 (RUSTSEC-2026-0049, -0098, -0099, -0104
+# y -0382). h2 y webpki-roots no entran en el árbol.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+aws-lc-sys = { version = "0.47.0", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -55,7 +55,24 @@ struct Fichero {
     confianza: Option<PathBuf>,
     algoritmos: Vec<String>,
     conservacion: BTreeMap<String, String>,
+    sellado: SelladoFichero,
     organos: Vec<OrganoFichero>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+enum SelladoFichero {
+    Ninguno,
+    Opentimestamps(OtsFichero),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OtsFichero {
+    calendarios: Vec<String>,
+    minimo: usize,
+    confianza: Vec<String>,
+    revisar_cada: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -181,6 +198,120 @@ impl Conservacion {
     }
 }
 
+/// Dónde se sella cada fase (D13, D29). No hay valor por defecto: cada
+/// instancia escribe si envía algo a servicios de fuera.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sellado {
+    /// No se envía nada: el sello lleva el compromiso, sin prueba. Es lo de los
+    /// tests y de una instancia local (D27).
+    Ninguno,
+    /// Se envía el compromiso `c` a los calendarios de OpenTimestamps.
+    OpenTimestamps(ConfigOts),
+}
+
+/// Los calendarios de OpenTimestamps de la instancia (D29).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigOts {
+    /// Las URL de los calendarios a los que se envía `c`, sin la barra final.
+    pub calendarios: Vec<String>,
+    /// Cuántos calendarios tienen que responder para guardar la prueba.
+    pub minimo: usize,
+    /// Los patrones de las URI de las atestaciones pendientes a las que se
+    /// pregunta por la confirmación: `https://host` o `https://*.dominio`.
+    pub confianza: Vec<String>,
+    /// Cada cuántos segundos se pregunta por una prueba pendiente.
+    pub revisar_cada: i64,
+}
+
+impl ConfigOts {
+    fn desde(f: OtsFichero) -> Result<ConfigOts, Error> {
+        if f.calendarios.is_empty() {
+            return Err(Error(
+                "sellado.opentimestamps.calendarios: hace falta al menos uno".into(),
+            ));
+        }
+        let mut calendarios = Vec::new();
+        for c in &f.calendarios {
+            comprobar_url_calendario(c)?;
+            let c = c.trim_end_matches('/').to_string();
+            if calendarios.contains(&c) {
+                return Err(Error(format!(
+                    "sellado.opentimestamps.calendarios: «{c}» está repetido"
+                )));
+            }
+            calendarios.push(c);
+        }
+        if f.minimo == 0 || f.minimo > calendarios.len() {
+            return Err(Error(format!(
+                "sellado.opentimestamps.minimo: tiene que estar entre 1 y {} (los calendarios)",
+                calendarios.len()
+            )));
+        }
+        if f.confianza.is_empty() {
+            return Err(Error(
+                "sellado.opentimestamps.confianza: hace falta al menos un patrón".into(),
+            ));
+        }
+        for patron in &f.confianza {
+            comprobar_patron(patron)?;
+        }
+        let revisar_cada = duracion_segundos(&f.revisar_cada).filter(|s| *s > 0).ok_or_else(|| {
+            Error(format!(
+                "sellado.opentimestamps.revisar_cada: «{}» no es una duración ISO 8601 en semanas, días u horas",
+                f.revisar_cada
+            ))
+        })?;
+        Ok(ConfigOts {
+            calendarios,
+            minimo: f.minimo,
+            confianza: f.confianza,
+            revisar_cada,
+        })
+    }
+}
+
+/// Una URL de calendario: https, o http solo hacia una dirección local (para
+/// los tests). Sin usuario, consulta ni fragmento (D29).
+fn comprobar_url_calendario(texto: &str) -> Result<(), Error> {
+    let mal = |por: &str| Error(format!("sellado.opentimestamps.calendarios: «{texto}» {por}"));
+    let url = reqwest::Url::parse(texto).map_err(|_| mal("no es una URL"))?;
+    if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+        return Err(mal("no puede llevar usuario, consulta ni fragmento"));
+    }
+    let Some(host) = url.host_str() else {
+        return Err(mal("no tiene servidor"));
+    };
+    let ip = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<std::net::IpAddr>();
+    let local = host == "localhost" || ip.is_ok_and(|ip| ip.is_loopback());
+    match url.scheme() {
+        "https" => Ok(()),
+        "http" if local => Ok(()),
+        _ => Err(mal("tiene que ser https (http solo hacia una dirección local)")),
+    }
+}
+
+/// Un patrón de confianza: `https://host` o `https://*.dominio`, sin puerto,
+/// ruta ni nada más.
+fn comprobar_patron(patron: &str) -> Result<(), Error> {
+    let host = patron.strip_prefix("https://").unwrap_or("");
+    let host = host.strip_prefix("*.").unwrap_or(host);
+    let valido = !host.is_empty()
+        && host.contains('.')
+        && host
+            .split('.')
+            .all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    if valido {
+        Ok(())
+    } else {
+        Err(Error(format!(
+            "sellado.opentimestamps.confianza: «{patron}» no es `https://servidor` ni `https://*.dominio`"
+        )))
+    }
+}
+
 /// Un órgano de la instancia, con sus reglas ya validadas.
 #[derive(Debug, Clone)]
 pub struct Organo {
@@ -213,6 +344,8 @@ pub struct Config {
     pub algoritmos: Vec<String>,
     /// Plazos de conservación (D19).
     pub conservacion: Conservacion,
+    /// Dónde se sella cada fase (D29).
+    pub sellado: Sellado,
     /// Los órganos, con sus reglas.
     pub organos: Vec<Organo>,
 }
@@ -246,6 +379,10 @@ impl Config {
             }
         }
         let conservacion = Conservacion::desde(&f.conservacion)?;
+        let sellado = match f.sellado {
+            SelladoFichero::Ninguno => Sellado::Ninguno,
+            SelladoFichero::Opentimestamps(o) => Sellado::OpenTimestamps(ConfigOts::desde(o)?),
+        };
 
         if f.organos.is_empty() {
             return Err(Error("organos: la instancia tiene que tener al menos uno".into()));
@@ -338,6 +475,7 @@ impl Config {
             confianza,
             algoritmos: f.algoritmos,
             conservacion,
+            sellado,
             organos,
         })
     }

@@ -381,11 +381,12 @@ Son los **vectores de test** de cualquier implementación: tiene que verificar l
 ## Lo que queda del stack (#6)
 
 Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y valida la configuración, calcula el resultado (D22) y comprueba los plazos, la sesión en el registro (D23), el verificador de niveles 1 y 2 en Rust, y el verificador y la huella del acto en WebAssembly. Queda:
-- el servidor (D24): OpenTimestamps, el adaptador de deliberación, los avisos y la autenticación. Empezado en `crates/servidor`:
+- el servidor (D24): el adaptador de deliberación, los avisos y la autenticación. Empezado en `crates/servidor`:
   - el almacenamiento con SQLite y con PostgreSQL, que carga los dos ejemplos y los exporta iguales, y borra un contenido sin romper la cadena;
   - la configuración de la instancia, con los plazos de conservación (D19) y los algoritmos que acepta (D21);
   - la API (D26): recibe un acto firmado, lo comprueba con el verificador antes de guardarlo y sirve la exportación. Los actos firmados de los dos ejemplos entran todos por ella;
-  - la capa (D27): por escrito, abre la votación, la cierra con el resultado del motor, escribe el acta y sella cada fase según el calendario, y cada entrada pasa antes por el verificador. La versión de la propuesta llega por una ruta local. Un asunto de prueba con passkeys recorre todo el procedimiento escrito en los tests, y su exportación y su acta pasan el verificador. El sellador todavía no envía nada;
+  - la capa (D27): por escrito, abre la votación, la cierra con el resultado del motor, escribe el acta y sella cada fase según el calendario, y cada entrada pasa antes por el verificador. La versión de la propuesta llega por una ruta local. Un asunto de prueba con passkeys recorre todo el procedimiento escrito en los tests, y su exportación y su acta pasan el verificador;
+  - el sellado (D29): con `sellado: opentimestamps`, una tarea fuera del cerrojo de escritura envía `c` a los calendarios, guarda la prueba pendiente y pregunta por su confirmación. Cada prueba pasa por el verificador antes de guardarse. Los tests usan un calendario falso y no salen a la red;
   - la sesión (D23, D28): el fin del procedimiento escrito por oposición, y la votación en sesión que abre y cierra quien preside;
   - una instancia local con el reloj real (`crates/servidor/tests/instancia_local.rs`): el programa `votaciones-servidor`, con reglas de plazos de un minuto, lleva un asunto por escrito de principio a fin por HTTP sin que nadie mueva el reloj, y su exportación pasa `votaciones-verificar`. El CI la ejecuta;
 - lo que pide el [modelo de amenazas](../modelo-de-amenazas.md), §5: una interfaz que se pueda verificar y los avisos. La credencial nueva en un asunto ya abierto está decidida (D25), y se implementa con el registro del órgano; dónde se guardan los nonces y la clave, también (D24);

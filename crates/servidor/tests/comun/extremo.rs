@@ -16,7 +16,7 @@ use votaciones_registro::Informe;
 use votaciones_registro::formato::{hash_entrada, sha256_hex};
 use votaciones_reglas::{fecha_rfc3339, fecha_unix};
 use votaciones_servidor::api::{Estado, avanzar_todos, rutas};
-use votaciones_servidor::{Almacen, Config, SinPrueba, avanzar};
+use votaciones_servidor::{Almacen, Config, Sellador, SinPrueba, avanzar};
 
 use super::cliente::{ASUNTO, Cliente, ORGANO, Transporte, fases};
 use super::config;
@@ -26,14 +26,14 @@ const HORA: i64 = 3_600;
 
 /// Una instancia de prueba en memoria, con su reloj, y los tres miembros de la
 /// junta, que llegan a ella sin abrir un puerto.
-pub struct Prueba<A> {
+pub struct Prueba<A, S = SinPrueba> {
     cliente: Cliente,
-    pub estado: Arc<Estado<A>>,
+    pub estado: Arc<Estado<A, S>>,
     reloj: Arc<AtomicI64>,
     pub t0: i64,
 }
 
-impl<A> Deref for Prueba<A> {
+impl<A, S> Deref for Prueba<A, S> {
     type Target = Cliente;
 
     fn deref(&self) -> &Cliente {
@@ -47,9 +47,15 @@ impl<A: Almacen + 'static> Prueba<A> {
     }
 
     pub fn con_config(almacen: A, config: Config) -> Prueba<A> {
+        Prueba::con_sellador(almacen, config, SinPrueba)
+    }
+}
+
+impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
+    pub fn con_sellador(almacen: A, config: Config, sellador: S) -> Prueba<A, S> {
         let t0 = fecha_unix("2026-03-02T09:00:00Z").unwrap();
         let reloj = Arc::new(AtomicI64::new(t0));
-        let mut estado = Estado::new(almacen, config.clone());
+        let mut estado = Estado::con_sellador(almacen, config.clone(), sellador);
         let r = Arc::clone(&reloj);
         estado.reloj = Arc::new(move || Ok(r.load(Ordering::SeqCst)));
         let estado = Arc::new(estado);
@@ -106,7 +112,14 @@ pub fn tiene(informe: &Informe, texto: &str) {
 /// acta, sus firmas y los sellos.
 pub async fn extremo_a_extremo<A: Almacen + 'static>(almacen: A) {
     let p = Prueba::nueva(almacen);
+    let (exp, acta) = procedimiento_escrito(&p).await;
+    let informe = p.verificar(&exp, Some(&acta));
+    sin_fallos(&informe);
+}
 
+/// El procedimiento escrito entero con cualquier sellador. Devuelve la
+/// exportación y el acta, ya comprobadas.
+pub async fn procedimiento_escrito<A: Almacen + 'static, S: Sellador + 'static>(p: &Prueba<A, S>) -> (Value, Vec<u8>) {
     let (codigo, cuerpo) = p.abrir().await;
     assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
     // La capa sella la apertura en cuanto entra.
@@ -227,6 +240,7 @@ pub async fn extremo_a_extremo<A: Almacen + 'static>(almacen: A) {
     tiene(&informe, "nivel 2: plazos del procedimiento escrito");
     // La tarea de avance encuentra el asunto.
     assert_eq!(p.estado.almacen.asuntos(ORGANO).await.unwrap(), [ASUNTO]);
+    (exp, acta)
 }
 
 /// Un empate manda repetir: la capa cierra la ronda 1 y abre la 2 con el
@@ -257,7 +271,7 @@ pub async fn empate_repite_la_votacion<A: Almacen + 'static>(almacen: A) {
     sin_fallos(&p.verificar(&exp, None));
 }
 
-impl<A: Almacen + 'static> Prueba<A> {
+impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
     /// Un voto cuando todavía no hay ninguna votación abierta.
     async fn votar_sin_votacion(&self) -> (StatusCode, Value) {
         self.acto(
@@ -313,7 +327,7 @@ pub async fn la_deliberacion_dura_el_minimo<A: Almacen + 'static>(almacen: A) {
     sin_fallos(&p.verificar(&p.exportacion().await, None));
 }
 
-impl<A: Almacen + 'static> Prueba<A> {
+impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
     /// El hash de la cabecera de la última entrada de un tipo.
     async fn hash_de_la_ultima(&self, tipo: &str) -> String {
         let exp = self.exportacion().await;

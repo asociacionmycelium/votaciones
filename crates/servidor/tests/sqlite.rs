@@ -187,3 +187,21 @@ async fn oposicion_con_la_votacion_abierta() {
     let dir = Directorio::nuevo();
     comun::extremo::oposicion_con_la_votacion_abierta(dir.sqlite()).await;
 }
+
+#[tokio::test]
+async fn sellado_extremo_a_extremo() {
+    let dir = Directorio::nuevo();
+    comun::sellado::sellado_extremo_a_extremo(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn sellado_con_pocos_calendarios() {
+    let dir = Directorio::nuevo();
+    comun::sellado::pocos_calendarios(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn sellado_con_respuestas_que_no_valen() {
+    let dir = Directorio::nuevo();
+    comun::sellado::respuestas_que_no_valen(dir.sqlite()).await;
+}

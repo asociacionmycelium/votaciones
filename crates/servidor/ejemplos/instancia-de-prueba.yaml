@@ -22,6 +22,23 @@ conservacion:
   deliberacion: P26W
   actos: sin_limite
   capa: sin_limite
+# Dónde se sella cada fase (D13, D29). No hay valor por defecto: `ninguno` no
+# envía nada fuera y el sello va sin prueba. En producción, OpenTimestamps:
+#
+# sellado:
+#   opentimestamps:
+#     calendarios:
+#       - https://a.pool.opentimestamps.org
+#       - https://b.pool.opentimestamps.org
+#       - https://a.pool.eternitywall.com
+#       - https://ots.btc.catallaxy.com
+#     minimo: 2
+#     confianza:
+#       - https://*.calendar.opentimestamps.org
+#       - https://*.calendar.eternitywall.com
+#       - https://*.calendar.catallaxy.com
+#     revisar_cada: PT1H
+sellado: ninguno
 organos:
   - id: junta_de_prueba
     reglas: ../../../docs/modelo-de-reglas/ejemplos/junta-de-prueba-a.yaml

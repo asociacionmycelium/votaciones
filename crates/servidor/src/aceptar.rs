@@ -439,6 +439,37 @@ fn de_la_ronda<'a>(entradas: &'a [Value], tipo: &'a str, ronda: i64) -> impl Ite
         .filter(move |c| c.get("ronda").and_then(Value::as_i64) == Some(ronda))
 }
 
+/// Comprueba con el verificador que sustituir un sello de la exportación
+/// `actual` por `nuevo` no añade ningún fallo (D29). Solo pueden cambiar sus
+/// pruebas: la fase, la entrada, la cabeza, el nonce y el compromiso son los
+/// del sello guardado.
+pub fn comprobar_sello(config: &Config, actual: &Value, nuevo: &Value) -> Result<(), Rechazo> {
+    let mut candidata = actual.clone();
+    let sellos = candidata
+        .get_mut("sellos")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| Rechazo::Peticion("la exportación no tiene sellos".into()))?;
+    let mismo = |s: &Value| s.get("fase") == nuevo.get("fase") && s.get("hasta_n") == nuevo.get("hasta_n");
+    let guardado = sellos
+        .iter_mut()
+        .find(|s| mismo(s))
+        .ok_or_else(|| Rechazo::NoExiste("el sello".into()))?;
+    for clave in ["fecha", "cabeza", "nonce", "compromiso"] {
+        if guardado.get(clave) != nuevo.get(clave) {
+            return Err(Rechazo::Peticion(format!("el sello nuevo cambia «{clave}»")));
+        }
+    }
+    *guardado = nuevo.clone();
+    let antes = informe(actual, None, config)?;
+    let despues = informe(&candidata, None, config)?;
+    let nuevos = fallos_nuevos(Some(&antes), &despues);
+    if nuevos.is_empty() {
+        Ok(())
+    } else {
+        Err(Rechazo::Acto(nuevos))
+    }
+}
+
 fn informe(exportacion: &Value, acta: Option<&[u8]>, config: &Config) -> Result<Informe, Rechazo> {
     let bytes = serde_json::to_vec(exportacion).map_err(|e| Rechazo::Almacen(almacen::base(e)))?;
     Ok(verificar(&bytes, acta, &config.confianza))

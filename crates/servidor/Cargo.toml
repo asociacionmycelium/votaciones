@@ -19,6 +19,12 @@ rusqlite.workspace = true
 tokio-postgres.workspace = true
 getrandom.workspace = true
 axum.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+# Solo para fijar la versión mínima (D29): las usa rustls.
+aws-lc-rs.workspace = true
+aws-lc-sys.workspace = true
+base64.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util"] }

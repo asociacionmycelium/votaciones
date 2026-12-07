@@ -92,3 +92,11 @@ con_postgres!(oposicion_pasa_a_sesion, |a| comun::extremo::oposicion_pasa_a_sesi
 con_postgres!(oposicion_con_la_votacion_abierta, |a| {
     comun::extremo::oposicion_con_la_votacion_abierta(a)
 });
+con_postgres!(
+    sellado_extremo_a_extremo,
+    |a| comun::sellado::sellado_extremo_a_extremo(a)
+);
+con_postgres!(sellado_con_pocos_calendarios, |a| comun::sellado::pocos_calendarios(a));
+con_postgres!(sellado_con_respuestas_que_no_valen, |a| {
+    comun::sellado::respuestas_que_no_valen(a)
+});
