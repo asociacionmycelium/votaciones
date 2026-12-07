@@ -1,0 +1,70 @@
+# La página de verificación sin conexión (D30): se construye en dos sistemas
+# distintos y cada uno compara por su cuenta con el hash publicado en git
+# (interfaz/SHA256SUMS), sin pasarse nada entre jobs. Aparte, TypeScript
+# comprueba los tipos, sin tocar nada de lo que se publica.
+name: interfaz
+
+on:
+  push:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - "crates/**"
+      - "interfaz/**"
+      - "docs/registro/ejemplos/**"
+      - ".github/workflows/interfaz.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - "crates/**"
+      - "interfaz/**"
+      - "docs/registro/ejemplos/**"
+      - ".github/workflows/interfaz.yml"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  reproducible:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux x64 y macOS arm64: otro sistema, otra arquitectura y otras rutas.
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: toolchain de rust-toolchain.toml
+        run: rustup toolchain install && rustc -vV
+      - name: wasm-bindgen, de la versión de Cargo.toml
+        run: cargo install --locked wasm-bindgen-cli@$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' Cargo.toml)
+      - name: la página y el .wasm dan los hashes de interfaz/SHA256SUMS
+        run: interfaz/construir.sh --comprobar
+      - name: las pruebas de la página
+        run: |
+          node --version
+          node --test interfaz/tests/
+
+  tipos:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - name: los tipos del pegamento de wasm-bindgen
+        run: |
+          cargo install --locked wasm-bindgen-cli@$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' Cargo.toml)
+          crates/wasm/construir.sh
+      - name: typescript, sin scripts de instalación
+        working-directory: interfaz
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: los tipos de la interfaz
+        working-directory: interfaz
+        run: ./node_modules/.bin/tsc --version && ./node_modules/.bin/tsc -p jsconfig.json

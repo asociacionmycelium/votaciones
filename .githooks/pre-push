@@ -1,3 +1,37 @@
 #!/usr/bin/env bash
 # Activar una vez por clon: git config core.hooksPath .githooks
-exec "$(git rev-parse --show-toplevel)/scripts/guardia.sh" pre-push
+#
+# 1. La guardia de publicación (scripts/guardia.sh).
+# 2. El hash publicado de la página de verificación (D30): si lo que se sube
+#    toca el núcleo o la interfaz, se reconstruye y se compara con
+#    interfaz/SHA256SUMS. Así la comprobación no depende de que el CI funcione.
+set -euo pipefail
+raiz="$(git rev-parse --show-toplevel)"
+refs="$(cat)"
+
+printf '%s\n' "$refs" | "$raiz/scripts/guardia.sh" pre-push
+
+cero=0000000000000000000000000000000000000000
+cabeza="$(git rev-parse HEAD)"
+toca=0
+while read -r _ local_sha _ _; do
+  [[ -z "${local_sha:-}" || "$local_sha" == "$cero" ]] && continue
+  if git log --format= --name-only "$local_sha" --not --remotes |
+    grep -qE '^(crates/|interfaz/|\.cargo/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$)'; then
+    if [[ "$local_sha" != "$cabeza" ]]; then
+      echo "pre-push: se sube $local_sha, que no es HEAD: comprueba a mano interfaz/construir.sh --comprobar en ese commit" >&2
+      continue
+    fi
+    toca=1
+  fi
+done <<< "$refs"
+
+if [[ $toca == 1 ]]; then
+  if ! git diff --quiet HEAD -- crates interfaz .cargo Cargo.toml Cargo.lock rust-toolchain.toml; then
+    echo "pre-push: hay cambios sin commit en el núcleo o en la interfaz; el hash se comprueba sobre lo commiteado" >&2
+    echo "  haz commit o git stash, y vuelve a subir" >&2
+    exit 1
+  fi
+  echo "pre-push: el núcleo o la interfaz cambian; se comprueba interfaz/SHA256SUMS" >&2
+  "$raiz/interfaz/construir.sh" --comprobar >&2
+fi

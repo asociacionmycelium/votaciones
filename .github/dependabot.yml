@@ -1,5 +1,6 @@
 # Mantiene al día las acciones fijadas por SHA (la organización exige SHA completo)
-# y las dependencias del núcleo en Rust (D20).
+# y las dependencias del núcleo en Rust (D20). En la interfaz, typescript, que
+# solo comprueba tipos (D30), con una semana de espera desde cada versión.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -12,5 +13,13 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    commit-message:
+      prefix: "deps"
+  - package-ecosystem: npm
+    directory: /interfaz
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "deps"
