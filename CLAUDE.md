@@ -12,8 +12,8 @@ Plataforma libre de deliberación, votación y acuerdos verificables para cualqu
 7. **Contexto de la primera organización usuaria:** usa la skill `instancia-mycelium`. Lee esas fuentes; no las copies aquí.
 8. **Backlog (D8):** issues con una sola `prioridad-1..4` y épicas con sub-issues. Al empezar sin tarea, skill `revisar-backlog`; al terminar, skill `cerrar-sesion`.
 
-## Estado a 06/12/2026
-Decisiones D1–D27 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo»; hechas #2–#6. Lo hecho en código:
+## Estado a 07/12/2026
+Decisiones D1–D28 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo»; hechas #2–#6. Lo hecho en código:
 - el núcleo en Rust (D20), en `crates/`:
   - el motor de reglas: el esquema, la semántica, el resultado con datos abstractos (D22) y los plazos;
   - el verificador `votaciones-verificar`, con los niveles 1 y 2. Pasa `v1-a1.json` y `v2-a1.json` y detecta las 13 manipulaciones con el mismo primer fallo que el script de Python;
@@ -27,15 +27,15 @@ Decisiones D1–D27 y requisitos R1–R20. Backlog: épica #1 «Primera prueba d
   - la misma batería de tests para los dos. PostgreSQL se prueba con `VOTACIONES_PG_URL_PRUEBAS`; el CI levanta un servicio `postgres:18.7` para eso;
   - **la API HTTP (D26)**, con axum 0.8 y solo HTTP/1.1. `POST /v1/organos/{organo}/asuntos/{asunto}/actos` comprueba cada acto firmado con el verificador entero (`aceptar_acto`) antes de guardarlo. Un voto entra solo con su ronda abierta. `GET …/exportacion` sirve la exportación. El binario es `votaciones-servidor <config.yaml>`. Sin autenticación (R10), solo escucha en local. Todos los actos de v1 y v2 entran por ella;
   - **la capa (D27)**: por escrito, `avanzar` abre la votación, la cierra con `cierre_propuesto` (el núcleo, con el código del verificador), repite la ronda si hay empate, escribe el acta y sella cada fase, sin bajar de los plazos mínimos. Lo llama una tarea cada 30 s y la API tras cada escritura. Cada entrada de la capa pasa por el verificador antes de guardarse. El acta sale del registro y de `acta.contenido_minimo`. `POST …/propuesta` (origen `manual`) y `GET …/acta`. El sellador es una interfaz; hoy solo `SinPrueba`;
-  - un asunto con passkeys de prueba (`tests/comun/passkey.rs`) recorre todo el procedimiento escrito por la API, con SQLite y con PostgreSQL, y pasa el verificador;
+  - **la oposición y la sesión (D23, D27)**: si las oposiciones llegan al mínimo, `avanzar` escribe y sella `fin_procedimiento_escrito`. Quien preside abre y cierra la votación en sesión con `POST …/sesion/votacion` (`{"convocatoria": "primera"|"segunda"}`) y `POST …/sesion/cierre`; la capa escribe el acta igual que por escrito;
+  - **D28**: las rondas van seguidas en todo el asunto. Una ronda por escrito que el fin deja abierta (`hasta_cerrar_votacion`) no tiene cierre, y la sesión vota la siguiente. Lo comprueba el nivel 2 (paso 14);
+  - con passkeys de prueba (`tests/comun/passkey.rs`), por la API y con SQLite y PostgreSQL, pasan el verificador: el procedimiento escrito entero, el caso de v2 (oposición → sesión) y la oposición con la votación abierta;
 - D25: el alta y la baja de una credencial se copian, firmadas, a cada asunto abierto (K1, K2). Está decidido, pero falta el código, que va con #13;
-- el SHA-256 del `.wasm` cambió el 06/12/2026 con `cierre_propuesto` en `registro` (`5635e726…e246e`). El CI y una máquina local daban el mismo, pero el CI todavía no lo compara.
+- el SHA-256 del `.wasm` cambió el 07/12/2026 con D28 en `registro` (`6596ceb2…26a5ee`, en local). El CI todavía no lo compara (#12).
 
 Sueltas: #7 (contrato con transparencia, espera al primer acuerdo real), #8 (lo NO VERIFICADO), #9 (R19, votos fuera de la plataforma) y #10 (R20, votantes que no son del órgano).
 
-**Siguiente paso:** seguir con #11 (paso 2 de D27):
-- las rutas de la sesión: abrir y cerrar la votación, que pide quien preside;
-- el fin del procedimiento escrito automático cuando las oposiciones llegan al mínimo (hoy la capa solo avisa; con `hasta_cerrar_votacion` el cierre falla en cada pasada);
+**Siguiente paso:** seguir con #11:
 - OpenTimestamps en el sellador, después de buscar avisos de seguridad de su cliente;
 - una instancia local con el reloj real y plazos cortos, para el tercer criterio de #11;
 - después, el acta guardada como documento (R15), el adaptador de deliberación, los avisos y la autenticación (R10).
