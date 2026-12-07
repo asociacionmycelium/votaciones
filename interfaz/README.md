@@ -26,7 +26,7 @@ La parte de la plataforma que corre en el navegador del miembro (D20, D30). Hoy 
 cargo install --locked wasm-bindgen-cli@<versión de wasm-bindgen en Cargo.toml>
 interfaz/construir.sh               # target/interfaz: verificar.html, el .wasm y SHA256SUMS; actualiza interfaz/SHA256SUMS
 interfaz/construir.sh --comprobar   # falla si lo construido no da los hashes de interfaz/SHA256SUMS
-node --test interfaz/tests/
+node --test interfaz/tests/*.test.mjs
 ```
 
 Si cambia el núcleo o la interfaz, cambia el hash: se construye y se hace commit de `interfaz/SHA256SUMS` con el cambio. Lo comprueban el hook `pre-push` (si lo que se sube toca `crates/`, `interfaz/`, `Cargo.toml`, `Cargo.lock` o `rust-toolchain.toml`) y el CI, en Linux x64 y en macOS arm64. Cada uno compara con el fichero de git por su cuenta: la comprobación no depende de GitHub.

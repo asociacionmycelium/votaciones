@@ -37,8 +37,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux x64 y macOS arm64: otro sistema, otra arquitectura y otras rutas.
-        os: [ubuntu-latest, macos-latest]
+        # Linux x64, Linux arm64 y macOS arm64: otro sistema, otra arquitectura
+        # y otras rutas.
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,10 +49,20 @@ jobs:
         run: cargo install --locked wasm-bindgen-cli@$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' Cargo.toml)
       - name: la página y el .wasm dan los hashes de interfaz/SHA256SUMS
         run: interfaz/construir.sh --comprobar
+      # Para comparar entre sistemas si no coinciden: el host de rustc, el hash
+      # de metadatos de cargo (el sufijo de cada .rlib) y las rutas absolutas
+      # que haya en el .wasm, que no deberían ser más que las de la biblioteca
+      # estándar precompilada (/rustc/… y /cargo/registry/…).
+      - name: lo que puede cambiar de un sistema a otro
+        if: always()
+        run: |
+          rustc -vV
+          find target/wasm32-unknown-unknown/wasm/build -name 'lib*.rlib' | sed 's|.*/||' | grep -E '^lib(votaciones_[a-z]+|serde_json|serde_core|wasm_bindgen)-' | sort || true
+          strings -n 6 target/wasm/web/votaciones_wasm_bg.wasm | grep -oE '/[A-Za-z_.-]+/[A-Za-z_.-]+/[A-Za-z0-9_.-]+' | sort | uniq -c | sort -rn | head -15 || true
       - name: las pruebas de la página
         run: |
           node --version
-          node --test interfaz/tests/
+          node --test interfaz/tests/*.test.mjs
 
   tipos:
     runs-on: ubuntu-latest

@@ -1,7 +1,7 @@
 // La lógica de la página de verificación (D30) con el mismo WebAssembly que
 // lleva la página. Antes: interfaz/construir.sh.
 //
-//   node --test interfaz/tests/
+//   node --test interfaz/tests/*.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
