@@ -29,7 +29,22 @@ interfaz/construir.sh --comprobar   # falla si lo construido no da los hashes de
 node --test interfaz/tests/*.test.mjs
 ```
 
-Si cambia el núcleo o la interfaz, cambia el hash: se construye y se hace commit de `interfaz/SHA256SUMS` con el cambio. Lo comprueban el hook `pre-push` (si lo que se sube toca `crates/`, `interfaz/`, `Cargo.toml`, `Cargo.lock` o `rust-toolchain.toml`) y el CI, en Linux x64 y en macOS arm64. Cada uno compara con el fichero de git por su cuenta: la comprobación no depende de GitHub.
+Si cambia el núcleo o la interfaz, cambia el hash: se construye y se hace commit de `interfaz/SHA256SUMS` con el cambio. Lo comprueban el hook `pre-push` (si lo que se sube toca `crates/`, `interfaz/`, `Cargo.toml`, `Cargo.lock` o `rust-toolchain.toml`) y el CI, en dos entornos x86_64 distintos: el runner de Ubuntu y el contenedor de abajo. Cada uno compara con el fichero de git por su cuenta: la comprobación no depende de GitHub.
+
+### En otro sistema
+
+El hash publicado es el de una construcción en **`x86_64-unknown-linux-gnu`**. cargo mete el host de rustc en el hash de metadatos de los proc-macros y, a través de ellos, en el de cada crate; por eso Linux arm64 y macOS arm64 dan otro `.wasm`, aunque lleve las mismas rutas dentro. `construir.sh` se niega a construir con otro host.
+
+En cualquier sistema con Docker (en un Mac con Apple Silicon, por emulación), desde un clon limpio:
+
+```bash
+git archive HEAD | docker run --rm -i --platform linux/amd64 \
+  rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 bash -c '
+    set -e; apt-get update -qq && apt-get install -y -qq python3
+    mkdir /repo && cd /repo && tar -x && rustup toolchain install
+    cargo install --locked wasm-bindgen-cli@$(sed -n "s/^wasm-bindgen = \"=\(.*\)\"$/\1/p" Cargo.toml)
+    interfaz/construir.sh --comprobar'
+```
 
 Para comprobar los tipos en local, sin instalar npm, en un contenedor desechable:
 

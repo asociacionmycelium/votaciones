@@ -21,6 +21,17 @@ case "${1:-}" in
   *) echo "uso: interfaz/construir.sh [--comprobar]" >&2; exit 2 ;;
 esac
 
+# El hash publicado es el de una construcción en x86_64-unknown-linux-gnu: cargo
+# mete el host de rustc en el hash de metadatos de los proc-macros y, a través
+# de ellos, en el de cada crate, y eso cambia el .wasm. En otro sistema, se
+# construye en el contenedor de interfaz/README.md («En otro sistema»).
+host=$(rustc -vV | sed -n 's/^host: //p')
+if [[ "$host" != x86_64-unknown-linux-gnu ]]; then
+  echo "error: el host de rustc es $host; el hash publicado es el de x86_64-unknown-linux-gnu" >&2
+  echo "  construye en el contenedor de interfaz/README.md («En otro sistema»)" >&2
+  exit 2
+fi
+
 crates/wasm/construir.sh >/dev/null
 python3 -I interfaz/ensamblar.py "$raiz" >/dev/null
 

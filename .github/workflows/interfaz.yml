@@ -1,4 +1,4 @@
-# La página de verificación sin conexión (D30): se construye en dos sistemas
+# La página de verificación sin conexión (D30): se construye en dos entornos
 # distintos y cada uno compara por su cuenta con el hash publicado en git
 # (interfaz/SHA256SUMS), sin pasarse nada entre jobs. Aparte, TypeScript
 # comprueba los tipos, sin tocar nada de lo que se publica.
@@ -33,14 +33,14 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # El hash publicado es el de una construcción en x86_64-unknown-linux-gnu
+  # (D30): cargo mete el host de rustc en el hash de metadatos de los
+  # proc-macros y, a través de ellos, en el de cada crate. Linux arm64 y macOS
+  # arm64 dan otro .wasm por eso, con las mismas rutas dentro (07/12/2026).
+  # Los dos entornos son x86_64 y todo lo demás cambia: la distribución, el
+  # usuario, CARGO_HOME y la ruta del repositorio.
   reproducible:
-    strategy:
-      fail-fast: false
-      matrix:
-        # Linux x64, Linux arm64 y macOS arm64: otro sistema, otra arquitectura
-        # y otras rutas.
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: toolchain de rust-toolchain.toml
@@ -49,12 +49,11 @@ jobs:
         run: cargo install --locked wasm-bindgen-cli@$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' Cargo.toml)
       - name: la página y el .wasm dan los hashes de interfaz/SHA256SUMS
         run: interfaz/construir.sh --comprobar
-      # Para comparar entre sistemas si no coinciden: el host de rustc, el hash
-      # de metadatos de cargo (el sufijo de cada .rlib) y las rutas absolutas
-      # que haya en el .wasm, que no deberían ser más que las de la biblioteca
-      # estándar precompilada (/rustc/… y /cargo/registry/…).
+      # Si no coinciden: el host de rustc, el hash de metadatos de cargo (el
+      # sufijo de cada .rlib) y las rutas absolutas que haya en el .wasm, que
+      # no deberían ser más que las de la biblioteca estándar precompilada.
       - name: lo que puede cambiar de un sistema a otro
-        if: always()
+        if: failure()
         run: |
           rustc -vV
           find target/wasm32-unknown-unknown/wasm/build -name 'lib*.rlib' | sed 's|.*/||' | grep -E '^lib(votaciones_[a-z]+|serde_json|serde_core|wasm_bindgen)-' | sort || true
@@ -63,6 +62,22 @@ jobs:
         run: |
           node --version
           node --test interfaz/tests/*.test.mjs
+
+  # El mismo contenedor que interfaz/README.md da para construir en otro sistema.
+  reproducible-contenedor:
+    runs-on: ubuntu-latest
+    container:
+      image: rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: python3
+        run: apt-get update -qq && apt-get install -y -qq python3
+      - name: toolchain de rust-toolchain.toml
+        run: rustup toolchain install && rustc -vV
+      - name: wasm-bindgen, de la versión de Cargo.toml
+        run: cargo install --locked wasm-bindgen-cli@$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' Cargo.toml)
+      - name: la página y el .wasm dan los hashes de interfaz/SHA256SUMS
+        run: interfaz/construir.sh --comprobar
 
   tipos:
     runs-on: ubuntu-latest
