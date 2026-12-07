@@ -39,6 +39,11 @@ conservacion:
 #       - https://*.calendar.catallaxy.com
 #     revisar_cada: PT1H
 sellado: ninguno
+# La página que firma con passkey (D31): la que da interfaz/construir.sh. Solo
+# se sirve, en /firmar, si su SHA-256 es el publicado de esta versión.
+#
+# interfaz:
+#   firmar: ../../../target/interfaz/firmar.html
 organos:
   - id: junta_de_prueba
     reglas: ../../../docs/modelo-de-reglas/ejemplos/junta-de-prueba-a.yaml

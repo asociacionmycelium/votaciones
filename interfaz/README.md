@@ -1,11 +1,13 @@
 # La interfaz
 
-La parte de la plataforma que corre en el navegador del miembro (D20, D30). Hoy tiene la **página de verificación sin conexión**. La interfaz que enseña la huella del acto antes de firmarlo con passkey (A7) viene después (#12).
+La parte de la plataforma que corre en el navegador del miembro (D20, D30, D31). Tiene dos páginas:
+- la **página de verificación sin conexión** (`verificar.html`), que se abre como fichero local;
+- la **página que firma con passkey** (`firmar.html`), que sirve la instancia: enseña el acto y su huella antes de pedir la firma (A7) y, después, verifica lo que queda registrado.
 
 ## Cómo se hace (D30)
 
 - **JavaScript con los tipos en JSDoc**, sin compilar ni empaquetar. El código de `verificar/` es, byte a byte, el que va en la página.
-- **Un solo fichero**, `verificar.html`, que lleva dentro el verificador en WebAssembly (`crates/wasm`). Su política de seguridad (CSP) no lo deja conectarse a nada y solo admite el script y el estilo que lleva.
+- **Un solo fichero por página**, con el núcleo en WebAssembly dentro (`crates/wasm`). Su política de seguridad (CSP) solo admite el script y el estilo que lleva. `verificar.html` no se conecta a nada; `firmar.html`, solo a la instancia que la sirve (`connect-src 'self'`).
 - **Ninguna dependencia** para construir: Rust y wasm-bindgen, con las versiones fijadas del repositorio, y Python 3 sin bibliotecas.
 - `typescript` solo **comprueba los tipos**, en un job del CI con `npm ci --ignore-scripts`. Su salida no entra en la página.
 
@@ -14,9 +16,12 @@ La parte de la plataforma que corre en el navegador del miembro (D20, D30). Hoy 
 | `verificar/verificacion.js` | La lógica, sin DOM: el informe, qué es cada fichero, el SHA-256 |
 | `verificar/pagina.js` | La página: elegir o soltar los ficheros y enseñar el informe |
 | `verificar/pagina.html` | La plantilla, con el estilo |
-| `ensamblar.py` | Junta todo en un fichero, de forma determinista, y escribe los hashes |
-| `construir.sh` | Construye el `.wasm` y la página |
-| `SHA256SUMS` | Los hashes de lo publicado: el `.wasm` y la página |
+| `firmar/firma.js` | La lógica de la página que firma, sin DOM ni red: arma el acto, prepara la petición a la passkey y convierte su respuesta en la firma |
+| `firmar/pagina.js` | La página que firma: lee el asunto, enseña el acto y su huella, firma, envía y verifica lo registrado. También da de alta una passkey |
+| `firmar/pagina.html` | Su plantilla |
+| `ensamblar.py` | Junta cada página en un fichero, de forma determinista, y escribe los hashes |
+| `construir.sh` | Construye el `.wasm` y las páginas |
+| `SHA256SUMS` | Los hashes de lo publicado: el `.wasm` y las dos páginas |
 | `tests/` | Las pruebas, con `node --test` |
 | `jsconfig.json`, `package.json`, `package-lock.json` | Solo para comprobar los tipos |
 
@@ -24,7 +29,7 @@ La parte de la plataforma que corre en el navegador del miembro (D20, D30). Hoy 
 
 ```bash
 cargo install --locked wasm-bindgen-cli@<versión de wasm-bindgen en Cargo.toml>
-interfaz/construir.sh               # target/interfaz: verificar.html, el .wasm y SHA256SUMS; actualiza interfaz/SHA256SUMS
+interfaz/construir.sh               # target/interfaz: verificar.html, firmar.html, el .wasm y SHA256SUMS; actualiza interfaz/SHA256SUMS
 interfaz/construir.sh --comprobar   # falla si lo construido no da los hashes de interfaz/SHA256SUMS
 node --test interfaz/tests/*.test.mjs
 ```
@@ -54,10 +59,42 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/r" -w /r/interfaz 
   sh -c 'npm ci --ignore-scripts && ./node_modules/.bin/tsc -p jsconfig.json; rm -rf node_modules'
 ```
 
-## Usar la página
+## Usar la página de verificación
 
 1. Comprueba que el fichero es el publicado: `sha256sum verificar.html`, y compáralo con `interfaz/SHA256SUMS` de la versión que quieres.
 2. Ábrelo en el navegador, sin servidor (`file://`). No necesita conexión.
 3. Elige, o suelta en la página, la exportación del asunto. Si quieres, también el acta y el fichero de las autoridades de confianza.
 
 La página da el mismo informe que el programa `votaciones-verificar`. Lo que necesita la red (comparar la raíz de Merkle de un sello con su bloque) queda como aviso.
+
+## La página que firma (D31)
+
+WebAuthn ata la firma al origen de la apertura, así que esta página la sirve la instancia, en `/firmar?organo=<órgano>&asunto=<asunto>`. Se configura en la instancia con la página que da `construir.sh`:
+
+```yaml
+interfaz:
+  firmar: target/interfaz/firmar.html
+```
+
+El servidor no arranca si el SHA-256 de ese fichero no es el de `firmar.html` en el `interfaz/SHA256SUMS` de su versión.
+
+### Comprobar que es la publicada
+
+Lo que sirve la instancia lo controla quien la administra. Antes de firmar, compara el hash de lo que te sirve con el publicado:
+
+```bash
+curl -s https://<instancia>/firmar | sha256sum      # el SHA-256 de la página que sirve
+curl -sI https://<instancia>/firmar | grep -i repr-digest   # el mismo hash, en base64, que dice el servidor
+grep firmar.html interfaz/SHA256SUMS                # el publicado, en la versión de la instancia
+```
+
+Sin línea de órdenes: guarda la página desde el navegador («Guardar como», solo el HTML) y calcula su SHA-256 con cualquier herramienta. La cabecera `Repr-Digest` la pone el servidor: no sustituye a calcular el hash.
+
+### Qué hace y qué no
+
+- Lee la exportación del asunto y arma el acto con el núcleo: la apertura y la cabeza del registro, el miembro y la fecha, y los campos de cada acto. Para un voto enseña el texto que se vota y comprueba su SHA-256; para el acta, el texto del acta y su SHA-256 calculado en la página.
+- Enseña el acto entero y su huella. La huella es el `challenge` de la passkey: si el navegador firmara otra cosa, la página no la envía.
+- Después de enviarlo, vuelve a leer la exportación, la verifica con el núcleo y busca el acto por su huella.
+- La apertura, y cualquier acto que la página no arma, se pega en JSON: la página lo enseña igual antes de firmarlo.
+- «Crear mi passkey» da la credencial pública (ES256) para el censo de la apertura.
+- No protege de una página cambiada: eso se comprueba con el hash, y se detecta después en el registro y con la página de verificación sin conexión, que no sirve la instancia.

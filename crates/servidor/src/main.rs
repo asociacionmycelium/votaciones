@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use votaciones_servidor::api::{Estado, avanzar_todos, completar_sellos, rutas};
 use votaciones_servidor::config::{Almacenamiento, Sellado};
+use votaciones_servidor::interfaz::{self, Pagina};
 use votaciones_servidor::sellador::{Http, OpenTimestamps};
 use votaciones_servidor::{Almacen, Config, Postgres, Sellador, SinPrueba, Sqlite};
 
@@ -30,6 +31,12 @@ async fn main() -> ExitCode {
 
 async fn arrancar(ruta: PathBuf) -> Result<(), String> {
     let config = Config::cargar(&ruta).map_err(|e| e.to_string())?;
+    // La página que firma se comprueba antes de abrir nada: si su hash no es el
+    // publicado de esta versión, la instancia no arranca (D31).
+    let pagina = match &config.interfaz_firmar {
+        None => None,
+        Some(ruta) => Some(Pagina::cargar_firmar(ruta)?),
+    };
     match config.almacenamiento.clone() {
         Almacenamiento::Sqlite { registro, contenidos } => {
             for fichero in [&registro, &contenidos] {
@@ -38,21 +45,21 @@ async fn arrancar(ruta: PathBuf) -> Result<(), String> {
                 }
             }
             let almacen = Sqlite::abrir(&registro, &contenidos).map_err(|e| e.to_string())?;
-            con_sellador(almacen, config).await
+            con_sellador(almacen, config, pagina).await
         }
         Almacenamiento::Postgres { url_en } => {
             let url = std::env::var(&url_en).map_err(|_| format!("falta la variable de entorno {url_en}"))?;
             let almacen = Postgres::conectar(&url).await.map_err(|e| e.to_string())?;
-            con_sellador(almacen, config).await
+            con_sellador(almacen, config, pagina).await
         }
     }
 }
 
-async fn con_sellador<A: Almacen + 'static>(almacen: A, config: Config) -> Result<(), String> {
+async fn con_sellador<A: Almacen + 'static>(almacen: A, config: Config, pagina: Option<Pagina>) -> Result<(), String> {
     match config.sellado.clone() {
         Sellado::Ninguno => {
             eprintln!("votaciones-servidor: sellado: ninguno (los sellos van sin prueba)");
-            servir(almacen, config, SinPrueba).await
+            servir(almacen, config, SinPrueba, pagina).await
         }
         Sellado::OpenTimestamps(ots) => {
             eprintln!(
@@ -61,7 +68,7 @@ async fn con_sellador<A: Almacen + 'static>(almacen: A, config: Config) -> Resul
                 ots.minimo
             );
             let sellador = OpenTimestamps::nuevo(Http::nuevo()?, ots);
-            servir(almacen, config, sellador).await
+            servir(almacen, config, sellador, pagina).await
         }
     }
 }
@@ -70,6 +77,7 @@ async fn servir<A: Almacen + 'static, S: Sellador + 'static>(
     almacen: A,
     config: Config,
     sellador: S,
+    pagina: Option<Pagina>,
 ) -> Result<(), String> {
     let escucha = config.escucha;
     let oyente = tokio::net::TcpListener::bind(escucha)
@@ -86,5 +94,14 @@ async fn servir<A: Almacen + 'static, S: Sellador + 'static>(
             completar_sellos(&del_reloj).await;
         }
     });
-    axum::serve(oyente, rutas(estado)).await.map_err(|e| e.to_string())
+    let mut app = rutas(estado);
+    if let Some(p) = pagina {
+        eprintln!(
+            "votaciones-servidor: sirve la página que firma en http://{escucha}{} (SHA-256 {})",
+            interfaz::RUTA_FIRMAR,
+            p.sha256_hex()
+        );
+        app = app.merge(interfaz::rutas(p));
+    }
+    axum::serve(oyente, app).await.map_err(|e| e.to_string())
 }

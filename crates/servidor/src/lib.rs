@@ -17,6 +17,7 @@ pub mod almacen;
 pub mod api;
 pub mod capa;
 pub mod config;
+pub mod interfaz;
 pub mod sellador;
 
 pub use aceptar::{Rechazo, aceptar_acto, anadir_de_la_capa};

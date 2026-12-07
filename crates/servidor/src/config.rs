@@ -57,6 +57,16 @@ struct Fichero {
     conservacion: BTreeMap<String, String>,
     sellado: SelladoFichero,
     organos: Vec<OrganoFichero>,
+    #[serde(default)]
+    interfaz: Option<InterfazFichero>,
+}
+
+/// Las páginas que sirve la instancia (D31).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InterfazFichero {
+    /// La página que firma con passkey, construida con `interfaz/construir.sh`.
+    firmar: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -348,6 +358,9 @@ pub struct Config {
     pub sellado: Sellado,
     /// Los órganos, con sus reglas.
     pub organos: Vec<Organo>,
+    /// La página que firma con passkey (D31), si la instancia la sirve. Se
+    /// sirve solo si su hash es el publicado de esta versión.
+    pub interfaz_firmar: Option<PathBuf>,
 }
 
 impl Config {
@@ -477,6 +490,7 @@ impl Config {
             conservacion,
             sellado,
             organos,
+            interfaz_firmar: f.interfaz.map(|i| resolver(&i.firmar)),
         })
     }
 

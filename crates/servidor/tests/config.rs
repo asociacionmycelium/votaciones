@@ -224,3 +224,20 @@ fn la_confianza_es_opcional_y_se_comprueba() {
     );
     assert!(error(&no_es).starts_with("confianza:"), "{}", error(&no_es));
 }
+
+#[test]
+fn la_pagina_que_firma_es_opcional_y_relativa_al_fichero() {
+    let config = Config::desde_yaml(&ejemplo(), &ejemplos()).unwrap();
+    assert_eq!(config.interfaz_firmar, None);
+    let yaml = format!(
+        "{}interfaz:\n  firmar: ../../../target/interfaz/firmar.html\n",
+        ejemplo()
+    );
+    let config = Config::desde_yaml(&yaml, &ejemplos()).unwrap();
+    assert_eq!(
+        config.interfaz_firmar,
+        Some(ejemplos().join("../../../target/interfaz/firmar.html"))
+    );
+    let mal = format!("{}interfaz:\n  firmar: a.html\n  verificar: b.html\n", ejemplo());
+    assert!(error(&mal).contains("verificar"), "{}", error(&mal));
+}

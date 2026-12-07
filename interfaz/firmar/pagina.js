@@ -343,9 +343,10 @@ async function comprobarRegistro(huella) {
   const bien = Boolean(entrada) && informe.verifica;
   pintarResultado(bien, bien ? "Registrado" : "Revísalo", lineas);
   avisar(bien ? "Tu acto está registrado y el registro verifica." : "Algo no cuadra: guarda la exportación y verifícala sin conexión.");
-  elementoFirma("revisar", HTMLElement).hidden = true;
   pintarAsunto();
   pintarTipos();
+  // Ningún acto queda elegido: se esconden sus detalles y la revisión.
+  await pintarDetalle();
 }
 
 async function darDeAlta() {
