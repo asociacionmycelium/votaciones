@@ -1,0 +1,94 @@
+# Reglas de la Junta de prueba con plazos de minutos, para una instancia local
+# con el reloj real (crates/servidor/tests/instancia_local.rs). Datos inventados.
+# Son las de docs/modelo-de-reglas/ejemplos/junta-de-prueba-a.yaml, salvo los
+# plazos mínimos del procedimiento escrito: un minuto de deliberación y uno de
+# votación. Es configuración de una instancia de prueba, no un ejemplo del
+# modelo de reglas.
+version: 1
+
+organo:
+  id: junta_de_prueba
+  nombre: Junta de prueba
+  organo_superior: asamblea_de_prueba
+
+cargos: [presidencia, secretaria, tesoreria]
+
+tipos_de_asunto:
+  dar_cuenta: { se_vota: false }
+  acuerdo: { se_vota: true }
+
+# R1
+modalidades:
+  sesion: [telematica]
+  procedimiento_escrito:
+    permitido: true
+    oposicion:
+      quien: miembros_con_voto_en_el_asunto   # quien está excluido por conflicto no puede oponerse
+      minimo: 1                               # basta una oposición
+      plazo: hasta_abrir_votacion
+      efecto: pasa_a_sesion
+    plazos_minimos:
+      deliberacion: PT1M
+      votacion: PT1M
+
+# R2
+convocatoria:
+  quien_convoca:
+    - cargo: presidencia
+  antelacion_minima: PT72H
+  canales: [plataforma, correo_electronico]
+  sin_convocatoria_si_todos_presentes_y_aceptan: false
+
+# R3: más de la mitad de los miembros con voto en el asunto
+quorum:
+  base: miembros_con_voto
+  minimo: { mas_de: "1/2" }
+  asistentes_en_procedimiento_escrito: emiten_voto_incluida_abstencion
+
+# R4: más votos a favor que en contra; las abstenciones no cuentan
+mayoria:
+  minimo: { mas_de: "1/2" }
+  base: votos_a_favor_y_en_contra
+
+# R5
+conflicto_de_intereses:
+  excluye_de: [deliberacion, votacion]
+  cuenta_para_quorum: false
+  cuenta_para_mayoria: false
+  si_todos_afectados: elevar
+
+# R6, configuración A
+empate:
+  - repetir: { veces: 1, cuando: mismo_procedimiento }
+  - elevar
+
+# R7
+voto:
+  tipo: nominal
+  el_asunto_puede_cambiarlo: false
+  opciones: [a_favor, en_contra, abstencion]
+  se_puede_cambiar_hasta_el_cierre: false
+
+# R8
+delegacion:
+  permitida: false
+
+# R9
+acta:
+  levanta: { cargo: secretaria }
+  visa: { cargo: presidencia }
+  firma: electronica
+  contenido_minimo:
+    - sistema_seguido
+    - propuesta_votada
+    - voto_de_cada_miembro
+    - exclusiones_por_conflicto
+    - oposiciones_al_procedimiento_escrito
+    - quorum
+    - resultado
+    - fecha_del_ultimo_voto
+    - referencia_de_integridad
+
+# R10: quién da fe del alta y la baja de las credenciales
+credenciales:
+  da_fe: { cargo: secretaria }
