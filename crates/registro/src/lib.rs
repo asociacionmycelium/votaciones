@@ -7,6 +7,7 @@
 pub mod firmas;
 pub mod formato;
 mod nivel2;
+pub mod ots;
 mod verificar;
 
 pub use firmas::{ALGORITMOS_EN_CUESTION, Confianza};

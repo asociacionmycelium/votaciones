@@ -10,15 +10,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use crate::firmas::{ALGORITMOS_EN_CUESTION, Confianza, Fallo, Instancia, verificar_certificado, verificar_webauthn};
 use crate::formato::{
-    ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, de_hex, fecha_unix, hash_entrada, jcs, sha256_hex,
+    ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, de_hex, fecha_unix, hash_entrada, hex, jcs, sha256_hex,
 };
 use crate::nivel2::{
     self, ActoDeSesion, AperturaLeida, CierreLeido, ConvocatoriaDelRegistro, Fechado, FinLeido, Hechos, NoCalculado,
 };
+use crate::ots;
 use votaciones_reglas::Reglas;
 
 /// El resultado de verificar una exportación.
@@ -593,11 +596,19 @@ fn verificar_en(
                 .push(format!("sello {fase}: compromiso de la cabeza en la entrada {n}"));
         }
         for p in lista(s, "pruebas")? {
-            if p.get("prueba").is_none_or(Value::is_null) {
-                let servicio = p.get("servicio").and_then(Value::as_str).unwrap_or("?");
-                let nota = p.get("nota").and_then(Value::as_str).unwrap_or("");
-                inf.avisos
-                    .push(format!("sello {fase}: sin prueba de {servicio} ({nota})"));
+            let servicio = p.get("servicio").and_then(Value::as_str).unwrap_or("?");
+            match p.get("prueba") {
+                None | Some(Value::Null) => {
+                    let nota = p.get("nota").and_then(Value::as_str).unwrap_or("");
+                    inf.avisos
+                        .push(format!("sello {fase}: sin prueba de {servicio} ({nota})"));
+                }
+                Some(prueba) if servicio == "opentimestamps" => {
+                    prueba_ots(inf, fase, texto(s, "compromiso")?, prueba);
+                }
+                Some(_) => inf
+                    .avisos
+                    .push(format!("sello {fase}: la prueba de {servicio} no se comprueba aquí")),
             }
         }
     }
@@ -663,6 +674,58 @@ fn verificar_en(
     }
     nivel2::comprobar(inf, reglas_validas.as_ref(), &hechos);
     Ok(())
+}
+
+/// El paso 8 con una prueba de OpenTimestamps (D29): un `.ots` en base64 cuyo
+/// resumen es el compromiso del sello. Sin conexión: de cada atestación de
+/// Bitcoin da el bloque y la raíz de Merkle que tiene que tener, y la
+/// comparación con la cabecera del bloque se hace fuera (`ots verify`).
+fn prueba_ots(inf: &mut Informe, fase: &str, compromiso: &str, prueba: &Value) {
+    let marca = prueba
+        .as_str()
+        .and_then(|t| STANDARD.decode(t).ok())
+        .ok_or_else(|| ots::Error("no es base64".into()))
+        .and_then(|b| ots::leer_fichero(&b));
+    let marca = match marca {
+        Ok(m) => m,
+        Err(e) => {
+            inf.fallos.push(format!(
+                "sello {fase}: la prueba de OpenTimestamps no se puede leer: {e}"
+            ));
+            return;
+        }
+    };
+    if de_hex(compromiso).as_deref() != Some(marca.mensaje.as_slice()) {
+        inf.fallos.push(format!(
+            "sello {fase}: la prueba de OpenTimestamps no es del compromiso"
+        ));
+        return;
+    }
+    let todas = marca.todas();
+    if todas.is_empty() {
+        inf.fallos.push(format!(
+            "sello {fase}: la prueba de OpenTimestamps no tiene ninguna atestación"
+        ));
+    }
+    for (mensaje, a) in todas {
+        match a {
+            ots::Atestacion::Pendiente(uri) => inf
+                .avisos
+                .push(format!("sello {fase}: OpenTimestamps pendiente en {uri}")),
+            ots::Atestacion::Bitcoin(altura) if mensaje.len() == 32 => inf.ok.push(format!(
+                "sello {fase}: OpenTimestamps en el bloque {altura} de Bitcoin, raíz de Merkle {}; \
+                 compruébala contra la cabecera del bloque (ots verify)",
+                ots::raiz_merkle_mostrada(mensaje)
+            )),
+            ots::Atestacion::Bitcoin(altura) => inf.fallos.push(format!(
+                "sello {fase}: la atestación del bloque {altura} no llega a una raíz de Merkle de 32 bytes"
+            )),
+            ots::Atestacion::Desconocida(etiqueta, _) => inf.avisos.push(format!(
+                "sello {fase}: atestación de OpenTimestamps desconocida ({}), sin comprobar",
+                hex(etiqueta)
+            )),
+        }
+    }
 }
 
 /// La línea «Integridad: registro <64 hex> · sello <64 hex>» del acta.

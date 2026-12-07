@@ -219,6 +219,7 @@ Un voto firmado identifica a quien vota. Con voto secreto (R7) no se puede usar 
 
   Es el mismo `c` para los dos. A ningún servicio de fuera le llega un dato personal ni la cabeza en bruto.
 - **Las pruebas no son entradas de la cadena.** La de OpenTimestamps tarda horas en confirmarse. Van en la sección `sellos` de la exportación, con la fase, la entrada hasta la que llega, la cabeza, el nonce, `c` y las pruebas de cada servicio.
+- **La prueba de OpenTimestamps** (D29) es un fichero `.ots` en base64, en `{"servicio": "opentimestamps", "prueba": "<base64>"}`. Su operación de fichero es sha256 y su resumen es `c`. Se comprueba también con la herramienta de referencia: `ots verify -d <c> prueba.ots`. Mientras no se ha enviado, `prueba` es `null` y una `nota` dice por qué.
 - **El acta** lleva en su línea «Integridad» la cabeza del registro en el cierre y el `c` de ese sello.
 - **Desvincular.** Si se destruye `nonce_sello`, lo anclado queda sin vínculo con el registro. El registro pierde también esa prueba de fecha: es lo que cuesta.
 
@@ -302,6 +303,8 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
    - `c` es el compromiso de esa cabeza con su nonce;
    - sus pruebas verifican `c`: `ots verify` contra Bitcoin y `openssl ts -verify` contra el certificado del prestador.
 
+   El verificador en Rust hace la parte de OpenTimestamps que no necesita conexión (D29). Comprueba que la prueba sale de `c` y la recorre. Avisa de cada atestación pendiente y da el bloque y la raíz de Merkle de cada atestación de Bitcoin. La comparación de esa raíz con la cabecera del bloque se hace con `ots verify`.
+
 **Con el registro del órgano** (cuando se tenga su exportación):
 
 9. El censo de la apertura es el estado del registro del órgano en la posición que cita. Cada entrada `credencial` copia un acto que está en el registro del órgano, en la posición que dice (D25).
@@ -371,7 +374,7 @@ La aleatoriedad que piden las dependencias del esquema la da `crypto.getRandomVa
 - Las aserciones WebAuthn están construidas por el script, no por un navegador. Siguen el formato de la especificación.
 - No tiene registro del órgano ni recibos. Su apertura no cita ninguna posición del registro del órgano, y el verificador no hace los pasos 9 a 11.
 - No usa la retirada ni la delegación: la Junta del escenario no admite la delegación. Las prueban los tests del verificador y los casos del motor.
-- El script no valida el YAML contra el esquema (paso 3); el verificador en Rust sí. Ninguno de los dos comprueba que quien levanta y quien visa el acta tengan el cargo que piden las reglas (R9), ni verifica pruebas de sello (paso 8). El script no tiene nivel 2; para él están los casos de [`casos/resultado.json`](../modelo-de-reglas/casos/resultado.json) y [`casos/plazos.json`](../modelo-de-reglas/casos/plazos.json).
+- El script no valida el YAML contra el esquema (paso 3); el verificador en Rust sí. Ninguno de los dos comprueba que quien levanta y quien visa el acta tengan el cargo que piden las reglas (R9). El script no lee las pruebas de sello (paso 8); el verificador en Rust las comprueba sin conexión, sin la cabecera del bloque. El script no tiene nivel 2; para él están los casos de [`casos/resultado.json`](../modelo-de-reglas/casos/resultado.json) y [`casos/plazos.json`](../modelo-de-reglas/casos/plazos.json).
 
 Son los **vectores de test** de cualquier implementación: tiene que verificar los dos ficheros y detectar las mismas manipulaciones.
 
