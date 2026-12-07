@@ -6,34 +6,39 @@
 //! las rutas de quien preside (D23). La exportación y el acta pasan el
 //! verificador. Datos inventados.
 
+use std::ops::Deref;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt;
+use axum::http::StatusCode;
 use serde_json::{Value, json};
-use tower::ServiceExt;
+use votaciones_registro::Informe;
 use votaciones_registro::formato::{hash_entrada, sha256_hex};
-use votaciones_registro::{Informe, verificar};
 use votaciones_reglas::{fecha_rfc3339, fecha_unix};
 use votaciones_servidor::api::{Estado, avanzar_todos, rutas};
 use votaciones_servidor::{Almacen, Config, SinPrueba, avanzar};
 
+use super::cliente::{ASUNTO, Cliente, ORGANO, Transporte, fases};
 use super::config;
-use super::passkey::Passkey;
 
-const ORGANO: &str = "junta_de_prueba";
-const ASUNTO: &str = "A-7";
 const DIA: i64 = 86_400;
 const HORA: i64 = 3_600;
 
-/// Una instancia de prueba con su reloj y los tres miembros de la junta.
+/// Una instancia de prueba en memoria, con su reloj, y los tres miembros de la
+/// junta, que llegan a ella sin abrir un puerto.
 pub struct Prueba<A> {
+    cliente: Cliente,
     pub estado: Arc<Estado<A>>,
     reloj: Arc<AtomicI64>,
     pub t0: i64,
-    miembros: Vec<(&'static str, &'static str, Passkey)>,
+}
+
+impl<A> Deref for Prueba<A> {
+    type Target = Cliente;
+
+    fn deref(&self) -> &Cliente {
+        &self.cliente
+    }
 }
 
 impl<A: Almacen + 'static> Prueba<A> {
@@ -44,18 +49,21 @@ impl<A: Almacen + 'static> Prueba<A> {
     pub fn con_config(almacen: A, config: Config) -> Prueba<A> {
         let t0 = fecha_unix("2026-03-02T09:00:00Z").unwrap();
         let reloj = Arc::new(AtomicI64::new(t0));
-        let mut estado = Estado::new(almacen, config);
+        let mut estado = Estado::new(almacen, config.clone());
         let r = Arc::clone(&reloj);
         estado.reloj = Arc::new(move || Ok(r.load(Ordering::SeqCst)));
+        let estado = Arc::new(estado);
+        let r = Arc::clone(&reloj);
+        let cliente = Cliente::nuevo(
+            config,
+            Transporte::Memoria(rutas(Arc::clone(&estado))),
+            Arc::new(move || r.load(Ordering::SeqCst)),
+        );
         Prueba {
-            estado: Arc::new(estado),
+            cliente,
+            estado,
             reloj,
             t0,
-            miembros: vec![
-                ("M1", "presidencia", Passkey::nueva()),
-                ("M2", "secretaria", Passkey::nueva()),
-                ("M3", "tesoreria", Passkey::nueva()),
-            ],
         }
     }
 
@@ -63,135 +71,10 @@ impl<A: Almacen + 'static> Prueba<A> {
         self.reloj.store(self.t0 + segundos_desde_t0, Ordering::SeqCst);
     }
 
-    fn fecha(&self) -> String {
-        fecha_rfc3339(self.reloj.load(Ordering::SeqCst)).unwrap()
-    }
-
-    fn ruta(&self, final_: &str) -> String {
-        format!("/v1/organos/{ORGANO}/asuntos/{ASUNTO}/{final_}")
-    }
-
-    pub async fn pedir(&self, peticion: Request<Body>) -> (StatusCode, Vec<u8>) {
-        let respuesta = rutas(Arc::clone(&self.estado)).oneshot(peticion).await.unwrap();
-        let codigo = respuesta.status();
-        let bytes = respuesta.into_body().collect().await.unwrap().to_bytes();
-        (codigo, bytes.to_vec())
-    }
-
-    pub async fn post(&self, final_: &str, cuerpo: &Value) -> (StatusCode, Value) {
-        let peticion = Request::post(self.ruta(final_))
-            .header("content-type", "application/json")
-            .body(Body::from(cuerpo.to_string()))
-            .unwrap();
-        let (codigo, bytes) = self.pedir(peticion).await;
-        (codigo, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
-    }
-
-    pub async fn exportacion(&self) -> Value {
-        let (codigo, bytes) = self
-            .pedir(Request::get(self.ruta("exportacion")).body(Body::empty()).unwrap())
-            .await;
-        assert_eq!(codigo, StatusCode::OK);
-        serde_json::from_slice(&bytes).unwrap()
-    }
-
-    pub async fn acta(&self) -> (StatusCode, Vec<u8>) {
-        self.pedir(Request::get(self.ruta("acta")).body(Body::empty()).unwrap())
-            .await
-    }
-
-    /// Las cabeceras de la exportación, por tipo.
-    pub async fn tipos(&self) -> Vec<String> {
-        self.exportacion().await["entradas"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|e| e["cabecera"]["tipo"].as_str().unwrap().to_string())
-            .collect()
-    }
-
-    fn passkey(&self, miembro: &str) -> &Passkey {
-        &self.miembros.iter().find(|(m, _, _)| *m == miembro).unwrap().2
-    }
-
-    fn firmado(&self, acto: Value) -> Value {
-        let miembro = acto["miembro"].as_str().unwrap();
-        let instancia = &self.estado.config.instancia;
-        let firma = self.passkey(miembro).firmar(&acto, &instancia.origen, &instancia.rp_id);
-        json!({ "acto": acto, "firma": firma })
-    }
-
-    /// Abre el asunto por escrito: M1 firma la apertura.
+    /// Abre el asunto por escrito, con tres días de deliberación y dos de
+    /// votación desde `t0`: M1 firma la apertura.
     pub async fn abrir(&self) -> (StatusCode, Value) {
-        let org = self.estado.config.organos.iter().find(|o| o.id == ORGANO).unwrap();
-        let instancia = &self.estado.config.instancia;
-        let censo: Vec<Value> = self
-            .miembros
-            .iter()
-            .map(
-                |(m, cargo, p)| json!({ "miembro": m, "cargo": cargo, "voto": true, "credenciales": [p.credencial()] }),
-            )
-            .collect();
-        let acto = json!({
-            "formato": "votaciones/v1/acto",
-            "organo": ORGANO, "asunto": ASUNTO, "tipo": "apertura",
-            "miembro": "M1", "fecha": self.fecha(),
-            "asunto_detalle": { "tipo_de_asunto": "acuerdo", "titulo": "Comprar sillas para la sala de reuniones (prueba)" },
-            "modalidad": "procedimiento_escrito",
-            "calendario": {
-                "deliberacion_hasta": fecha_rfc3339(self.t0 + 3 * DIA).unwrap(),
-                "votacion_hasta": fecha_rfc3339(self.t0 + 5 * DIA).unwrap(),
-            },
-            "reglas": { "fichero": org.fichero_reglas, "sha256": sha256_hex(org.yaml.as_bytes()), "version_esquema": 1 },
-            "instancia": { "origen": instancia.origen, "rp_id": instancia.rp_id },
-            "deliberacion": { "herramienta": "manual", "hilo": null },
-            "censo": censo,
-        });
-        self.post("actos", &self.firmado(acto)).await
-    }
-
-    /// Un acto de un miembro sobre el asunto, con la cabeza que ve ahora.
-    pub async fn acto(&self, tipo: &str, miembro: &str, campos: Value) -> (StatusCode, Value) {
-        let exp = self.exportacion().await;
-        let entradas = exp["entradas"].as_array().unwrap();
-        let apertura = hash_entrada(&entradas[0]["cabecera"]).unwrap();
-        let cabeza = hash_entrada(&entradas.last().unwrap()["cabecera"]).unwrap();
-        let mut acto = json!({
-            "formato": "votaciones/v1/acto",
-            "organo": ORGANO, "asunto": ASUNTO, "tipo": tipo,
-            "apertura": apertura, "cabeza": cabeza,
-            "miembro": miembro, "fecha": self.fecha(),
-        });
-        for (k, v) in campos.as_object().unwrap() {
-            acto[k] = v.clone();
-        }
-        self.post("actos", &self.firmado(acto)).await
-    }
-
-    /// El voto de un miembro en la última ronda abierta.
-    pub async fn votar(&self, miembro: &str, opcion: &str) -> (StatusCode, Value) {
-        let exp = self.exportacion().await;
-        let votacion = exp["entradas"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .rfind(|e| e["cabecera"]["tipo"] == "apertura_votacion")
-            .unwrap()["contenido"]
-            .clone();
-        self.acto(
-            "voto",
-            miembro,
-            json!({ "ronda": votacion["ronda"], "sha256_texto": votacion["sha256_texto"], "opcion": opcion }),
-        )
-        .await
-    }
-
-    pub fn verificar(&self, exportacion: &Value, acta: Option<&[u8]>) -> Informe {
-        verificar(
-            &serde_json::to_vec(exportacion).unwrap(),
-            acta,
-            &self.estado.config.confianza,
-        )
+        self.abrir_con(self.t0 + 3 * DIA, self.t0 + 5 * DIA).await
     }
 
     pub async fn avanzar(&self) -> usize {
@@ -201,7 +84,7 @@ impl<A: Almacen + 'static> Prueba<A> {
 
 /// Lo que se espera de un informe del verificador: sin fallos, y solo los
 /// avisos de los sellos sin prueba y de ES256 en cuestión (D21).
-fn sin_fallos(informe: &Informe) {
+pub fn sin_fallos(informe: &Informe) {
     assert!(informe.fallos.is_empty(), "fallos: {:#?}", informe.fallos);
     for a in &informe.avisos {
         assert!(
@@ -211,7 +94,7 @@ fn sin_fallos(informe: &Informe) {
     }
 }
 
-fn tiene(informe: &Informe, texto: &str) {
+pub fn tiene(informe: &Informe, texto: &str) {
     assert!(
         informe.ok.iter().any(|o| o.contains(texto)),
         "falta «{texto}»: {:#?}",
@@ -467,12 +350,7 @@ impl<A: Almacen + 'static> Prueba<A> {
 
     /// Las fases de los sellos, en orden.
     async fn fases(&self) -> Vec<String> {
-        self.exportacion().await["sellos"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s["fase"].as_str().unwrap().to_string())
-            .collect()
+        fases(&self.exportacion().await)
     }
 
     /// Lo que la capa escribe y avisa ahora, sin pasar por la API.
@@ -494,17 +372,9 @@ impl<A: Almacen + 'static> Prueba<A> {
     async fn firmar_acta(&self, desde: i64) -> Vec<u8> {
         let (codigo, acta) = self.acta().await;
         assert_eq!(codigo, StatusCode::OK);
-        let sha_acta = sha256_hex(&acta);
         for (miembro, papel, cuando) in [("M2", "levanta", desde), ("M1", "visa", desde + HORA)] {
             self.a_las(cuando);
-            let (codigo, cuerpo) = self
-                .acto(
-                    "firma_acta",
-                    miembro,
-                    json!({ "sha256_acta": sha_acta, "papel": papel }),
-                )
-                .await;
-            assert_eq!(codigo, StatusCode::CREATED, "{miembro}: {cuerpo}");
+            self.firmar_acta_como(miembro, papel, &acta).await;
         }
         acta
     }

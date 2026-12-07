@@ -2,6 +2,7 @@
 //! para PostgreSQL: cada fichero de tests la ejecuta con su implementación.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs, dead_code)]
 
+pub mod cliente;
 pub mod extremo;
 pub mod passkey;
 
@@ -14,7 +15,31 @@ use votaciones_registro::formato::hash_entrada;
 use votaciones_registro::{Confianza, Informe, verificar};
 use votaciones_servidor::almacen::{Error as StoreError, ReglasExportadas, nonce_de_texto};
 use votaciones_servidor::config::Conservacion;
-use votaciones_servidor::{Almacen, Config, Rechazo, aceptar_acto, borrar_vencidos, importar};
+use votaciones_servidor::{Almacen, Config, Rechazo, Sqlite, aceptar_acto, borrar_vencidos, importar};
+
+/// Un directorio nuevo para cada prueba, que se borra al terminar.
+pub struct Directorio(pub PathBuf);
+
+impl Directorio {
+    pub fn nuevo() -> Directorio {
+        let mut azar = [0u8; 8];
+        getrandom::fill(&mut azar).unwrap();
+        let nombre: String = azar.iter().map(|b| format!("{b:02x}")).collect();
+        let ruta = std::env::temp_dir().join(format!("votaciones-prueba-{nombre}"));
+        std::fs::create_dir_all(&ruta).unwrap();
+        Directorio(ruta)
+    }
+
+    pub fn sqlite(&self) -> Sqlite {
+        Sqlite::abrir(&self.0.join("registro.sqlite"), &self.0.join("contenidos.sqlite")).unwrap()
+    }
+}
+
+impl Drop for Directorio {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 pub const EJEMPLOS: [&str; 2] = ["v1-a1", "v2-a1"];
 

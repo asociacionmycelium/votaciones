@@ -4,34 +4,10 @@
 
 mod comun;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
-use votaciones_servidor::{Almacen, Sqlite, importar};
-
-/// Un directorio nuevo para cada prueba, que se borra al terminar.
-struct Directorio(PathBuf);
-
-impl Directorio {
-    fn nuevo() -> Directorio {
-        let mut azar = [0u8; 8];
-        getrandom::fill(&mut azar).unwrap();
-        let nombre: String = azar.iter().map(|b| format!("{b:02x}")).collect();
-        let ruta = std::env::temp_dir().join(format!("votaciones-prueba-{nombre}"));
-        std::fs::create_dir_all(&ruta).unwrap();
-        Directorio(ruta)
-    }
-
-    fn sqlite(&self) -> Sqlite {
-        Sqlite::abrir(&self.0.join("registro.sqlite"), &self.0.join("contenidos.sqlite")).unwrap()
-    }
-}
-
-impl Drop for Directorio {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use comun::Directorio;
+use votaciones_servidor::{Almacen, importar};
 
 #[tokio::test]
 async fn importar_y_exportar() {
