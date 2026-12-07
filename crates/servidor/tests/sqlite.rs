@@ -199,3 +199,15 @@ async fn la_deliberacion_dura_el_minimo() {
     let dir = Directorio::nuevo();
     comun::extremo::la_deliberacion_dura_el_minimo(dir.sqlite()).await;
 }
+
+#[tokio::test]
+async fn oposicion_pasa_a_sesion() {
+    let dir = Directorio::nuevo();
+    comun::extremo::oposicion_pasa_a_sesion(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn oposicion_con_la_votacion_abierta() {
+    let dir = Directorio::nuevo();
+    comun::extremo::oposicion_con_la_votacion_abierta(dir.sqlite()).await;
+}

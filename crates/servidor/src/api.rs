@@ -15,6 +15,17 @@
 //!   que está en el registro, en texto. Es el que firman quien la levanta y
 //!   quien la visa.
 //!
+//! - `POST /v1/organos/{organo}/asuntos/{asunto}/sesion/votacion`: abre la
+//!   votación en sesión, `{"convocatoria": "primera" | "segunda"}` (D27). La
+//!   ronda es la siguiente a la última del asunto, sobre la última versión.
+//! - `POST /v1/organos/{organo}/asuntos/{asunto}/sesion/cierre`: cierra la
+//!   ronda abierta en sesión con el cierre que calcula el núcleo (D27).
+//!
+//! Las dos rutas de la sesión las pide quien preside: en sesión, quien preside
+//! decide cuándo se vota. Son entradas de la capa, como la propuesta. Cuando
+//! haya autenticación (R10), solo las podrá pedir quien preside; hasta
+//! entonces, el servidor solo escucha en una dirección local.
+//!
 //! Después de cada escritura, y cada cierto tiempo ([`avanzar_todos`]), la capa
 //! escribe lo que toca según el calendario ([`avanzar`]).
 //!
@@ -35,7 +46,7 @@ use tokio::sync::Mutex;
 
 use crate::aceptar::{Rechazo, aceptar_acto};
 use crate::almacen::{self, Almacen, Error, fecha_de, nonce_nuevo};
-use crate::capa::{acta_del_registro, avanzar, proponer_version};
+use crate::capa::{abrir_votacion_en_sesion, acta_del_registro, avanzar, cerrar_votacion_en_sesion, proponer_version};
 use crate::config::Config;
 use crate::sellador::{Sellador, SinPrueba};
 use votaciones_registro::formato::sha256_hex;
@@ -90,6 +101,14 @@ pub fn rutas<A: Almacen + 'static, S: Sellador + 'static>(estado: Arc<Estado<A, 
             post(propuesta::<A, S>),
         )
         .route("/v1/organos/{organo}/asuntos/{asunto}/acta", get(acta::<A, S>))
+        .route(
+            "/v1/organos/{organo}/asuntos/{asunto}/sesion/votacion",
+            post(sesion_votacion::<A, S>),
+        )
+        .route(
+            "/v1/organos/{organo}/asuntos/{asunto}/sesion/cierre",
+            post(sesion_cierre::<A, S>),
+        )
         .layer(DefaultBodyLimit::max(CUERPO_MAXIMO))
         .with_state(estado)
 }
@@ -147,21 +166,75 @@ async fn propuesta<A: Almacen + 'static, S: Sellador + 'static>(
     Path((organo, asunto)): Path<(String, String)>,
     Cuerpo(cuerpo): Cuerpo,
 ) -> Response {
-    let Some(texto) = cuerpo.get("texto").and_then(Value::as_str) else {
+    let Some(texto) = cuerpo.get("texto").and_then(Value::as_str).map(str::to_string) else {
         return error(StatusCode::BAD_REQUEST, "petición no válida: falta «texto»");
     };
+    escribir_de_la_capa(&estado, &organo, &asunto, async |fecha: &str| {
+        proponer_version(&estado.almacen, &estado.config, &organo, &asunto, &texto, fecha).await
+    })
+    .await
+}
+
+async fn sesion_votacion<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    Path((organo, asunto)): Path<(String, String)>,
+    Cuerpo(cuerpo): Cuerpo,
+) -> Response {
+    let Some(convocatoria) = cuerpo.get("convocatoria").and_then(Value::as_str).map(str::to_string) else {
+        return error(StatusCode::BAD_REQUEST, "petición no válida: falta «convocatoria»");
+    };
+    escribir_de_la_capa(&estado, &organo, &asunto, async |fecha: &str| {
+        abrir_votacion_en_sesion(
+            &estado.almacen,
+            &estado.config,
+            &estado.sellador,
+            &organo,
+            &asunto,
+            &convocatoria,
+            fecha,
+        )
+        .await
+    })
+    .await
+}
+
+async fn sesion_cierre<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    Path((organo, asunto)): Path<(String, String)>,
+    Cuerpo(_): Cuerpo,
+) -> Response {
+    escribir_de_la_capa(&estado, &organo, &asunto, async |fecha: &str| {
+        cerrar_votacion_en_sesion(
+            &estado.almacen,
+            &estado.config,
+            &estado.sellador,
+            &organo,
+            &asunto,
+            fecha,
+        )
+        .await
+    })
+    .await
+}
+
+/// Escribe una entrada de la capa que se pide por la API, con el cerrojo de
+/// escritura y la fecha del reloj, y después deja avanzar a la capa. Responde
+/// 201 con la cabecera.
+async fn escribir_de_la_capa<A: Almacen, S: Sellador>(
+    estado: &Estado<A, S>,
+    organo: &str,
+    asunto: &str,
+    escribir: impl AsyncFnOnce(&str) -> Result<Value, Rechazo>,
+) -> Response {
     let _turno = estado.escritura.lock().await;
-    let ahora = match (estado.reloj)() {
-        Ok(s) => s,
+    let ahora_y_fecha = (estado.reloj)().and_then(|s| Ok((s, fecha_de(s)?)));
+    let (ahora, fecha) = match ahora_y_fecha {
+        Ok(x) => x,
         Err(e) => return interno(&e.to_string()),
     };
-    let fecha = match fecha_de(ahora) {
-        Ok(f) => f,
-        Err(e) => return interno(&e.to_string()),
-    };
-    match proponer_version(&estado.almacen, &estado.config, &organo, &asunto, texto, &fecha).await {
+    match escribir(&fecha).await {
         Ok(cabecera) => {
-            avanzar_y_anotar(&estado, &organo, &asunto, ahora).await;
+            avanzar_y_anotar(estado, organo, asunto, ahora).await;
             (StatusCode::CREATED, Json(json!({ "cabecera": cabecera }))).into_response()
         }
         Err(r) => rechazo(&r),

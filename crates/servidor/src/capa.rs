@@ -6,6 +6,10 @@
 //!   la apertura ([`avanzar`]): abre la votación en `deliberacion_hasta`,
 //!   cierra en su `hasta`, escribe el acta y sella cada fase. Quien administra
 //!   no elige cuándo se abre ni cuándo se cierra.
+//! - Si las oposiciones llegan al mínimo, escribe el fin del procedimiento
+//!   escrito (D23). En sesión, abren y cierran la votación unas rutas locales
+//!   que pide quien preside ([`abrir_votacion_en_sesion`],
+//!   [`cerrar_votacion_en_sesion`]).
 //! - El cierre lo calcula el núcleo ([`votaciones_registro::cierre_propuesto`]),
 //!   con el mismo código con el que lo comprueba el verificador.
 //!
@@ -19,7 +23,7 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 use votaciones_registro::cierre_propuesto;
 use votaciones_registro::formato::{hash_entrada, sha256_hex};
-use votaciones_reglas::{PlazosMinimos, Reglas, duracion_segundos, fecha_unix};
+use votaciones_reglas::{EfectoOposicion, PlazosMinimos, Reglas, duracion_segundos, fecha_unix};
 
 use crate::aceptar::{Rechazo, anadir_de_la_capa, organo_de};
 use crate::acta;
@@ -82,22 +86,31 @@ pub async fn proponer_version<A: Almacen>(
 /// Escribe lo que toca en un asunto a la hora `ahora` (segundos desde 1970).
 /// Se puede llamar las veces que se quiera: si no toca nada, no escribe nada.
 ///
-/// Por escrito, en este orden y mientras haya algo que hacer:
+/// En este orden y mientras haya algo que hacer:
 /// 1. sella la apertura, si falta su sello;
-/// 2. en `deliberacion_hasta`, abre la votación sobre la última versión y la
+///
+/// por escrito:
+/// 2. si las oposiciones llegan al mínimo de las reglas, escribe el fin del
+///    procedimiento escrito, con su efecto y las oposiciones que lo causan, y
+///    lo sella (D23). Con el plazo `hasta_cerrar_votacion`, la ronda abierta se
+///    queda sin cierre;
+/// 3. en `deliberacion_hasta`, abre la votación sobre la última versión y la
 ///    sella. Si el calendario da menos deliberación que el mínimo de las
 ///    reglas, desde la fecha de la apertura en el registro, espera a ese
 ///    mínimo. El plazo acaba en `votacion_hasta` o, si es más tarde, cuando se
 ///    cumple el plazo mínimo de votación de las reglas desde la apertura;
-/// 3. cuando pasa el `hasta` de la ronda, escribe el cierre y lo sella. Si el
+/// 4. cuando pasa el `hasta` de la ronda, escribe el cierre y lo sella. Si el
 ///    resultado es `repetir`, abre otra ronda con el plazo mínimo de votación
 ///    de las reglas;
-/// 4. con un cierre que no manda repetir, genera el acta y escribe su entrada;
-/// 5. cuando el acta tiene las firmas de quien la levanta y de quien la visa,
+///
+/// por escrito y en sesión:
+/// 5. con un cierre que no manda repetir, genera el acta y escribe su entrada;
+/// 6. cuando el acta tiene las firmas de quien la levanta y de quien la visa,
 ///    la sella (`acta_visada`).
 ///
-/// En sesión, y si las oposiciones llegan al mínimo, la capa no avanza sola:
-/// lo dice en un aviso.
+/// En sesión, la votación la abren y la cierran las rutas de quien preside
+/// ([`abrir_votacion_en_sesion`], [`cerrar_votacion_en_sesion`]). Si el asunto
+/// decae por oposición, no hay nada más que hacer.
 pub async fn avanzar<A: Almacen, S: Sellador>(
     almacen: &A,
     config: &Config,
@@ -140,18 +153,90 @@ async fn paso<A: Almacen, S: Sellador>(
         return Ok(true);
     }
 
-    let apertura = leidas
-        .entradas
-        .first()
-        .and_then(|e| e.contenido)
-        .and_then(|c| c.get("acto"))
-        .ok_or_else(|| Rechazo::Peticion("la apertura no se puede leer".into()))?;
-    if apertura.get("modalidad").and_then(Value::as_str) != Some("procedimiento_escrito")
-        || leidas.del_tipo("fin_procedimiento_escrito").next().is_some()
-    {
-        // En sesión abren y cierran la votación las rutas de quien preside (#11).
-        return Ok(false);
+    match leidas.fase()? {
+        Fase::Escrito => {
+            // 2. El fin del procedimiento escrito por oposición (D23)
+            if let Some(o) = reglas.modalidades.procedimiento_escrito.oposicion.as_ref()
+                && o.minimo > 0
+                && leidas.del_tipo("oposicion").count() >= o.minimo as usize
+            {
+                let contenido = json!({
+                    "efecto": nombre_efecto(o.efecto),
+                    "oposiciones": leidas.del_tipo("oposicion").map(|e| e.hash.as_str()).collect::<Vec<_>>(),
+                });
+                let cabecera = escribir(
+                    almacen,
+                    config,
+                    organo,
+                    asunto,
+                    "fin_procedimiento_escrito",
+                    &contenido,
+                    None,
+                    &fecha,
+                )
+                .await?;
+                avance.hecho.push(descripcion(&cabecera));
+                sellar(almacen, sellador, organo, asunto, "fin_procedimiento_escrito", &fecha).await?;
+                avance.hecho.push("sello fin_procedimiento_escrito".into());
+                return Ok(true);
+            }
+            // 3 y 4. Abrir y cerrar las rondas según el calendario
+            if let Some(escrito) = paso_por_escrito(
+                almacen,
+                config,
+                sellador,
+                organo,
+                asunto,
+                ahora,
+                &exportacion,
+                &leidas,
+                avance,
+            )
+            .await?
+            {
+                return Ok(escrito);
+            }
+        }
+        // El asunto decae: no hay votación ni acta.
+        Fase::Decae => return Ok(false),
+        // En sesión abren y cierran la votación las rutas de quien preside
+        // (abrir_votacion_en_sesion, cerrar_votacion_en_sesion).
+        Fase::Sesion => {}
     }
+
+    // 5 y 6. El acta y el acta visada
+    paso_del_acta(
+        almacen,
+        config,
+        sellador,
+        organo,
+        asunto,
+        &fecha,
+        &exportacion,
+        &leidas,
+        avance,
+    )
+    .await
+}
+
+/// Los pasos del calendario por escrito: abrir la primera ronda y cerrar la
+/// ronda abierta. Devuelve `None` si la última ronda tiene un cierre que no
+/// manda repetir: toca el acta.
+#[allow(clippy::too_many_arguments)]
+async fn paso_por_escrito<A: Almacen, S: Sellador>(
+    almacen: &A,
+    config: &Config,
+    sellador: &S,
+    organo: &str,
+    asunto: &str,
+    ahora: i64,
+    exportacion: &Value,
+    leidas: &Leidas<'_>,
+    avance: &mut Avance,
+) -> Result<Option<bool>, Rechazo> {
+    let reglas = &organo_de(config, organo)?.reglas;
+    let fecha = fecha_de(ahora)?;
+    let apertura = leidas.apertura()?;
     let calendario = |k: &str| {
         apertura
             .get("calendario")
@@ -160,23 +245,12 @@ async fn paso<A: Almacen, S: Sellador>(
             .map(str::to_string)
     };
     let oposiciones = leidas.del_tipo("oposicion").count();
-    let oposicion = reglas.modalidades.procedimiento_escrito.oposicion.as_ref();
 
-    let votaciones: Vec<&Leida<'_>> = leidas.del_tipo("apertura_votacion").collect();
-    let cierres: Vec<&Leida<'_>> = leidas.del_tipo("cierre").collect();
-
-    // 2. Abrir la primera votación
-    let Some(ultima_votacion) = votaciones.last() else {
-        if oposicion.is_some_and(|o| o.minimo > 0 && oposiciones >= o.minimo as usize) {
-            aviso(
-                avance,
-                "las oposiciones llegan al mínimo: el fin del procedimiento escrito todavía no lo escribe la capa sola",
-            );
-            return Ok(false);
-        }
+    // 3. Abrir la primera votación
+    let Some(ultima_votacion) = leidas.del_tipo("apertura_votacion").last() else {
         let Some(desde) = calendario("deliberacion_hasta") else {
             aviso(avance, "la apertura no dice deliberacion_hasta");
-            return Ok(false);
+            return Ok(Some(false));
         };
         // La deliberación dura, como poco, el mínimo de las reglas desde la
         // fecha de la apertura en el registro, aunque el calendario diga menos.
@@ -188,21 +262,21 @@ async fn paso<A: Almacen, S: Sellador>(
             .map(|(a, m)| a.saturating_add(m));
         let Some(desde) = fecha_unix(&desde) else {
             aviso(avance, "deliberacion_hasta no es una fecha RFC 3339");
-            return Ok(false);
+            return Ok(Some(false));
         };
         if ahora < desde.max(minima.unwrap_or(desde)) {
-            return Ok(false);
+            return Ok(Some(false));
         }
         let Some(hasta) = calendario("votacion_hasta") else {
             aviso(avance, "la apertura no dice votacion_hasta");
-            return Ok(false);
+            return Ok(Some(false));
         };
         let Some(version) = leidas.del_tipo("version_propuesta").last() else {
             aviso(
                 avance,
                 "termina la deliberación y no hay ninguna versión de la propuesta",
             );
-            return Ok(false);
+            return Ok(Some(false));
         };
         // La capa avanza cada cierto tiempo y abre la votación algo después de
         // deliberacion_hasta: el plazo no baja del mínimo de las reglas.
@@ -211,34 +285,17 @@ async fn paso<A: Almacen, S: Sellador>(
             (Some(h), Some(m)) if m > h => fecha_de(m)?,
             _ => hasta,
         };
+        let plazo = Plazo::PorEscrito { hasta, oposiciones };
         abrir_votacion(
-            almacen,
-            config,
-            sellador,
-            organo,
-            asunto,
-            &fecha,
-            1,
-            version,
-            &hasta,
-            oposiciones,
-            avance,
+            almacen, config, sellador, organo, asunto, &fecha, 1, version, &plazo, avance,
         )
         .await?;
-        return Ok(true);
+        return Ok(Some(true));
     };
 
-    let ronda = ultima_votacion
-        .contenido
-        .and_then(|c| c.get("ronda"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let cierre = cierres.iter().find(|c| {
-        c.n > ultima_votacion.n && c.contenido.and_then(|c| c.get("ronda")).and_then(Value::as_i64) == Some(ronda)
-    });
-
-    // 3. Cerrar la ronda abierta
-    let Some(cierre) = cierre else {
+    // 4. Cerrar la ronda abierta
+    let ronda = ronda_de(ultima_votacion);
+    let Some(cierre) = leidas.cierre_de(ultima_votacion) else {
         let hasta = ultima_votacion
             .contenido
             .and_then(|c| c.get("hasta"))
@@ -246,29 +303,36 @@ async fn paso<A: Almacen, S: Sellador>(
             .and_then(fecha_unix);
         let Some(hasta) = hasta else {
             aviso(avance, &format!("la ronda {ronda} no dice hasta cuándo se vota"));
-            return Ok(false);
+            return Ok(Some(false));
         };
         if ahora < hasta {
-            return Ok(false);
+            return Ok(Some(false));
         }
-        let bytes = serde_json::to_vec(&exportacion).map_err(|e| Rechazo::Almacen(almacen::base(e)))?;
-        let contenido = cierre_propuesto(&bytes, &config.confianza, ronda).map_err(|m| Rechazo::Acto(vec![m]))?;
-        let cabecera = escribir(almacen, config, organo, asunto, "cierre", &contenido, None, &fecha).await?;
-        avance.hecho.push(descripcion(&cabecera));
-        sellar(almacen, sellador, organo, asunto, "cierre", &fecha).await?;
-        avance.hecho.push("sello cierre".into());
-        if contenido.get("resultado").and_then(Value::as_str) == Some("repetir") {
+        let (_, contenido) = cerrar(
+            almacen,
+            config,
+            sellador,
+            organo,
+            asunto,
+            &fecha,
+            exportacion,
+            ronda,
+            avance,
+        )
+        .await?;
+        if resultado(Some(&contenido)) == Some("repetir") {
             let Some(plazo) = plazo_minimo_de_votacion(reglas) else {
                 aviso(
                     avance,
                     "las reglas no dan el plazo mínimo de votación para repetir la ronda",
                 );
-                return Ok(true);
+                return Ok(Some(true));
             };
             let hasta = fecha_de(ahora.saturating_add(plazo))?;
             let Some(version) = leidas.del_tipo("version_propuesta").last() else {
-                return Ok(true);
+                return Ok(Some(true));
             };
+            let plazo = Plazo::PorEscrito { hasta, oposiciones };
             abrir_votacion(
                 almacen,
                 config,
@@ -278,27 +342,49 @@ async fn paso<A: Almacen, S: Sellador>(
                 &fecha,
                 ronda + 1,
                 version,
-                &hasta,
-                oposiciones,
+                &plazo,
                 avance,
             )
             .await?;
         }
-        return Ok(true);
+        return Ok(Some(true));
     };
-    if cierre
-        .contenido
-        .and_then(|c| c.get("resultado"))
-        .and_then(Value::as_str)
-        == Some("repetir")
-    {
+    if resultado(cierre.contenido) == Some("repetir") {
         // La ronda siguiente no se abrió (las reglas no la admitían): ya está avisado.
+        return Ok(Some(false));
+    }
+    Ok(None)
+}
+
+/// El acta del último cierre, si no manda repetir, y su sello cuando la han
+/// firmado quien la levanta y quien la visa. Igual por escrito y en sesión.
+#[allow(clippy::too_many_arguments)]
+async fn paso_del_acta<A: Almacen, S: Sellador>(
+    almacen: &A,
+    config: &Config,
+    sellador: &S,
+    organo: &str,
+    asunto: &str,
+    fecha: &str,
+    exportacion: &Value,
+    leidas: &Leidas<'_>,
+    avance: &mut Avance,
+) -> Result<bool, Rechazo> {
+    let reglas = &organo_de(config, organo)?.reglas;
+    let Some(cierre) = leidas
+        .del_tipo("apertura_votacion")
+        .last()
+        .and_then(|v| leidas.cierre_de(v))
+    else {
+        return Ok(false);
+    };
+    if resultado(cierre.contenido) == Some("repetir") {
         return Ok(false);
     }
 
-    // 4. El acta
+    // 5. El acta
     let Some(acta_e) = leidas.del_tipo("acta").last() else {
-        let texto = acta_del_registro(&exportacion, config, organo)?;
+        let texto = acta_del_registro(exportacion, config, organo)?;
         let cierre_cabeza = leidas.hashes.get(cierre.n).cloned().unwrap_or_default();
         let contenido = json!({
             "sha256_acta": sha256_hex(texto.as_bytes()),
@@ -312,14 +398,14 @@ async fn paso<A: Almacen, S: Sellador>(
             "acta",
             &contenido,
             Some(texto.as_bytes()),
-            &fecha,
+            fecha,
         )
         .await?;
         avance.hecho.push(descripcion(&cabecera));
         return Ok(true);
     };
 
-    // 5. El acta visada
+    // 6. El acta visada
     if !leidas.sellado("acta_visada") {
         let sha_acta = acta_e
             .contenido
@@ -333,12 +419,160 @@ async fn paso<A: Almacen, S: Sellador>(
             .collect();
         let firmada = papeles.contains("levanta") && (reglas.acta.visa.is_none() || papeles.contains("visa"));
         if firmada {
-            sellar(almacen, sellador, organo, asunto, "acta_visada", &fecha).await?;
+            sellar(almacen, sellador, organo, asunto, "acta_visada", fecha).await?;
             avance.hecho.push("sello acta_visada".into());
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// Abre la votación en sesión, a petición de quien preside (D27): la ronda
+/// siguiente a la última del asunto, sobre la última versión de la propuesta,
+/// en la convocatoria `convocatoria` (`primera` o `segunda`). La sella.
+/// Devuelve la cabecera.
+///
+/// La ronda nunca repite el número de otra, tampoco el de una ronda por
+/// escrito que la oposición dejó sin cerrar: el verificador cuenta los votos
+/// por el número de su ronda.
+pub async fn abrir_votacion_en_sesion<A: Almacen, S: Sellador>(
+    almacen: &A,
+    config: &Config,
+    sellador: &S,
+    organo: &str,
+    asunto: &str,
+    convocatoria: &str,
+    fecha: &str,
+) -> Result<Value, Rechazo> {
+    if !matches!(convocatoria, "primera" | "segunda") {
+        return Err(Rechazo::Peticion(format!(
+            "la convocatoria es «primera» o «segunda», no «{convocatoria}»"
+        )));
+    }
+    let exportacion = almacen.exportar(organo, Some(asunto)).await?;
+    let leidas = Leidas::de(&exportacion)?;
+    en_sesion(&leidas, organo, asunto)?;
+    if leidas.del_tipo("convocatoria").next().is_none() {
+        return Err(Rechazo::Conflicto(format!(
+            "el asunto {organo}/{asunto} no tiene convocatoria"
+        )));
+    }
+    let ultima = leidas.del_tipo("apertura_votacion").last();
+    if let Some(v) = ultima {
+        match leidas.cierre_de(v) {
+            None if leidas.en_sesion(v) => {
+                return Err(Rechazo::Conflicto(format!("la ronda {} está abierta", ronda_de(v))));
+            }
+            Some(c) if resultado(c.contenido) != Some("repetir") => {
+                return Err(Rechazo::Conflicto(format!(
+                    "el asunto {organo}/{asunto} ya tiene un cierre con resultado"
+                )));
+            }
+            _ => {}
+        }
+    }
+    let ronda = leidas.del_tipo("apertura_votacion").map(ronda_de).max().unwrap_or(0) + 1;
+    let version = leidas
+        .del_tipo("version_propuesta")
+        .last()
+        .ok_or_else(|| Rechazo::Conflicto("no hay ninguna versión de la propuesta".into()))?;
+    let mut avance = Avance::default();
+    let plazo = Plazo::EnSesion {
+        convocatoria: convocatoria.to_string(),
+    };
+    abrir_votacion(
+        almacen,
+        config,
+        sellador,
+        organo,
+        asunto,
+        fecha,
+        ronda,
+        version,
+        &plazo,
+        &mut avance,
+    )
+    .await
+}
+
+/// Cierra la ronda abierta en sesión, a petición de quien preside (D27), con
+/// el cierre que calcula el núcleo, y lo sella. Si el resultado es `repetir`,
+/// la ronda siguiente la abre quien preside. Devuelve la cabecera.
+pub async fn cerrar_votacion_en_sesion<A: Almacen, S: Sellador>(
+    almacen: &A,
+    config: &Config,
+    sellador: &S,
+    organo: &str,
+    asunto: &str,
+    fecha: &str,
+) -> Result<Value, Rechazo> {
+    let exportacion = almacen.exportar(organo, Some(asunto)).await?;
+    let leidas = Leidas::de(&exportacion)?;
+    en_sesion(&leidas, organo, asunto)?;
+    let abierta = leidas
+        .del_tipo("apertura_votacion")
+        .last()
+        .filter(|v| leidas.en_sesion(v) && leidas.cierre_de(v).is_none())
+        .ok_or_else(|| Rechazo::Conflicto(format!("el asunto {organo}/{asunto} no tiene ninguna ronda abierta")))?;
+    let mut avance = Avance::default();
+    let (cabecera, _) = cerrar(
+        almacen,
+        config,
+        sellador,
+        organo,
+        asunto,
+        fecha,
+        &exportacion,
+        ronda_de(abierta),
+        &mut avance,
+    )
+    .await?;
+    Ok(cabecera)
+}
+
+/// Rechaza si el asunto no está en sesión: abierto por escrito y sin un fin
+/// que lo lleve a sesión.
+fn en_sesion(leidas: &Leidas<'_>, organo: &str, asunto: &str) -> Result<(), Rechazo> {
+    match leidas.fase()? {
+        Fase::Sesion => Ok(()),
+        Fase::Escrito => Err(Rechazo::Conflicto(format!(
+            "el asunto {organo}/{asunto} sigue por procedimiento escrito"
+        ))),
+        Fase::Decae => Err(Rechazo::Conflicto(format!(
+            "el asunto {organo}/{asunto} decayó por oposición"
+        ))),
+    }
+}
+
+/// Calcula el cierre de `ronda` con el núcleo, lo escribe y lo sella. Devuelve
+/// su cabecera y su contenido.
+#[allow(clippy::too_many_arguments)]
+async fn cerrar<A: Almacen, S: Sellador>(
+    almacen: &A,
+    config: &Config,
+    sellador: &S,
+    organo: &str,
+    asunto: &str,
+    fecha: &str,
+    exportacion: &Value,
+    ronda: i64,
+    avance: &mut Avance,
+) -> Result<(Value, Value), Rechazo> {
+    let bytes = serde_json::to_vec(exportacion).map_err(|e| Rechazo::Almacen(almacen::base(e)))?;
+    let contenido = cierre_propuesto(&bytes, &config.confianza, ronda).map_err(|m| Rechazo::Acto(vec![m]))?;
+    let cabecera = escribir(almacen, config, organo, asunto, "cierre", &contenido, None, fecha).await?;
+    avance.hecho.push(descripcion(&cabecera));
+    sellar(almacen, sellador, organo, asunto, "cierre", fecha).await?;
+    avance.hecho.push("sello cierre".into());
+    Ok((cabecera, contenido))
+}
+
+/// Lo que lleva la apertura de una votación según la fase.
+enum Plazo {
+    /// Por escrito: hasta cuándo se vota y las oposiciones en plazo.
+    PorEscrito { hasta: String, oposiciones: usize },
+    /// En sesión: en qué convocatoria se vota.
+    EnSesion { convocatoria: String },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -351,21 +585,25 @@ async fn abrir_votacion<A: Almacen, S: Sellador>(
     fecha: &str,
     ronda: i64,
     version: &Leida<'_>,
-    hasta: &str,
-    oposiciones: usize,
+    plazo: &Plazo,
     avance: &mut Avance,
-) -> Result<(), Rechazo> {
+) -> Result<Value, Rechazo> {
     let v = version
         .contenido
         .ok_or_else(|| Rechazo::Peticion("el contenido de la versión está borrado".into()))?;
-    let contenido = json!({
+    let mut contenido = json!({
         "ronda": ronda,
         "version": v.get("version").cloned().unwrap_or(Value::Null),
         "entrada_version": version.hash,
         "sha256_texto": v.get("sha256_texto").cloned().unwrap_or(Value::Null),
-        "hasta": hasta,
-        "oposiciones_en_plazo": oposiciones,
     });
+    match plazo {
+        Plazo::PorEscrito { hasta, oposiciones } => {
+            contenido["hasta"] = json!(hasta);
+            contenido["oposiciones_en_plazo"] = json!(oposiciones);
+        }
+        Plazo::EnSesion { convocatoria } => contenido["convocatoria"] = json!(convocatoria),
+    }
     let cabecera = escribir(
         almacen,
         config,
@@ -380,7 +618,7 @@ async fn abrir_votacion<A: Almacen, S: Sellador>(
     avance.hecho.push(descripcion(&cabecera));
     sellar(almacen, sellador, organo, asunto, "apertura_votacion", fecha).await?;
     avance.hecho.push("sello apertura_votacion".into());
-    Ok(())
+    Ok(cabecera)
 }
 
 /// El acta del último cierre de la exportación: la genera con el registro
@@ -449,6 +687,36 @@ fn descripcion(cabecera: &Value) -> String {
     )
 }
 
+/// El número de ronda de una apertura de votación.
+fn ronda_de(v: &Leida<'_>) -> i64 {
+    v.contenido
+        .and_then(|c| c.get("ronda"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+}
+
+/// El resultado de un cierre.
+fn resultado(cierre: Option<&Value>) -> Option<&str> {
+    cierre.and_then(|c| c.get("resultado")).and_then(Value::as_str)
+}
+
+fn nombre_efecto(e: EfectoOposicion) -> &'static str {
+    match e {
+        EfectoOposicion::PasaASesion => "pasa_a_sesion",
+        EfectoOposicion::Decae => "decae",
+    }
+}
+
+/// La fase de un asunto.
+enum Fase {
+    /// Por procedimiento escrito, sin fin.
+    Escrito,
+    /// En sesión: abierto así, o el fin del procedimiento escrito lo llevó a sesión.
+    Sesion,
+    /// El fin del procedimiento escrito lo hizo decaer.
+    Decae,
+}
+
 fn aviso(avance: &mut Avance, texto: &str) {
     if !avance.avisos.iter().any(|a| a == texto) {
         avance.avisos.push(texto.to_string());
@@ -503,6 +771,50 @@ impl<'a> Leidas<'a> {
 
     fn del_tipo<'s>(&'s self, tipo: &'s str) -> impl DoubleEndedIterator<Item = &'s Leida<'a>> + 's {
         self.entradas.iter().filter(move |e| e.tipo == tipo)
+    }
+
+    /// El acto de apertura del asunto.
+    fn apertura(&self) -> Result<&'a Value, Rechazo> {
+        self.entradas
+            .first()
+            .and_then(|e| e.contenido)
+            .and_then(|c| c.get("acto"))
+            .ok_or_else(|| Rechazo::Peticion("la apertura no se puede leer".into()))
+    }
+
+    /// La fase del asunto, según su apertura y el fin del procedimiento escrito.
+    fn fase(&self) -> Result<Fase, Rechazo> {
+        let escrito = self.apertura()?.get("modalidad").and_then(Value::as_str) == Some("procedimiento_escrito");
+        let efecto = self
+            .del_tipo("fin_procedimiento_escrito")
+            .next()
+            .map(|f| f.contenido.and_then(|c| c.get("efecto")).and_then(Value::as_str));
+        Ok(match (escrito, efecto) {
+            (false, _) => Fase::Sesion,
+            (true, None) => Fase::Escrito,
+            (true, Some(Some("decae"))) => Fase::Decae,
+            (true, Some(_)) => Fase::Sesion,
+        })
+    }
+
+    /// Si una apertura de votación es de la sesión: el asunto se abrió en
+    /// sesión, o va después del fin del procedimiento escrito.
+    fn en_sesion(&self, v: &Leida<'_>) -> bool {
+        let escrito = self
+            .apertura()
+            .is_ok_and(|a| a.get("modalidad").and_then(Value::as_str) == Some("procedimiento_escrito"));
+        !escrito
+            || self
+                .del_tipo("fin_procedimiento_escrito")
+                .next()
+                .is_some_and(|f| v.n > f.n)
+    }
+
+    /// El cierre de la ronda de una apertura de votación, si lo tiene.
+    fn cierre_de(&self, v: &Leida<'_>) -> Option<&Leida<'a>> {
+        let ronda = ronda_de(v);
+        self.del_tipo("cierre")
+            .find(|c| c.n > v.n && c.contenido.and_then(|c| c.get("ronda")).and_then(Value::as_i64) == Some(ronda))
     }
 
     fn sellado(&self, fase: &str) -> bool {
