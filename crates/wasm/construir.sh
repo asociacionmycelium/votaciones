@@ -41,4 +41,6 @@ for linea in sys.stdin:
 rm -rf "$salida"
 # Sin los nombres de las funciones: no hacen falta para usarlo y son la mitad del tamaño.
 wasm-bindgen --target web --remove-name-section --out-dir "$salida" "$wasm"
-(cd "$salida" && sha256sum votaciones_wasm_bg.wasm | tee votaciones_wasm_bg.wasm.sha256)
+# sha256sum o, en macOS, shasum: los dos escriben «hash  fichero».
+if command -v sha256sum >/dev/null; then suma=(sha256sum); else suma=(shasum -a 256); fi
+(cd "$salida" && "${suma[@]}" votaciones_wasm_bg.wasm | tee votaciones_wasm_bg.wasm.sha256)

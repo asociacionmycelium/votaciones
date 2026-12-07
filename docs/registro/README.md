@@ -365,7 +365,9 @@ La prueba de Node carga el mismo pegamento que el navegador (`wasm-bindgen --tar
 - la huella de cada acto firmado con passkey es el `challenge` que escribió el script de Python;
 - una entrada que no vale da un error de JavaScript, no un pánico.
 
-La aleatoriedad que piden las dependencias del esquema la da `crypto.getRandomValues`. El `.wasm` no lleva las rutas de la máquina que lo construye, y `construir.sh` escribe su SHA-256. Todavía no se ha comprobado que dos máquinas den el mismo hash.
+La aleatoriedad que piden las dependencias del esquema la da `crypto.getRandomValues`. El `.wasm` no lleva las rutas de la máquina que lo construye, y `construir.sh` escribe su SHA-256.
+
+**La página de verificación sin conexión** ([`interfaz/`](../../interfaz/README.md), D30) lleva este mismo `.wasm` dentro de un solo fichero HTML, que no se puede conectar a nada. Su SHA-256 y el del `.wasm` están en `interfaz/SHA256SUMS`. `interfaz/construir.sh --comprobar` reconstruye y compara: lo hacen el hook `pre-push` y el CI, en Linux x64 y en macOS arm64.
 
 **Qué tiene de ejemplo:**
 - Las claves, el certificado, la AC y los nonces salen de una semilla publicada en el script, para que se pueda reproducir. **No son secretos**, y en producción todo eso es aleatorio.

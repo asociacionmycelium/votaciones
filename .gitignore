@@ -29,3 +29,6 @@ target/
 *.sqlite
 *.sqlite3
 *.db
+
+# Interfaz: las dependencias de npm solo comprueban tipos (D30)
+node_modules/

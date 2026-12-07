@@ -1,0 +1,9 @@
+{
+  "name": "votaciones-interfaz",
+  "private": true,
+  "description": "Solo comprueba los tipos de la interfaz (D30): no construye nada de lo que se publica",
+  "license": "AGPL-3.0-or-later",
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

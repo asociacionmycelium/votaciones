@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{CSP}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Verificar un acuerdo</title>
+<style>
+:root {
+  --papel: #f6f8f7;
+  --tinta: #182531;
+  --tinta-suave: #4a5a68;
+  --regla: #cfd8d5;
+  --bien: #1d6b47;
+  --mal: #a12a2e;
+  --aviso: #6f5300;
+  --foco: #2457a6;
+  --texto: "Charter", "Bitstream Charter", "Iowan Old Style", "Sitka Text", "Source Serif 4", Cambria, Georgia, serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html { background: var(--papel); color: var(--tinta); }
+html.soltando { outline: 3px dashed var(--foco); outline-offset: -12px; }
+body {
+  margin: 0 auto;
+  max-width: 44rem;
+  padding: 3rem 1.25rem 4rem;
+  font: 1.0625rem/1.6 var(--texto);
+}
+h1 { font-size: 2.1rem; line-height: 1.15; font-weight: 700; margin: 0 0 .75rem; letter-spacing: -.01em; }
+h2 { font-size: 1.3rem; margin: 2.5rem 0 .75rem; font-weight: 700; }
+h3 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; font-weight: 700; }
+p { margin: 0 0 1rem; }
+.entrada { color: var(--tinta-suave); max-width: 38rem; }
+code, .huella { font-family: var(--mono); font-size: .8125rem; }
+
+.ficheros { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--regla); }
+.ficheros > li { padding: 1rem 0; border-bottom: 1px solid var(--regla); display: grid; gap: .35rem; }
+.ficheros label { font-weight: 700; }
+.ficheros .para { color: var(--tinta-suave); font-size: .9375rem; }
+.ficheros .fila { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
+.info { display: grid; gap: .1rem; min-width: 0; }
+.info .nombre { font-weight: 600; overflow-wrap: anywhere; }
+.info .huella { color: var(--tinta-suave); overflow-wrap: anywhere; }
+.info .vacio { color: var(--tinta-suave); font-style: italic; }
+input[type="file"] { font: inherit; font-size: .9375rem; max-width: 100%; }
+button {
+  font: inherit; font-size: .9375rem; color: var(--tinta); background: transparent;
+  border: 1px solid var(--tinta-suave); border-radius: 3px; padding: .15rem .6rem; cursor: pointer;
+}
+:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
+
+#estado { margin-top: 1rem; color: var(--tinta-suave); font-size: .9375rem; }
+
+#resultado { margin-top: 2rem; }
+.sello {
+  display: inline-block;
+  margin: .5rem 0 1.25rem;
+  padding: .45rem 1.4rem .5rem;
+  font-size: 2rem; font-weight: 700; letter-spacing: .02em;
+  border: 3px double currentColor; border-radius: 6px;
+  transform: rotate(-2deg);
+  animation: estampar .28s ease-out both;
+}
+.sello.bien { color: var(--bien); }
+.sello.mal { color: var(--mal); }
+@keyframes estampar { from { transform: rotate(-2deg) scale(1.12); opacity: 0; } to { transform: rotate(-2deg) scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .sello { animation: none; } }
+.resumen { font-size: 1.125rem; }
+.fallos, .avisos, .ok ul { padding-left: 1.4rem; margin: 0 0 1rem; }
+.fallos li, .avisos li, .ok li { margin: .3rem 0; overflow-wrap: anywhere; }
+.fallos li { color: var(--mal); }
+.fallos li.primero { font-weight: 700; }
+.avisos li { color: var(--aviso); }
+.nota { color: var(--tinta-suave); font-size: .9375rem; margin-bottom: .4rem; }
+details.ok { margin-top: 1.5rem; }
+details.ok summary { cursor: pointer; font-weight: 700; }
+
+footer { margin-top: 3.5rem; padding-top: 1rem; border-top: 1px solid var(--regla); color: var(--tinta-suave); font-size: .9375rem; }
+footer .huella { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
+
+@media (max-width: 30rem) {
+  body { padding-top: 2rem; }
+  h1 { font-size: 1.75rem; }
+  .sello { font-size: 1.6rem; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>Verificar un acuerdo</h1>
+<p class="entrada">Comprueba la exportación de un asunto: que nadie ha cambiado, quitado ni añadido nada, que cada firma vale y que el resultado es el que dan las reglas del órgano. Los ficheros no salen de este ordenador.</p>
+
+<h2>Los ficheros</h2>
+<p class="entrada">Elígelos aquí o suéltalos en cualquier parte de la página.</p>
+<ul class="ficheros">
+  <li>
+    <label for="fichero-exportacion">La exportación del asunto</label>
+    <span class="para">El fichero JSON que descargó cada miembro o que publica la organización.</span>
+    <div class="fila"><input type="file" id="fichero-exportacion" accept=".json,application/json"></div>
+    <div class="info" id="info-exportacion" aria-live="polite"></div>
+  </li>
+  <li>
+    <label for="fichero-acta">El acta</label>
+    <span class="para">Opcional. Si se da, se comprueba que es la del registro.</span>
+    <div class="fila"><input type="file" id="fichero-acta" accept=".txt,text/plain"><button type="button" id="quitar-acta" hidden>Quitar el acta</button></div>
+    <div class="info" id="info-acta" aria-live="polite"></div>
+  </li>
+  <li>
+    <label for="fichero-confianza">Las autoridades de confianza</label>
+    <span class="para">Opcional. Sin este fichero no vale ninguna firma con certificado.</span>
+    <div class="fila"><input type="file" id="fichero-confianza" accept=".json,application/json"><button type="button" id="quitar-confianza" hidden>Quitar el fichero de confianza</button></div>
+    <div class="info" id="info-confianza" aria-live="polite"></div>
+  </li>
+</ul>
+<p id="estado" role="status">Cargando el verificador…</p>
+
+<section id="resultado" aria-live="polite" aria-label="Resultado de la verificación" hidden></section>
+</main>
+
+<footer>
+  <p>Esta página es el verificador de votaciones {{VERSION}} en WebAssembly. No se conecta a nada: su política de seguridad no le deja. Para saber que es la publicada, compara el SHA-256 de este fichero con el de <code>interfaz/SHA256SUMS</code> en el repositorio (<code>sha256sum verificar.html</code>).
+  <span class="huella">SHA-256 del verificador que lleva dentro: {{SHA_NUCLEO}}</span></p>
+</footer>
+<script type="application/octet-stream" id="nucleo">{{NUCLEO}}</script>
+<script type="module">{{MODULO}}</script>
+</body>
+</html>
