@@ -17,6 +17,11 @@ La Asociación Mycelium promueve la plataforma y es su primera organización usu
 
 Si trabajas en un clon local con los repositorios hermanos, son `../documentos` y `../transparencia`.
 
+## Qué espera de este repositorio
+| Épica | Para qué la espera | Al cerrarla |
+|---|---|---|
+| #1 (primer acuerdo de extremo a extremo) | La prueba de P-014: un acuerdo ficticio con los tres cargos de su Junta, antes de llevar P-014 a la Junta | Avisa a la persona, para que la organización pase su seguimiento de la prueba de P-014 de «Esperando a otro» a «Por hacer» |
+
 ## Cómo usarlo
 1. Lee los artículos en la fuente; cita el artículo y la fuente si lo usas en una issue o en una conversación.
 2. Si una regla de Mycelium no cabe en la configuración prevista (`docs/requisitos.md`), no la programes como caso especial: propón una opción genérica nueva (un requisito R nuevo o una opción de uno existente) y anótala en `docs/decisiones.md`.

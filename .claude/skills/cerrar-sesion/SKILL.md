@@ -58,7 +58,7 @@ Haz esto antes de consolidar, porque estos ficheros también son trabajo de la s
     ```
 
     El `id` de la hija sale de `gh api repos/asociacionmycelium/votaciones/issues/<n> --jq .id`. Si la hija tiene más prioridad que la épica, sube la de la épica.
-  - *Al cerrar una hija*, si era la última abierta, lee el «Se cierra cuando» de su épica. Si se cumple, ciérrala con un comentario de qué se consiguió. Si no, el último comentario de la épica acaba con la frase fija de lo que espera. Una épica **no** se cierra solo porque no le queden hijas. Si la hija cerrada era la de más prioridad, ajusta la de la épica a la de la hija más alta que quede.
+  - *Al cerrar una hija*, si era la última abierta, lee el «Se cierra cuando» de su épica. Si se cumple, ciérrala con un comentario de qué se consiguió, y mira en `instancia-mycelium` («Qué espera de este repositorio») si una organización usuaria espera esa épica: si la espera, díselo a la persona para que lo mueva en el seguimiento de esa organización. Si no, el último comentario de la épica acaba con la frase fija de lo que espera. Una épica **no** se cierra solo porque no le queden hijas. Si la hija cerrada era la de más prioridad, ajusta la de la épica a la de la hija más alta que quede.
 - **Lo privado** (preferencias personales, datos que no se publican) → `CLAUDE.local.md`, que git ignora. Nunca a un fichero versionado.
 
 ## 2. Lo legal está cotejado y el producto sigue siendo genérico
