@@ -33,6 +33,7 @@ import { fechaDeActo, huellaDe } from "../firmar/firma.js";
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const ORGANO = "junta_de_prueba";
 const ASUNTO = "A-7";
+const TITULO = "Comprar sillas para la sala de reuniones (prueba)";
 const TEXTO = "Se acuerda comprar seis sillas para la sala de reuniones, por un máximo de 600 euros.";
 const ESPERA_CAPA = 4 * 60_000;
 const ESPERA_PAGINA = 30_000;
@@ -63,6 +64,12 @@ function requerida(nombre) {
 }
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Una fecha para un campo `datetime-local`, en la hora local (Chrome usa la misma zona). */
+function fechaLocal(d) {
+  const dos = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}T${dos(d.getHours())}:${dos(d.getMinutes())}:${dos(d.getSeconds())}`;
+}
 
 /** Un puerto local libre en este momento. */
 function puertoLibre() {
@@ -370,8 +377,8 @@ const tipos = (exp) => (exp?.entradas ?? []).map((e) => e.cabecera.tipo);
  * @param {Pestana} pestana
  * @param {string} quien
  */
-async function prepararYFirmar(pestana, quien) {
-  await pestana.clic("#boton-preparar");
+async function prepararYFirmar(pestana, quien, { boton = "#boton-preparar", esperado = "Registrado" } = {}) {
+  await pestana.clic(boton);
   const huella = await esperar(`la huella del acto de ${quien}`, ESPERA_PAGINA, async () => {
     const visible = await pestana.evaluar(`!document.getElementById("revisar").hidden`);
     if (!visible) {
@@ -383,6 +390,9 @@ async function prepararYFirmar(pestana, quien) {
   });
   const acto = JSON.parse(await pestana.texto("acto-json"));
   assert.equal(huella, huellaDe(nucleo, acto).hex, `${quien}: la huella enseñada no es la del acto enseñado`);
+  const resumen = await pestana.evaluar(
+    `[...document.querySelectorAll("#resumen-acto p")].map((p) => p.textContent)`,
+  );
   await pestana.clic("#boton-firmar");
   const sello = await esperar(`el resultado de ${quien}`, ESPERA_PAGINA, async () => {
     const e = await pestana.estado();
@@ -391,11 +401,13 @@ async function prepararYFirmar(pestana, quien) {
       `document.getElementById("resultado").hidden ? "" : (document.querySelector("#resultado .sello")?.textContent ?? "")`,
     );
   });
-  if (sello !== "Registrado") throw new Error(`${quien}: «${sello}»: ${await pestana.texto("resultado")}`);
   const resultado = await pestana.texto("resultado");
-  assert.match(resultado, new RegExp(`con la huella ${huella}`), `${quien}: ${resultado}`);
-  paso(`${quien}: registrado (${huella.slice(0, 16)}…)`);
-  return acto;
+  if (sello !== esperado) throw new Error(`${quien}: «${sello}»: ${resultado}`);
+  if (esperado === "Registrado") {
+    assert.match(resultado, new RegExp(`con la huella ${huella}`), `${quien}: ${resultado}`);
+    paso(`${quien}: registrado (${huella.slice(0, 16)}…)`);
+  }
+  return { acto, resumen, resultado };
 }
 
 /**
@@ -446,44 +458,58 @@ async function principal() {
       await pestana.evaluar(`document.getElementById("seudonimo").value = ${JSON.stringify(m)}`);
       await pestana.clic("#boton-alta");
       await pestana.esperarEstado(`la passkey de ${m}`, (e) => e.startsWith(`Passkey creada para ${m}`));
-      credenciales[m] = JSON.parse(await pestana.texto("credencial"));
-      assert.equal(credenciales[m].alg, "ES256");
+      const envio = JSON.parse(await pestana.texto("credencial"));
+      assert.equal(envio.miembro, m);
+      assert.equal(envio.credencial.alg, "ES256");
+      credenciales[m] = envio;
     }
     paso("tres passkeys creadas en la página");
 
-    // La apertura: un minuto de deliberación y uno de votación, el mínimo de las
-    // reglas, con un margen.
+    // La apertura, con el formulario: un minuto de deliberación y uno de
+    // votación, el mínimo de las reglas, con un margen. Cada fila del censo
+    // recibe lo que dio «Crear mi passkey» a cada miembro.
+    await pestana.navegar(urlFirmar);
+    await pestana.esperarEstado("el formulario de apertura", (e) => e.startsWith("Listo. El asunto no está abierto"));
     const ahora = Date.now();
-    const yamlReglas = readFileSync(reglas);
-    const apertura = {
-      formato: "votaciones/v1/acto",
-      organo: ORGANO,
-      asunto: ASUNTO,
-      tipo: "apertura",
-      miembro: "M1",
-      fecha: fechaDeActo(new Date(ahora)),
-      asunto_detalle: { tipo_de_asunto: "acuerdo", titulo: "Comprar sillas para la sala de reuniones (prueba)" },
-      modalidad: "procedimiento_escrito",
-      calendario: {
-        deliberacion_hasta: fechaDeActo(new Date(ahora + 65_000)),
-        votacion_hasta: fechaDeActo(new Date(ahora + 130_000)),
-      },
-      reglas: { fichero: basename(reglas), sha256: sha256(yamlReglas).toString("hex"), version_esquema: 1 },
-      instancia: { origen, rp_id: "localhost" },
-      deliberacion: { herramienta: "manual", hilo: null },
-      censo: [
-        ["M1", "presidencia"],
-        ["M2", "secretaria"],
-        ["M3", "tesoreria"],
-      ].map(([miembro, cargo]) => ({ miembro, cargo, voto: true, credenciales: [credenciales[miembro]] })),
-    };
+    const deliberacionHasta = new Date(Math.ceil((ahora + 65_000) / 1000) * 1000);
+    const votacionHasta = new Date(deliberacionHasta.getTime() + 65_000);
+    const cargos = { M1: "presidencia", M2: "secretaria", M3: "tesoreria" };
     await pestana.evaluar(`(() => {
-      const t = document.getElementById("acto-pegado");
-      t.value = ${JSON.stringify(JSON.stringify(apertura, null, 2))};
+      const poner = (id, valor) => { const e = document.getElementById(id); e.value = valor; e.dispatchEvent(new Event("input")); };
+      poner("abrir-titulo", ${JSON.stringify(TITULO)});
+      poner("abrir-tipo", "acuerdo");
+      poner("abrir-deliberacion", ${JSON.stringify(fechaLocal(deliberacionHasta))});
+      poner("abrir-votacion", ${JSON.stringify(fechaLocal(votacionHasta))});
+      const envios = ${JSON.stringify(Object.values(credenciales).map((e) => JSON.stringify(e, null, 2)))};
+      const cargos = ${JSON.stringify(Object.values(cargos))};
+      const filas = [...document.querySelectorAll("#abrir-censo .censo-fila")];
+      if (filas.length !== 3) throw new Error("el formulario propone " + filas.length + " filas, no 3");
+      filas.forEach((fila, i) => {
+        const envio = fila.querySelector(".envio");
+        envio.value = envios[i];
+        envio.dispatchEvent(new Event("input"));
+        fila.querySelector(".cargo").value = cargos[i];
+      });
+      document.getElementById("abrir-quien").value = "M1";
       return true;
     })()`);
-    const mostrada = await prepararYFirmar(pestana, "apertura (M1)");
-    assert.deepEqual(mostrada, apertura, "la página no enseña la apertura que se pegó");
+    const { acto: apertura, resumen } = await prepararYFirmar(pestana, "apertura (M1)", { boton: "#boton-abrir" });
+    assert.match(resumen[0], new RegExp(`^M1 abre el asunto «${TITULO.replace(/[()]/g, "\\$&")}» \\(acuerdo\\) por procedimiento escrito\\.$`), resumen[0]);
+    assert.ok(resumen.includes("Censo: M1 (presidencia); M2 (secretaria); M3 (tesoreria)."), resumen.join("\n"));
+    assert.deepEqual(apertura.calendario, {
+      deliberacion_hasta: fechaDeActo(deliberacionHasta),
+      votacion_hasta: fechaDeActo(votacionHasta),
+    });
+    assert.deepEqual(apertura.reglas, {
+      fichero: basename(reglas),
+      sha256: sha256(readFileSync(reglas)).toString("hex"),
+      version_esquema: 1,
+    });
+    assert.deepEqual(apertura.instancia, { origen, rp_id: "localhost" });
+    assert.deepEqual(
+      apertura.censo,
+      ["M1", "M2", "M3"].map((m) => ({ miembro: m, cargo: cargos[m], voto: true, credenciales: [credenciales[m].credencial] })),
+    );
     await asunto.propuesta(TEXTO);
     assert.deepEqual(tipos(await asunto.exportacion()), ["apertura", "version_propuesta"]);
 
@@ -499,8 +525,10 @@ async function principal() {
       const texto = await esperar(`el texto que vota ${miembro}`, ESPERA_PAGINA, () => pestana.texto("texto-voto"));
       assert.equal(texto, TEXTO, `${miembro} no ve el texto propuesto`);
       await pestana.clic(`input[name="opcion"][value="${opcion}"]`);
-      const acto = await prepararYFirmar(pestana, `voto de ${miembro}`);
+      const { acto, resumen } = await prepararYFirmar(pestana, `voto de ${miembro}`);
       assert.equal(acto.opcion, opcion);
+      const nombre = { a_favor: "A favor", en_contra: "En contra" }[opcion];
+      assert.deepEqual(resumen, [`${miembro} vota «${nombre}» en la ronda 1, sobre el texto de arriba.`]);
     }
 
     // Y la cierra al terminar la votación, con el acta.
@@ -516,6 +544,13 @@ async function principal() {
       await pestana.clic(`input[name="papel"][value="${papel}"]`);
       await prepararYFirmar(pestana, `firma del acta de ${miembro} (${papel})`);
     }
+
+    // Con la votación cerrada, la página explica por qué no entra un voto.
+    await elegir(pestana, urlFirmar, "M3", "voto");
+    await pestana.clic(`input[name="opcion"][value="a_favor"]`);
+    const { resultado: rechazo } = await prepararYFirmar(pestana, "voto tardío de M3", { esperado: "No registrado" });
+    assert.match(rechazo, /La votación ya se cerró: tu voto no entra\./, rechazo);
+    paso("un voto con la votación cerrada: la página dice por qué no entra");
 
     const exp = await asunto.exportacion();
     assert.deepEqual(tipos(exp), [
@@ -535,11 +570,34 @@ async function principal() {
     assert.equal(cierre.resultado, "adoptado");
     const acta = await asunto.acta();
 
+    // Las descargas de la página dan los mismos bytes que la instancia.
+    const descargas = join(temporal, "descargas");
+    mkdirSync(descargas, { recursive: true });
+    await cdp.enviar("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: descargas });
+    const descargado = {};
+    for (const [boton, fichero, ruta] of [
+      ["#boton-descargar-exportacion", `${ORGANO}-${ASUNTO}-exportacion.json`, "exportacion"],
+      ["#boton-descargar-acta", `${ORGANO}-${ASUNTO}-acta.txt`, "acta"],
+    ]) {
+      await pestana.clic(boton);
+      descargado[ruta] = await esperar(`la descarga de ${fichero}`, ESPERA_PAGINA, () => {
+        try {
+          return readFileSync(join(descargas, fichero));
+        } catch {
+          return false;
+        }
+      });
+      const original = Buffer.from(await (await fetch(`${base}/v1/organos/${ORGANO}/asuntos/${ASUNTO}/${ruta}`)).arrayBuffer());
+      assert.ok(descargado[ruta].equals(original), `${fichero}: no son los bytes de la instancia`);
+    }
+    assert.equal(descargado.acta.toString("utf8"), acta);
+    paso("la exportación y el acta, descargadas desde la página");
+
     const salida = process.env.VOTACIONES_NAVEGADOR_SALIDA;
     const dirFicheros = salida ? resolve(salida) : join(temporal, "salida");
     mkdirSync(dirFicheros, { recursive: true });
-    writeFileSync(join(dirFicheros, "exportacion.json"), JSON.stringify(exp, null, 2));
-    writeFileSync(join(dirFicheros, "acta.txt"), acta);
+    writeFileSync(join(dirFicheros, "exportacion.json"), descargado.exportacion);
+    writeFileSync(join(dirFicheros, "acta.txt"), descargado.acta);
 
     // La página de verificación sin conexión, abierta como fichero.
     await pestana.navegar(pathToFileURL(join(raiz, "target/interfaz/verificar.html")).href);

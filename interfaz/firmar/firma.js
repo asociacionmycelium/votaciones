@@ -375,3 +375,324 @@ export function entradaConHuella(exportacion, nucleo, huellaHex) {
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Abrir un asunto con un formulario (#20): lo que manda cada miembro al crear
+// su passkey, los plazos de las reglas y la apertura.
+
+/**
+ * Lo que da `GET /v1/organos/{organo}`: la instancia, sus algoritmos y las
+ * reglas del órgano.
+ * @typedef {object} InfoOrgano
+ * @property {string} organo
+ * @property {{ origen: string, rp_id: string }} instancia
+ * @property {string[]} algoritmos
+ * @property {{ fichero: string, yaml: string, version_esquema: number, cargos: string[],
+ *   tipos_de_asunto: Record<string, { se_vota: boolean, admite_procedimiento_escrito: boolean }>,
+ *   procedimiento_escrito: { permitido: boolean, plazos_minimos: { deliberacion: string, votacion: string } | null } }} reglas
+ */
+
+/**
+ * Lo que «Crear mi passkey» da para mandar a quien abre el asunto: el
+ * seudónimo con su credencial.
+ *
+ * @param {string} miembro
+ * @param {Record<string, string>} credencial
+ */
+export function envioDeAlta(miembro, credencial) {
+  return { miembro, credencial };
+}
+
+/**
+ * Lee lo que ha mandado un miembro: `{miembro, credencial}`, o solo la
+ * credencial. Comprueba que la credencial es una passkey ES256.
+ *
+ * @param {string} texto
+ * @returns {{ miembro: string | null, credencial: Record<string, string> }}
+ */
+export function leerEnvioDeAlta(texto) {
+  let valor;
+  try {
+    valor = JSON.parse(texto);
+  } catch {
+    throw new Error("no es lo que da «Crear mi passkey»: pégalo entero, con las llaves");
+  }
+  const credencial = valor?.credencial ?? valor;
+  const miembro = typeof valor?.miembro === "string" && valor?.credencial ? valor.miembro : null;
+  if (
+    credencial?.metodo !== "webauthn" ||
+    typeof credencial.id !== "string" ||
+    typeof credencial.clave_publica !== "string" ||
+    typeof credencial.alg !== "string"
+  ) {
+    throw new Error("no es lo que da «Crear mi passkey»: falta la credencial");
+  }
+  return {
+    miembro,
+    credencial: { metodo: "webauthn", id: credencial.id, alg: credencial.alg, clave_publica: credencial.clave_publica },
+  };
+}
+
+/**
+ * Los segundos de una duración ISO 8601 de las reglas (`PT72H`, `P5D`, `P2W`,
+ * `P1DT12H`), como `duracion_segundos` del núcleo.
+ *
+ * @param {string} texto
+ * @returns {number}
+ */
+export function segundosDeDuracion(texto) {
+  const m = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(texto);
+  if (!m || m.slice(1).every((x) => x === undefined) || /T$/.test(texto)) {
+    throw new Error(`la duración «${texto}» de las reglas no se puede leer`);
+  }
+  const [w, d, h, min, s] = m.slice(1).map((x) => Number(x ?? 0));
+  return w * 604800 + d * 86400 + h * 3600 + min * 60 + s;
+}
+
+/**
+ * Una duración en palabras: «1 minuto», «3 días y 2 horas».
+ *
+ * @param {number} segundos
+ */
+export function duracionLegible(segundos) {
+  /** @type {[number, string, string][]} */
+  const unidades = [
+    [86400, "día", "días"],
+    [3600, "hora", "horas"],
+    [60, "minuto", "minutos"],
+    [1, "segundo", "segundos"],
+  ];
+  const partes = [];
+  let resto = segundos;
+  for (const [n, una, varias] of unidades) {
+    const q = Math.floor(resto / n);
+    if (q) partes.push(`${q} ${q === 1 ? una : varias}`);
+    resto -= q * n;
+  }
+  if (partes.length === 0) return "0 segundos";
+  return partes.length === 1 ? partes[0] : `${partes.slice(0, -1).join(", ")} y ${partes[partes.length - 1]}`;
+}
+
+/**
+ * Los plazos mínimos del procedimiento escrito, en segundos, o null si las
+ * reglas no los ponen.
+ *
+ * @param {InfoOrgano} info
+ * @returns {{ deliberacion: number, votacion: number } | null}
+ */
+export function plazosMinimosDe(info) {
+  const p = info.reglas.procedimiento_escrito.plazos_minimos;
+  return p ? { deliberacion: segundosDeDuracion(p.deliberacion), votacion: segundosDeDuracion(p.votacion) } : null;
+}
+
+/**
+ * Lo que se rellena en el formulario de apertura.
+ * @typedef {object} FormularioApertura
+ * @property {string} asunto
+ * @property {string} titulo
+ * @property {string} tipoDeAsunto
+ * @property {Date} deliberacionHasta
+ * @property {Date} votacionHasta
+ * @property {string} abre el seudónimo de quien abre
+ * @property {{ miembro: string, cargo: string | null, voto: boolean, credencial: Record<string, string> }[]} censo
+ */
+
+/**
+ * La apertura de un asunto por procedimiento escrito, desde el formulario
+ * (`docs/registro/README.md`, «Tipos de entrada»). Comprueba antes lo que se
+ * puede comprobar sin el servidor: el tipo de asunto, el censo y los plazos
+ * mínimos de las reglas. El SHA-256 de las reglas lo calcula la página del
+ * YAML que le da la instancia.
+ *
+ * @param {FormularioApertura} f
+ * @param {InfoOrgano} info
+ * @param {string} sha256Reglas
+ * @param {Date} ahora
+ * @returns {Record<string, Json>}
+ */
+export function aperturaDesdeFormulario(f, info, sha256Reglas, ahora) {
+  const titulo = f.titulo.trim();
+  if (!titulo) throw new Error("falta el título del asunto");
+  if (!f.asunto.trim()) throw new Error("falta el identificador del asunto en la dirección");
+  if (!info.reglas.procedimiento_escrito.permitido) {
+    throw new Error("las reglas del órgano no permiten el procedimiento escrito: pega la apertura en «Otro acto»");
+  }
+  const tipo = info.reglas.tipos_de_asunto[f.tipoDeAsunto];
+  if (!tipo) throw new Error("elige el tipo de asunto");
+  if (!tipo.admite_procedimiento_escrito) {
+    throw new Error(`las reglas no dejan decidir un asunto de tipo «${f.tipoDeAsunto}» por escrito`);
+  }
+
+  if (f.censo.length === 0) throw new Error("el censo está vacío: añade a cada miembro");
+  const vistos = new Set();
+  for (const m of f.censo) {
+    if (!m.miembro.trim()) throw new Error("hay un miembro sin seudónimo en el censo");
+    if (vistos.has(m.miembro)) throw new Error(`${m.miembro} está dos veces en el censo`);
+    vistos.add(m.miembro);
+    if (m.cargo !== null && !info.reglas.cargos.includes(m.cargo)) {
+      throw new Error(`el cargo «${m.cargo}» de ${m.miembro} no está en las reglas`);
+    }
+    if (!info.algoritmos.includes(m.credencial.alg)) {
+      throw new Error(`la passkey de ${m.miembro} usa ${m.credencial.alg}, que esta instancia no acepta`);
+    }
+  }
+  if (!vistos.has(f.abre)) throw new Error("quien abre el asunto tiene que estar en el censo");
+
+  const fecha = fechaDeActo(ahora);
+  const desde = Date.parse(fecha);
+  const delib = f.deliberacionHasta.getTime();
+  const vot = f.votacionHasta.getTime();
+  if (Number.isNaN(delib) || Number.isNaN(vot)) throw new Error("faltan las fechas de la deliberación y de la votación");
+  const minimos = plazosMinimosDe(info);
+  if (minimos && delib - desde < minimos.deliberacion * 1000) {
+    throw new Error(`la deliberación dura menos que el mínimo de las reglas (${duracionLegible(minimos.deliberacion)})`);
+  }
+  if (vot <= delib) throw new Error("la votación tiene que acabar después de la deliberación");
+  if (minimos && vot - delib < minimos.votacion * 1000) {
+    throw new Error(`la votación dura menos que el mínimo de las reglas (${duracionLegible(minimos.votacion)})`);
+  }
+
+  return {
+    formato: "votaciones/v1/acto",
+    organo: info.organo,
+    asunto: f.asunto,
+    tipo: "apertura",
+    miembro: f.abre,
+    fecha,
+    asunto_detalle: { tipo_de_asunto: f.tipoDeAsunto, titulo },
+    modalidad: "procedimiento_escrito",
+    calendario: {
+      deliberacion_hasta: fechaDeActo(f.deliberacionHasta),
+      votacion_hasta: fechaDeActo(f.votacionHasta),
+    },
+    reglas: { fichero: info.reglas.fichero, sha256: sha256Reglas, version_esquema: info.reglas.version_esquema },
+    instancia: { origen: info.instancia.origen, rp_id: info.instancia.rp_id },
+    deliberacion: { herramienta: "manual", hilo: null },
+    censo: f.censo.map((m) => ({
+      miembro: m.miembro,
+      ...(m.cargo === null ? {} : { cargo: m.cargo }),
+      voto: m.voto,
+      credenciales: [m.credencial],
+    })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Lo que se firma, en una frase, y los errores en palabras sencillas (#20).
+
+/** Los nombres de cada opción de voto, para quien firma. */
+export const NOMBRES_DE_OPCION = /** @type {Record<string, string>} */ ({
+  a_favor: "A favor",
+  en_contra: "En contra",
+  abstencion: "Abstención",
+  bloqueo: "Bloqueo",
+});
+
+/**
+ * Una fecha del registro (RFC 3339 en UTC) en la hora local y en UTC.
+ *
+ * @param {string} iso
+ */
+export function fechaLegible(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const local = d.toLocaleString("es-ES", { dateStyle: "long", timeStyle: "medium" });
+  return `${local} (${iso})`;
+}
+
+/**
+ * Lo que firma quien firma, en una o varias frases. Sale del mismo acto que se
+ * firma: no se fía de nada más.
+ *
+ * @param {Json} acto
+ * @returns {string[]}
+ */
+export function resumenDeActo(acto) {
+  const quien = String(acto?.miembro ?? "?");
+  switch (acto?.tipo) {
+    case "apertura": {
+      const censo = (Array.isArray(acto.censo) ? acto.censo : []).map(
+        (/** @type {Json} */ m) => `${m.miembro}${m.cargo ? ` (${m.cargo})` : ""}${m.voto === false ? ", sin voto" : ""}`,
+      );
+      const modalidad = acto.modalidad === "procedimiento_escrito" ? "por procedimiento escrito" : `en modalidad «${acto.modalidad}»`;
+      const lineas = [`${quien} abre el asunto «${acto.asunto_detalle?.titulo ?? acto.asunto}» (${acto.asunto_detalle?.tipo_de_asunto ?? "?"}) ${modalidad}.`];
+      if (acto.calendario?.deliberacion_hasta) lineas.push(`Se delibera hasta el ${fechaLegible(acto.calendario.deliberacion_hasta)}.`);
+      if (acto.calendario?.votacion_hasta) lineas.push(`Se vota hasta el ${fechaLegible(acto.calendario.votacion_hasta)}.`);
+      lineas.push(`Censo: ${censo.join("; ")}.`);
+      lineas.push(`Reglas: ${acto.reglas?.fichero ?? "?"} (SHA-256 ${acto.reglas?.sha256 ?? "?"}).`);
+      return lineas;
+    }
+    case "voto":
+      return [`${quien} vota «${NOMBRES_DE_OPCION[acto.opcion] ?? acto.opcion}» en la ronda ${acto.ronda}, sobre el texto de arriba.`];
+    case "oposicion":
+      return [`${quien} se opone a que el asunto se decida por procedimiento escrito.`];
+    case "conflicto":
+      return [`${quien} declara un conflicto de intereses en este asunto: no delibera ni vota en él.`];
+    case "asistencia":
+      return [`${quien} firma que asiste a la sesión convocada.`];
+    case "retirada":
+      return [`${quien} firma que se va de la sesión.`];
+    case "firma_acta":
+      return [
+        `${quien} firma el acta como ${acto.papel === "levanta" ? "quien la levanta" : acto.papel === "visa" ? "quien la visa" : `«${acto.papel}»`} (SHA-256 del acta ${acto.sha256_acta}).`,
+      ];
+    default:
+      return [`Acto «${acto?.tipo ?? "?"}» de ${quien}: léelo entero en el JSON antes de firmarlo.`];
+  }
+}
+
+/**
+ * Por qué la instancia no ha registrado el acto, en palabras sencillas, a
+ * partir de su respuesta (`crates/servidor/src/api.rs` y `aceptar.rs`).
+ *
+ * @param {number} estado el código HTTP
+ * @param {Json} cuerpo `{"error": …, "fallos": […]}`, o null
+ * @returns {string}
+ */
+export function mensajeDeRechazo(estado, cuerpo) {
+  const error = typeof cuerpo?.error === "string" ? cuerpo.error : "";
+  const fallos = Array.isArray(cuerpo?.fallos) ? cuerpo.fallos.map(String) : [];
+  const primero = fallos[0] ?? error;
+  if (estado === 422) {
+    if (/la ronda \d+ ya está cerrada/.test(primero)) return "La votación ya se cerró: tu voto no entra.";
+    if (/fuera de plazo/.test(primero)) return "La votación terminó antes de que llegara tu voto: no entra.";
+    if (/para otra instancia|no cita las reglas del órgano/.test(primero)) {
+      return "La apertura no es para esta instancia o no cita las reglas de este órgano: revísala antes de firmar otra vez.";
+    }
+    const alg = /una credencial de (\S+) usa (\S+), que esta instancia no acepta/.exec(primero);
+    if (alg) return `La passkey de ${alg[1]} usa ${alg[2]}, que esta instancia no acepta: tiene que crear otra.`;
+    return `La instancia no lo registra porque el registro dejaría de verificar: ${primero}`;
+  }
+  if (estado === 409) {
+    return "El asunto ha cambiado mientras preparabas tu acto, o ya estaba abierto. Vuelve a cargar la página y prepáralo otra vez.";
+  }
+  if (estado === 404) return "La instancia no conoce este órgano o este asunto: revisa la dirección de la página.";
+  if (estado === 400) return `La instancia dice que la petición no es válida: ${error || "sin motivo"}.`;
+  if (estado >= 500) return "La instancia ha fallado. No se ha registrado nada: prueba otra vez más tarde.";
+  return `La instancia responde ${estado}: ${error || "sin motivo"}.`;
+}
+
+/**
+ * Por qué la passkey no ha firmado, en palabras sencillas, según el nombre
+ * del error de WebAuthn.
+ *
+ * @param {unknown} e
+ * @returns {string}
+ */
+export function mensajeDePasskey(e) {
+  const nombre = e && typeof e === "object" && "name" in e ? String(e.name) : "";
+  switch (nombre) {
+    case "NotAllowedError":
+      return "La passkey no ha firmado: se ha cancelado, se ha acabado el tiempo, o en este dispositivo no hay una passkey de este miembro para esta instancia.";
+    case "InvalidStateError":
+      return "Este dispositivo ya tiene una passkey para esta instancia con esos datos.";
+    case "SecurityError":
+      return "El navegador no deja usar passkeys en esta dirección: hace falta https, o localhost para pruebas.";
+    case "NotSupportedError":
+      return "Este navegador o este dispositivo no admite passkeys ES256.";
+    case "AbortError":
+      return "Se ha cancelado la petición a la passkey.";
+    default:
+      return `La passkey no ha podido firmar: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}

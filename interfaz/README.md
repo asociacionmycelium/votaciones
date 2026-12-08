@@ -112,6 +112,9 @@ Sin línea de órdenes: guarda la página desde el navegador («Guardar como», 
 - Lee la exportación del asunto y arma el acto con el núcleo: la apertura y la cabeza del registro, el miembro y la fecha, y los campos de cada acto. Para un voto enseña el texto que se vota y comprueba su SHA-256; para el acta, el texto del acta y su SHA-256 calculado en la página.
 - Enseña el acto entero y su huella. La huella es el `challenge` de la passkey: si el navegador firmara otra cosa, la página no la envía.
 - Después de enviarlo, vuelve a leer la exportación, la verifica con el núcleo y busca el acto por su huella.
-- La apertura, y cualquier acto que la página no arma, se pega en JSON: la página lo enseña igual antes de firmarlo.
-- «Crear mi passkey» da la credencial pública (ES256) para el censo de la apertura.
+- Si el asunto no está abierto, quien lo abre lo hace con un formulario: título, tipo de asunto, las fechas de la deliberación y de la votación (con los plazos mínimos de las reglas) y el censo. Las reglas y la instancia las da `GET /v1/organos/{organo}`; la página calcula el SHA-256 de las reglas. El formulario arma aperturas por procedimiento escrito. Otra apertura, y cualquier acto que la página no arma, se pega en JSON: la página lo enseña igual antes de firmarlo.
+- «Crear mi passkey» da el seudónimo con su credencial pública (ES256), `{"miembro": …, "credencial": …}`, para mandarlo a quien abre el asunto. Quien abre lo pega en la fila de ese miembro.
+- Antes de firmar, la página dice en una frase qué se firma, con las fechas en la hora local y en UTC. El acto entero va debajo, plegado.
+- Si la instancia rechaza el acto, o la passkey no firma, la página dice por qué en palabras sencillas. Lo que respondió la instancia queda plegado debajo.
+- «Descargar la exportación» y «Descargar el acta» bajan los ficheros para la página de verificación sin conexión.
 - No protege de una página cambiada: eso se comprueba con el hash, y se detecta después en el registro y con la página de verificación sin conexión, que no sirve la instancia.

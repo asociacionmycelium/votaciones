@@ -12,6 +12,15 @@ import { dirname, join } from "node:path";
 import {
   ACTOS_DE_MIEMBRO,
   aperturaDe,
+  aperturaDesdeFormulario,
+  duracionLegible,
+  envioDeAlta,
+  leerEnvioDeAlta,
+  mensajeDePasskey,
+  mensajeDeRechazo,
+  plazosMinimosDe,
+  resumenDeActo,
+  segundosDeDuracion,
   armarActo,
   base64url,
   bytesDeBase64url,
@@ -165,4 +174,149 @@ test("base64url de ida y vuelta, con y sin relleno", () => {
   assert.equal(base64url(bytes), Buffer.from(bytes).toString("base64url"));
   assert.deepEqual(bytesDeBase64url(base64url(bytes)), bytes);
   assert.deepEqual(bytesDeBase64url("APv_AQI="), bytes);
+});
+
+// --- Abrir un asunto con el formulario, la frase del acto y los errores (#20).
+
+test("las duraciones de las reglas, como las lee el núcleo", () => {
+  assert.equal(segundosDeDuracion("PT1M"), 60);
+  assert.equal(segundosDeDuracion("PT72H"), 259200);
+  assert.equal(segundosDeDuracion("P5D"), 432000);
+  assert.equal(segundosDeDuracion("P2W"), 1209600);
+  assert.equal(segundosDeDuracion("P1DT12H"), 129600);
+  for (const mala of ["", "P", "PT", "P1M", "PT1H1D", "1H", "P1DT"]) assert.throws(() => segundosDeDuracion(mala), /no se puede leer/, mala);
+  assert.equal(duracionLegible(60), "1 minuto");
+  assert.equal(duracionLegible(259200), "3 días");
+  assert.equal(duracionLegible(90061), "1 día, 1 hora, 1 minuto y 1 segundo");
+});
+
+test("lo que manda un miembro al crear su passkey se lee con su seudónimo, o solo la credencial", () => {
+  const credencial = aperturaDe(exportacion("v1-a1.json")).censo[0].credenciales[0];
+  const envio = envioDeAlta("M1", credencial);
+  assert.deepEqual(leerEnvioDeAlta(JSON.stringify(envio)), { miembro: "M1", credencial });
+  assert.deepEqual(leerEnvioDeAlta(JSON.stringify(credencial)), { miembro: null, credencial });
+  assert.throws(() => leerEnvioDeAlta("M1"), /pégalo entero/);
+  assert.throws(() => leerEnvioDeAlta(JSON.stringify({ miembro: "M1" })), /falta la credencial/);
+});
+
+/** Lo que daría `GET /v1/organos/junta_de_prueba` para la apertura de v1. */
+function infoDeV1() {
+  const a = aperturaDe(exportacion("v1-a1.json"));
+  return {
+    apertura: a,
+    info: {
+      organo: "junta_de_prueba",
+      instancia: a.instancia,
+      algoritmos: ["ES256"],
+      reglas: {
+        fichero: a.reglas.fichero,
+        yaml: "(no se usa)",
+        version_esquema: a.reglas.version_esquema,
+        cargos: ["presidencia", "secretaria", "tesoreria"],
+        tipos_de_asunto: {
+          acuerdo: { se_vota: true, admite_procedimiento_escrito: true },
+          dar_cuenta: { se_vota: false, admite_procedimiento_escrito: true },
+          estatutos: { se_vota: true, admite_procedimiento_escrito: false },
+        },
+        procedimiento_escrito: { permitido: true, plazos_minimos: { deliberacion: "PT72H", votacion: "PT48H" } },
+      },
+    },
+  };
+}
+
+/**
+ * El formulario que da la apertura de v1. En v1, M3 firma con certificado; el
+ * formulario solo admite passkeys, así que M3 lleva una inventada.
+ */
+const PASSKEY_DE_M3 = { metodo: "webauthn", id: "M3-passkey-inventada", alg: "ES256", clave_publica: "AAAA" };
+function formularioDeV1(a) {
+  return {
+    asunto: a.asunto,
+    titulo: a.asunto_detalle.titulo,
+    tipoDeAsunto: a.asunto_detalle.tipo_de_asunto,
+    deliberacionHasta: new Date(a.calendario.deliberacion_hasta),
+    votacionHasta: new Date(a.calendario.votacion_hasta),
+    abre: a.miembro,
+    censo: a.censo.map((m) => ({
+      miembro: m.miembro,
+      cargo: m.cargo ?? null,
+      voto: m.voto,
+      credencial: m.credenciales.find((c) => c.metodo === "webauthn") ?? PASSKEY_DE_M3,
+    })),
+  };
+}
+
+test("el formulario da la apertura de v1, salvo la herramienta de deliberación", () => {
+  const { apertura, info } = infoDeV1();
+  assert.deepEqual(plazosMinimosDe(info), { deliberacion: 259200, votacion: 172800 });
+  const armada = aperturaDesdeFormulario(formularioDeV1(apertura), info, apertura.reglas.sha256, new Date(apertura.fecha));
+  const esperada = structuredClone(apertura);
+  esperada.deliberacion = { herramienta: "manual", hilo: null };
+  esperada.censo[2].credenciales = [PASSKEY_DE_M3];
+  assert.deepEqual(armada, esperada);
+  // Sin cargo, la fila del censo no lleva «cargo».
+  const f = formularioDeV1(apertura);
+  f.censo[2].cargo = null;
+  const sinCargo = aperturaDesdeFormulario(f, info, apertura.reglas.sha256, new Date(apertura.fecha));
+  assert.equal("cargo" in sinCargo.censo[2], false);
+});
+
+test("el formulario no prepara una apertura que las reglas o el censo no admiten", () => {
+  const { apertura, info } = infoDeV1();
+  const fecha = new Date(apertura.fecha);
+  const con = (cambio) => {
+    const f = formularioDeV1(apertura);
+    cambio(f);
+    return () => aperturaDesdeFormulario(f, info, apertura.reglas.sha256, fecha);
+  };
+  assert.throws(con((f) => (f.titulo = "  ")), /título/);
+  assert.throws(con((f) => (f.tipoDeAsunto = "")), /tipo de asunto/);
+  assert.throws(con((f) => (f.tipoDeAsunto = "estatutos")), /por escrito/);
+  assert.throws(con((f) => (f.censo = [])), /censo está vacío/);
+  assert.throws(con((f) => (f.censo[1].miembro = "M1")), /dos veces/);
+  assert.throws(con((f) => (f.censo[1].miembro = " ")), /sin seudónimo/);
+  assert.throws(con((f) => (f.censo[0].cargo = "tesorería general")), /no está en las reglas/);
+  assert.throws(con((f) => (f.censo[0].credencial = { ...f.censo[0].credencial, alg: "RS256" })), /no acepta/);
+  assert.throws(con((f) => (f.abre = "M9")), /tiene que estar en el censo/);
+  assert.throws(con((f) => (f.deliberacionHasta = new Date(fecha.getTime() + 3600_000))), /deliberación dura menos.*3 días/);
+  assert.throws(con((f) => (f.votacionHasta = new Date(f.deliberacionHasta.getTime() + 3600_000))), /votación dura menos.*2 días/);
+  assert.throws(con((f) => (f.votacionHasta = f.deliberacionHasta)), /después de la deliberación/);
+  assert.throws(con((f) => (f.votacionHasta = new Date(NaN))), /faltan las fechas/);
+  const sinEscrito = structuredClone(info);
+  sinEscrito.reglas.procedimiento_escrito.permitido = false;
+  assert.throws(() => aperturaDesdeFormulario(formularioDeV1(apertura), sinEscrito, "x", fecha), /no permiten el procedimiento escrito/);
+});
+
+test("lo que se firma, en una frase, sale del acto", () => {
+  const exp = exportacion("v1-a1.json");
+  const [abre, ...resto] = resumenDeActo(aperturaDe(exp));
+  assert.match(abre, /^M1 abre el asunto «Contratar un servicio de alojamiento[^»]*» \(acuerdo\) por procedimiento escrito\.$/);
+  assert.ok(resto.some((l) => l.startsWith("Censo: M1 (presidencia); M2 (secretaria); M3 (tesoreria).")), resto.join("\n"));
+  assert.ok(resto.some((l) => l.includes("(2026-03-05T09:00:00Z)")), resto.join("\n"));
+  const actos = exp.entradas.map((e) => e.contenido?.acto).filter(Boolean);
+  const voto = actos.find((a) => a.tipo === "voto");
+  assert.deepEqual(resumenDeActo(voto), [`${voto.miembro} vota «A favor» en la ronda 1, sobre el texto de arriba.`]);
+  const firma = actos.find((a) => a.tipo === "firma_acta" && a.papel === "levanta");
+  assert.match(resumenDeActo(firma)[0], /^M2 firma el acta como quien la levanta \(SHA-256 del acta [0-9a-f]{64}\)\.$/);
+  assert.match(resumenDeActo({ tipo: "delegacion", miembro: "M3" })[0], /^Acto «delegacion» de M3: léelo entero/);
+});
+
+test("los rechazos de la instancia y los errores de la passkey, en palabras sencillas", () => {
+  const fallo = (f) => ({ error: "el verificador rechazaría el registro con este acto", fallos: [f] });
+  assert.equal(mensajeDeRechazo(422, fallo("la ronda 1 ya está cerrada")), "La votación ya se cerró: tu voto no entra.");
+  assert.match(mensajeDeRechazo(422, fallo("la votación de la ronda 1 terminó el 2026-03-07T09:00:00Z: el voto llega fuera de plazo")), /terminó antes/);
+  assert.match(mensajeDeRechazo(422, fallo("la apertura es para otra instancia; la de esta es https://x (x)")), /no es para esta instancia/);
+  assert.match(mensajeDeRechazo(422, fallo("una credencial de M2 usa RS256, que esta instancia no acepta (ES256)")), /^La passkey de M2 usa RS256/);
+  assert.equal(
+    mensajeDeRechazo(422, fallo("entrada 5 (voto): la firma no vale")),
+    "La instancia no lo registra porque el registro dejaría de verificar: entrada 5 (voto): la firma no vale",
+  );
+  assert.match(mensajeDeRechazo(409, { error: "conflicto: el asunto ya existe" }), /Vuelve a cargar la página/);
+  assert.match(mensajeDeRechazo(404, { error: "no existe: el asunto" }), /revisa la dirección/);
+  assert.match(mensajeDeRechazo(400, { error: "petición no válida: falta «firma»" }), /falta «firma»/);
+  assert.match(mensajeDeRechazo(500, null), /No se ha registrado nada/);
+  const error = (name) => Object.assign(new Error("x"), { name });
+  assert.match(mensajeDePasskey(error("NotAllowedError")), /se ha cancelado/);
+  assert.match(mensajeDePasskey(error("SecurityError")), /https/);
+  assert.match(mensajeDePasskey(new Error("otra cosa")), /otra cosa/);
 });

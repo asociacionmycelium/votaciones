@@ -102,6 +102,22 @@ pre.acto { font-family: var(--mono); font-size: .8125rem; background: #fff; bord
 button.principal { font-weight: 700; padding: .45rem 1.1rem; border-width: 2px; border-color: var(--tinta); }
 button:disabled { opacity: .5; cursor: default; }
 .error { color: var(--mal); }
+.resumen-acto { font-size: 1.125rem; margin: 0 0 .5rem; }
+.resumen-acto p { margin: 0 0 .35rem; }
+details.plegado, details.guia { margin: .75rem 0 1rem; }
+details.plegado summary, details.guia summary { cursor: pointer; font-weight: 700; }
+details.guia { padding: .6rem .9rem; background: #fff; border: 1px solid var(--regla); border-radius: 3px; }
+details.guia[open] summary { margin-bottom: .5rem; }
+.ordenes { margin: 0 0 .75rem; padding-left: 1.2rem; }
+.ordenes li { margin: .3rem 0; }
+.ordenes code { overflow-wrap: anywhere; }
+.censo-fila { border: 1px solid var(--regla); background: #fff; border-radius: 3px; padding: .6rem .75rem; margin: .5rem 0; display: grid; gap: .4rem; }
+.censo-fila textarea { min-height: 5rem; }
+.censo-fila .fila { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
+.censo-fila .aviso-fila { color: var(--mal); font-size: .9375rem; margin: 0; }
+.plazos { display: grid; gap: .35rem; }
+input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
+.tecnico { font-family: var(--mono); font-size: .8125rem; color: var(--tinta-suave); overflow-wrap: anywhere; }
 #resultado .bien, #resultado .mal { font-weight: 700; }
 </style>
 </head>
@@ -114,6 +130,48 @@ button:disabled { opacity: .5; cursor: default; }
 <section id="asunto" aria-label="El asunto" hidden>
 <h2 id="titulo-asunto">El asunto</h2>
 <p class="dato" id="datos-asunto"></p>
+</section>
+
+<section id="abrir" hidden>
+<h2>Abrir el asunto</h2>
+<p class="entrada">El asunto todavía no está abierto. Quien lo abre rellena esto y lo firma con su passkey. La apertura fija el censo: quién vota y con qué passkey. Después no se puede cambiar.</p>
+<ol class="pasos">
+  <li>
+    <label for="abrir-titulo">Título del asunto</label>
+    <input type="text" id="abrir-titulo" autocomplete="off">
+  </li>
+  <li>
+    <label for="abrir-tipo">Tipo de asunto</label>
+    <select id="abrir-tipo"></select>
+    <p class="dato">Se decide por procedimiento escrito, sin reunión. Las reglas del órgano dicen qué pasa si alguien se opone.</p>
+  </li>
+  <li class="plazos">
+    <label for="abrir-deliberacion">La deliberación acaba el</label>
+    <input type="datetime-local" step="1" id="abrir-deliberacion">
+    <label for="abrir-votacion">La votación acaba el</label>
+    <input type="datetime-local" step="1" id="abrir-votacion">
+    <p class="dato" id="abrir-minimos"></p>
+  </li>
+  <li>
+    <span class="etiqueta"><strong>El censo</strong></span>
+    <p class="dato">Cada miembro crea su passkey en esta página («Crear mi passkey», abajo) y te manda lo que le da. Pega aquí lo de cada uno, en su fila.</p>
+    <div id="abrir-censo"></div>
+    <p><button type="button" id="boton-anadir-miembro">Añadir un miembro</button></p>
+  </li>
+  <li>
+    <label for="abrir-quien">Quién abre el asunto</label>
+    <select id="abrir-quien"></select>
+    <p class="dato">Firma la apertura con su passkey, en este dispositivo.</p>
+  </li>
+</ol>
+<p><button type="button" id="boton-abrir">Preparar la apertura</button></p>
+<details class="plegado">
+<summary>Otra apertura: pegar el JSON</summary>
+<p class="dato">Para una apertura que este formulario no arma, por ejemplo en sesión.</p>
+<label for="abrir-pegado">La apertura, en JSON</label>
+<textarea id="abrir-pegado" spellcheck="false"></textarea>
+<p><button type="button" id="boton-abrir-pegado">Preparar la apertura pegada</button></p>
+</details>
 </section>
 
 <section id="preparar" hidden>
@@ -158,27 +216,48 @@ button:disabled { opacity: .5; cursor: default; }
 
 <section id="revisar" hidden>
 <h2>Revisa antes de firmar</h2>
-<p class="entrada">Esto es exactamente lo que firma tu passkey. Si alguien cambiara una sola letra, la huella sería otra.</p>
+<div class="resumen-acto" id="resumen-acto"></div>
+<details class="plegado">
+<summary>El acto completo, tal como lo firma tu passkey</summary>
 <pre class="acto" id="acto-json"></pre>
+</details>
 <h3>La huella del acto</h3>
 <p class="huella-grande" id="huella"></p>
-<p class="dato">Es el <code>challenge</code> que recibe tu passkey. La misma huella sale en la página de verificación sin conexión.</p>
+<p class="dato">La huella resume el acto entero: tu passkey firma esta huella y nada más. Si alguien cambiara una sola letra del acto, la huella sería otra y tu firma no valdría para él. Después de firmar, la página busca en el registro un acto con esta misma huella.</p>
 <p><button type="button" class="principal" id="boton-firmar">Firmar con mi passkey</button></p>
 </section>
 
 <section id="resultado" aria-live="polite" aria-label="Resultado" hidden></section>
 
+<section id="descargas" hidden>
+<h2>Guardar una copia</h2>
+<p class="entrada">Con la exportación, y con el acta si la hay, cualquiera comprueba el asunto en la página de verificación sin conexión, sin esta instancia.</p>
+<p><button type="button" id="boton-descargar-exportacion">Descargar la exportación</button> <button type="button" id="boton-descargar-acta" hidden>Descargar el acta</button></p>
+</section>
+
 <details id="alta">
 <summary>Crear mi passkey</summary>
-<p class="entrada">Crea una passkey para esta instancia y copia su credencial pública. Quien abre el asunto la pone en el censo, junto a tu seudónimo. No sale nada de tu dispositivo más que la clave pública.</p>
+<p class="entrada">Crea una passkey para esta instancia y manda lo que te da a quien abre el asunto, por correo o por mensaje. Es tu seudónimo con tu clave pública: no da acceso a nada. La passkey se queda en tu dispositivo.</p>
 <p><label for="seudonimo">Tu seudónimo en el censo</label><br><input type="text" id="seudonimo" autocomplete="off"></p>
 <p><button type="button" id="boton-alta">Crear la passkey</button></p>
 <pre class="acto" id="credencial" hidden></pre>
+<p><button type="button" id="boton-copiar" hidden>Copiar</button></p>
+</details>
+
+<details class="guia" id="guia-hash">
+<summary>Cómo comprobar que esta página es la publicada</summary>
+<p>Una página cambiada podría enseñarte un acto y firmar otro, así que esta página no se puede comprobar a sí misma. Hay que calcular el SHA-256 de lo que sirve la instancia con una herramienta del propio ordenador y compararlo con el publicado.</p>
+<ul class="ordenes">
+  <li><strong>Windows</strong>, en «Símbolo del sistema»: <code id="orden-windows"></code></li>
+  <li><strong>macOS</strong>, en «Terminal»: <code id="orden-macos"></code></li>
+  <li><strong>Linux:</strong> <code id="orden-linux"></code></li>
+</ul>
+<p>El resultado son 64 letras y números. Tienen que ser los de la línea de <code>firmar.html</code> en el fichero <code>interfaz/SHA256SUMS</code> del repositorio de votaciones, en la versión que dice el pie de esta página. Si no coinciden, no firmes.</p>
 </details>
 </main>
 
 <footer>
-  <p>Esta página es la interfaz de votaciones {{VERSION}}, con el núcleo en WebAssembly. Solo se conecta a esta instancia: su política de seguridad no le deja más. Para saber que es la publicada, compara su SHA-256 con el de <code>firmar.html</code> en <code>interfaz/SHA256SUMS</code> del repositorio, en esta versión (<code>curl -s ORIGEN/firmar | sha256sum</code>).
+  <p>Esta página es la interfaz de votaciones {{VERSION}}, con el núcleo en WebAssembly. Solo se conecta a esta instancia: su política de seguridad no le deja más. Cómo saber que es la publicada: arriba, en «Cómo comprobar que esta página es la publicada».
   <span class="huella">SHA-256 del núcleo que lleva dentro: {{SHA_NUCLEO}}</span></p>
 </footer>
 <script type="application/octet-stream" id="nucleo">{{NUCLEO}}</script>
