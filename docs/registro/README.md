@@ -429,7 +429,7 @@ cargo run -p votaciones-verificador -- docs/registro/ejemplos/v1-a1.json \
 Además de lo que hace el script, valida las reglas de la apertura contra el esquema y con la comprobación semántica del motor de reglas (paso 3), y avisa de las firmas con un algoritmo en cuestión (D21). También hace el nivel 2 (pasos 12 a 15), después del nivel 1, para que el primer fallo de cada manipulación sea el mismo en las dos implementaciones.
 
 **El mismo verificador en WebAssembly** (`crates/wasm`), para el navegador: una página de verificación sin conexión y la interfaz (A7). Exporta dos funciones:
-- `verificar(exportacion, acta?, confianza?, organo?, recibos?)`, que da el mismo informe que el programa. Las páginas todavía no piden el registro del órgano ni los recibos;
+- `verificar(exportacion, acta?, confianza?, organo?, recibos?)`, que da el mismo informe que el programa. La página de verificación sin conexión los pide todos; la página que firma verifica cada acto con el registro del órgano y su recibo;
 - `huellaActo(acto)`, que da la huella del acto en hexadecimal y como `challenge` de WebAuthn. La interfaz la calcula y la enseña antes de pedir la firma a la passkey.
 
 ```bash
@@ -471,7 +471,7 @@ Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y v
   - la sesión (D23, D28): el fin del procedimiento escrito por oposición, y la votación en sesión que abre y cierra quien preside;
   - una instancia local con el reloj real (`crates/servidor/tests/instancia_local.rs`): el programa `votaciones-servidor`, con reglas de plazos de un minuto, lleva un asunto por escrito de principio a fin por HTTP sin que nadie mueva el reloj, y su exportación pasa `votaciones-verificar`. El CI la ejecuta;
 - lo que pide el [modelo de amenazas](../modelo-de-amenazas.md), §5: una interfaz que se pueda verificar y los avisos. La credencial nueva en un asunto ya abierto está decidida (D25), y se implementa con el registro del órgano; dónde se guardan los nonces y la clave, también (D24);
-- en el ejemplo y en el verificador, del registro del órgano: las altas y bajas de credenciales con su entrada `credencial` (D25) y la rotación de la clave de la instancia. La constitución con la clave de la instancia, los asuntos, los recibos ML-DSA-87 y los pasos 9 a 11 ya están. El servidor lleva el registro del órgano (D33) y firma los recibos con `aws-lc-rs` (D32); falta que la página que firma los guarde y los ofrezca para descargar;
+- en el ejemplo y en el verificador, del registro del órgano: las altas y bajas de credenciales con su entrada `credencial` (D25) y la rotación de la clave de la instancia. La constitución con la clave de la instancia, los asuntos, los recibos ML-DSA-87 y los pasos 9 a 11 ya están. El servidor lleva el registro del órgano (D33) y firma los recibos con `aws-lc-rs` (D32); la página que firma constituye el órgano, abre desde su registro y guarda los recibos, y la de verificación los comprueba;
 - en el verificador:
   - la firma CAdES-B, con atributos firmados, que es la de producción;
   - EdDSA y ML-DSA en las passkeys;

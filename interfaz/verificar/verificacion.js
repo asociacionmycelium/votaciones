@@ -38,7 +38,7 @@
  */
 
 /** Qué es cada fichero que se da a la página. */
-export const TIPOS_DE_FICHERO = /** @type {const} */ (["exportacion", "acta", "confianza"]);
+export const TIPOS_DE_FICHERO = /** @type {const} */ (["exportacion", "acta", "confianza", "organo", "recibos"]);
 
 /** @typedef {typeof TIPOS_DE_FICHERO[number]} TipoDeFichero */
 
@@ -118,6 +118,20 @@ export const CLASES_DE_AVISO = [
       "Sin el registro del órgano no se comprueba que el censo del asunto sea el del órgano ni que el asunto esté en su lista de asuntos. Todo lo demás se ha comprobado.",
   },
   {
+    clave: "recibo_de_contenido_borrado",
+    grupo: "normal",
+    patron: /^paso 11, recibo \d+: la entrada \d+ \([^)]*\) tiene el contenido borrado; solo se comprueban su número y su cabeza$/,
+    explicacion:
+      "El acto de este recibo se borró al acabar su plazo de conservación. Se comprueba que el registro tiene la entrada del recibo con la misma cabeza, pero no qué decía el acto.",
+  },
+  {
+    clave: "recibos_sin_registro_del_organo",
+    grupo: "atencion",
+    patron: /^sin el registro del órgano no se comprueban los recibos \(paso 11\)$/,
+    explicacion:
+      "Has dado recibos, pero no se han comprobado: la clave con la que la instancia los firma está en el registro del órgano. Da también el registro del órgano.",
+  },
+  {
     clave: "sin_sello",
     grupo: "atencion",
     patron: /^(registro del órgano, )?sello \S+: sin prueba de /,
@@ -189,8 +203,13 @@ export function gruposDeAvisos(avisos) {
  */
 
 /**
+ * Qué ficheros se dieron además de la exportación.
+ * @typedef {{ conActa: boolean, conConfianza: boolean, conOrgano?: boolean, conRecibos?: boolean }} FicherosDados
+ */
+
+/**
  * @param {ResultadoVerificacion} informe
- * @param {{ conActa: boolean, conConfianza: boolean }} dados qué ficheros se dieron además de la exportación
+ * @param {FicherosDados} dados
  * @returns {ResumenDeInforme}
  */
 export function resumenDeInforme(informe, dados) {
@@ -201,6 +220,15 @@ export function resumenDeInforme(informe, dados) {
     if (!dados.conConfianza && primero.includes("no encadena con ninguna autoridad de confianza")) {
       pasos.push(
         "Alguien firmó con un certificado electrónico. Da también el fichero de las autoridades de confianza y vuelve a mirar el resultado.",
+      );
+    }
+    if (/^paso 11, recibo \d+:/.test(primero)) {
+      pasos.push(
+        "Un recibo no coincide con el registro. El recibo lo firmó la instancia: prueba que aceptó un acto que este registro no tiene, o que tiene distinto. Guárdalo.",
+      );
+    } else if (/^(paso 9|paso 10|registro del órgano)/.test(primero)) {
+      pasos.push(
+        "El asunto no cuadra con el registro del órgano. Comprueba que el registro del órgano es el de este órgano y que lo has descargado entero.",
       );
     }
     pasos.push("Guarda los ficheros tal como están, sin abrirlos con otro programa.");
@@ -214,17 +242,32 @@ export function resumenDeInforme(informe, dados) {
   const atencion = gruposDeAvisos(informe.avisos).filter((g) => g.grupo === "atencion");
   if (atencion.length) pasos.push("Lee los avisos que piden atención, abajo.");
   if (!dados.conActa) pasos.push("Si tienes el acta, dala también: así se comprueba que es la del registro y quién la firmó.");
+  if (!dados.conOrgano) {
+    pasos.push(
+      "Si tienes el registro del órgano, dalo también: así se comprueba que el censo es el del órgano y que el asunto está en su lista.",
+    );
+  }
+  const recibos = informe.ok.filter((o) => /^paso 11, recibo \d+:/.test(o)).length;
   return {
     titular: "El acuerdo verifica.",
     detalle:
-      "Nadie ha cambiado, quitado ni añadido nada desde que se registró. Cada firma es de quien dice el censo, y el resultado es el que dan las reglas del órgano.",
+      "Nadie ha cambiado, quitado ni añadido nada desde que se registró. Cada firma es de quien dice el censo, y el resultado es el que dan las reglas del órgano." +
+      (recibos ? ` Los ${recibos} recibos coinciden con el registro: la instancia no ha quitado ni cambiado ninguno de esos actos.` : ""),
     pasos,
   };
 }
 
+/** El tipo de fichero de cada `formato` que no es una exportación de un asunto. */
+const FORMATOS = /** @type {Record<string, TipoDeFichero>} */ ({
+  "votaciones/v1/confianza": "confianza",
+  "votaciones/v1/exportacion_organo": "organo",
+  "votaciones/v1/recibos": "recibos",
+});
+
 /**
- * Dice qué es un fichero por su contenido: una exportación o un fichero de
- * confianza por su `formato`; cualquier otro texto, un acta.
+ * Dice qué es un fichero por su contenido: el registro del órgano, los
+ * recibos o un fichero de confianza por su `formato`; cualquier otro JSON, una
+ * exportación; cualquier otro texto, un acta.
  *
  * @param {Uint8Array} datos
  * @returns {TipoDeFichero}
@@ -238,8 +281,8 @@ export function clasificarFichero(datos) {
   }
   try {
     const valor = JSON.parse(texto);
-    if (valor && typeof valor === "object" && valor.formato === "votaciones/v1/confianza") return "confianza";
-    return "exportacion";
+    const formato = valor && typeof valor === "object" ? valor.formato : undefined;
+    return (typeof formato === "string" && FORMATOS[formato]) || "exportacion";
   } catch {
     return "acta";
   }

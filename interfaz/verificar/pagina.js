@@ -24,7 +24,7 @@ import {
  */
 
 /** @type {Record<TipoDeFichero, FicheroCargado | null>} */
-const cargados = { exportacion: null, acta: null, confianza: null };
+const cargados = { exportacion: null, acta: null, confianza: null, organo: null, recibos: null };
 let nucleoListo = false;
 
 /**
@@ -113,7 +113,12 @@ function pintarGrupo(g) {
 /** @param {ResultadoVerificacion} r */
 function pintarInforme(r) {
   const resultado = elemento("resultado", HTMLElement);
-  const resumen = resumenDeInforme(r, { conActa: cargados.acta !== null, conConfianza: cargados.confianza !== null });
+  const resumen = resumenDeInforme(r, {
+    conActa: cargados.acta !== null,
+    conConfianza: cargados.confianza !== null,
+    conOrgano: cargados.organo !== null,
+    conRecibos: cargados.recibos !== null,
+  });
   /** @type {HTMLElement[]} */
   const partes = [
     nuevo("p", r.verifica ? "Verifica" : "No verifica", `sello ${r.verifica ? "bien" : "mal"}`),
@@ -173,7 +178,7 @@ function pintarError(mensaje) {
 
 function comprobar() {
   const resultado = elemento("resultado", HTMLElement);
-  const { exportacion, acta, confianza } = cargados;
+  const { exportacion, acta, confianza, organo, recibos } = cargados;
   if (!nucleoListo) return;
   if (!exportacion) {
     resultado.hidden = true;
@@ -181,7 +186,16 @@ function comprobar() {
     return;
   }
   try {
-    pintarInforme(informeDe(verificar, exportacion.datos, acta?.datos ?? null, confianza?.datos ?? null));
+    pintarInforme(
+      informeDe(
+        verificar,
+        exportacion.datos,
+        acta?.datos ?? null,
+        confianza?.datos ?? null,
+        organo?.datos ?? null,
+        recibos?.datos ?? null,
+      ),
+    );
   } catch (e) {
     // Solo el fichero de confianza da un error: lo demás va en el informe.
     pintarError(`El fichero de confianza no vale: ${e instanceof Error ? e.message : String(e)}`);

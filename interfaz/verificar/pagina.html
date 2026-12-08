@@ -108,7 +108,7 @@ footer .huella { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
 
 <ol class="pasos">
   <li>Comprueba que esta página es la publicada (abajo, cómo se hace). Basta una vez por cada versión.</li>
-  <li>Elige los ficheros del asunto, o suéltalos en cualquier parte de la página. Solo hace falta la exportación.</li>
+  <li>Elige los ficheros del asunto, o suéltalos en cualquier parte de la página: cada uno va a su sitio. Solo hace falta la exportación; con el registro del órgano y tus recibos se comprueba más.</li>
   <li>Lee el resultado: en verde, el acuerdo verifica; en rojo, algo no cuadra.</li>
 </ol>
 
@@ -142,6 +142,18 @@ footer .huella { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
     <span class="para">Opcional. Solo hace falta si alguien firmó con un certificado electrónico y no con una passkey: es la lista de las autoridades que emiten los certificados.</span>
     <div class="fila"><input type="file" id="fichero-confianza" accept=".json,application/json"><button type="button" id="quitar-confianza" hidden>Quitar el fichero de confianza</button></div>
     <div class="info" id="info-confianza" aria-live="polite"></div>
+  </li>
+  <li>
+    <label for="fichero-organo">El registro del órgano</label>
+    <span class="para">Opcional. El registro con la constitución del órgano y la lista de sus asuntos. Si lo das, se comprueba que el censo del asunto es el del órgano y que el asunto está en su lista. Se descarga en la página que firma, en «Guardar una copia».</span>
+    <div class="fila"><input type="file" id="fichero-organo" accept=".json,application/json"><button type="button" id="quitar-organo" hidden>Quitar el registro del órgano</button></div>
+    <div class="info" id="info-organo" aria-live="polite"></div>
+  </li>
+  <li>
+    <label for="fichero-recibos">Tus recibos</label>
+    <span class="para">Opcional, con el registro del órgano. Los recibos que te dio la instancia al aceptar tus actos. Si los das, se comprueba que el registro tiene cada uno de esos actos, tal como los firmaste. Se descargan en la página que firma, en «Guardar una copia».</span>
+    <div class="fila"><input type="file" id="fichero-recibos" accept=".json,application/json"><button type="button" id="quitar-recibos" hidden>Quitar los recibos</button></div>
+    <div class="info" id="info-recibos" aria-live="polite"></div>
   </li>
 </ul>
 <p id="estado" role="status">Cargando el verificador…</p>

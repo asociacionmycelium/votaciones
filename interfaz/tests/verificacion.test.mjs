@@ -83,6 +83,8 @@ test("cada fichero va a su sitio por su contenido", () => {
   assert.equal(clasificarFichero(leer("v1-a1.json")), "exportacion");
   assert.equal(clasificarFichero(leer("v1-a1-acta.txt")), "acta");
   assert.equal(clasificarFichero(confianza), "confianza");
+  assert.equal(clasificarFichero(leer("v1-organo.json")), "organo");
+  assert.equal(clasificarFichero(leer("v1-a1-recibos.json")), "recibos");
   assert.equal(clasificarFichero(new Uint8Array([0xff, 0xfe])), "exportacion");
 });
 
@@ -104,6 +106,9 @@ const AVISOS_DEL_NUCLEO = {
   reglas_no_valen: "nivel 2: las reglas de la apertura no valen; no se comprueban los plazos ni se recalcula el resultado",
   plazos: "nivel 2: plazos: el tipo de asunto «estatutos» pide una convocatoria específica, que el registro todavía no recoge",
   sin_registro_del_organo: "sin el registro del órgano no se comprueban los pasos 9 y 10",
+  recibo_de_contenido_borrado:
+    "paso 11, recibo 2: la entrada 4 (voto) tiene el contenido borrado; solo se comprueban su número y su cabeza",
+  recibos_sin_registro_del_organo: "sin el registro del órgano no se comprueban los recibos (paso 11)",
 };
 
 test("cada tipo de aviso del núcleo tiene su clase, y lo que no se conoce pide atención", () => {
@@ -119,7 +124,20 @@ test("cada tipo de aviso del núcleo tiene su clase, y lo que no se conoce pide 
 
 test("los normales son el algoritmo en cuestión, el sello pendiente, el contenido borrado y la falta del registro del órgano", () => {
   const normales = CLASES_DE_AVISO.filter((c) => c.grupo === "normal").map((c) => c.clave);
-  assert.deepEqual(normales.sort(), ["algoritmo_en_cuestion", "contenido_borrado", "sello_pendiente", "sin_registro_del_organo"]);
+  assert.deepEqual(normales.sort(), [
+    "algoritmo_en_cuestion",
+    "contenido_borrado",
+    "recibo_de_contenido_borrado",
+    "sello_pendiente",
+    "sin_registro_del_organo",
+  ]);
+});
+
+test("los recibos sin el registro del órgano piden atención: no se han comprobado", () => {
+  const r = informeDe(verificar, leer("v1-a1.json"), null, confianza, null, leer("v1-a1-recibos.json"));
+  const g = gruposDeAvisos(r.avisos).find((x) => x.clave === "recibos_sin_registro_del_organo");
+  assert.equal(g?.grupo, "atencion");
+  assert.ok(!r.ok.some((o) => o.startsWith("paso 11")), r.ok.join("\n"));
 });
 
 test("los avisos del registro del órgano son de los mismos tipos que los del asunto", () => {
@@ -164,13 +182,44 @@ test("los avisos van juntos por tipo, primero los que piden atención", () => {
 
 test("el resumen dice en palabras sencillas qué significa el resultado y qué hacer", () => {
   const bien = informeDe(verificar, leer("v1-a1.json"), leer("v1-a1-acta.txt"), confianza);
-  const r = resumenDeInforme(bien, { conActa: true, conConfianza: true });
+  const r = resumenDeInforme(bien, { conActa: true, conConfianza: true, conOrgano: true });
   assert.equal(r.titular, "El acuerdo verifica.");
   assert.deepEqual(r.pasos, ["Lee los avisos que piden atención, abajo."]);
+  assert.doesNotMatch(r.detalle, /recibos/);
 
-  const sinActa = resumenDeInforme({ ...bien, avisos: [] }, { conActa: false, conConfianza: true });
+  const sinActa = resumenDeInforme({ ...bien, avisos: [] }, { conActa: false, conConfianza: true, conOrgano: true });
   assert.equal(sinActa.pasos.length, 1);
   assert.match(sinActa.pasos[0], /el acta/);
+
+  // Sin el registro del órgano, lo pide.
+  const sinOrgano = resumenDeInforme({ ...bien, avisos: [] }, { conActa: true, conConfianza: true });
+  assert.deepEqual(sinOrgano.pasos.length, 1);
+  assert.match(sinOrgano.pasos[0], /registro del órgano/);
+
+  // Con el registro del órgano y los recibos, dice que coinciden.
+  const entero = informeDe(
+    verificar,
+    leer("v1-a1.json"),
+    leer("v1-a1-acta.txt"),
+    confianza,
+    leer("v1-organo.json"),
+    leer("v1-a1-recibos.json"),
+  );
+  const e = resumenDeInforme(entero, { conActa: true, conConfianza: true, conOrgano: true, conRecibos: true });
+  assert.match(e.detalle, /Los 6 recibos coinciden con el registro/);
+
+  // Un recibo que no coincide, y un asunto que no cuadra con el registro del órgano.
+  for (const [caso, paso] of [
+    ["18-recibo-de-otra-historia", /Un recibo no coincide con el registro/],
+    ["14-asunto-oculto", /no cuadra con el registro del órgano/],
+  ]) {
+    const m = (f) => leer(`manipulaciones/${f}`);
+    const recibos = caso.startsWith("18") ? m(`${caso}-recibos.json`) : null;
+    const informe = informeDe(verificar, m(`${caso}.json`), null, confianza, m(`${caso}-organo.json`), recibos);
+    const x = resumenDeInforme(informe, { conActa: false, conConfianza: true, conOrgano: true, conRecibos: Boolean(recibos) });
+    assert.match(x.titular, /^No te fíes/);
+    assert.ok(x.pasos.some((p) => paso.test(p)), x.pasos.join(" "));
+  }
 
   // Sin el fichero de confianza falla la firma con certificado: el resumen lo pide.
   const sinConfianza = informeDe(verificar, leer("v1-a1.json"), null, null);

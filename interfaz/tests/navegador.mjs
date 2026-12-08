@@ -680,6 +680,8 @@ async function principal() {
     for (const [tipo, fichero] of [
       ["exportacion", "exportacion.json"],
       ["acta", "acta.txt"],
+      ["organo", "organo.json"],
+      ["recibos", "recibos.json"],
     ]) {
       const { nodeId } = await pestana.enviar("DOM.querySelector", { nodeId: root.nodeId, selector: `#fichero-${tipo}` });
       await pestana.enviar("DOM.setFileInputFiles", { nodeId, files: [join(dirFicheros, fichero)] });
@@ -694,7 +696,10 @@ async function principal() {
     assert.equal(veredicto, "Verifica", informe);
     assert.match(informe, /acta: coincide con el registro y con el sello del cierre/);
     assert.match(informe, /acta firmada: levanta, visa/);
-    paso("la página de verificación da el registro por bueno");
+    assert.match(informe, /paso 9: el censo es la composición del registro del órgano/);
+    assert.match(informe, /paso 11, recibo 5: entrada 9 \(firma_acta\), firmado con la clave de la instancia/);
+    assert.match(informe, /Los 6 recibos coinciden con el registro/);
+    paso("la página de verificación da el registro por bueno, con el registro del órgano y los recibos");
   } catch (e) {
     console.error(`\n#estado de la página: ${await pestana.estado().catch(() => "?")}`);
     console.error(`log del servidor:\n${erroresServidor()}`);

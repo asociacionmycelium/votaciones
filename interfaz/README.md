@@ -122,5 +122,5 @@ Sin línea de órdenes: guarda la página desde el navegador («Guardar como», 
 - «Crear mi passkey» da el seudónimo con su credencial pública (ES256), `{"miembro": …, "credencial": …}`, para mandarlo a quien prepara la constitución. Quien la prepara lo pega en la fila de ese miembro.
 - Antes de firmar, la página dice en una frase qué se firma, con las fechas en la hora local y en UTC. El acto entero va debajo, plegado.
 - Si la instancia rechaza el acto, o la passkey no firma, la página dice por qué en palabras sencillas. Lo que respondió la instancia queda plegado debajo.
-- «Descargar la exportación», «Descargar el acta», «Descargar el registro del órgano» y «Descargar mis recibos» bajan los ficheros para verificar sin la instancia. `votaciones-verificar` los lee todos (`--organo`, `--recibos`); la página de verificación sin conexión, todavía solo la exportación, el acta y el fichero de confianza (#13).
+- «Descargar la exportación», «Descargar el acta», «Descargar el registro del órgano» y «Descargar mis recibos» bajan los ficheros para verificar sin la instancia. La página de verificación sin conexión los lee todos, igual que `votaciones-verificar` (`--organo`, `--recibos`).
 - No protege de una página cambiada: eso se comprueba con el hash, y se detecta después en el registro y con la página de verificación sin conexión, que no sirve la instancia.
