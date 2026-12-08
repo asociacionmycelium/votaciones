@@ -29,6 +29,7 @@ use crate::aceptar::{Rechazo, anadir_de_la_capa, organo_de};
 use crate::acta;
 use crate::almacen::{self, Almacen, Error, fecha_de, nonce_nuevo};
 use crate::config::Config;
+use crate::registro_organo;
 use crate::sellador::{Sellador, sellar};
 
 /// Lo que ha hecho [`avanzar`] y lo que no ha podido hacer.
@@ -153,6 +154,14 @@ async fn paso<A: Almacen, S: Sellador>(
         return Ok(true);
     }
 
+    // El asunto en el registro del órgano, si su apertura lo cita (D15, D33)
+    if let Some(hecho) =
+        registro_organo::poner_al_dia(almacen, config, sellador, organo, asunto, &exportacion, false, &fecha).await?
+    {
+        avance.hecho.push(hecho);
+        return Ok(true);
+    }
+
     match leidas.fase()? {
         Fase::Escrito => {
             // 2. El fin del procedimiento escrito por oposición (D23)
@@ -205,15 +214,15 @@ async fn paso<A: Almacen, S: Sellador>(
                 return Ok(escrito);
             }
         }
-        // El asunto decae: no hay votación ni acta.
-        Fase::Decae => return Ok(false),
+        // El asunto decae: no hay votación ni acta. Termina en el registro del órgano.
+        Fase::Decae => return terminar(almacen, config, sellador, organo, asunto, &exportacion, &fecha, avance).await,
         // En sesión abren y cierran la votación las rutas de quien preside
         // (abrir_votacion_en_sesion, cerrar_votacion_en_sesion).
         Fase::Sesion => {}
     }
 
     // 5 y 6. El acta y el acta visada
-    paso_del_acta(
+    if paso_del_acta(
         almacen,
         config,
         sellador,
@@ -224,7 +233,37 @@ async fn paso<A: Almacen, S: Sellador>(
         &leidas,
         avance,
     )
-    .await
+    .await?
+    {
+        return Ok(true);
+    }
+    // 7. Con el acta visada, el asunto termina en el registro del órgano.
+    if leidas.sellado("acta_visada") {
+        return terminar(almacen, config, sellador, organo, asunto, &exportacion, &fecha, avance).await;
+    }
+    Ok(false)
+}
+
+/// El asunto ha terminado: su `asunto_cerrado` en el registro del órgano, si
+/// lo cita y no está ya.
+#[allow(clippy::too_many_arguments)]
+async fn terminar<A: Almacen, S: Sellador>(
+    almacen: &A,
+    config: &Config,
+    sellador: &S,
+    organo: &str,
+    asunto: &str,
+    exportacion: &Value,
+    fecha: &str,
+    avance: &mut Avance,
+) -> Result<bool, Rechazo> {
+    match registro_organo::poner_al_dia(almacen, config, sellador, organo, asunto, exportacion, true, fecha).await? {
+        Some(hecho) => {
+            avance.hecho.push(hecho);
+            Ok(true)
+        }
+        None => Ok(false),
+    }
 }
 
 /// Los pasos del calendario por escrito: abrir la primera ronda y cerrar la

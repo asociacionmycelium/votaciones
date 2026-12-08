@@ -47,17 +47,19 @@ pub async fn sellado_extremo_a_extremo<A: Almacen + 'static>(almacen: A) {
         "pendiente de enviar a los calendarios"
     );
 
-    // Se envían los cuatro sellos, cada uno a los cuatro calendarios.
-    assert_eq!(completar_sellos(&p.estado).await, 4);
-    assert_eq!(cal.con(|e| e.envios), 16);
+    // Se envían los siete sellos, cada uno a los cuatro calendarios: los
+    // cuatro del asunto y los tres del registro del órgano (constitucion,
+    // asunto_abierto y asunto_cerrado).
+    assert_eq!(completar_sellos(&p.estado).await, 7);
+    assert_eq!(cal.con(|e| e.envios), 28);
     let exp = p.exportacion().await;
     assert!(pruebas(&exp).iter().all(Value::is_string));
-    let informe = p.verificar(&exp, Some(&acta));
+    let informe = p.verificar(&exp, Some(&acta)).await;
     assert!(informe.fallos.is_empty(), "{:#?}", informe.fallos);
     assert_eq!(cuenta(&informe.avisos, "sin prueba"), 0);
-    // Cuatro sellos con cuatro calendarios pendientes.
-    assert_eq!(cuenta(&informe.avisos, "OpenTimestamps pendiente en https://"), 16);
-    assert_eq!(cuenta(&informe.avisos, "pendiente en https://a.calendario.example"), 4);
+    // Siete sellos con cuatro calendarios pendientes.
+    assert_eq!(cuenta(&informe.avisos, "OpenTimestamps pendiente en https://"), 28);
+    assert_eq!(cuenta(&informe.avisos, "pendiente en https://a.calendario.example"), 7);
 
     // Antes de `revisar_cada` no se pregunta.
     assert_eq!(completar_sellos(&p.estado).await, 0);
@@ -66,20 +68,28 @@ pub async fn sellado_extremo_a_extremo<A: Almacen + 'static>(almacen: A) {
     // Pasada una hora, se pregunta, pero sigue pendiente.
     p.a_las(5 * 86_400 + 5 * HORA);
     assert_eq!(completar_sellos(&p.estado).await, 0);
-    assert_eq!(cal.con(|e| e.consultas), 16);
+    assert_eq!(cal.con(|e| e.consultas), 28);
 
     // Confirmado: cada sello llega al bloque.
     cal.con(|e| e.confirmado = true);
     p.a_las(5 * 86_400 + 7 * HORA);
-    assert_eq!(completar_sellos(&p.estado).await, 4);
+    assert_eq!(completar_sellos(&p.estado).await, 7);
     let exp = p.exportacion().await;
-    let informe = p.verificar(&exp, Some(&acta));
+    let informe = p.verificar(&exp, Some(&acta)).await;
     assert!(informe.fallos.is_empty(), "{:#?}", informe.fallos);
     assert_eq!(
         cuenta(&informe.ok, &format!("OpenTimestamps en el bloque {BLOQUE} de Bitcoin")),
-        16
+        28
     );
-    for fase in ["apertura", "apertura_votacion", "cierre", "acta_visada"] {
+    for fase in [
+        "apertura",
+        "apertura_votacion",
+        "cierre",
+        "acta_visada",
+        "constitucion",
+        "asunto_abierto",
+        "asunto_cerrado",
+    ] {
         assert_eq!(
             cuenta(&informe.ok, &format!("sello {fase}: OpenTimestamps en el bloque")),
             4,
@@ -113,25 +123,26 @@ pub async fn pocos_calendarios<A: Almacen + 'static>(almacen: A) {
     });
     let (codigo, cuerpo) = p.abrir().await;
     assert!(codigo.is_success(), "{cuerpo}");
+    // Tres sellos: la constitución, la apertura y el asunto_abierto.
     assert_eq!(completar_sellos(&p.estado).await, 0);
-    assert_eq!(cal.con(|e| e.envios), 4);
+    assert_eq!(cal.con(|e| e.envios), 12);
     assert!(pruebas(&p.exportacion().await)[0].is_null());
 
     // Antes de cinco minutos no se reintenta.
     p.a_las(4 * 60);
     assert_eq!(completar_sellos(&p.estado).await, 0);
-    assert_eq!(cal.con(|e| e.envios), 4);
+    assert_eq!(cal.con(|e| e.envios), 12);
 
     // Vuelve uno: con dos, se guarda.
     cal.con(|e| e.caidos.remove("https://b.pool.example"));
     p.a_las(6 * 60);
-    assert_eq!(completar_sellos(&p.estado).await, 1);
+    assert_eq!(completar_sellos(&p.estado).await, 3);
     let exp = p.exportacion().await;
-    let informe = p.verificar(&exp, None);
+    let informe = p.verificar(&exp, None).await;
     assert!(informe.fallos.is_empty(), "{:#?}", informe.fallos);
-    assert_eq!(cuenta(&informe.avisos, "OpenTimestamps pendiente en"), 2);
-    assert_eq!(cuenta(&informe.avisos, "pendiente en https://b.calendario.example"), 1);
-    assert_eq!(cuenta(&informe.avisos, "pendiente en https://d.calendario.example"), 1);
+    assert_eq!(cuenta(&informe.avisos, "OpenTimestamps pendiente en"), 6);
+    assert_eq!(cuenta(&informe.avisos, "pendiente en https://b.calendario.example"), 3);
+    assert_eq!(cuenta(&informe.avisos, "pendiente en https://d.calendario.example"), 3);
 }
 
 /// Una respuesta que no es una marca, o con una atestación pendiente fuera de
@@ -152,10 +163,10 @@ pub async fn respuestas_que_no_valen<A: Almacen + 'static>(almacen: A) {
     // Con c bien, sí: y la prueba no lleva ninguna URI de fuera.
     cal.con(|e| e.fuera.remove("https://c.pool.example"));
     p.a_las(10 * 60);
-    assert_eq!(completar_sellos(&p.estado).await, 1);
+    assert_eq!(completar_sellos(&p.estado).await, 3);
     let exp = p.exportacion().await;
-    let informe = p.verificar(&exp, None);
+    let informe = p.verificar(&exp, None).await;
     assert!(informe.fallos.is_empty(), "{:#?}", informe.fallos);
-    assert_eq!(cuenta(&informe.avisos, "OpenTimestamps pendiente en"), 2);
+    assert_eq!(cuenta(&informe.avisos, "OpenTimestamps pendiente en"), 6);
     assert_eq!(cuenta(&informe.avisos, "otro.example"), 0);
 }

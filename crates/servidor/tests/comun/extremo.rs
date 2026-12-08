@@ -78,9 +78,31 @@ impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
     }
 
     /// Abre el asunto por escrito, con tres días de deliberación y dos de
-    /// votación desde `t0`: M1 firma la apertura.
+    /// votación desde `t0`: M1 firma la apertura. Antes, si no lo está,
+    /// constituye el órgano, con las firmas en días distintos (D33).
     pub async fn abrir(&self) -> (StatusCode, Value) {
+        if self.registro_del_organo().await.is_none() {
+            self.constituir_antes_de_t0().await;
+        }
         self.abrir_con(self.t0 + 3 * DIA, self.t0 + 5 * DIA).await
+    }
+
+    /// Constituye el órgano en los tres días antes de `t0`, cada miembro un
+    /// día, y deja el reloj donde estaba.
+    pub async fn constituir_antes_de_t0(&self) {
+        let antes = self.ahora() - self.t0;
+        self.a_las(-3 * DIA);
+        let acto = self.acto_de_constitucion().await;
+        let (codigo, cuerpo) = self
+            .al_organo("POST", "constitucion", Some(&json!({ "acto": acto })))
+            .await;
+        assert_eq!(codigo, StatusCode::OK, "{cuerpo}");
+        for (dia, m) in [(-3, "M1"), (-2, "M2"), (-1, "M3")] {
+            self.a_las(dia * DIA + HORA);
+            let (codigo, cuerpo) = self.firmar_constitucion(m).await;
+            assert!(codigo.is_success(), "{m}: {cuerpo}");
+        }
+        self.a_las(antes);
     }
 
     pub async fn avanzar(&self) -> usize {
@@ -89,18 +111,19 @@ impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
 }
 
 /// Lo que se espera de un informe del verificador: sin fallos, y solo los
-/// avisos de los sellos sin prueba, de ES256 en cuestión (D21) y de que no se
-/// da el registro del órgano: el servidor todavía no lo lleva (#13).
+/// avisos de los sellos sin prueba y de ES256 en cuestión (D21). El registro
+/// del órgano se da: los pasos 9 y 10 se comprueban.
 pub fn sin_fallos(informe: &Informe) {
     assert!(informe.fallos.is_empty(), "fallos: {:#?}", informe.fallos);
     for a in &informe.avisos {
         assert!(
-            (a.starts_with("sello ") && a.contains("sin prueba"))
-                || a.contains("algoritmo en cuestión")
-                || a == "sin el registro del órgano no se comprueban los pasos 9 y 10",
+            ((a.starts_with("sello ") || a.starts_with("registro del órgano, sello ")) && a.contains("sin prueba"))
+                || a.contains("algoritmo en cuestión"),
             "aviso inesperado: {a}"
         );
     }
+    tiene(informe, "paso 9: el censo es la composición del registro del órgano");
+    tiene(informe, "paso 10: asunto número 1 del registro del órgano");
 }
 
 pub fn tiene(informe: &Informe, texto: &str) {
@@ -116,8 +139,124 @@ pub fn tiene(informe: &Informe, texto: &str) {
 pub async fn extremo_a_extremo<A: Almacen + 'static>(almacen: A) {
     let p = Prueba::nueva(almacen);
     let (exp, acta) = procedimiento_escrito(&p).await;
-    let informe = p.verificar(&exp, Some(&acta));
+    let informe = p.verificar(&exp, Some(&acta)).await;
     sin_fallos(&informe);
+    // El asunto en el registro del órgano: abierto, y cerrado en el sello del
+    // acta visada, cada entrada con su sello (D15).
+    tiene(
+        &informe,
+        "paso 10: el registro del órgano cierra el asunto en su último sello",
+    );
+    let registro = p.registro_del_organo().await.unwrap();
+    let tipos: Vec<&Value> = registro["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| &e["cabecera"]["tipo"])
+        .collect();
+    assert_eq!(
+        tipos,
+        [
+            &json!("constitucion"),
+            &json!("asunto_abierto"),
+            &json!("asunto_cerrado")
+        ]
+    );
+    let fases: Vec<&Value> = registro["sellos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["fase"])
+        .collect();
+    assert_eq!(fases, tipos);
+    assert_eq!(registro["entradas"][1]["contenido"]["numero"], 1);
+    assert_eq!(
+        registro["entradas"][1]["contenido"]["apertura"],
+        json!(hash_entrada(&exp["entradas"][0]["cabecera"]).unwrap())
+    );
+    assert_eq!(
+        registro["entradas"][2]["contenido"]["cabeza"],
+        exp["sellos"][3]["cabeza"]
+    );
+    // La capa no vuelve a escribir en él.
+    p.a_las(30 * DIA);
+    assert_eq!(p.avanzar().await, 0);
+}
+
+/// Un órgano sin constituir (D33, mientras la página no constituye): una
+/// apertura sin registro del órgano entra como antes, y el verificador avisa
+/// de que no comprueba los pasos 9 y 10. Una que cita un registro, no.
+pub async fn organo_sin_constituir<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    let posicion = json!({ "n": 0, "cabeza": "ab".repeat(32) });
+    let (codigo, cuerpo) = p.abrir_citando(p.t0 + 3 * DIA, p.t0 + 5 * DIA, Some(posicion)).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
+    assert_eq!(
+        cuerpo["fallos"],
+        json!(["la apertura cita el registro del órgano, pero el órgano no está constituido"])
+    );
+    let (codigo, cuerpo) = p.abrir_con(p.t0 + 3 * DIA, p.t0 + 5 * DIA).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    assert_eq!(p.registro_del_organo().await, None);
+    let informe = p.verificar(&p.exportacion().await, None).await;
+    assert!(informe.fallos.is_empty(), "{:#?}", informe.fallos);
+    assert!(
+        informe
+            .avisos
+            .iter()
+            .any(|a| a == "sin el registro del órgano no se comprueban los pasos 9 y 10")
+    );
+}
+
+/// Con el órgano constituido, la apertura tiene que citar su registro en una
+/// posición que existe, con su cabeza: si no, no entra (pasos 9 y 10 antes de
+/// escribir). La buena entra, y la capa escribe y sella su asunto_abierto.
+pub async fn apertura_con_el_registro_del_organo<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    p.constituir_antes_de_t0().await;
+    let (d, v) = (p.t0 + 3 * DIA, p.t0 + 5 * DIA);
+    for (posicion, fallo) in [
+        (
+            json!({ "n": 0, "cabeza": "ab".repeat(32) }),
+            "paso 9: la cabeza que cita la apertura",
+        ),
+        (
+            json!({ "n": 7, "cabeza": "ab".repeat(32) }),
+            "paso 9: la apertura cita una posición",
+        ),
+    ] {
+        let (codigo, cuerpo) = p.abrir_citando(d, v, Some(posicion)).await;
+        assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
+        assert!(
+            cuerpo["fallos"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f.as_str().unwrap().starts_with(fallo)),
+            "{cuerpo}"
+        );
+    }
+    // Sin citarlo, tampoco: el órgano está constituido.
+    let (codigo, cuerpo) = p.abrir_citando(d, v, Some(Value::Null)).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
+    assert!(
+        p.registro_del_organo().await.unwrap()["entradas"]
+            .as_array()
+            .unwrap()
+            .len()
+            == 1
+    );
+
+    let (codigo, cuerpo) = p.abrir().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    let registro = p.registro_del_organo().await.unwrap();
+    assert_eq!(registro["entradas"][1]["cabecera"]["tipo"], "asunto_abierto");
+    assert_eq!(registro["sellos"][1]["fase"], "asunto_abierto");
+    let informe = p.verificar(&p.exportacion().await, None).await;
+    sin_fallos(&informe);
+    let bytes = serde_json::to_vec(&registro).unwrap();
+    let solo = votaciones_registro::verificar_organo(&bytes, &p.config.confianza);
+    assert!(solo.fallos.is_empty(), "{:#?}", solo.fallos);
 }
 
 /// El procedimiento escrito entero con cualquier sellador. Devuelve la
@@ -231,7 +370,7 @@ pub async fn procedimiento_escrito<A: Almacen + 'static, S: Sellador + 'static>(
         .collect();
     assert_eq!(fases, ["apertura", "apertura_votacion", "cierre", "acta_visada"]);
 
-    let informe = p.verificar(&exp, Some(&acta));
+    let informe = p.verificar(&exp, Some(&acta)).await;
     sin_fallos(&informe);
     tiene(
         &informe,
@@ -271,7 +410,7 @@ pub async fn empate_repite_la_votacion<A: Almacen + 'static>(almacen: A) {
     assert_eq!(ronda2["cabecera"]["tipo"], "apertura_votacion");
     assert_eq!(ronda2["contenido"]["ronda"], 2);
     assert_eq!(ronda2["contenido"]["hasta"], fecha_rfc3339(p.t0 + 7 * DIA).unwrap());
-    sin_fallos(&p.verificar(&exp, None));
+    sin_fallos(&p.verificar(&exp, None).await);
 }
 
 impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
@@ -301,7 +440,7 @@ pub async fn la_votacion_abre_tarde<A: Almacen + 'static>(almacen: A) {
     p.a_las(3 * DIA + 30);
     let escritos = p.avanzar().await;
     let exp = p.exportacion().await;
-    let informe = p.verificar(&exp, None);
+    let informe = p.verificar(&exp, None).await;
     assert_eq!(escritos, 2, "{:#?}", informe.fallos);
     sin_fallos(&informe);
     let votacion = exp["entradas"].as_array().unwrap().last().unwrap();
@@ -327,7 +466,7 @@ pub async fn la_deliberacion_dura_el_minimo<A: Almacen + 'static>(almacen: A) {
     assert_eq!(p.avanzar().await, 0);
     p.a_las(3 * DIA + HORA);
     assert_eq!(p.avanzar().await, 2);
-    sin_fallos(&p.verificar(&p.exportacion().await, None));
+    sin_fallos(&p.verificar(&p.exportacion().await, None).await);
 }
 
 impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
@@ -540,7 +679,7 @@ pub async fn oposicion_pasa_a_sesion<A: Almacen + 'static>(almacen: A) {
         ]
     );
     let exp = p.exportacion().await;
-    let informe = p.verificar(&exp, Some(&acta));
+    let informe = p.verificar(&exp, Some(&acta)).await;
     sin_fallos(&informe);
     tiene(&informe, "entrada 3 (fin_procedimiento_escrito): pasa_a_sesion");
     tiene(
@@ -596,7 +735,7 @@ pub async fn oposicion_con_la_votacion_abierta<A: Almacen + 'static>(almacen: A)
         let avance = p.avance().await;
         assert!(avance.hecho.is_empty() && avance.avisos.is_empty(), "{avance:?}");
     }
-    sin_fallos(&p.verificar(&p.exportacion().await, None));
+    sin_fallos(&p.verificar(&p.exportacion().await, None).await);
 
     // La sesión: convocatoria, asistencia de los tres y la ronda 2.
     p.a_las(4 * DIA + HORA);
@@ -635,7 +774,7 @@ pub async fn oposicion_con_la_votacion_abierta<A: Almacen + 'static>(almacen: A)
 
     let acta = p.firmar_acta(7 * DIA + 4 * HORA).await;
     let exp = p.exportacion().await;
-    sin_fallos(&p.verificar(&exp, Some(&acta)));
+    sin_fallos(&p.verificar(&exp, Some(&acta)).await);
     assert_eq!(
         p.fases().await,
         [

@@ -515,6 +515,25 @@ pub(crate) fn nonce_de(valor: &Value) -> Resultado<[u8; 32]> {
         .ok_or_else(|| Error::Cadena("el nonce no son 256 bits en hexadecimal".into()))
 }
 
+/// Las entradas de una exportación como las pide [`montar_exportacion`]:
+/// cada cabecera con su contenido y su nonce, o sin ellos si se borraron.
+pub(crate) fn entradas_para_montar(exportacion: &Value) -> Vec<(Value, Option<(Value, String)>)> {
+    exportacion
+        .get("entradas")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|e| {
+            let cabecera = e.get("cabecera").cloned().unwrap_or(Value::Null);
+            let contenido = match (e.get("contenido"), e.get("nonce").and_then(Value::as_str)) {
+                (Some(c), Some(n)) if !c.is_null() => Some((c.clone(), n.to_string())),
+                _ => None,
+            };
+            (cabecera, contenido)
+        })
+        .collect()
+}
+
 pub(crate) fn nonce_hex(nonce: &[u8; 32]) -> String {
     hex(nonce)
 }

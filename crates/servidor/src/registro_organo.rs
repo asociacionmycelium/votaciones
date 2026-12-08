@@ -16,7 +16,7 @@ use votaciones_registro::formato::{ETIQUETA_ACTO, hash_entrada};
 use votaciones_registro::verificar_organo;
 use votaciones_reglas::fecha_unix;
 
-use crate::aceptar::{Rechazo, organo_de};
+use crate::aceptar::{Rechazo, fallos_nuevos, informe, organo_de};
 use crate::almacen::{Almacen, Error, montar_exportacion, nonce_hex, nueva_cabecera};
 use crate::clave::ClaveInstancia;
 use crate::config::{Config, Organo};
@@ -325,4 +325,136 @@ pub async fn firmar<A: Almacen, S: Sellador>(
     almacen.borrar_borrador(organo).await?;
     sellar(almacen, sellador, organo, None, "constitucion", fecha).await?;
     Ok(json!({ "constituido": true, "cabecera": guardada }))
+}
+
+/// Si la apertura de la exportación de un asunto cita el registro del órgano.
+pub fn cita_el_registro(exportacion: &Value) -> bool {
+    exportacion
+        .get("entradas")
+        .and_then(Value::as_array)
+        .and_then(|e| e.first())
+        .and_then(|e| e.get("contenido"))
+        .and_then(|c| c.get("acto"))
+        .and_then(|a| a.get("registro_organo"))
+        .is_some_and(Value::is_object)
+}
+
+/// El contenido de la entrada `asunto_abierto`: el asunto, el número
+/// siguiente del registro y el hash de su entrada de apertura.
+pub fn contenido_asunto_abierto(registro: &Value, asunto: &str, h_apertura: &str) -> Value {
+    let abiertos = entradas_del_tipo(registro, "asunto_abierto").count();
+    json!({ "asunto": asunto, "numero": abiertos + 1, "apertura": h_apertura })
+}
+
+/// Las entradas de un tipo del registro del órgano, con su contenido.
+fn entradas_del_tipo<'a>(registro: &'a Value, tipo: &'a str) -> impl Iterator<Item = &'a Value> + 'a {
+    registro
+        .get("entradas")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(move |e| e.get("cabecera").and_then(|c| c.get("tipo")).and_then(Value::as_str) == Some(tipo))
+        .filter_map(|e| e.get("contenido").filter(|c| !c.is_null()))
+}
+
+/// La cabecera de una entrada nueva al final del registro del órgano y la
+/// exportación que quedaría con ella.
+pub fn con_entrada(
+    registro: &Value,
+    organo: &str,
+    tipo: &str,
+    contenido: &Value,
+    fecha: &str,
+    nonce: &[u8; 32],
+) -> Result<(Value, Value), Rechazo> {
+    let mut entradas = crate::almacen::entradas_para_montar(registro);
+    let previa = entradas.last().map(|(c, _)| c.clone());
+    let cabecera = nueva_cabecera(organo, None, previa.as_ref(), tipo, fecha, contenido, nonce)
+        .map_err(|e| Rechazo::Peticion(e.to_string()))?;
+    entradas.push((cabecera.clone(), Some((contenido.clone(), nonce_hex(nonce)))));
+    let sellos = registro
+        .get("sellos")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    Ok((
+        cabecera.clone(),
+        montar_exportacion(organo, None, None, entradas, sellos),
+    ))
+}
+
+/// Pone al día el registro del órgano con un asunto que lo cita (D15, D33):
+/// escribe su `asunto_abierto` si falta y, si el asunto ha terminado, su
+/// `asunto_cerrado`, con la cabeza de su último sello. Cada entrada se
+/// verifica antes de escribirla, sola y con el asunto, y se sella. Devuelve
+/// lo que ha escrito.
+#[allow(clippy::too_many_arguments)]
+pub async fn poner_al_dia<A: Almacen, S: Sellador>(
+    almacen: &A,
+    config: &Config,
+    sellador: &S,
+    organo: &str,
+    asunto: &str,
+    exportacion: &Value,
+    terminado: bool,
+    fecha: &str,
+) -> Result<Option<String>, Rechazo> {
+    if !cita_el_registro(exportacion) {
+        return Ok(None);
+    }
+    let Some(registro) = registro(almacen, organo).await? else {
+        return Ok(None);
+    };
+    let del_asunto =
+        |tipo| entradas_del_tipo(&registro, tipo).any(|c| c.get("asunto").and_then(Value::as_str) == Some(asunto));
+    let (tipo, contenido) = if !del_asunto("asunto_abierto") {
+        let h_apertura = exportacion
+            .get("entradas")
+            .and_then(Value::as_array)
+            .and_then(|e| e.first())
+            .and_then(|e| e.get("cabecera"))
+            .map(hash_entrada)
+            .transpose()
+            .map_err(|e| Rechazo::Peticion(e.0))?
+            .ok_or_else(|| Rechazo::NoExiste(format!("la apertura de {organo}/{asunto}")))?;
+        (
+            "asunto_abierto",
+            contenido_asunto_abierto(&registro, asunto, &h_apertura),
+        )
+    } else if terminado && !del_asunto("asunto_cerrado") {
+        let Some(cabeza) = exportacion
+            .get("sellos")
+            .and_then(Value::as_array)
+            .and_then(|s| s.last())
+            .and_then(|s| s.get("cabeza"))
+        else {
+            return Ok(None);
+        };
+        ("asunto_cerrado", json!({ "asunto": asunto, "cabeza": cabeza }))
+    } else {
+        return Ok(None);
+    };
+    let nonce = crate::almacen::nonce_nuevo()?;
+    let (cabecera, candidata) = con_entrada(&registro, organo, tipo, &contenido, fecha, &nonce)?;
+    // Solo, y con el asunto: sin fallos nuevos en ninguno de los dos.
+    let solo = |r: &Value| -> Result<votaciones_registro::Informe, Rechazo> {
+        let bytes = serde_json::to_vec(r).map_err(|e| Rechazo::Almacen(crate::almacen::base(e)))?;
+        Ok(verificar_organo(&bytes, &config.confianza))
+    };
+    let mut nuevos = fallos_nuevos(Some(&solo(&registro)?), &solo(&candidata)?);
+    nuevos.extend(fallos_nuevos(
+        Some(&informe(exportacion, None, config, Some(&registro))?),
+        &informe(exportacion, None, config, Some(&candidata))?,
+    ));
+    if !nuevos.is_empty() {
+        return Err(Rechazo::Acto(nuevos));
+    }
+    let guardada = almacen.anadir(organo, None, tipo, fecha, &contenido, &nonce).await?;
+    if guardada != cabecera {
+        return Err(Rechazo::Almacen(Error::Base(format!(
+            "el registro del órgano {organo} cambió durante la comprobación"
+        ))));
+    }
+    sellar(almacen, sellador, organo, None, tipo, fecha).await?;
+    Ok(Some(format!("registro del órgano: {tipo} de {asunto}")))
 }

@@ -182,6 +182,8 @@ async fn procedimiento_escrito_con_el_reloj_real() {
 
     // Un minuto de deliberación y uno de votación, el mínimo de las reglas.
     let ahora = cliente.ahora();
+    // El órgano se constituye antes: cada miembro firma el borrador (D33).
+    cliente.constituir().await;
     let (codigo, cuerpo) = cliente.abrir_con(ahora + 60, ahora + 120).await;
     assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
     let texto = "Se acuerda comprar seis sillas para la sala de reuniones, por un máximo de 600 euros.";
@@ -233,7 +235,7 @@ async fn procedimiento_escrito_con_el_reloj_real() {
     );
     assert_eq!(fases(&exp), ["apertura", "apertura_votacion", "cierre", "acta_visada"]);
 
-    let informe = cliente.verificar(&exp, Some(&acta));
+    let informe = cliente.verificar(&exp, Some(&acta)).await;
     sin_fallos(&informe);
     tiene(
         &informe,
@@ -243,6 +245,11 @@ async fn procedimiento_escrito_con_el_reloj_real() {
     tiene(&informe, "acta firmada: levanta, visa");
     tiene(&informe, "sello acta_visada");
     tiene(&informe, "nivel 2: plazos del procedimiento escrito");
+    tiene(
+        &informe,
+        "paso 10: el registro del órgano cierra el asunto en su último sello",
+    );
+    let registro = cliente.registro_del_organo().await.unwrap();
 
     if let Some(salida) = std::env::var_os("VOTACIONES_INSTANCIA_SALIDA") {
         let salida = PathBuf::from(salida);
@@ -253,5 +260,10 @@ async fn procedimiento_escrito_con_el_reloj_real() {
         )
         .unwrap();
         std::fs::write(salida.join("acta.txt"), &acta).unwrap();
+        std::fs::write(
+            salida.join("organo.json"),
+            serde_json::to_vec_pretty(&registro).unwrap(),
+        )
+        .unwrap();
     }
 }

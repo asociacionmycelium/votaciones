@@ -102,3 +102,7 @@ con_postgres!(sellado_con_pocos_calendarios, |a| comun::sellado::pocos_calendari
 con_postgres!(sellado_con_respuestas_que_no_valen, |a| {
     comun::sellado::respuestas_que_no_valen(a)
 });
+con_postgres!(organo_sin_constituir, |a| comun::extremo::organo_sin_constituir(a));
+con_postgres!(apertura_con_el_registro_del_organo, |a| {
+    comun::extremo::apertura_con_el_registro_del_organo(a)
+});

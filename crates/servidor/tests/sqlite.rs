@@ -250,3 +250,15 @@ async fn constitucion_asincrona() {
     let dir = Directorio::nuevo();
     comun::extremo::constitucion_asincrona(dir.sqlite()).await;
 }
+
+#[tokio::test]
+async fn organo_sin_constituir() {
+    let dir = Directorio::nuevo();
+    comun::extremo::organo_sin_constituir(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn apertura_con_el_registro_del_organo() {
+    let dir = Directorio::nuevo();
+    comun::extremo::apertura_con_el_registro_del_organo(dir.sqlite()).await;
+}

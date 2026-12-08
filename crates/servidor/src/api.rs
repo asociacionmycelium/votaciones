@@ -551,18 +551,22 @@ pub async fn completar_sellos<A: Almacen, S: Sellador>(estado: &Estado<A, S>) ->
                 continue;
             }
         };
-        for asunto in asuntos {
-            let sellos = match estado.almacen.exportar(&organo, Some(&asunto)).await {
+        // Cada asunto y el registro del órgano (asunto vacío en la clave), si
+        // está constituido.
+        let cadenas = asuntos.into_iter().map(Some).chain(std::iter::once(None));
+        for asunto in cadenas {
+            let sellos = match estado.almacen.exportar(&organo, asunto.as_deref()).await {
                 Ok(e) => e.get("sellos").and_then(Value::as_array).cloned().unwrap_or_default(),
+                Err(Error::NoExiste(_)) if asunto.is_none() => continue,
                 Err(e) => {
-                    eprintln!("votaciones-servidor: {organo}/{asunto}: {e}");
+                    eprintln!("votaciones-servidor: {organo}/{}: {e}", asunto.as_deref().unwrap_or(""));
                     continue;
                 }
             };
             for sello in sellos {
                 let fase = sello.get("fase").and_then(Value::as_str).unwrap_or("?");
                 let hasta_n = sello.get("hasta_n").and_then(Value::as_i64).unwrap_or(-1);
-                let clave = format!("{organo}/{asunto}/{fase}/{hasta_n}");
+                let clave = format!("{organo}/{}/{fase}/{hasta_n}", asunto.as_deref().unwrap_or(""));
                 let hecho = estado.sellador.completar(&clave, &sello, ahora).await;
                 for a in &hecho.avisos {
                     eprintln!("votaciones-servidor: sello {clave}: {a}");
@@ -572,9 +576,9 @@ pub async fn completar_sellos<A: Almacen, S: Sellador>(estado: &Estado<A, S>) ->
                 nuevo["pruebas"] = Value::Array(pruebas);
                 let _turno = estado.escritura.lock().await;
                 let guardado = async {
-                    let actual = estado.almacen.exportar(&organo, Some(&asunto)).await?;
+                    let actual = estado.almacen.exportar(&organo, asunto.as_deref()).await?;
                     comprobar_sello(&estado.config, &actual, &nuevo)?;
-                    estado.almacen.guardar_sello(&organo, Some(&asunto), &nuevo).await?;
+                    estado.almacen.guardar_sello(&organo, asunto.as_deref(), &nuevo).await?;
                     Ok::<(), Rechazo>(())
                 }
                 .await;

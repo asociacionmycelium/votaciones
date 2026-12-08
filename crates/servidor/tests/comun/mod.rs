@@ -413,8 +413,34 @@ fn tiene_acto(e: &Value) -> bool {
 /// Añade a una cadena las entradas `desde..hasta` del ejemplo, con sus fechas
 /// y sus nonces: los actos firmados por `aceptar_acto`, y las entradas de la
 /// capa directamente. Comprueba que cada cabecera es la del ejemplo.
+/// Importa la constitución del registro del órgano del ejemplo cuya
+/// apertura cita `original` (la entrada 0 de `v1-organo.json` o de
+/// `v2-organo.json`, con su sello), si el órgano no está constituido. La capa
+/// no corre aquí: el `asunto_abierto` no se escribe.
+pub async fn constituir_como_el_ejemplo<A: Almacen>(almacen: &A, original: &Value) {
+    let (organo, _) = organo_y_asunto(original);
+    if almacen.exportar(&organo, None).await.is_ok() {
+        return;
+    }
+    let citada = &entradas(original)[0]["contenido"]["acto"]["registro_organo"]["cabeza"];
+    for fichero in ["v1-organo.json", "v2-organo.json"] {
+        let mut registro: Value = serde_json::from_slice(&std::fs::read(ejemplos().join(fichero)).unwrap()).unwrap();
+        if &json!(hash_entrada(&registro["entradas"][0]["cabecera"]).unwrap()) != citada {
+            continue;
+        }
+        registro["entradas"].as_array_mut().unwrap().truncate(1);
+        registro["sellos"].as_array_mut().unwrap().retain(|s| s["hasta_n"] == 0);
+        importar(almacen, &registro).await.unwrap();
+        return;
+    }
+    panic!("la apertura no cita la constitución de ningún ejemplo");
+}
+
 pub async fn reproducir<A: Almacen>(almacen: &A, config: &Config, original: &Value, desde: usize, hasta: usize) {
     let (organo, asunto) = organo_y_asunto(original);
+    if desde == 0 {
+        constituir_como_el_ejemplo(almacen, original).await;
+    }
     for (i, e) in entradas(original)[desde..hasta].iter().enumerate() {
         let c = &e["cabecera"];
         let fecha = c["fecha"].as_str().unwrap();

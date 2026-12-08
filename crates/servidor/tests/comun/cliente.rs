@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tower::ServiceExt;
 use votaciones_registro::formato::{hash_entrada, sha256_hex};
-use votaciones_registro::{Informe, verificar};
+use votaciones_registro::{Aportado, Informe, verificar_con};
 use votaciones_reglas::fecha_rfc3339;
 use votaciones_servidor::Config;
 
@@ -200,16 +200,29 @@ impl Cliente {
 
     /// Abre el asunto por escrito con este calendario: M1 firma la apertura.
     pub async fn abrir_con(&self, deliberacion_hasta: i64, votacion_hasta: i64) -> (StatusCode, Value) {
+        self.abrir_citando(deliberacion_hasta, votacion_hasta, None).await
+    }
+
+    /// Como [`Cliente::abrir_con`], pero la apertura cita esta posición del
+    /// registro del órgano (`{n, cabeza}`) aunque no sea la suya.
+    pub async fn abrir_citando(
+        &self,
+        deliberacion_hasta: i64,
+        votacion_hasta: i64,
+        posicion: Option<Value>,
+    ) -> (StatusCode, Value) {
         let org = self.config.organos.iter().find(|o| o.id == ORGANO).unwrap();
         let instancia = &self.config.instancia;
-        let censo: Vec<Value> = self
-            .miembros
-            .iter()
-            .map(
-                |(m, cargo, p)| json!({ "miembro": m, "cargo": cargo, "voto": true, "credenciales": [p.credencial()] }),
-            )
-            .collect();
-        let acto = json!({
+        // Si el órgano está constituido, la apertura cita su registro y el
+        // censo es su composición (D15); si no, el censo son las passkeys.
+        let (_, info) = self.al_organo("GET", "", None).await;
+        let registro = &info["registro_organo"];
+        let censo = if registro.is_null() {
+            json!(self.composicion())
+        } else {
+            registro["composicion"].clone()
+        };
+        let mut acto = json!({
             "formato": "votaciones/v1/acto",
             "organo": ORGANO, "asunto": ASUNTO, "tipo": "apertura",
             "miembro": "M1", "fecha": self.fecha(),
@@ -224,6 +237,11 @@ impl Cliente {
             "deliberacion": { "herramienta": "manual", "hilo": null },
             "censo": censo,
         });
+        if let Some(posicion) = posicion {
+            acto["registro_organo"] = posicion;
+        } else if !registro.is_null() {
+            acto["registro_organo"] = json!({ "n": registro["n"], "cabeza": registro["cabeza"] });
+        }
         self.post("actos", &self.firmado(acto)).await
     }
 
@@ -275,8 +293,36 @@ impl Cliente {
         assert_eq!(codigo, StatusCode::CREATED, "{miembro}: {cuerpo}");
     }
 
-    pub fn verificar(&self, exportacion: &Value, acta: Option<&[u8]>) -> Informe {
-        verificar(&serde_json::to_vec(exportacion).unwrap(), acta, &self.config.confianza)
+    /// El informe del verificador, con el registro del órgano si está constituido.
+    pub async fn verificar(&self, exportacion: &Value, acta: Option<&[u8]>) -> Informe {
+        let registro = self
+            .registro_del_organo()
+            .await
+            .map(|r| serde_json::to_vec(&r).unwrap());
+        let aportado = Aportado {
+            acta,
+            organo: registro.as_deref(),
+            recibos: None,
+        };
+        verificar_con(
+            &serde_json::to_vec(exportacion).unwrap(),
+            &aportado,
+            &self.config.confianza,
+        )
+    }
+
+    /// Constituye el órgano: el borrador y la firma de cada miembro, por orden.
+    pub async fn constituir(&self) {
+        let acto = self.acto_de_constitucion().await;
+        let (codigo, cuerpo) = self
+            .al_organo("POST", "constitucion", Some(&json!({ "acto": acto })))
+            .await;
+        assert_eq!(codigo, StatusCode::OK, "{cuerpo}");
+        for (i, m) in ["M1", "M2", "M3"].into_iter().enumerate() {
+            let (codigo, cuerpo) = self.firmar_constitucion(m).await;
+            let esperado = if i == 2 { StatusCode::CREATED } else { StatusCode::OK };
+            assert_eq!(codigo, esperado, "{m}: {cuerpo}");
+        }
     }
 }
 

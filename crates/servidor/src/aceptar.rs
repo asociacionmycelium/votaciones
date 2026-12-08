@@ -20,11 +20,13 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use votaciones_registro::{Informe, verificar};
+use votaciones_registro::formato::hash_entrada;
+use votaciones_registro::{Aportado, Informe, verificar_con, verificar_organo};
 use votaciones_reglas::fecha_unix;
 
 use crate::almacen::{self, Almacen, Error, ReglasExportadas, montar_exportacion, nonce_hex, nueva_cabecera};
 use crate::config::{Config, Organo};
+use crate::registro_organo;
 
 /// Los tipos de entrada que firma un miembro y llegan por la API. Las
 /// entradas de la capa (versiones, lecturas, apertura de votación, cierre,
@@ -127,6 +129,28 @@ pub async fn aceptar_acto<A: Almacen>(
         ronda_abierta(&entradas_actuales, contenido, fecha)?;
     }
 
+    // El registro del órgano (D15, D33): si el órgano está constituido, la
+    // apertura lo cita, y se verifica con el asunto_abierto que escribirá la
+    // capa. Los actos siguientes de un asunto que lo cita se verifican con él.
+    let registro = registro_organo::registro(almacen, organo).await?;
+    let con_registro = if tipo == "apertura" {
+        let cita = contenido
+            .get("acto")
+            .and_then(|a| a.get("registro_organo"))
+            .is_some_and(|r| !r.is_null());
+        match &registro {
+            Some(r) => ConRegistro::ConApertura(r),
+            None if cita => {
+                return Err(Rechazo::Acto(vec![
+                    "la apertura cita el registro del órgano, pero el órgano no está constituido".into(),
+                ]));
+            }
+            None => ConRegistro::No,
+        }
+    } else {
+        con_registro(actual.as_ref(), registro.as_ref())
+    };
+
     let exigido = format!("entrada {} ({tipo}): firma de ", entradas_actuales.len());
     let cabecera = escribir_comprobado(
         almacen,
@@ -136,6 +160,7 @@ pub async fn aceptar_acto<A: Almacen>(
             asunto,
             reglas: &reglas,
             actual: actual.as_ref(),
+            registro: con_registro,
         },
         tipo,
         contenido,
@@ -195,6 +220,7 @@ pub async fn anadir_de_la_capa<A: Almacen>(
         yaml: org.yaml.clone(),
     };
     let actual = almacen.exportar(organo, Some(asunto)).await?;
+    let registro = registro_organo::registro(almacen, organo).await?;
     escribir_comprobado(
         almacen,
         config,
@@ -203,6 +229,7 @@ pub async fn anadir_de_la_capa<A: Almacen>(
             asunto,
             reglas: &reglas,
             actual: Some(&actual),
+            registro: con_registro(Some(&actual), registro.as_ref()),
         },
         tipo,
         contenido,
@@ -224,6 +251,29 @@ struct Destino<'a> {
     reglas: &'a ReglasExportadas,
     /// La exportación actual, o `None` si la cadena no existe todavía.
     actual: Option<&'a Value>,
+    /// Con qué registro del órgano se verifica.
+    registro: ConRegistro<'a>,
+}
+
+/// Con qué registro del órgano se verifica una entrada de un asunto.
+#[derive(Clone, Copy)]
+enum ConRegistro<'a> {
+    /// Sin él: el asunto no lo cita (un órgano sin constituir, D33).
+    No,
+    /// Con el registro actual: el asunto lo cita.
+    Actual(&'a Value),
+    /// Con el registro actual más el `asunto_abierto` de la apertura que se
+    /// va a escribir: así se comprueban los pasos 9 y 10 antes de escribirla.
+    ConApertura(&'a Value),
+}
+
+/// Si el asunto cita el registro del órgano y el registro existe, se verifica
+/// con él.
+fn con_registro<'a>(actual: Option<&Value>, registro: Option<&'a Value>) -> ConRegistro<'a> {
+    match registro {
+        Some(r) if actual.is_some_and(registro_organo::cita_el_registro) => ConRegistro::Actual(r),
+        _ => ConRegistro::No,
+    }
 }
 
 /// Lo que el verificador tiene que dar por bueno, además de no encontrar
@@ -256,6 +306,7 @@ async fn escribir_comprobado<A: Almacen>(
         asunto,
         reglas,
         actual,
+        registro,
     } = destino;
     let entradas_actuales = actual
         .and_then(|e| e.get("entradas"))
@@ -266,30 +317,33 @@ async fn escribir_comprobado<A: Almacen>(
     let cabecera = nueva_cabecera(organo, Some(asunto), previa, tipo, fecha, contenido, nonce)
         .map_err(|e| Rechazo::Peticion(e.to_string()))?;
     let i = entradas_actuales.len();
-    let mut entradas: Vec<(Value, Option<(Value, String)>)> = entradas_actuales
-        .iter()
-        .map(|e| {
-            let cabecera = e.get("cabecera").cloned().unwrap_or(Value::Null);
-            let contenido = match (e.get("contenido"), e.get("nonce").and_then(Value::as_str)) {
-                (Some(c), Some(n)) if !c.is_null() => Some((c.clone(), n.to_string())),
-                _ => None,
-            };
-            (cabecera, contenido)
-        })
-        .collect();
+    let mut entradas = actual.map(almacen::entradas_para_montar).unwrap_or_default();
     let sellos = actual
         .and_then(|e| e.get("sellos"))
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
 
+    let registro_antes = match registro {
+        ConRegistro::No => None,
+        ConRegistro::Actual(r) | ConRegistro::ConApertura(r) => Some(r),
+    };
+    let registro_despues = match registro {
+        ConRegistro::No => None,
+        ConRegistro::Actual(r) => Some(r.clone()),
+        ConRegistro::ConApertura(r) => {
+            let h_apertura = hash_entrada(&cabecera).map_err(|e| Rechazo::Peticion(e.0))?;
+            let abierto = registro_organo::contenido_asunto_abierto(r, asunto, &h_apertura);
+            Some(registro_organo::con_entrada(r, organo, "asunto_abierto", &abierto, fecha, &[0u8; 32])?.1)
+        }
+    };
     let antes = match actual {
-        Some(e) if i > 0 => Some(informe(e, None, config)?),
+        Some(e) if i > 0 => Some(informe(e, None, config, registro_antes)?),
         _ => None,
     };
     entradas.push((cabecera.clone(), Some((contenido.clone(), nonce_hex(nonce)))));
     let candidata = montar_exportacion(organo, Some(asunto), Some(reglas.clone()), entradas, sellos);
-    let despues = informe(&candidata, exigencia.acta, config)?;
+    let despues = informe(&candidata, exigencia.acta, config, registro_despues.as_ref())?;
     let nuevos = fallos_nuevos(antes.as_ref(), &despues);
     let falta = exigencia
         .linea
@@ -460,8 +514,19 @@ pub fn comprobar_sello(config: &Config, actual: &Value, nuevo: &Value) -> Result
         }
     }
     *guardado = nuevo.clone();
-    let antes = informe(actual, None, config)?;
-    let despues = informe(&candidata, None, config)?;
+    let (antes, despues) = if actual.get("formato").and_then(Value::as_str) == Some("votaciones/v1/exportacion_organo")
+    {
+        let organo = |e: &Value| -> Result<Informe, Rechazo> {
+            let bytes = serde_json::to_vec(e).map_err(|e| Rechazo::Almacen(almacen::base(e)))?;
+            Ok(verificar_organo(&bytes, &config.confianza))
+        };
+        (organo(actual)?, organo(&candidata)?)
+    } else {
+        (
+            informe(actual, None, config, None)?,
+            informe(&candidata, None, config, None)?,
+        )
+    };
     let nuevos = fallos_nuevos(Some(&antes), &despues);
     if nuevos.is_empty() {
         Ok(())
@@ -470,13 +535,29 @@ pub fn comprobar_sello(config: &Config, actual: &Value, nuevo: &Value) -> Result
     }
 }
 
-fn informe(exportacion: &Value, acta: Option<&[u8]>, config: &Config) -> Result<Informe, Rechazo> {
+/// El informe del verificador de una exportación de un asunto, con su acta y
+/// su registro del órgano si se dan.
+pub(crate) fn informe(
+    exportacion: &Value,
+    acta: Option<&[u8]>,
+    config: &Config,
+    registro: Option<&Value>,
+) -> Result<Informe, Rechazo> {
     let bytes = serde_json::to_vec(exportacion).map_err(|e| Rechazo::Almacen(almacen::base(e)))?;
-    Ok(verificar(&bytes, acta, &config.confianza))
+    let registro = registro
+        .map(serde_json::to_vec)
+        .transpose()
+        .map_err(|e| Rechazo::Almacen(almacen::base(e)))?;
+    let aportado = Aportado {
+        acta,
+        organo: registro.as_deref(),
+        recibos: None,
+    };
+    Ok(verificar_con(&bytes, &aportado, &config.confianza))
 }
 
 /// Los fallos de `despues` que no estaban en `antes`, contando repeticiones.
-fn fallos_nuevos(antes: Option<&Informe>, despues: &Informe) -> Vec<String> {
+pub(crate) fn fallos_nuevos(antes: Option<&Informe>, despues: &Informe) -> Vec<String> {
     let mut previos: BTreeMap<&str, usize> = BTreeMap::new();
     for f in antes.map(|a| a.fallos.as_slice()).unwrap_or_default() {
         *previos.entry(f.as_str()).or_default() += 1;
