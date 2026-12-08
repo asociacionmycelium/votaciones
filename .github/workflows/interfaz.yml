@@ -106,7 +106,7 @@ jobs:
           SERVIDOR=target/release/votaciones-servidor CHROME=google-chrome VOTACIONES_NAVEGADOR_SALIDA=$D \
             node interfaz/tests/navegador.mjs
       - name: su exportación en el verificador
-        run: target/release/votaciones-verificar "$SALIDA/exportacion.json" --acta "$SALIDA/acta.txt" --confianza docs/registro/ejemplos/confianza-de-prueba.json
+        run: target/release/votaciones-verificar "$SALIDA/exportacion.json" --acta "$SALIDA/acta.txt" --confianza docs/registro/ejemplos/confianza-de-prueba.json --organo "$SALIDA/organo.json" --recibos "$SALIDA/recibos.json"
 
   tipos:
     runs-on: ubuntu-latest

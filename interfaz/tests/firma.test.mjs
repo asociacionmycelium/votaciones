@@ -11,8 +11,11 @@ import { dirname, join } from "node:path";
 
 import {
   ACTOS_DE_MIEMBRO,
+  anadirRecibo,
   aperturaDe,
   aperturaDesdeFormulario,
+  constitucionDesdeFormulario,
+  ficheroDeRecibos,
   duracionLegible,
   envioDeAlta,
   leerEnvioDeAlta,
@@ -199,15 +202,28 @@ test("lo que manda un miembro al crear su passkey se lee con su seudónimo, o so
   assert.throws(() => leerEnvioDeAlta(JSON.stringify({ miembro: "M1" })), /falta la credencial/);
 });
 
-/** Lo que daría `GET /v1/organos/junta_de_prueba` para la apertura de v1. */
-function infoDeV1() {
+/** La constitución de v1, del registro del órgano del ejemplo. */
+const organoDeV1 = () => exportacion("v1-organo.json");
+const constitucionDeV1 = () => organoDeV1().entradas[0].contenido.acto;
+
+/**
+ * Lo que daría `GET /v1/organos/junta_de_prueba` para la apertura de v1, con
+ * el órgano constituido (`constituido`) o sin constituir.
+ */
+function infoDeV1(constituido = true) {
   const a = aperturaDe(exportacion("v1-a1.json"));
+  const c = constitucionDeV1();
+  const cabecera = organoDeV1().entradas[0].cabecera;
   return {
     apertura: a,
     info: {
       organo: "junta_de_prueba",
       instancia: a.instancia,
       algoritmos: ["ES256"],
+      clave_instancia: c.clave_instancia,
+      registro_organo: constituido
+        ? { n: 0, cabeza: hashEntrada(JSON.stringify(cabecera)), composicion: c.composicion }
+        : null,
       reglas: {
         fichero: a.reglas.fichero,
         yaml: "(no se usa)",
@@ -224,11 +240,7 @@ function infoDeV1() {
   };
 }
 
-/**
- * El formulario que da la apertura de v1. En v1, M3 firma con certificado; el
- * formulario solo admite passkeys, así que M3 lleva una inventada.
- */
-const PASSKEY_DE_M3 = { metodo: "webauthn", id: "M3-passkey-inventada", alg: "ES256", clave_publica: "AAAA" };
+/** El formulario que da la apertura de v1. */
 function formularioDeV1(a) {
   return {
     asunto: a.asunto,
@@ -237,33 +249,22 @@ function formularioDeV1(a) {
     deliberacionHasta: new Date(a.calendario.deliberacion_hasta),
     votacionHasta: new Date(a.calendario.votacion_hasta),
     abre: a.miembro,
-    censo: a.censo.map((m) => ({
-      miembro: m.miembro,
-      cargo: m.cargo ?? null,
-      voto: m.voto,
-      credencial: m.credenciales.find((c) => c.metodo === "webauthn") ?? PASSKEY_DE_M3,
-    })),
   };
 }
 
-test("el formulario da la apertura de v1, salvo la herramienta de deliberación", () => {
+test("el formulario da la apertura de v1, que cita el registro del órgano, salvo la herramienta de deliberación", () => {
   const { apertura, info } = infoDeV1();
   assert.deepEqual(plazosMinimosDe(info), { deliberacion: 259200, votacion: 172800 });
   const armada = aperturaDesdeFormulario(formularioDeV1(apertura), info, apertura.reglas.sha256, new Date(apertura.fecha));
   const esperada = structuredClone(apertura);
   esperada.deliberacion = { herramienta: "manual", hilo: null };
-  esperada.censo[2].credenciales = [PASSKEY_DE_M3];
-  // El servidor todavía no lleva el registro del órgano (#13): el formulario no lo cita.
-  delete esperada.registro_organo;
   assert.deepEqual(armada, esperada);
-  // Sin cargo, la fila del censo no lleva «cargo».
-  const f = formularioDeV1(apertura);
-  f.censo[2].cargo = null;
-  const sinCargo = aperturaDesdeFormulario(f, info, apertura.reglas.sha256, new Date(apertura.fecha));
-  assert.equal("cargo" in sinCargo.censo[2], false);
+  // El censo es una copia: cambiarlo no cambia la composición.
+  armada.censo[0].voto = false;
+  assert.equal(info.registro_organo.composicion[0].voto, true);
 });
 
-test("el formulario no prepara una apertura que las reglas o el censo no admiten", () => {
+test("el formulario no prepara una apertura que las reglas o el órgano no admiten", () => {
   const { apertura, info } = infoDeV1();
   const fecha = new Date(apertura.fecha);
   const con = (cambio) => {
@@ -274,12 +275,7 @@ test("el formulario no prepara una apertura que las reglas o el censo no admiten
   assert.throws(con((f) => (f.titulo = "  ")), /título/);
   assert.throws(con((f) => (f.tipoDeAsunto = "")), /tipo de asunto/);
   assert.throws(con((f) => (f.tipoDeAsunto = "estatutos")), /por escrito/);
-  assert.throws(con((f) => (f.censo = [])), /censo está vacío/);
-  assert.throws(con((f) => (f.censo[1].miembro = "M1")), /dos veces/);
-  assert.throws(con((f) => (f.censo[1].miembro = " ")), /sin seudónimo/);
-  assert.throws(con((f) => (f.censo[0].cargo = "tesorería general")), /no está en las reglas/);
-  assert.throws(con((f) => (f.censo[0].credencial = { ...f.censo[0].credencial, alg: "RS256" })), /no acepta/);
-  assert.throws(con((f) => (f.abre = "M9")), /tiene que estar en el censo/);
+  assert.throws(con((f) => (f.abre = "M9")), /composición del órgano/);
   assert.throws(con((f) => (f.deliberacionHasta = new Date(fecha.getTime() + 3600_000))), /deliberación dura menos.*3 días/);
   assert.throws(con((f) => (f.votacionHasta = new Date(f.deliberacionHasta.getTime() + 3600_000))), /votación dura menos.*2 días/);
   assert.throws(con((f) => (f.votacionHasta = f.deliberacionHasta)), /después de la deliberación/);
@@ -287,6 +283,65 @@ test("el formulario no prepara una apertura que las reglas o el censo no admiten
   const sinEscrito = structuredClone(info);
   sinEscrito.reglas.procedimiento_escrito.permitido = false;
   assert.throws(() => aperturaDesdeFormulario(formularioDeV1(apertura), sinEscrito, "x", fecha), /no permiten el procedimiento escrito/);
+  const sinConstituir = infoDeV1(false).info;
+  assert.throws(() => aperturaDesdeFormulario(formularioDeV1(apertura), sinConstituir, "x", fecha), /no está constituido/);
+});
+
+/**
+ * Las filas que dan la constitución de v1. En v1, M3 firma con certificado; el
+ * formulario solo admite passkeys, así que M3 lleva una inventada.
+ */
+const PASSKEY_DE_M3 = { metodo: "webauthn", id: "M3-passkey-inventada", alg: "ES256", clave_publica: "AAAA" };
+function filasDeV1() {
+  return constitucionDeV1().composicion.map((m) => ({
+    miembro: m.miembro,
+    cargo: m.cargo,
+    voto: m.voto,
+    credencial: m.credenciales.find((c) => c.metodo === "webauthn") ?? PASSKEY_DE_M3,
+  }));
+}
+
+test("el formulario da la constitución de v1, con la clave de la instancia", () => {
+  const { info } = infoDeV1(false);
+  const c = constitucionDeV1();
+  const armada = constitucionDesdeFormulario(filasDeV1(), info, new Date(c.fecha));
+  const esperada = structuredClone(c);
+  esperada.composicion[2].credenciales = [PASSKEY_DE_M3];
+  assert.deepEqual(armada, esperada);
+  // Sin cargo, la composición lleva «cargo»: null, como pide el servidor.
+  const filas = filasDeV1();
+  filas[2].cargo = null;
+  assert.equal(constitucionDesdeFormulario(filas, info, new Date(c.fecha)).composicion[2].cargo, null);
+  // Todos firman el mismo acto: la passkey de cada uno sale de la composición.
+  assert.deepEqual(passkeysDe(armada, "M2"), [c.composicion[1].credenciales[0].id]);
+});
+
+test("el formulario no prepara una constitución que las reglas o la instancia no admiten", () => {
+  const { info } = infoDeV1(false);
+  const con = (cambio) => {
+    const filas = filasDeV1();
+    cambio(filas);
+    return () => constitucionDesdeFormulario(filas, info, new Date());
+  };
+  assert.throws(con((f) => f.splice(0)), /composición está vacía/);
+  assert.throws(con((f) => (f[1].miembro = "M1")), /dos veces/);
+  assert.throws(con((f) => (f[1].miembro = " ")), /sin seudónimo/);
+  assert.throws(con((f) => (f[0].cargo = "tesorería general")), /no está en las reglas/);
+  assert.throws(con((f) => (f[0].credencial = { ...f[0].credencial, alg: "RS256" })), /no acepta/);
+  assert.throws(() => constitucionDesdeFormulario(filasDeV1(), infoDeV1(true).info, new Date()), /ya está constituido/);
+});
+
+test("los recibos se guardan sin repetir y van en el fichero del verificador", () => {
+  const ejemplo = exportacion("v1-a1-recibos.json");
+  let lista = [];
+  for (const r of ejemplo.recibos) lista = anadirRecibo(lista, r);
+  lista = anadirRecibo(lista, ejemplo.recibos[0]);
+  assert.equal(lista.length, ejemplo.recibos.length);
+  const { nota, ...sinNota } = ejemplo;
+  assert.equal(typeof nota, "string");
+  assert.deepEqual(ficheroDeRecibos(ejemplo.organo, ejemplo.asunto, lista), sinNota);
+  assert.throws(() => anadirRecibo(lista, null), /recibo válido/);
+  assert.throws(() => anadirRecibo(lista, { recibo: { formato: "otro" }, firma: "x" }), /recibo válido/);
 });
 
 test("lo que se firma, en una frase, sale del acto", () => {
@@ -300,7 +355,12 @@ test("lo que se firma, en una frase, sale del acto", () => {
   assert.deepEqual(resumenDeActo(voto), [`${voto.miembro} vota «A favor» en la ronda 1, sobre el texto de arriba.`]);
   const firma = actos.find((a) => a.tipo === "firma_acta" && a.papel === "levanta");
   assert.match(resumenDeActo(firma)[0], /^M2 firma el acta como quien la levanta \(SHA-256 del acta [0-9a-f]{64}\)\.$/);
+  assert.ok(resto.some((l) => l.startsWith("Cita el registro del órgano en su entrada 0")), resto.join("\n"));
   assert.match(resumenDeActo({ tipo: "delegacion", miembro: "M3" })[0], /^Acto «delegacion» de M3: léelo entero/);
+  const [constituyen, composicion, clave] = resumenDeActo(constitucionDeV1());
+  assert.equal(constituyen, "Los 3 miembros constituyen el órgano «junta_de_prueba» en la instancia https://votaciones.example.");
+  assert.equal(composicion, "Composición: M1 (presidencia); M2 (secretaria); M3 (tesoreria).");
+  assert.match(clave, /^La instancia firma los recibos con la clave ML-DSA-87 [0-9a-f]{64}\.$/);
 });
 
 test("los rechazos de la instancia y los errores de la passkey, en palabras sencillas", () => {
@@ -314,6 +374,17 @@ test("los rechazos de la instancia y los errores de la passkey, en palabras senc
     "La instancia no lo registra porque el registro dejaría de verificar: entrada 5 (voto): la firma no vale",
   );
   assert.match(mensajeDeRechazo(409, { error: "conflicto: el asunto ya existe" }), /Vuelve a cargar la página/);
+  // La constitución y la apertura en un órgano sin constituir (D33).
+  assert.match(mensajeDeRechazo(409, { error: "conflicto: M2 ya ha firmado la constitución" }), /Ya habías firmado/);
+  assert.match(mensajeDeRechazo(409, { error: "conflicto: el órgano junta ya está constituido" }), /ya está constituido/);
+  assert.match(
+    mensajeDeRechazo(409, { error: "conflicto: el órgano junta no está constituido: antes de abrir un asunto, sus miembros firman la constitución" }),
+    /no está constituido todavía/,
+  );
+  assert.match(mensajeDeRechazo(422, fallo("M9 no está en la composición")), /^M9 no está en la composición del borrador/);
+  assert.match(mensajeDeRechazo(422, fallo("la firma de M2 no vale: la firma no es de su credencial")), /passkey de M2/);
+  assert.match(mensajeDeRechazo(422, fallo("la clave de la instancia no es la de esta instancia (id ab)")), /otra clave de la instancia/);
+  assert.match(mensajeDeRechazo(404, { error: "no existe: el borrador de la constitución de junta" }), /no hay un borrador/);
   assert.match(mensajeDeRechazo(404, { error: "no existe: el asunto" }), /revisa la dirección/);
   assert.match(mensajeDeRechazo(400, { error: "petición no válida: falta «firma»" }), /falta «firma»/);
   assert.match(mensajeDeRechazo(500, null), /No se ha registrado nada/);

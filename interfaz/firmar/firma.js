@@ -132,14 +132,16 @@ export function instanciaDe(apertura) {
 }
 
 /**
- * Las passkeys de un miembro en el censo de la apertura.
+ * Las passkeys de un miembro en el censo de una apertura o en la composición
+ * de una constitución.
  *
- * @param {Json} apertura
+ * @param {Json} acto la apertura o la constitución
  * @param {string} miembro
  * @returns {string[]} los identificadores de sus credenciales, en base64url
  */
-export function passkeysDe(apertura, miembro) {
-  const censo = Array.isArray(apertura?.censo) ? apertura.censo : [];
+export function passkeysDe(acto, miembro) {
+  const lista = acto?.tipo === "constitucion" ? acto?.composicion : acto?.censo;
+  const censo = Array.isArray(lista) ? lista : [];
   const m = censo.find((/** @type {Json} */ x) => x?.miembro === miembro);
   if (!m) throw new Error(`${miembro} no está en el censo`);
   const ids = (Array.isArray(m.credenciales) ? m.credenciales : [])
@@ -381,20 +383,35 @@ export function entradaConHuella(exportacion, nucleo, huellaHex) {
 // su passkey, los plazos de las reglas y la apertura.
 
 /**
- * Lo que da `GET /v1/organos/{organo}`: la instancia, sus algoritmos y las
- * reglas del órgano.
+ * Un miembro de la composición del órgano o del censo de un asunto, como va
+ * en el registro.
+ * @typedef {{ miembro: string, cargo?: string | null, voto: boolean, credenciales: Record<string, string>[] }} MiembroDelCenso
+ */
+
+/**
+ * La posición del registro del órgano que cita una apertura, con la
+ * composición de su constitución.
+ * @typedef {{ n: number, cabeza: string, composicion: MiembroDelCenso[] }} PosicionDelOrgano
+ */
+
+/**
+ * Lo que da `GET /v1/organos/{organo}`: la instancia, sus algoritmos, su
+ * clave, la posición del registro del órgano (null si no está constituido) y
+ * las reglas del órgano.
  * @typedef {object} InfoOrgano
  * @property {string} organo
  * @property {{ origen: string, rp_id: string }} instancia
  * @property {string[]} algoritmos
+ * @property {{ id: string, alg: string, clave_publica: string }} clave_instancia
+ * @property {PosicionDelOrgano | null} registro_organo
  * @property {{ fichero: string, yaml: string, version_esquema: number, cargos: string[],
  *   tipos_de_asunto: Record<string, { se_vota: boolean, admite_procedimiento_escrito: boolean }>,
  *   procedimiento_escrito: { permitido: boolean, plazos_minimos: { deliberacion: string, votacion: string } | null } }} reglas
  */
 
 /**
- * Lo que «Crear mi passkey» da para mandar a quien abre el asunto: el
- * seudónimo con su credencial.
+ * Lo que «Crear mi passkey» da para mandar a quien prepara la constitución:
+ * el seudónimo con su credencial.
  *
  * @param {string} miembro
  * @param {Record<string, string>} credencial
@@ -486,7 +503,67 @@ export function plazosMinimosDe(info) {
 }
 
 /**
- * Lo que se rellena en el formulario de apertura.
+ * Una fila del formulario de la constitución: un miembro con su passkey.
+ * @typedef {{ miembro: string, cargo: string | null, voto: boolean, credencial: Record<string, string> }} FilaDeMiembro
+ */
+
+/**
+ * La composición del órgano desde las filas del formulario, con lo que se
+ * puede comprobar sin el servidor: seudónimos, cargos y algoritmos.
+ *
+ * @param {FilaDeMiembro[]} filas
+ * @param {InfoOrgano} info
+ * @returns {MiembroDelCenso[]}
+ */
+function composicionDeFilas(filas, info) {
+  if (filas.length === 0) throw new Error("la composición está vacía: añade a cada miembro");
+  const vistos = new Set();
+  for (const m of filas) {
+    if (!m.miembro.trim()) throw new Error("hay un miembro sin seudónimo");
+    if (vistos.has(m.miembro)) throw new Error(`${m.miembro} está dos veces`);
+    vistos.add(m.miembro);
+    if (m.cargo !== null && !info.reglas.cargos.includes(m.cargo)) {
+      throw new Error(`el cargo «${m.cargo}» de ${m.miembro} no está en las reglas`);
+    }
+    if (!info.algoritmos.includes(m.credencial.alg)) {
+      throw new Error(`la passkey de ${m.miembro} usa ${m.credencial.alg}, que esta instancia no acepta`);
+    }
+  }
+  return filas.map((m) => ({ miembro: m.miembro, cargo: m.cargo, voto: m.voto, credenciales: [m.credencial] }));
+}
+
+/**
+ * El acto de la constitución del órgano (D15, D33; `docs/registro/README.md`,
+ * «Los contenidos»): la instancia, la composición y la clave de la instancia.
+ * No lleva `miembro`: lo firman todos, cada uno cuando quiere.
+ *
+ * @param {FilaDeMiembro[]} filas
+ * @param {InfoOrgano} info
+ * @param {Date} ahora
+ * @returns {Record<string, Json>}
+ */
+export function constitucionDesdeFormulario(filas, info, ahora) {
+  if (info.registro_organo) throw new Error("el órgano ya está constituido");
+  const composicion = composicionDeFilas(filas, info);
+  return {
+    formato: "votaciones/v1/acto",
+    organo: info.organo,
+    asunto: null,
+    tipo: "constitucion",
+    fecha: fechaDeActo(ahora),
+    instancia: { origen: info.instancia.origen, rp_id: info.instancia.rp_id },
+    composicion,
+    clave_instancia: {
+      id: info.clave_instancia.id,
+      alg: info.clave_instancia.alg,
+      clave_publica: info.clave_instancia.clave_publica,
+    },
+  };
+}
+
+/**
+ * Lo que se rellena en el formulario de apertura. El censo no: es la
+ * composición del registro del órgano.
  * @typedef {object} FormularioApertura
  * @property {string} asunto
  * @property {string} titulo
@@ -494,15 +571,15 @@ export function plazosMinimosDe(info) {
  * @property {Date} deliberacionHasta
  * @property {Date} votacionHasta
  * @property {string} abre el seudónimo de quien abre
- * @property {{ miembro: string, cargo: string | null, voto: boolean, credencial: Record<string, string> }[]} censo
  */
 
 /**
  * La apertura de un asunto por procedimiento escrito, desde el formulario
- * (`docs/registro/README.md`, «Tipos de entrada»). Comprueba antes lo que se
- * puede comprobar sin el servidor: el tipo de asunto, el censo y los plazos
- * mínimos de las reglas. El SHA-256 de las reglas lo calcula la página del
- * YAML que le da la instancia.
+ * (`docs/registro/README.md`, «Tipos de entrada»). Cita la posición del
+ * registro del órgano, y su censo es la composición de ese registro, tal cual
+ * (paso 9). Comprueba antes lo que se puede comprobar sin el servidor: el tipo
+ * de asunto, quién abre y los plazos mínimos de las reglas. El SHA-256 de las
+ * reglas lo calcula la página del YAML que le da la instancia.
  *
  * @param {FormularioApertura} f
  * @param {InfoOrgano} info
@@ -523,20 +600,11 @@ export function aperturaDesdeFormulario(f, info, sha256Reglas, ahora) {
     throw new Error(`las reglas no dejan decidir un asunto de tipo «${f.tipoDeAsunto}» por escrito`);
   }
 
-  if (f.censo.length === 0) throw new Error("el censo está vacío: añade a cada miembro");
-  const vistos = new Set();
-  for (const m of f.censo) {
-    if (!m.miembro.trim()) throw new Error("hay un miembro sin seudónimo en el censo");
-    if (vistos.has(m.miembro)) throw new Error(`${m.miembro} está dos veces en el censo`);
-    vistos.add(m.miembro);
-    if (m.cargo !== null && !info.reglas.cargos.includes(m.cargo)) {
-      throw new Error(`el cargo «${m.cargo}» de ${m.miembro} no está en las reglas`);
-    }
-    if (!info.algoritmos.includes(m.credencial.alg)) {
-      throw new Error(`la passkey de ${m.miembro} usa ${m.credencial.alg}, que esta instancia no acepta`);
-    }
+  const registro = info.registro_organo;
+  if (!registro) throw new Error("el órgano no está constituido: antes de abrir un asunto, sus miembros firman la constitución");
+  if (!registro.composicion.some((m) => m.miembro === f.abre)) {
+    throw new Error("quien abre el asunto tiene que estar en la composición del órgano");
   }
-  if (!vistos.has(f.abre)) throw new Error("quien abre el asunto tiene que estar en el censo");
 
   const fecha = fechaDeActo(ahora);
   const desde = Date.parse(fecha);
@@ -568,13 +636,39 @@ export function aperturaDesdeFormulario(f, info, sha256Reglas, ahora) {
     reglas: { fichero: info.reglas.fichero, sha256: sha256Reglas, version_esquema: info.reglas.version_esquema },
     instancia: { origen: info.instancia.origen, rp_id: info.instancia.rp_id },
     deliberacion: { herramienta: "manual", hilo: null },
-    censo: f.censo.map((m) => ({
-      miembro: m.miembro,
-      ...(m.cargo === null ? {} : { cargo: m.cargo }),
-      voto: m.voto,
-      credenciales: [m.credencial],
-    })),
+    registro_organo: { n: registro.n, cabeza: registro.cabeza },
+    censo: structuredClone(registro.composicion),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Los recibos de la instancia (D17): la página los guarda en el navegador de
+// quien firma y los da en un fichero para el verificador (paso 11).
+
+/**
+ * Añade un recibo a la lista, si no estaba ya.
+ *
+ * @param {Json[]} lista
+ * @param {Json} recibo `{"recibo": …, "firma": …}`
+ * @returns {Json[]} la lista nueva
+ */
+export function anadirRecibo(lista, recibo) {
+  if (recibo?.recibo?.formato !== "votaciones/v1/recibo" || typeof recibo?.firma !== "string") {
+    throw new Error("la instancia no ha dado un recibo válido");
+  }
+  const igual = (/** @type {Json} */ r) => r?.firma === recibo.firma;
+  return lista.some(igual) ? lista : [...lista, recibo];
+}
+
+/**
+ * El fichero de los recibos de un asunto (`votaciones/v1/recibos`).
+ *
+ * @param {string} organo
+ * @param {string} asunto
+ * @param {Json[]} lista
+ */
+export function ficheroDeRecibos(organo, asunto, lista) {
+  return { formato: "votaciones/v1/recibos", organo, asunto, recibos: lista };
 }
 
 // ---------------------------------------------------------------------------
@@ -610,6 +704,17 @@ export function fechaLegible(iso) {
 export function resumenDeActo(acto) {
   const quien = String(acto?.miembro ?? "?");
   switch (acto?.tipo) {
+    case "constitucion": {
+      const composicion = (Array.isArray(acto.composicion) ? acto.composicion : []).map(
+        (/** @type {Json} */ m) => `${m.miembro}${m.cargo ? ` (${m.cargo})` : ""}${m.voto === false ? ", sin voto" : ""}`,
+      );
+      return [
+        `Los ${composicion.length} miembros constituyen el órgano «${acto.organo}» en la instancia ${acto.instancia?.origen ?? "?"}.`,
+        `Composición: ${composicion.join("; ")}.`,
+        `La instancia firma los recibos con la clave ${acto.clave_instancia?.alg ?? "?"} ${acto.clave_instancia?.id ?? "?"}.`,
+        "Firman todos el mismo acto, cada uno cuando quiere: el órgano queda constituido con la última firma.",
+      ];
+    }
     case "apertura": {
       const censo = (Array.isArray(acto.censo) ? acto.censo : []).map(
         (/** @type {Json} */ m) => `${m.miembro}${m.cargo ? ` (${m.cargo})` : ""}${m.voto === false ? ", sin voto" : ""}`,
@@ -619,6 +724,9 @@ export function resumenDeActo(acto) {
       if (acto.calendario?.deliberacion_hasta) lineas.push(`Se delibera hasta el ${fechaLegible(acto.calendario.deliberacion_hasta)}.`);
       if (acto.calendario?.votacion_hasta) lineas.push(`Se vota hasta el ${fechaLegible(acto.calendario.votacion_hasta)}.`);
       lineas.push(`Censo: ${censo.join("; ")}.`);
+      if (acto.registro_organo) {
+        lineas.push(`Cita el registro del órgano en su entrada ${acto.registro_organo.n}: el censo es la composición que hay en ella.`);
+      }
       lineas.push(`Reglas: ${acto.reglas?.fichero ?? "?"} (SHA-256 ${acto.reglas?.sha256 ?? "?"}).`);
       return lineas;
     }
@@ -661,10 +769,25 @@ export function mensajeDeRechazo(estado, cuerpo) {
     }
     const alg = /una credencial de (\S+) usa (\S+), que esta instancia no acepta/.exec(primero);
     if (alg) return `La passkey de ${alg[1]} usa ${alg[2]}, que esta instancia no acepta: tiene que crear otra.`;
+    const fuera = /^(\S+) no está en la composición/.exec(primero);
+    if (fuera) return `${fuera[1]} no está en la composición del borrador: no puede firmar la constitución.`;
+    const firma = /^la firma de (\S+) no vale/.exec(primero);
+    if (firma) return `La firma no es de ninguna passkey de ${firma[1]} en la composición: firma con la passkey que mandaste.`;
+    if (/la clave de la instancia no es la de esta instancia/.test(primero)) {
+      return "El borrador lleva otra clave de la instancia: prepáralo otra vez desde esta página.";
+    }
     return `La instancia no lo registra porque el registro dejaría de verificar: ${primero}`;
   }
   if (estado === 409) {
+    if (/ya ha firmado la constitución/.test(error)) return "Ya habías firmado la constitución: no hace falta otra vez.";
+    if (/ya está constituido/.test(error)) return "El órgano ya está constituido. Vuelve a cargar la página.";
+    if (/no está constituido/.test(error)) {
+      return "El órgano no está constituido todavía: antes de abrir un asunto, sus miembros firman la constitución.";
+    }
     return "El asunto ha cambiado mientras preparabas tu acto, o ya estaba abierto. Vuelve a cargar la página y prepáralo otra vez.";
+  }
+  if (estado === 404 && /borrador de la constitución/.test(error)) {
+    return "Todavía no hay un borrador de la constitución: alguien tiene que prepararlo antes.";
   }
   if (estado === 404) return "La instancia no conoce este órgano o este asunto: revisa la dirección de la página.";
   if (estado === 400) return `La instancia dice que la petición no es válida: ${error || "sin motivo"}.`;

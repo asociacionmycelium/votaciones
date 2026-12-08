@@ -65,6 +65,20 @@ test("sin confianza falla la firma con certificado, y una confianza mala es un e
   assert.throws(() => informeDe(verificar, leer("v1-a1.json"), null, new Uint8Array([0xff])));
 });
 
+test("con el registro del órgano y los recibos, el informe trae los pasos 9 a 11", () => {
+  const r = informeDe(
+    verificar,
+    leer("v1-a1.json"),
+    leer("v1-a1-acta.txt"),
+    leer("confianza-de-prueba.json"),
+    leer("v1-organo.json"),
+    leer("v1-a1-recibos.json"),
+  );
+  assert.deepEqual(r.fallos, []);
+  assert.ok(r.ok.some((o) => o.startsWith("paso 9:")), r.ok.join("\n"));
+  assert.ok(r.ok.some((o) => o.startsWith("paso 11, recibo 5:")), r.ok.join("\n"));
+});
+
 test("cada fichero va a su sitio por su contenido", () => {
   assert.equal(clasificarFichero(leer("v1-a1.json")), "exportacion");
   assert.equal(clasificarFichero(leer("v1-a1-acta.txt")), "acta");

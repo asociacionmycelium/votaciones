@@ -42,8 +42,11 @@ cargo build --release -p votaciones-servidor -p votaciones-verificador
 D=$(mktemp -d)
 SERVIDOR=target/release/votaciones-servidor CHROME=<chrome o chromium> VOTACIONES_NAVEGADOR_SALIDA=$D \
   node interfaz/tests/navegador.mjs
-target/release/votaciones-verificar $D/exportacion.json --acta $D/acta.txt --confianza docs/registro/ejemplos/confianza-de-prueba.json
+target/release/votaciones-verificar $D/exportacion.json --acta $D/acta.txt --confianza docs/registro/ejemplos/confianza-de-prueba.json \
+  --organo $D/organo.json --recibos $D/recibos.json
 ```
+
+Si cambia la página que firma, hay que recompilar el servidor: lleva `SHA256SUMS` dentro y no sirve una página con otro hash.
 
 Si cambia el núcleo o la interfaz, cambia el hash: se construye y se hace commit de `interfaz/SHA256SUMS` con el cambio. Lo comprueban el hook `pre-push` (si lo que se sube toca `crates/`, `interfaz/`, `Cargo.toml`, `Cargo.lock` o `rust-toolchain.toml`) y el CI, en dos entornos x86_64 distintos: el runner de Ubuntu y el contenedor de abajo. Cada uno compara con el fichero de git por su cuenta: la comprobación no depende de GitHub.
 
@@ -109,12 +112,15 @@ Sin línea de órdenes: guarda la página desde el navegador («Guardar como», 
 
 ### Qué hace y qué no
 
+- La dirección es `/firmar?organo=…&asunto=…`. Sin asunto, la página constituye el órgano o, si ya está constituido, lleva a un asunto.
+- Si el órgano no está constituido (D33), alguien prepara el borrador de la constitución con un formulario: la composición (lo que ha mandado cada miembro desde «Crear mi passkey», con su cargo y si vota) y la clave de la instancia, que da `GET /v1/organos/{organo}`. Lo sube sin firmarlo. Cada miembro entra después, cuando quiere, elige su seudónimo y firma el borrador con su passkey. Con la última firma, el órgano queda constituido.
 - Lee la exportación del asunto y arma el acto con el núcleo: la apertura y la cabeza del registro, el miembro y la fecha, y los campos de cada acto. Para un voto enseña el texto que se vota y comprueba su SHA-256; para el acta, el texto del acta y su SHA-256 calculado en la página.
 - Enseña el acto entero y su huella. La huella es el `challenge` de la passkey: si el navegador firmara otra cosa, la página no la envía.
-- Después de enviarlo, vuelve a leer la exportación, la verifica con el núcleo y busca el acto por su huella.
-- Si el asunto no está abierto, quien lo abre lo hace con un formulario: título, tipo de asunto, las fechas de la deliberación y de la votación (con los plazos mínimos de las reglas) y el censo. Las reglas y la instancia las da `GET /v1/organos/{organo}`; la página calcula el SHA-256 de las reglas. El formulario arma aperturas por procedimiento escrito. Otra apertura, y cualquier acto que la página no arma, se pega en JSON: la página lo enseña igual antes de firmarlo.
-- «Crear mi passkey» da el seudónimo con su credencial pública (ES256), `{"miembro": …, "credencial": …}`, para mandarlo a quien abre el asunto. Quien abre lo pega en la fila de ese miembro.
+- Después de enviarlo, vuelve a leer la exportación y el registro del órgano, los verifica con el núcleo, con el recibo que ha dado la instancia (paso 11), y busca el acto por su huella.
+- Guarda el recibo de cada acto en el navegador (`localStorage`), por órgano y asunto. Si el navegador no deja, lo dice, y el recibo queda en la página hasta que se cierra.
+- Si el asunto no está abierto, quien lo abre lo hace con un formulario: título, tipo de asunto y las fechas de la deliberación y de la votación (con los plazos mínimos de las reglas). La apertura cita la última posición del registro del órgano, y el censo es su composición, tal cual. Las reglas y la instancia las da `GET /v1/organos/{organo}`; la página calcula el SHA-256 de las reglas. El formulario arma aperturas por procedimiento escrito. Otra apertura, y cualquier acto que la página no arma, se pega en JSON: la página lo enseña igual antes de firmarlo.
+- «Crear mi passkey» da el seudónimo con su credencial pública (ES256), `{"miembro": …, "credencial": …}`, para mandarlo a quien prepara la constitución. Quien la prepara lo pega en la fila de ese miembro.
 - Antes de firmar, la página dice en una frase qué se firma, con las fechas en la hora local y en UTC. El acto entero va debajo, plegado.
 - Si la instancia rechaza el acto, o la passkey no firma, la página dice por qué en palabras sencillas. Lo que respondió la instancia queda plegado debajo.
-- «Descargar la exportación» y «Descargar el acta» bajan los ficheros para la página de verificación sin conexión.
+- «Descargar la exportación», «Descargar el acta», «Descargar el registro del órgano» y «Descargar mis recibos» bajan los ficheros para verificar sin la instancia. `votaciones-verificar` los lee todos (`--organo`, `--recibos`); la página de verificación sin conexión, todavía solo la exportación, el acta y el fichero de confianza (#13).
 - No protege de una página cambiada: eso se comprueba con el hash, y se detecta después en el registro y con la página de verificación sin conexión, que no sirve la instancia.

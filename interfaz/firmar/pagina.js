@@ -4,7 +4,12 @@
 // `connect-src 'self'`). Lee la exportación del asunto, arma el acto con el
 // núcleo, lo enseña en una frase y con su huella, pide la firma a la passkey,
 // lo envía y vuelve a leer la exportación para verificarla y buscar el acto
-// firmado. Si el asunto no está abierto, arma la apertura con un formulario.
+// firmado, y guarda en el navegador el recibo que da la instancia (D17).
+//
+// Si el órgano no está constituido, prepara el borrador de la constitución y
+// cada miembro lo firma cuando quiere (D33). Si está constituido y el asunto
+// no está abierto, arma la apertura con un formulario: cita el registro del
+// órgano, y el censo es su composición.
 //
 // interfaz/ensamblar.py quita las líneas de import y junta este fichero con el
 // pegamento de wasm-bindgen, verificar/verificacion.js y firma.js en un solo
@@ -15,15 +20,18 @@ import {
   ACTOS_DE_MIEMBRO,
   NOMBRES_DE_OPCION,
   OPCIONES_DE_VOTO,
+  anadirRecibo,
   aperturaDe,
   aperturaDesdeFormulario,
   armarActo,
   camposDe,
+  constitucionDesdeFormulario,
   credencialDe,
   duracionLegible,
   entradaConHuella,
   envioDeAlta,
   fechaDeActo,
+  ficheroDeRecibos,
   firmaDe,
   huellaDe,
   instanciaDe,
@@ -59,7 +67,8 @@ const NOMBRES_DE_ACTO = {
   pegado: "Otro acto (pegar el JSON)",
 };
 
-/** El asunto de la URL: `?organo=…&asunto=…`. */
+/** El órgano y el asunto de la URL: `?organo=…&asunto=…`. Sin asunto, la
+ * página constituye el órgano o lleva a un asunto. */
 const parametros = new URLSearchParams(location.search);
 const organo = parametros.get("organo") ?? "";
 const asunto = parametros.get("asunto") ?? "";
@@ -70,8 +79,20 @@ let exportacionActual = null;
 let actaActual = null;
 /** @type {{ info: InfoOrgano, sha256Reglas: string } | null} */
 let organoActual = null;
-/** @type {{ acto: Json, huella: HuellaDeActo, rpId: string, origen: string, passkeys: string[] } | null} */
+/**
+ * Cómo va la constitución, si el órgano no está constituido: `GET …/constitucion`.
+ * @type {Json | null}
+ */
+let constitucionActual = null;
+/**
+ * Lo que se va a firmar: un acto del asunto, la firma de un miembro sobre el
+ * borrador de la constitución, o el borrador mismo, que se sube sin firma.
+ * @typedef {"acto" | "constitucion" | "borrador"} Accion
+ * @type {{ accion: Accion, acto: Json, miembro: string, huella: HuellaDeActo, rpId: string, origen: string, passkeys: string[] } | null}
+ */
 let preparado = null;
+/** Los recibos, si el navegador no deja guardarlos. @type {Json[]} */
+let recibosEnMemoria = [];
 
 /**
  * @template {HTMLElement} T
@@ -113,6 +134,11 @@ function rutaApi(final_) {
   return `/v1/organos/${encodeURIComponent(organo)}/asuntos/${encodeURIComponent(asunto)}/${final_}`;
 }
 
+/** @param {string} final_ */
+function rutaOrgano(final_) {
+  return `/v1/organos/${encodeURIComponent(organo)}${final_ ? `/${final_}` : ""}`;
+}
+
 /**
  * La exportación del asunto, o null si todavía no está abierto.
  * @returns {Promise<{ json: Json, bytes: Uint8Array } | null>}
@@ -138,11 +164,75 @@ async function leerActa() {
  * aquí, del YAML.
  */
 async function leerOrgano() {
-  const r = await fetch(`/v1/organos/${encodeURIComponent(organo)}`, { cache: "no-store" });
+  const r = await fetch(rutaOrgano(""), { cache: "no-store" });
   const cuerpo = await r.json().catch(() => null);
   if (!r.ok) throw new Error(mensajeDeRechazo(r.status, cuerpo));
   const info = /** @type {InfoOrgano} */ (cuerpo);
   return { info, sha256Reglas: await sha256Hex(new TextEncoder().encode(info.reglas.yaml)) };
+}
+
+/** Cómo va la constitución: el borrador, quién ha firmado y quién falta. */
+async function leerConstitucion() {
+  const r = await fetch(rutaOrgano("constitucion"), { cache: "no-store" });
+  const cuerpo = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(mensajeDeRechazo(r.status, cuerpo));
+  return cuerpo;
+}
+
+/**
+ * La exportación del registro del órgano, o null si no está constituido.
+ * @returns {Promise<{ json: Json, bytes: Uint8Array } | null>}
+ */
+async function leerRegistroOrgano() {
+  const r = await fetch(rutaOrgano("registro"), { cache: "no-store" });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`la instancia responde ${r.status} al registro del órgano`);
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  return { json: JSON.parse(new TextDecoder().decode(bytes)), bytes };
+}
+
+/** Lee otra vez el órgano, su constitución y el asunto, y lo pinta todo. */
+async function recargar() {
+  organoActual = await leerOrgano();
+  constitucionActual = organoActual.info.registro_organo ? null : await leerConstitucion();
+  exportacionActual = asunto ? ((await leerExportacion())?.json ?? null) : null;
+  if (asunto && !exportacionActual && organoActual.info.registro_organo) prepararFormulario();
+  pintarConstitucion();
+  pintarAsunto();
+  pintarTipos();
+}
+
+// ---------------------------------------------------------------------------
+// Los recibos de la instancia (D17), guardados en este navegador.
+
+function claveDeRecibos() {
+  return `votaciones/recibos/${organo}/${asunto}`;
+}
+
+/** @returns {Json[]} */
+function recibosGuardados() {
+  try {
+    const guardados = JSON.parse(localStorage.getItem(claveDeRecibos()) ?? "[]");
+    if (Array.isArray(guardados)) return guardados.length >= recibosEnMemoria.length ? guardados : recibosEnMemoria;
+  } catch {
+    // Sin almacenamiento: los de la memoria.
+  }
+  return recibosEnMemoria;
+}
+
+/**
+ * Guarda un recibo. Dice si ha quedado en el navegador o solo en la memoria
+ * de esta página.
+ * @param {Json} recibo
+ */
+function guardarRecibo(recibo) {
+  recibosEnMemoria = anadirRecibo(recibosGuardados(), recibo);
+  try {
+    localStorage.setItem(claveDeRecibos(), JSON.stringify(recibosEnMemoria));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -167,16 +257,26 @@ function radioElegido(nombre) {
 
 function pintarAsunto() {
   const exp = exportacionActual;
+  const constituido = Boolean(organoActual?.info.registro_organo);
   const titulo = elementoFirma("titulo-asunto", HTMLElement);
   const datos = elementoFirma("datos-asunto", HTMLElement);
   const miembros = elementoFirma("miembro", HTMLSelectElement);
-  elementoFirma("asunto", HTMLElement).hidden = false;
-  elementoFirma("abrir", HTMLElement).hidden = Boolean(exp) || !organoActual;
+  elementoFirma("constituir", HTMLElement).hidden = !organoActual || constituido;
+  elementoFirma("ir", HTMLElement).hidden = !constituido || Boolean(asunto);
+  elementoFirma("asunto", HTMLElement).hidden = !asunto;
+  elementoFirma("abrir", HTMLElement).hidden = Boolean(exp) || !asunto || !constituido;
   elementoFirma("preparar", HTMLElement).hidden = !exp;
-  elementoFirma("descargas", HTMLElement).hidden = !exp;
+  elementoFirma("descargas", HTMLElement).hidden = !exp && !constituido;
+  elementoFirma("boton-descargar-exportacion", HTMLButtonElement).hidden = !exp;
+  elementoFirma("boton-descargar-acta", HTMLButtonElement).hidden = !exp || !ultimaDeTipo(exp, "acta");
+  elementoFirma("boton-descargar-recibos", HTMLButtonElement).hidden = !asunto || recibosGuardados().length === 0;
+  elementoFirma("boton-descargar-organo", HTMLButtonElement).hidden = !constituido;
+  if (!asunto) return;
   if (!exp) {
     titulo.textContent = `${asunto} (todavía sin abrir)`;
-    datos.textContent = `Órgano ${organo}. Para abrirlo, quien lo abre rellena «Abrir el asunto» y lo firma con su passkey.`;
+    datos.textContent = constituido
+      ? `Órgano ${organo}. Para abrirlo, quien lo abre rellena «Abrir el asunto» y lo firma con su passkey.`
+      : `Órgano ${organo}. Antes de abrir un asunto, el órgano tiene que estar constituido: lo de abajo.`;
     miembros.replaceChildren();
     return;
   }
@@ -197,7 +297,38 @@ function pintarAsunto() {
     }),
   );
   if (elegido) miembros.value = elegido;
-  elementoFirma("boton-descargar-acta", HTMLButtonElement).hidden = !ultimaDeTipo(exp, "acta");
+}
+
+/** El borrador de la constitución, quién ha firmado y quién falta. */
+function pintarConstitucion() {
+  if (!organoActual || organoActual.info.registro_organo) return;
+  const { info } = organoActual;
+  const borrador = constitucionActual?.acto ?? null;
+  elementoFirma("constituir-borrador", HTMLElement).hidden = !borrador;
+  elementoFirma("constituir-nuevo", HTMLDetailsElement).open = !borrador;
+  elementoFirma("constituir-aviso", HTMLElement).textContent = borrador
+    ? "Ya hay un borrador. Si subes otro distinto, se descartan las firmas que tiene y cada miembro firma el nuevo."
+    : "Todavía no hay borrador. Quien lo prepara pega lo que le ha mandado cada miembro, elige su cargo y si vota, y lo sube.";
+  const composicion = elementoFirma("constituir-composicion", HTMLElement);
+  if (composicion.childElementCount === 0) {
+    composicion.replaceChildren(...Array.from({ length: Math.max(1, info.reglas.cargos.length) }, () => filaDeMiembro(info)));
+  }
+  if (!borrador) return;
+  elementoFirma("borrador-resumen", HTMLElement).replaceChildren(...resumenDeActo(borrador).map((l) => crear("p", l)));
+  const lista = (/** @type {Json} */ x) => (Array.isArray(x) ? x.map(String) : []);
+  const firmado = lista(constitucionActual?.firmado_por);
+  const faltan = lista(constitucionActual?.faltan);
+  elementoFirma("borrador-firmas", HTMLElement).textContent = `Han firmado: ${firmado.length ? firmado.join(", ") : "nadie todavía"}. Faltan: ${faltan.join(", ")}.`;
+  const quien = elementoFirma("constituir-quien", HTMLSelectElement);
+  const elegido = quien.value;
+  quien.replaceChildren(
+    ...faltan.map((m) => {
+      const o = /** @type {HTMLOptionElement} */ (crear("option", m));
+      o.value = m;
+      return o;
+    }),
+  );
+  if (faltan.includes(elegido)) quien.value = elegido;
 }
 
 function pintarTipos() {
@@ -268,26 +399,38 @@ async function pintarDetalle() {
 
 /**
  * Enseña el acto para que quien firma lo revise: la frase, el JSON y la
- * huella. Comprueba antes que la apertura es de esta instancia: si no, la
- * firma no valdría.
+ * huella. Comprueba antes que la apertura, o la constitución, es de esta
+ * instancia: si no, la firma no valdría.
  *
  * @param {Json} acto
- * @param {Json} apertura
+ * @param {Json} referencia la apertura del asunto, o la constitución
+ * @param {Accion} [accion]
+ * @param {string} [miembro] quien firma; en un acto del asunto, el del acto
  */
-function mostrarParaFirmar(acto, apertura) {
-  const { origen, rpId } = instanciaDe(apertura);
+function mostrarParaFirmar(acto, referencia, accion = "acto", miembro = acto.miembro) {
+  const { origen, rpId } = instanciaDe(referencia);
   if (origen !== location.origin) {
-    throw new Error(`la apertura es de la instancia ${origen} y esta página está en ${location.origin}: la firma no valdría`);
+    throw new Error(`el acto es para la instancia ${origen} y esta página está en ${location.origin}: la firma no valdría`);
   }
   const huella = huellaDe(nucleoFirma, acto);
-  preparado = { acto, huella, rpId, origen, passkeys: passkeysDe(apertura, acto.miembro) };
-  elementoFirma("resumen-acto", HTMLElement).replaceChildren(...resumenDeActo(acto).map((l) => crear("p", l)));
+  const passkeys = accion === "borrador" ? [] : passkeysDe(referencia, miembro);
+  preparado = { accion, acto, miembro, huella, rpId, origen, passkeys };
+  elementoFirma("resumen-acto", HTMLElement).replaceChildren(
+    ...(accion === "constitucion" ? [crear("p", `Firmas como ${miembro}.`)] : []),
+    ...resumenDeActo(acto).map((l) => crear("p", l)),
+  );
   elementoFirma("acto-json", HTMLElement).textContent = JSON.stringify(acto, null, 2);
   elementoFirma("huella", HTMLElement).textContent = agrupar(huella.hex);
   elementoFirma("revisar", HTMLElement).hidden = false;
   elementoFirma("resultado", HTMLElement).hidden = true;
-  avisar("Revisa el acto y su huella. Si es lo que quieres firmar, pulsa «Firmar con mi passkey».");
-  elementoFirma("boton-firmar", HTMLButtonElement).focus();
+  const boton = elementoFirma("boton-firmar", HTMLButtonElement);
+  boton.textContent = accion === "borrador" ? "Subir el borrador" : "Firmar con mi passkey";
+  avisar(
+    accion === "borrador"
+      ? "Revisa el borrador y su huella: es lo que firmará cada miembro. Si está bien, pulsa «Subir el borrador»."
+      : "Revisa el acto y su huella. Si es lo que quieres firmar, pulsa «Firmar con mi passkey».",
+  );
+  boton.focus();
 }
 
 function prepararActo() {
@@ -336,13 +479,21 @@ function valorDeFechaLocal(d) {
   return `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}T${dos(d.getHours())}:${dos(d.getMinutes())}:${dos(d.getSeconds())}`;
 }
 
-/** Los seudónimos de las filas del censo, para elegir quién abre. */
-function pintarQuienAbre() {
+/**
+ * El censo de la apertura, que es la composición del registro del órgano, y
+ * quién abre, de entre sus miembros.
+ */
+function pintarCensoDeApertura() {
+  const registro = organoActual?.info.registro_organo;
+  if (!registro) return;
+  elementoFirma("abrir-cita", HTMLElement).textContent =
+    `La apertura cita la entrada ${registro.n} del registro del órgano. El censo es su composición:`;
+  elementoFirma("abrir-censo", HTMLElement).replaceChildren(
+    ...registro.composicion.map((m) => crear("li", `${m.miembro}${m.cargo ? ` (${m.cargo})` : ""}${m.voto === false ? ", sin voto" : ""}`)),
+  );
   const quien = elementoFirma("abrir-quien", HTMLSelectElement);
   const elegido = quien.value;
-  const seudonimos = [...document.querySelectorAll("#abrir-censo .seudonimo")]
-    .map((e) => (e instanceof HTMLInputElement ? e.value.trim() : ""))
-    .filter(Boolean);
+  const seudonimos = registro.composicion.map((m) => m.miembro);
   quien.replaceChildren(
     ...seudonimos.map((s) => {
       const o = /** @type {HTMLOptionElement} */ (crear("option", s));
@@ -354,11 +505,11 @@ function pintarQuienAbre() {
 }
 
 /**
- * Una fila del censo: lo que ha mandado el miembro, su seudónimo, su cargo y
- * si vota.
+ * Una fila de la composición del órgano: lo que ha mandado el miembro, su
+ * seudónimo, su cargo y si vota.
  * @param {InfoOrgano} info
  */
-function filaDeCenso(info) {
+function filaDeMiembro(info) {
   const fila = crear("fieldset", undefined, "censo-fila");
   const envio = /** @type {HTMLTextAreaElement} */ (crear("textarea", undefined, "envio"));
   envio.spellcheck = false;
@@ -394,10 +545,7 @@ function filaDeCenso(info) {
 
   const quitar = /** @type {HTMLButtonElement} */ (crear("button", "Quitar"));
   quitar.type = "button";
-  quitar.addEventListener("click", () => {
-    fila.remove();
-    pintarQuienAbre();
-  });
+  quitar.addEventListener("click", () => fila.remove());
 
   const aviso = crear("p", "", "aviso-fila");
   const linea = crear("div", undefined, "fila");
@@ -412,7 +560,6 @@ function filaDeCenso(info) {
       if (leido.miembro && (!seudonimo.value || seudonimo.dataset["auto"] === "1")) {
         seudonimo.value = leido.miembro;
         seudonimo.dataset["auto"] = "1";
-        pintarQuienAbre();
       }
     } catch (e) {
       aviso.textContent = mensajeDe(e);
@@ -420,7 +567,6 @@ function filaDeCenso(info) {
   });
   seudonimo.addEventListener("input", () => {
     seudonimo.dataset["auto"] = "";
-    pintarQuienAbre();
   });
   return fila;
 }
@@ -455,17 +601,16 @@ function prepararFormulario() {
   elementoFirma("abrir-minimos", HTMLElement).textContent = minimos
     ? `Las reglas del órgano piden al menos ${duracionLegible(minimos.deliberacion)} de deliberación y ${duracionLegible(minimos.votacion)} de votación. Las fechas van en la hora de este ordenador.`
     : "Las reglas del órgano no ponen plazos mínimos: elige las dos fechas. Van en la hora de este ordenador.";
-
-  const censo = elementoFirma("abrir-censo", HTMLElement);
-  censo.replaceChildren(...Array.from({ length: Math.max(1, info.reglas.cargos.length) }, () => filaDeCenso(info)));
-  pintarQuienAbre();
+  pintarCensoDeApertura();
 }
 
-/** La apertura que da el formulario, lista para revisar y firmar. */
-function prepararApertura() {
-  if (!organoActual) throw new Error("no se han podido leer las reglas del órgano");
-  const filas = [...document.querySelectorAll("#abrir-censo .censo-fila")];
-  const censo = filas.map((fila, i) => {
+/**
+ * Las filas de la composición que se han rellenado.
+ * @returns {import("./firma.js").FilaDeMiembro[]}
+ */
+function filasDeLaComposicion() {
+  const filas = [...document.querySelectorAll("#constituir-composicion .censo-fila")];
+  return filas.map((fila, i) => {
     const valor = (/** @type {string} */ selector) => {
       const e = fila.querySelector(selector);
       return e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement || e instanceof HTMLSelectElement ? e : null;
@@ -486,6 +631,27 @@ function prepararApertura() {
       credencial: leido.credencial,
     };
   });
+}
+
+/** El borrador de la constitución que da el formulario, listo para revisar y subir. */
+function prepararConstitucion() {
+  if (!organoActual) throw new Error("no se han podido leer las reglas del órgano");
+  const acto = constitucionDesdeFormulario(filasDeLaComposicion(), organoActual.info, new Date());
+  mostrarParaFirmar(acto, acto, "borrador");
+}
+
+/** La firma de un miembro sobre el borrador que tiene la instancia. */
+function prepararFirmaDeConstitucion() {
+  const acto = constitucionActual?.acto;
+  if (!acto) throw new Error("todavía no hay un borrador de la constitución");
+  const miembro = elementoFirma("constituir-quien", HTMLSelectElement).value;
+  if (!miembro) throw new Error("elige quién firma");
+  mostrarParaFirmar(acto, acto, "constitucion", miembro);
+}
+
+/** La apertura que da el formulario, lista para revisar y firmar. */
+function prepararApertura() {
+  if (!organoActual) throw new Error("no se han podido leer las reglas del órgano");
   const acto = aperturaDesdeFormulario(
     {
       asunto,
@@ -494,7 +660,6 @@ function prepararApertura() {
       deliberacionHasta: new Date(elementoFirma("abrir-deliberacion", HTMLInputElement).value),
       votacionHasta: new Date(elementoFirma("abrir-votacion", HTMLInputElement).value),
       abre: elementoFirma("abrir-quien", HTMLSelectElement).value,
-      censo,
     },
     organoActual.info,
     organoActual.sha256Reglas,
@@ -530,9 +695,79 @@ function pintarResultado(bien, titular, lineas, tecnico = []) {
   r.hidden = false;
 }
 
+/**
+ * Lo que la instancia no ha aceptado, en el resultado.
+ * @param {Response} respuesta
+ * @param {Json} cuerpo
+ * @param {string} titular
+ */
+function pintarRechazo(respuesta, cuerpo, titular) {
+  const fallos = Array.isArray(cuerpo?.fallos) ? cuerpo.fallos.map(String) : [];
+  pintarResultado(false, titular, [mensajeDeRechazo(respuesta.status, cuerpo)], [
+    `${respuesta.status}: ${cuerpo?.error ?? "sin motivo"}`,
+    ...fallos,
+  ]);
+}
+
+/**
+ * Sube el borrador de la constitución (D33). No lleva firma: lo firma cada
+ * miembro después.
+ * @param {Json} acto
+ */
+async function subirBorrador(acto) {
+  avisar("Subiendo el borrador…");
+  const respuesta = await fetch(rutaOrgano("constitucion"), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ acto }),
+  });
+  const cuerpo = await respuesta.json().catch(() => null);
+  if (!respuesta.ok) {
+    pintarRechazo(respuesta, cuerpo, "No subido");
+    avisar("La instancia no ha aceptado el borrador.");
+    return;
+  }
+  preparado = null;
+  const descartadas = Array.isArray(cuerpo?.descartadas) ? cuerpo.descartadas.map(String) : [];
+  const enlace = `${location.origin}/firmar?organo=${encodeURIComponent(organo)}`;
+  await recargar();
+  elementoFirma("revisar", HTMLElement).hidden = true;
+  pintarResultado(true, "Borrador subido", [
+    `Ahora cada miembro entra en ${enlace}, elige su seudónimo y firma la constitución con su passkey. El órgano queda constituido con la última firma.`,
+    ...(descartadas.length ? [`El borrador ha cambiado: se han descartado las firmas de ${descartadas.join(", ")}, que tienen que firmar otra vez.`] : []),
+  ]);
+  avisar("Borrador subido. Falta la firma de cada miembro.");
+}
+
+/**
+ * Lo que ha pasado con la firma de la constitución.
+ * @param {Json} cuerpo la respuesta de la instancia
+ */
+async function constitucionFirmada(cuerpo) {
+  await recargar();
+  elementoFirma("revisar", HTMLElement).hidden = true;
+  if (cuerpo?.constituido === true) {
+    pintarResultado(true, "Órgano constituido", [
+      "Con tu firma ya han firmado todos. La constitución es la entrada 0 del registro del órgano, y la instancia la ha sellado.",
+      "Ya se pueden abrir asuntos: escribe abajo el identificador del asunto.",
+    ]);
+    avisar("El órgano está constituido.");
+    return;
+  }
+  const faltan = Array.isArray(cuerpo?.faltan) ? cuerpo.faltan.map(String) : [];
+  pintarResultado(true, "Firma registrada", [
+    `La instancia guarda tu firma con el borrador. Faltan: ${faltan.join(", ")}. El órgano queda constituido con la última.`,
+  ]);
+  avisar("Tu firma de la constitución está guardada.");
+}
+
 async function firmar() {
   if (!preparado) throw new Error("prepara antes el acto");
-  const { acto, huella, rpId, origen, passkeys } = preparado;
+  if (preparado.accion === "borrador") {
+    await subirBorrador(preparado.acto);
+    return;
+  }
+  const { accion, acto, miembro, huella, rpId, origen, passkeys } = preparado;
   avisar("Esperando a tu passkey…");
   let credencial;
   try {
@@ -542,36 +777,45 @@ async function firmar() {
   }
   if (!(credencial instanceof PublicKeyCredential)) throw new Error("la passkey no ha respondido");
   const firma = firmaDe(/** @type {any} */ (credencial), huella, origen);
-  avisar("Enviando el acto firmado…");
-  const respuesta = await fetch(rutaApi("actos"), {
+  avisar("Enviando la firma…");
+  const constitucion = accion === "constitucion";
+  const respuesta = await fetch(constitucion ? rutaOrgano("constitucion/firmas") : rutaApi("actos"), {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ acto, firma }),
+    body: JSON.stringify(constitucion ? { miembro, firma } : { acto, firma }),
   });
   const cuerpo = await respuesta.json().catch(() => null);
   if (!respuesta.ok) {
-    const fallos = Array.isArray(cuerpo?.fallos) ? cuerpo.fallos.map(String) : [];
-    pintarResultado(false, "No registrado", [mensajeDeRechazo(respuesta.status, cuerpo)], [
-      `${respuesta.status}: ${cuerpo?.error ?? "sin motivo"}`,
-      ...fallos,
-    ]);
-    avisar("La instancia no ha registrado el acto.");
+    pintarRechazo(respuesta, cuerpo, "No registrado");
+    avisar(constitucion ? "La instancia no ha guardado tu firma." : "La instancia no ha registrado el acto.");
     return;
   }
-  avisar("Comprobando el registro…");
-  await comprobarRegistro(huella);
   preparado = null;
+  if (constitucion) {
+    await constitucionFirmada(cuerpo);
+    return;
+  }
+  const recibo = cuerpo?.recibo ?? null;
+  const guardado = recibo ? guardarRecibo(recibo) : false;
+  avisar("Comprobando el registro…");
+  await comprobarRegistro(huella, recibo, guardado, typeof cuerpo?.error_recibo === "string" ? cuerpo.error_recibo : "");
 }
 
 /**
- * Lee la exportación otra vez, la verifica aquí y busca el acto firmado.
+ * Lee la exportación otra vez, la verifica aquí con el registro del órgano y
+ * el recibo del acto, y busca el acto firmado.
  * @param {HuellaDeActo} huella
+ * @param {Json} recibo el recibo que ha dado la instancia, o null
+ * @param {boolean} guardado si el recibo ha quedado guardado en el navegador
+ * @param {string} errorRecibo por qué la instancia no ha dado recibo
  */
-async function comprobarRegistro(huella) {
+async function comprobarRegistro(huella, recibo, guardado, errorRecibo) {
   const leida = await leerExportacion();
   if (!leida) throw new Error("la instancia ya no da la exportación");
   exportacionActual = leida.json;
-  const informe = informeDe(verificar, leida.bytes, null, null);
+  const registro = await leerRegistroOrgano();
+  const recibos = registro && recibo ? new TextEncoder().encode(JSON.stringify(ficheroDeRecibos(organo, asunto, [recibo]))) : null;
+  const informe = informeDe(verificar, leida.bytes, null, null, registro?.bytes ?? null, recibos);
   const entrada = entradaConHuella(leida.json, nucleoFirma, huella.hex);
   const lineas = [];
   lineas.push(
@@ -579,6 +823,17 @@ async function comprobarRegistro(huella) {
       ? `El registro tiene tu acto en la entrada ${entrada.cabecera.n}, con la huella ${huella.hex}.`
       : `El registro NO tiene ningún acto con la huella ${huella.hex}.`,
   );
+  if (!recibo) {
+    lineas.push(`La instancia no te ha dado recibo de este acto${errorRecibo ? `: ${errorRecibo}` : ""}. Sin recibo, solo tu firma prueba que lo enviaste.`);
+  } else {
+    const comprobado = informe.ok.some((o) => o.startsWith("paso 11, recibo 0:"));
+    lineas.push(
+      `La instancia te ha dado un recibo de la entrada ${recibo.recibo?.n}, firmado con su clave${comprobado ? ", y coincide con el registro" : ""}. ` +
+        (guardado
+          ? "Está guardado en este navegador: descárgalo en «Guardar una copia» y guárdalo tú."
+          : "Este navegador no deja guardarlo: descárgalo ahora en «Guardar una copia»."),
+    );
+  }
   lineas.push(
     informe.verifica
       ? `El verificador, aquí, da el registro por bueno: ${informe.ok.length} comprobaciones sin fallos.`
@@ -628,6 +883,27 @@ async function descargarActa() {
   avisar("Acta descargada.");
 }
 
+function descargarRecibos() {
+  const lista = recibosGuardados();
+  if (lista.length === 0) throw new Error("este navegador no tiene recibos de este asunto");
+  const fichero = ficheroDeRecibos(organo, asunto, lista);
+  descargar(new TextEncoder().encode(JSON.stringify(fichero, null, 2)), `${organo}-${asunto}-recibos.json`, "application/json");
+  avisar(`Recibos descargados: ${lista.length}. Guárdalos: prueban que la instancia aceptó tus actos.`);
+}
+
+async function descargarOrgano() {
+  const leido = await leerRegistroOrgano();
+  if (!leido) throw new Error("el órgano no está constituido");
+  descargar(leido.bytes, `${organo}-registro-organo.json`, "application/json");
+  avisar("Registro del órgano descargado. Va con la exportación del asunto para verificarla entera.");
+}
+
+function irAlAsunto() {
+  const elegido = elementoFirma("ir-asunto", HTMLInputElement).value.trim();
+  if (!elegido) throw new Error("escribe el identificador del asunto");
+  location.search = new URLSearchParams({ organo, asunto: elegido }).toString();
+}
+
 async function darDeAlta() {
   const seudonimo = elementoFirma("seudonimo", HTMLInputElement).value.trim();
   if (!seudonimo) throw new Error("escribe tu seudónimo");
@@ -645,12 +921,12 @@ async function darDeAlta() {
   salida.textContent = JSON.stringify(envio, null, 2);
   salida.hidden = false;
   elementoFirma("boton-copiar", HTMLButtonElement).hidden = false;
-  avisar(`Passkey creada para ${seudonimo} en ${rpId}. Manda lo de abajo a quien abre el asunto.`);
+  avisar(`Passkey creada para ${seudonimo} en ${rpId}. Manda lo de abajo a quien prepara la constitución del órgano.`);
 }
 
 async function copiarAlta() {
   await navigator.clipboard.writeText(elementoFirma("credencial", HTMLElement).textContent ?? "");
-  avisar("Copiado. Pégalo en el mensaje para quien abre el asunto.");
+  avisar("Copiado. Pégalo en el mensaje para quien prepara la constitución.");
 }
 
 function pintarGuiaHash() {
@@ -693,9 +969,14 @@ async function empezar() {
   alPulsar("boton-copiar", copiarAlta);
   alPulsar("boton-descargar-exportacion", descargarExportacion);
   alPulsar("boton-descargar-acta", descargarActa);
+  alPulsar("boton-descargar-recibos", descargarRecibos);
+  alPulsar("boton-descargar-organo", descargarOrgano);
+  alPulsar("boton-preparar-constitucion", prepararConstitucion);
+  alPulsar("boton-constitucion", prepararFirmaDeConstitucion);
+  alPulsar("boton-ir", irAlAsunto);
   alPulsar("boton-anadir-miembro", () => {
     if (!organoActual) return;
-    elementoFirma("abrir-censo", HTMLElement).append(filaDeCenso(organoActual.info));
+    elementoFirma("constituir-composicion", HTMLElement).append(filaDeMiembro(organoActual.info));
   });
   elementoFirma("miembro", HTMLSelectElement).addEventListener("change", () => void pintarDetalle());
   try {
@@ -705,25 +986,26 @@ async function empezar() {
     avisar(`El núcleo no ha podido arrancar: ${mensajeDe(e)}`);
     return;
   }
-  if (!organo || !asunto) {
-    avisar("Falta el asunto en la dirección: …/firmar?organo=…&asunto=…");
+  if (!organo) {
+    avisar("Falta el órgano en la dirección: …/firmar?organo=…&asunto=…");
     return;
   }
   try {
-    exportacionActual = (await leerExportacion())?.json ?? null;
-    if (!exportacionActual) {
-      organoActual = await leerOrgano();
-      prepararFormulario();
-    }
-    pintarAsunto();
-    pintarTipos();
+    await recargar();
+    const constituido = Boolean(organoActual?.info.registro_organo);
     avisar(
-      exportacionActual
-        ? "Listo. Elige quién firma y qué."
-        : "Listo. El asunto no está abierto: quien lo abre rellena «Abrir el asunto».",
+      !constituido
+        ? constitucionActual?.acto
+          ? "Listo. Hay un borrador de la constitución: cada miembro lo firma con su passkey."
+          : "Listo. El órgano no está constituido: prepara el borrador de la constitución."
+        : !asunto
+          ? "Listo. El órgano está constituido: escribe el asunto."
+          : exportacionActual
+            ? "Listo. Elige quién firma y qué."
+            : "Listo. El asunto no está abierto: quien lo abre rellena «Abrir el asunto».",
     );
   } catch (e) {
-    avisar(`No se ha podido leer el asunto: ${mensajeDe(e)}`);
+    avisar(`No se ha podido leer el órgano o el asunto: ${mensajeDe(e)}`);
   }
 }
 

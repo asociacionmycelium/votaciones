@@ -116,6 +116,7 @@ details.guia[open] summary { margin-bottom: .5rem; }
 .censo-fila .fila { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
 .censo-fila .aviso-fila { color: var(--mal); font-size: .9375rem; margin: 0; }
 .plazos { display: grid; gap: .35rem; }
+.lista-censo { margin: .25rem 0 .5rem; padding-left: 1.2rem; }
 input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 .tecnico { font-family: var(--mono); font-size: .8125rem; color: var(--tinta-suave); overflow-wrap: anywhere; }
 #resultado .bien, #resultado .mal { font-weight: 700; }
@@ -123,8 +124,8 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 </head>
 <body>
 <main>
-<h1>Firmar en un asunto</h1>
-<p class="entrada">Antes de pedir la firma a tu passkey, esta página te enseña el acto que vas a firmar y su huella. La huella la calcula aquí el núcleo en WebAssembly, no el servidor. Después, la página vuelve a leer el registro del asunto, lo verifica y te dice si lo registrado es lo que firmaste.</p>
+<h1>Firmar en el órgano</h1>
+<p class="entrada">Aquí se constituye el órgano, se abren sus asuntos y se firma en ellos. Antes de pedir la firma a tu passkey, esta página te enseña el acto que vas a firmar y su huella. La huella la calcula aquí el núcleo en WebAssembly, no el servidor. Después, la página vuelve a leer el registro del asunto, lo verifica y te dice si lo registrado es lo que firmaste.</p>
 <p id="estado" role="status">Cargando el núcleo…</p>
 
 <section id="asunto" aria-label="El asunto" hidden>
@@ -132,9 +133,36 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 <p class="dato" id="datos-asunto"></p>
 </section>
 
+<section id="constituir" hidden>
+<h2>Constituir el órgano</h2>
+<p class="entrada">El órgano todavía no está constituido en esta instancia. Lo constituyen todos sus miembros firmando el mismo acto: la composición (quién es miembro, con qué cargo, si vota y con qué passkey) y la clave con la que la instancia firma los recibos. Alguien prepara el borrador, y cada miembro lo firma cuando quiere, desde su dispositivo. Con la última firma, el órgano queda constituido y ya se pueden abrir asuntos.</p>
+<div id="constituir-borrador" hidden>
+<h3>El borrador de la constitución</h3>
+<div class="resumen-acto" id="borrador-resumen"></div>
+<p class="dato" id="borrador-firmas"></p>
+<p><label for="constituir-quien">Quién firma</label><br><select id="constituir-quien"></select></p>
+<p><button type="button" id="boton-constitucion">Preparar mi firma</button></p>
+</div>
+<details class="plegado" id="constituir-nuevo">
+<summary>Preparar el borrador</summary>
+<p class="dato" id="constituir-aviso"></p>
+<p class="dato">Cada miembro crea su passkey en esta página («Crear mi passkey», abajo) y te manda lo que le da. Pega aquí lo de cada uno, en su fila.</p>
+<div id="constituir-composicion"></div>
+<p><button type="button" id="boton-anadir-miembro">Añadir un miembro</button></p>
+<p><button type="button" id="boton-preparar-constitucion">Preparar la constitución</button></p>
+</details>
+</section>
+
+<section id="ir" hidden>
+<h2>Abrir un asunto o firmar en él</h2>
+<p class="entrada">El órgano está constituido. Escribe el identificador del asunto: si no está abierto, la página te deja abrirlo; si lo está, firmar en él.</p>
+<p><label for="ir-asunto">Identificador del asunto</label><br><input type="text" id="ir-asunto" autocomplete="off"></p>
+<p><button type="button" id="boton-ir">Ir al asunto</button></p>
+</section>
+
 <section id="abrir" hidden>
 <h2>Abrir el asunto</h2>
-<p class="entrada">El asunto todavía no está abierto. Quien lo abre rellena esto y lo firma con su passkey. La apertura fija el censo: quién vota y con qué passkey. Después no se puede cambiar.</p>
+<p class="entrada">El asunto todavía no está abierto. Quien lo abre rellena esto y lo firma con su passkey. La apertura cita el registro del órgano: el censo es su composición, y no se puede cambiar.</p>
 <ol class="pasos">
   <li>
     <label for="abrir-titulo">Título del asunto</label>
@@ -154,9 +182,8 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
   </li>
   <li>
     <span class="etiqueta"><strong>El censo</strong></span>
-    <p class="dato">Cada miembro crea su passkey en esta página («Crear mi passkey», abajo) y te manda lo que le da. Pega aquí lo de cada uno, en su fila.</p>
-    <div id="abrir-censo"></div>
-    <p><button type="button" id="boton-anadir-miembro">Añadir un miembro</button></p>
+    <p class="dato" id="abrir-cita"></p>
+    <ul class="lista-censo" id="abrir-censo"></ul>
   </li>
   <li>
     <label for="abrir-quien">Quién abre el asunto</label>
@@ -231,14 +258,14 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 
 <section id="descargas" hidden>
 <h2>Guardar una copia</h2>
-<p class="entrada">Con la exportación, y con el acta si la hay, cualquiera comprueba el asunto en la página de verificación sin conexión, sin esta instancia.</p>
-<p><button type="button" id="boton-descargar-exportacion">Descargar la exportación</button> <button type="button" id="boton-descargar-acta" hidden>Descargar el acta</button></p>
+<p class="entrada">Con la exportación, el acta si la hay y el registro del órgano, cualquiera comprueba el asunto sin esta instancia. Tus recibos prueban que la instancia aceptó tus actos: esta página los guarda en este navegador, pero descárgalos y guárdalos tú.</p>
+<p><button type="button" id="boton-descargar-exportacion" hidden>Descargar la exportación</button> <button type="button" id="boton-descargar-acta" hidden>Descargar el acta</button> <button type="button" id="boton-descargar-recibos" hidden>Descargar mis recibos</button> <button type="button" id="boton-descargar-organo" hidden>Descargar el registro del órgano</button></p>
 </section>
 
 <details id="alta">
 <summary>Crear mi passkey</summary>
-<p class="entrada">Crea una passkey para esta instancia y manda lo que te da a quien abre el asunto, por correo o por mensaje. Es tu seudónimo con tu clave pública: no da acceso a nada. La passkey se queda en tu dispositivo.</p>
-<p><label for="seudonimo">Tu seudónimo en el censo</label><br><input type="text" id="seudonimo" autocomplete="off"></p>
+<p class="entrada">Crea una passkey para esta instancia y manda lo que te da a quien prepara la constitución del órgano, por correo o por mensaje. Es tu seudónimo con tu clave pública: no da acceso a nada. La passkey se queda en tu dispositivo.</p>
+<p><label for="seudonimo">Tu seudónimo en el órgano</label><br><input type="text" id="seudonimo" autocomplete="off"></p>
 <p><button type="button" id="boton-alta">Crear la passkey</button></p>
 <pre class="acto" id="credencial" hidden></pre>
 <p><button type="button" id="boton-copiar" hidden>Copiar</button></p>

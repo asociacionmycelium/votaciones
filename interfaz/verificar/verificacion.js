@@ -33,6 +33,7 @@
  * @param {Uint8Array | null} [acta]
  * @param {string | null} [confianza]
  * @param {Uint8Array | null} [organo] la exportación del registro del órgano
+ * @param {Uint8Array | null} [recibos] los recibos de la instancia (`votaciones/v1/recibos`)
  * @returns {InformeNucleo}
  */
 
@@ -42,19 +43,22 @@ export const TIPOS_DE_FICHERO = /** @type {const} */ (["exportacion", "acta", "c
 /** @typedef {typeof TIPOS_DE_FICHERO[number]} TipoDeFichero */
 
 /**
- * Verifica una exportación con su acta y su fichero de confianza, si se dan.
- * El informe del núcleo se copia y se libera. Si el fichero de confianza no
- * vale, el núcleo lanza un error, que sale tal cual.
+ * Verifica una exportación con su acta, su fichero de confianza, el registro
+ * del órgano y los recibos, si se dan. El informe del núcleo se copia y se
+ * libera. Si el fichero de confianza no vale, el núcleo lanza un error, que
+ * sale tal cual.
  *
  * @param {FuncionVerificar} verificarFn
  * @param {Uint8Array} exportacion
  * @param {Uint8Array | null} acta
  * @param {Uint8Array | null} confianza
+ * @param {Uint8Array | null} [organo] la exportación del registro del órgano
+ * @param {Uint8Array | null} [recibos] los recibos (necesitan el registro del órgano)
  * @returns {ResultadoVerificacion}
  */
-export function informeDe(verificarFn, exportacion, acta, confianza) {
+export function informeDe(verificarFn, exportacion, acta, confianza, organo = null, recibos = null) {
   const textoConfianza = confianza === null ? null : new TextDecoder("utf-8", { fatal: true }).decode(confianza);
-  const informe = verificarFn(exportacion, acta, textoConfianza);
+  const informe = verificarFn(exportacion, acta, textoConfianza, organo, recibos);
   try {
     return {
       verifica: informe.verifica,
