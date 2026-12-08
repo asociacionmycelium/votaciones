@@ -7,20 +7,22 @@
 //! `votaciones-servidor --clave-nueva RUTA`. La clave privada sale de la
 //! semilla con `aws-lc-rs`; `ml-dsa`, en el verificador, saca la misma clave
 //! pública de la misma semilla (lo prueba el ejemplo del registro).
+//!
+//! Cada acto firmado que acepta la API lleva su recibo ([`ClaveInstancia::recibo`]):
+//! ML-DSA-87 pura, con el contexto vacío, sobre `JCS(recibo)`, y con
+//! aleatoriedad (D32). El paso 11 del verificador lo comprueba.
 
 use std::path::Path;
 
 use aws_lc_rs::signature::{KeyPair, ML_DSA_87_SIGNING, PqdsaKeyPair};
 use serde_json::{Value, json};
-use votaciones_registro::formato::{b64u, de_hex, hex, sha256_hex};
+use votaciones_registro::formato::{b64u, de_hex, hash_entrada, hex, huella_acto, jcs, sha256_hex};
 
 /// El algoritmo de la clave de la instancia.
 pub const ALGORITMO: &str = "ML-DSA-87";
 
 /// La clave de la instancia, lista para firmar.
 pub struct ClaveInstancia {
-    // Se usa para firmar los recibos (#13).
-    #[allow(dead_code)]
     par: PqdsaKeyPair,
     publica: Vec<u8>,
     id: String,
@@ -106,5 +108,100 @@ impl ClaveInstancia {
     /// La clave pública como va en la constitución: `{id, alg, clave_publica}`.
     pub fn json(&self) -> Value {
         json!({ "id": self.id, "alg": ALGORITMO, "clave_publica": b64u(&self.publica) })
+    }
+
+    /// El recibo firmado de un acto que la instancia acaba de aceptar (D17;
+    /// `docs/registro/README.md`, «Recibos»): `{"recibo": …, "firma": …}`.
+    /// `cabecera` es la de la entrada del acto, y `fecha`, la de esa entrada.
+    pub fn recibo(
+        &self,
+        organo: &str,
+        asunto: &str,
+        cabecera: &Value,
+        acto: &Value,
+        fecha: &str,
+    ) -> Result<Value, String> {
+        let n = cabecera
+            .get("n")
+            .filter(|n| n.is_u64())
+            .ok_or("la cabecera no tiene número de entrada")?;
+        let cabeza = hash_entrada(cabecera).map_err(|e| e.0)?;
+        let huella = hex(&huella_acto(acto).map_err(|e| e.0)?);
+        let recibo = json!({
+            "formato": "votaciones/v1/recibo",
+            "organo": organo,
+            "asunto": asunto,
+            "n": n,
+            "cabeza": cabeza,
+            "huella_acto": huella,
+            "fecha": fecha,
+            "clave": self.id,
+        });
+        let mensaje = jcs(&recibo).map_err(|e| e.0)?;
+        let mut firma = vec![0u8; ML_DSA_87_SIGNING.signature_len()];
+        let largo = self
+            .par
+            .sign(&mensaje, &mut firma)
+            .map_err(|_| "no se pudo firmar el recibo con la clave de la instancia".to_string())?;
+        firma.truncate(largo);
+        Ok(json!({ "recibo": recibo, "firma": b64u(&firma) }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aws_lc_rs::signature::{ML_DSA_87, UnparsedPublicKey};
+    use votaciones_registro::formato::de_b64u;
+
+    use super::*;
+
+    type Prueba = Result<(), String>;
+
+    fn clave() -> Result<ClaveInstancia, String> {
+        ClaveInstancia::desde_semilla(&[7u8; 32])
+    }
+
+    fn firmar(c: &ClaveInstancia) -> Result<Value, String> {
+        let cabecera = json!({
+            "organo": "junta", "asunto": "A-1", "n": 3, "tipo": "voto",
+            "fecha": "2026-03-05T11:00:00Z", "anterior": "00", "contenido": "11",
+        });
+        let acto = json!({ "formato": "votaciones/v1/acto", "tipo": "voto", "miembro": "M1" });
+        c.recibo("junta", "A-1", &cabecera, &acto, "2026-03-05T11:00:00Z")
+    }
+
+    #[test]
+    fn el_recibo_se_verifica_con_la_clave_publica() -> Prueba {
+        let c = clave()?;
+        let firmado = firmar(&c)?;
+        let r = &firmado["recibo"];
+        assert_eq!(r["n"], 3);
+        assert_eq!(r["clave"], c.id());
+        let firma = firmado["firma"]
+            .as_str()
+            .and_then(de_b64u)
+            .ok_or("firma sin base64url")?;
+        let publica = UnparsedPublicKey::new(&ML_DSA_87, c.publica());
+        let mensaje = jcs(r).map_err(|e| e.0)?;
+        publica.verify(&mensaje, &firma).map_err(|_| "la firma no vale")?;
+        let mut otro = r.clone();
+        otro["n"] = json!(4);
+        let mensaje = jcs(&otro).map_err(|e| e.0)?;
+        assert!(publica.verify(&mensaje, &firma).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn la_firma_lleva_aleatoriedad() -> Prueba {
+        let c = clave()?;
+        assert_ne!(firmar(&c)?["firma"], firmar(&c)?["firma"]);
+        Ok(())
+    }
+
+    #[test]
+    fn debug_no_ensena_la_clave_privada() -> Prueba {
+        let c = clave()?;
+        assert_eq!(format!("{c:?}"), format!("ClaveInstancia {{ id: {:?} }}", c.id()));
+        Ok(())
     }
 }

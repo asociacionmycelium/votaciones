@@ -147,6 +147,30 @@ pub async fn extremo_a_extremo<A: Almacen + 'static>(almacen: A) {
         &informe,
         "paso 10: el registro del órgano cierra el asunto en su último sello",
     );
+    // Un recibo de la instancia por cada acto firmado, y el paso 11 los da
+    // por buenos (D17).
+    let recibos = p.recibos();
+    let actos: Vec<usize> = exp["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e["contenido"].get("acto").is_some())
+        .map(|(i, _)| i)
+        .collect();
+    let lista = recibos["recibos"].as_array().unwrap();
+    assert_eq!(lista.len(), actos.len());
+    for (k, (recibo, i)) in lista.iter().zip(&actos).enumerate() {
+        assert_eq!(recibo["recibo"]["n"], json!(i));
+        assert_eq!(recibo["recibo"]["clave"], json!(p.estado.clave.id()));
+        tiene(&informe, &format!("paso 11, recibo {k}: entrada {i} ("));
+    }
+    // Un recibo cambiado no pasa.
+    let mut cambiado = recibos.clone();
+    cambiado["recibos"][0]["recibo"]["n"] = json!(actos[1]);
+    let informe = p.verificar_con_recibos(&exp, Some(&acta), Some(&cambiado)).await;
+    assert_eq!(informe.fallos, ["paso 11, recibo 0: la firma no vale"]);
+
     let registro = p.registro_del_organo().await.unwrap();
     let tipos: Vec<&Value> = registro["entradas"]
         .as_array()

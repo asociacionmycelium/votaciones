@@ -4,7 +4,9 @@
 //!
 //! - `POST /v1/organos/{organo}/asuntos/{asunto}/actos`: un acto firmado por
 //!   un miembro, `{"acto": …, "firma": …}`. Se comprueba con el verificador
-//!   antes de guardarlo ([`aceptar_acto`]). Responde 201 con la cabecera.
+//!   antes de guardarlo ([`aceptar_acto`]). Responde 201 con la cabecera y
+//!   el recibo firmado con la clave de la instancia (D17), que quien firma
+//!   guarda fuera del servidor.
 //! - `GET /v1/organos/{organo}/asuntos/{asunto}/exportacion`: la exportación
 //!   del asunto (R16).
 //! - `POST /v1/organos/{organo}/asuntos/{asunto}/propuesta`: una versión de la
@@ -189,8 +191,19 @@ async fn actos<A: Almacen + 'static, S: Sellador + 'static>(
     .await
     {
         Ok(cabecera) => {
+            // El recibo, con la entrada que se acaba de escribir: antes de que
+            // la capa escriba otras (D17). El acto ya está escrito; si no se
+            // pudiera firmar, no se deshace.
+            let acto = contenido.get("acto").unwrap_or(&Value::Null);
+            let cuerpo = match estado.clave.recibo(&organo, &asunto, &cabecera, acto, &fecha) {
+                Ok(recibo) => json!({ "cabecera": cabecera, "recibo": recibo }),
+                Err(e) => {
+                    eprintln!("votaciones-servidor: recibo de {organo}/{asunto}: {e}");
+                    json!({ "cabecera": cabecera, "recibo": null, "error_recibo": e })
+                }
+            };
             avanzar_y_anotar(&estado, &organo, &asunto, ahora).await;
-            (StatusCode::CREATED, Json(json!({ "cabecera": cabecera }))).into_response()
+            (StatusCode::CREATED, Json(cuerpo)).into_response()
         }
         Err(r) => rechazo(&r),
     }

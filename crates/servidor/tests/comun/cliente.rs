@@ -4,7 +4,7 @@
 //! (`tests/instancia_local.rs`). Datos inventados.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::Body;
@@ -40,6 +40,8 @@ pub struct Cliente {
     transporte: Transporte,
     reloj: Reloj,
     miembros: Vec<(&'static str, &'static str, Passkey)>,
+    /// Los recibos que ha devuelto la API por cada acto aceptado (D17).
+    recibos: Mutex<Vec<Value>>,
 }
 
 impl Cliente {
@@ -53,6 +55,7 @@ impl Cliente {
                 ("M2", "secretaria", Passkey::nueva()),
                 ("M3", "tesoreria", Passkey::nueva()),
             ],
+            recibos: Mutex::new(Vec::new()),
         }
     }
 
@@ -86,7 +89,22 @@ impl Cliente {
             .body(Body::from(cuerpo.to_string()))
             .unwrap();
         let (codigo, bytes) = self.pedir(peticion).await;
-        (codigo, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        let cuerpo: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        if final_ == "actos" && codigo == StatusCode::CREATED {
+            assert!(cuerpo["recibo"].is_object(), "acto aceptado sin recibo: {cuerpo}");
+            self.recibos.lock().unwrap().push(cuerpo["recibo"].clone());
+        }
+        (codigo, cuerpo)
+    }
+
+    /// El fichero de los recibos del asunto (`votaciones/v1/recibos`): los de
+    /// todos los actos aceptados, en orden.
+    pub fn recibos(&self) -> Value {
+        json!({
+            "formato": "votaciones/v1/recibos",
+            "organo": ORGANO, "asunto": ASUNTO,
+            "recibos": *self.recibos.lock().unwrap(),
+        })
     }
 
     pub async fn exportacion(&self) -> Value {
@@ -293,16 +311,34 @@ impl Cliente {
         assert_eq!(codigo, StatusCode::CREATED, "{miembro}: {cuerpo}");
     }
 
-    /// El informe del verificador, con el registro del órgano si está constituido.
+    /// El informe del verificador, con el registro del órgano si está
+    /// constituido y, entonces, con los recibos de la API (paso 11). Sin el
+    /// registro del órgano, el verificador no puede comprobar los recibos.
     pub async fn verificar(&self, exportacion: &Value, acta: Option<&[u8]>) -> Informe {
+        let recibos = self.recibos();
+        let hay = !recibos["recibos"].as_array().unwrap().is_empty();
+        self.verificar_con_recibos(exportacion, acta, hay.then_some(&recibos))
+            .await
+    }
+
+    /// El informe del verificador con estos recibos, si el órgano está constituido.
+    pub async fn verificar_con_recibos(
+        &self,
+        exportacion: &Value,
+        acta: Option<&[u8]>,
+        recibos: Option<&Value>,
+    ) -> Informe {
         let registro = self
             .registro_del_organo()
             .await
             .map(|r| serde_json::to_vec(&r).unwrap());
+        let recibos = recibos
+            .filter(|_| registro.is_some())
+            .map(|r| serde_json::to_vec(r).unwrap());
         let aportado = Aportado {
             acta,
             organo: registro.as_deref(),
-            recibos: None,
+            recibos: recibos.as_deref(),
         };
         verificar_con(
             &serde_json::to_vec(exportacion).unwrap(),

@@ -83,7 +83,7 @@ jobs:
         run: |
           D=$(mktemp -d)
           VOTACIONES_INSTANCIA_SALIDA=$D cargo test -q --locked -p votaciones-servidor --test instancia_local -- --ignored
-          cargo run -q --locked -p votaciones-verificador -- $D/exportacion.json --acta $D/acta.txt --confianza docs/registro/ejemplos/confianza-de-prueba.json --organo $D/organo.json
+          cargo run -q --locked -p votaciones-verificador -- $D/exportacion.json --acta $D/acta.txt --confianza docs/registro/ejemplos/confianza-de-prueba.json --organo $D/organo.json --recibos $D/recibos.json
 
   dependencias:
     runs-on: ubuntu-latest

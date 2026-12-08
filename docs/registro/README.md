@@ -304,6 +304,7 @@ Cuando la capa acepta un acto firmado, devuelve un **recibo** firmado con la cla
 
 - La firma es ML-DSA-87 (FIPS 204) sobre `JCS(recibo)` (D21; D17 decía Ed25519), en la variante pura y con el contexto vacío. La clave pública está en el registro del órgano (`constitucion` o `clave_instancia`), y `clave` es su `id`.
 - `n` es el número de la entrada del acto, y `cabeza` es el hash de su cabecera.
+- La API da el recibo en la respuesta del acto (`POST …/actos`), junto a la cabecera de su entrada: `{"cabecera": …, "recibo": …}`. Su `fecha` es la de esa entrada. La instancia firma con aleatoriedad (D32): dos recibos del mismo acto tienen firmas distintas, y valen los dos.
 - El recibo firmado va así, con la firma en base64url:
 
   ```json
@@ -464,13 +465,13 @@ Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y v
 - el servidor (D24): el adaptador de deliberación, los avisos y la autenticación. Empezado en `crates/servidor`:
   - el almacenamiento con SQLite y con PostgreSQL, que carga los dos ejemplos y los exporta iguales, y borra un contenido sin romper la cadena;
   - la configuración de la instancia, con los plazos de conservación (D19) y los algoritmos que acepta (D21);
-  - la API (D26): recibe un acto firmado, lo comprueba con el verificador antes de guardarlo y sirve la exportación. Los actos firmados de los dos ejemplos entran todos por ella;
+  - la API (D26): recibe un acto firmado, lo comprueba con el verificador antes de guardarlo, devuelve su recibo firmado con la clave de la instancia (D17) y sirve la exportación. Los actos firmados de los dos ejemplos entran todos por ella;
   - la capa (D27): por escrito, abre la votación, la cierra con el resultado del motor, escribe el acta y sella cada fase según el calendario, y cada entrada pasa antes por el verificador. La versión de la propuesta llega por una ruta local. Un asunto de prueba con passkeys recorre todo el procedimiento escrito en los tests, y su exportación y su acta pasan el verificador;
   - el sellado (D29): con `sellado: opentimestamps`, una tarea fuera del cerrojo de escritura envía `c` a los calendarios, guarda la prueba pendiente y pregunta por su confirmación. Cada prueba pasa por el verificador antes de guardarse. Los tests usan un calendario falso y no salen a la red. Una prueba real, confirmada en Bitcoin, está entre los vectores del paso 8;
   - la sesión (D23, D28): el fin del procedimiento escrito por oposición, y la votación en sesión que abre y cierra quien preside;
   - una instancia local con el reloj real (`crates/servidor/tests/instancia_local.rs`): el programa `votaciones-servidor`, con reglas de plazos de un minuto, lleva un asunto por escrito de principio a fin por HTTP sin que nadie mueva el reloj, y su exportación pasa `votaciones-verificar`. El CI la ejecuta;
 - lo que pide el [modelo de amenazas](../modelo-de-amenazas.md), §5: una interfaz que se pueda verificar y los avisos. La credencial nueva en un asunto ya abierto está decidida (D25), y se implementa con el registro del órgano; dónde se guardan los nonces y la clave, también (D24);
-- en el ejemplo y en el verificador, del registro del órgano: las altas y bajas de credenciales con su entrada `credencial` (D25) y la rotación de la clave de la instancia. La constitución con la clave de la instancia, los asuntos, los recibos ML-DSA-87 y los pasos 9 a 11 ya están; en el servidor, todavía no (ni la firma de los recibos con `aws-lc-rs`, D32);
+- en el ejemplo y en el verificador, del registro del órgano: las altas y bajas de credenciales con su entrada `credencial` (D25) y la rotación de la clave de la instancia. La constitución con la clave de la instancia, los asuntos, los recibos ML-DSA-87 y los pasos 9 a 11 ya están. El servidor lleva el registro del órgano (D33) y firma los recibos con `aws-lc-rs` (D32); falta que la página que firma los guarde y los ofrezca para descargar;
 - en el verificador:
   - la firma CAdES-B, con atributos firmados, que es la de producción;
   - EdDSA y ML-DSA en las passkeys;

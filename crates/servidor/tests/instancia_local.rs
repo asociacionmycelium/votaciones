@@ -13,8 +13,9 @@
 //! cargo test -p votaciones-servidor --test instancia_local -- --ignored --nocapture
 //! ```
 //!
-//! Con `VOTACIONES_INSTANCIA_SALIDA=<directorio>`, deja allí `exportacion.json`
-//! y `acta.txt`, para pasarlos por `votaciones-verificar`.
+//! Con `VOTACIONES_INSTANCIA_SALIDA=<directorio>`, deja allí `exportacion.json`,
+//! `acta.txt`, `organo.json` y `recibos.json`, para pasarlos por
+//! `votaciones-verificar`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 mod comun;
@@ -249,6 +250,10 @@ async fn procedimiento_escrito_con_el_reloj_real() {
         &informe,
         "paso 10: el registro del órgano cierra el asunto en su último sello",
     );
+    tiene(
+        &informe,
+        "paso 11, recibo 0: entrada 0 (apertura), firmado con la clave de la instancia",
+    );
     let registro = cliente.registro_del_organo().await.unwrap();
 
     if let Some(salida) = std::env::var_os("VOTACIONES_INSTANCIA_SALIDA") {
@@ -263,6 +268,11 @@ async fn procedimiento_escrito_con_el_reloj_real() {
         std::fs::write(
             salida.join("organo.json"),
             serde_json::to_vec_pretty(&registro).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            salida.join("recibos.json"),
+            serde_json::to_vec_pretty(&cliente.recibos()).unwrap(),
         )
         .unwrap();
     }
