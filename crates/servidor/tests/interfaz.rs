@@ -43,7 +43,7 @@ async fn sirve_la_pagina_con_su_csp_y_su_hash() {
         format!("{CSP}; frame-ancestors 'none'").as_str()
     );
     assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
-    assert_eq!(h[header::CACHE_CONTROL], "no-cache");
+    assert_eq!(h[header::CACHE_CONTROL], "no-cache, no-transform");
     assert_eq!(h[header::REFERRER_POLICY], "no-referrer");
     assert_eq!(h["repr-digest"], format!("sha-256=:{}:", STANDARD.encode(sha)).as_str());
     let cuerpo = respuesta.into_body().collect().await.unwrap().to_bytes();

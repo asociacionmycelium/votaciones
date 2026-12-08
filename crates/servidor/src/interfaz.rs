@@ -5,7 +5,8 @@
 //! instancia. El servidor solo la sirve si su SHA-256 es el de
 //! `interfaz/SHA256SUMS` de su misma versión, que lleva dentro al compilarse;
 //! si no, no arranca. Con ella van su CSP, también en la cabecera, y su hash
-//! en `Repr-Digest` (RFC 9530), para compararlo con `curl -sI`.
+//! en `Repr-Digest` (RFC 9530), para compararlo con `curl -sI`, y
+//! `Cache-Control: no-transform`, para que el proxy de delante no la cambie.
 //!
 //! El servidor no compone la página ni mete datos en ella: los datos llegan
 //! por la API. Es la misma para todas las instancias de una versión.
@@ -116,7 +117,12 @@ fn servir(p: &Pagina) -> Response {
             ),
             (header::CONTENT_SECURITY_POLICY, p.csp.clone()),
             (header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
-            (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+            // `no-transform`: un proxy o una CDN no reescribe la página (scripts
+            // inyectados, correos ofuscados), que dejaría de dar su hash (D35).
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-cache, no-transform"),
+            ),
             (header::REFERRER_POLICY, HeaderValue::from_static("no-referrer")),
             (header::HeaderName::from_static("repr-digest"), p.digest.clone()),
         ],
