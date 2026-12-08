@@ -15,6 +15,7 @@ Las decisiones son D11 (registro), D12 (actos firmados), D13 (sellado), D15 (reg
 | [`ejemplos/v1-a1-acta.txt`](ejemplos/v1-a1-acta.txt) | Su acta |
 | [`ejemplos/v2-a1.json`](ejemplos/v2-a1.json) | El mismo asunto en la variante V2: un miembro se opone y el asunto se decide en sesión |
 | [`ejemplos/v2-a1-acta.txt`](ejemplos/v2-a1-acta.txt) | Su acta |
+| [`ejemplos/v1-organo.json`](ejemplos/v1-organo.json) y [`ejemplos/v2-organo.json`](ejemplos/v2-organo.json) | El [registro del órgano](#el-registro-del-órgano) de cada variante: la constitución y el asunto A-1 abierto y cerrado |
 | [`ejemplos/registro_ejemplo.py`](ejemplos/registro_ejemplo.py) | Genera el ejemplo y lo comprueba: es un verificador de nivel 1 de referencia |
 
 Todo el ejemplo es inventado.
@@ -196,7 +197,7 @@ Cada credencial y cada firma dicen su algoritmo, así que se puede cambiar de al
 |---|---|---|
 | ES256 (ECDSA con P-256) | Passkeys; algunos certificados | Se acepta, con aviso: en cuestión desde el 02/12/2026 |
 | EdDSA (Ed25519) | Passkeys | Se acepta, con aviso, por el mismo motivo |
-| ML-DSA (FIPS 204) | Passkeys, cuando los autenticadores lo ofrezcan; recibos (ML-DSA-87) | Previsto. El verificador todavía no lo implementa |
+| ML-DSA (FIPS 204) | Passkeys, cuando los autenticadores lo ofrezcan; recibos (ML-DSA-87) | Previsto, con las bibliotecas de D32. El verificador todavía no lo implementa |
 | RSA, ECDSA con P-384 | Certificados | Se acepta |
 
 Lo que protege lo ya firmado si un algoritmo cae es el sello de cada fase, que solo depende de SHA-256: prueba que la firma existía antes.
@@ -246,6 +247,36 @@ Cada asunto se verifica solo, así que el servidor podría ocultar uno entero. T
 - **El sello.** Se sella un compromiso de la cabeza en cada entrada, igual que en un asunto (D13).
 - **Los avisos.** Cada entrada se avisa a todos los miembros por un canal externo, como el correo. La interfaz enseña al entrar las entradas desde la última visita y, antes de firmar, las credenciales que el censo tiene de quien firma. Así un miembro nota un alta que no hizo.
 - **Con los asuntos.** La apertura de un asunto cita la posición de este registro (`registro_organo`) y su censo tiene que ser el estado del registro en esa posición. La entrada `asunto_abierto` lleva después el hash de esa apertura.
+
+### Los contenidos
+
+**La constitución** la firman todos los miembros sobre el mismo acto, así que el contenido lleva una lista de firmas:
+
+```json
+{
+  "acto": {
+    "formato": "votaciones/v1/acto", "organo": "junta_de_prueba", "asunto": null,
+    "tipo": "constitucion", "fecha": "2026-03-01T09:00:00Z",
+    "instancia": { "origen": "https://votaciones.example", "rp_id": "votaciones.example" },
+    "composicion": [ { "miembro": "M1", "cargo": "presidencia", "voto": true, "credenciales": [ … ] }, … ]
+  },
+  "firmas": [ { "miembro": "M1", "firma": { "metodo": "webauthn", … } }, … ]
+}
+```
+
+- El acto no lleva `miembro`, ni `cabeza` ni `apertura`: es la primera entrada.
+- `instancia` es el origen y el identificador WebAuthn con los que se comprueban las passkeys de la constitución, como los de la apertura en un asunto.
+- `composicion` tiene la misma forma que el censo de un asunto.
+- Cada firma es la de su miembro con una credencial suya de la composición, sobre la huella del acto.
+- La clave de la instancia entra en la constitución con los recibos (D32).
+
+**Los asuntos:**
+- `asunto_abierto`: `{"asunto": "A-1", "numero": 1, "apertura": "<hash de la entrada de apertura>"}`. Los números van seguidos desde 1.
+- `asunto_cerrado`: `{"asunto": "A-1", "cabeza": "<cabeza del último sello del asunto>"}`.
+
+**La apertura de un asunto** cita la posición del registro del órgano con su número y su cabeza: `"registro_organo": {"n": 0, "cabeza": "<hash de la cabecera n>"}`.
+
+**Los sellos** son uno por entrada, y su `fase` es el tipo de la entrada.
 
 ## Recibos
 
@@ -305,11 +336,19 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
 
    El verificador en Rust hace la parte de OpenTimestamps que no necesita conexión (D29). Comprueba que la prueba sale de `c` y la recorre. Avisa de cada atestación pendiente y da el bloque y la raíz de Merkle de cada atestación de Bitcoin. La comparación de esa raíz con la cabecera del bloque se hace con `ots verify`. Lo prueba también una prueba real, con un `c` aleatorio enviado a los calendarios públicos el 07/12/2026 y confirmado en los bloques 979161 y 979162 (`crates/registro/tests/datos/`): la completó el servidor y la completó `ots upgrade`, y las raíces coinciden con las cabeceras. Las dos pruebas son distintas y valen las dos: el servidor guarda el camino de cada calendario que responde, y `ots upgrade` descarta el que llega a un bloque que la prueba ya tiene.
 
-**Con el registro del órgano** (cuando se tenga su exportación):
+**Con el registro del órgano**, cuando se tiene su exportación. Antes de los pasos 9 a 11 se comprueba el propio registro del órgano, como un asunto:
+- cada contenido coincide con su compromiso, y la cadena va seguida, con `"asunto": null`;
+- la primera entrada es la `constitucion`, firmada una vez por cada miembro de su composición, y por nadie más;
+- los `asunto_abierto` van numerados desde 1, sin huecos;
+- cada sello corresponde a la cabeza de su entrada, como en el paso 8.
 
-9. El censo de la apertura es el estado del registro del órgano en la posición que cita. Cada entrada `credencial` copia un acto que está en el registro del órgano, en la posición que dice (D25).
-10. El asunto está en el registro del órgano, con su número, y la entrada `asunto_abierto` lleva el hash de su apertura.
+Los pasos:
+
+9. La apertura cita una posición que existe en el registro del órgano, con su cabeza, y su censo es, en JCS, el estado del registro en esa posición. Cada entrada `credencial` copia un acto que está en el registro del órgano, en la posición que dice (D25).
+10. El asunto está en el registro del órgano una sola vez, después de la posición que cita su apertura, y su entrada `asunto_abierto` lleva el hash de su apertura. Si el registro del órgano lo da por cerrado, la cabeza de `asunto_cerrado` es la del último sello de la exportación del asunto: si no lo es, la exportación no llega hasta el cierre.
 11. Cada recibo que se aporte está firmado con una clave de la instancia válida en su fecha, y su `n`, su `cabeza` y su `huella_acto` coinciden con el registro.
+
+Hoy los dos verificadores hacen el registro del órgano con la constitución y los asuntos, y los pasos 9 y 10. No hacen todavía las altas y bajas de credenciales con su entrada `credencial` (D25), los cambios de composición, la clave de la instancia ni los recibos (paso 11), que van con #13. Una entrada de un tipo que todavía no se verifica es un fallo, no se ignora. Sin la exportación del registro del órgano, el verificador avisa de que no comprueba los pasos 9 y 10.
 
 **Nivel 2: resultado y plazos.** Con el motor de reglas y el YAML de la apertura se recalcula cada cierre. Los datos son el censo de la apertura, las exclusiones de los actos `conflicto` firmados antes del cierre y el último voto válido de cada miembro (paso 6). En sesión, también quién asiste a la ronda y las delegaciones (ver «La sesión»).
 
@@ -326,18 +365,25 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
 
 ## El ejemplo
 
-Hay dos exportaciones del asunto A-1, una por variante del escenario. En las dos, M1 y M2 firman con passkey (ES256), M3 firma con certificado, y M2 levanta el acta y M1 la visa.
+Hay dos exportaciones del asunto A-1, una por variante del escenario, cada una con su registro del órgano. En las dos, M1 y M2 firman con passkey (ES256), M3 firma con certificado, y M2 levanta el acta y M1 la visa.
 - `ejemplos/v1-a1.json`, la variante V1: por escrito y sin oposición. Tiene 12 entradas y 4 sellos.
 - `ejemplos/v2-a1.json`, la variante V2 (D23): M2 se opone, el procedimiento escrito termina y el asunto pasa a sesión. M1, que tiene el cargo que convoca, convoca una sesión telemática. Asisten M1 y M2, y M3 no: el quórum es de 2 de 3. Tiene 14 entradas y 5 sellos; el fin del procedimiento escrito también se sella.
+- `ejemplos/v1-organo.json` y `ejemplos/v2-organo.json`, el registro del órgano de cada variante: la constitución el día antes, firmada por los tres, y el asunto A-1 abierto después de su apertura y cerrado después de su último sello. Tiene 3 entradas y 3 sellos. Cada variante tiene el suyo porque las dos son el mismo asunto A-1 con aperturas distintas.
 
 ```bash
 pip install cryptography==50.0.2   # y el programa openssl
-python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los dos ejemplos
-python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 13 manipulaciones; todas se detectan
+python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los dos ejemplos con su registro del órgano
+python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 17 manipulaciones; todas se detectan
 python3 docs/registro/ejemplos/registro_ejemplo.py generar     # los regenera, igual byte a byte
 ```
 
-`manipular --salida ejemplos/manipulaciones` escribe cada manipulación como vector de test, con un `indice.json` que dice de qué exportación sale, con qué acta va y cuál es el primer fallo que se espera. Cada vector dice también su nivel:
+`manipular --salida ejemplos/manipulaciones` escribe cada manipulación como vector de test, con un `indice.json` que dice de qué exportación sale, con qué acta y con qué registro del órgano va, y cuál es el primer fallo que se espera. Cuatro casos son del registro del órgano y van con el suyo, en el mismo directorio:
+- un asunto oculto: quien administra lo quita del registro del órgano y rehace la cadena y los sellos;
+- un censo con una passkey de M2 que el registro del órgano no tiene;
+- una apertura que cita una cabeza que no es la de su posición del registro del órgano;
+- una constitución a la que le falta la firma de M3.
+
+Los demás van sin registro del órgano. Cada vector dice también su nivel:
 - **nivel 1**: lo detecta la integridad. El script y el verificador en Rust dan el mismo primer fallo;
 - **nivel 2**: la integridad está bien y lo detecta el motor de reglas, por el resultado o por los plazos. Por ejemplo, un quórum que cuenta a quien no firmó su asistencia, o una votación abierta pese a la oposición. El script, que solo hace el nivel 1, comprueba que pasan la integridad, y el primer fallo lo da el verificador en Rust. `generar` escribe también `confianza-de-prueba.json`, la AC inventada que hace de lista de confianza. Quien verifica la da desde fuera, nunca la toma de la exportación. El CI hace todo eso en cada cambio y comprueba que los ficheros son los que genera el script (workflow `registro`).
 
@@ -345,13 +391,14 @@ python3 docs/registro/ejemplos/registro_ejemplo.py generar     # los regenera, i
 
 ```bash
 cargo run -p votaciones-verificador -- docs/registro/ejemplos/v1-a1.json \
-  --acta docs/registro/ejemplos/v1-a1-acta.txt --confianza docs/registro/ejemplos/confianza-de-prueba.json
+  --acta docs/registro/ejemplos/v1-a1-acta.txt --confianza docs/registro/ejemplos/confianza-de-prueba.json \
+  --organo docs/registro/ejemplos/v1-organo.json
 ```
 
 Además de lo que hace el script, valida las reglas de la apertura contra el esquema y con la comprobación semántica del motor de reglas (paso 3), y avisa de las firmas con un algoritmo en cuestión (D21). También hace el nivel 2 (pasos 12 a 15), después del nivel 1, para que el primer fallo de cada manipulación sea el mismo en las dos implementaciones.
 
 **El mismo verificador en WebAssembly** (`crates/wasm`), para el navegador: una página de verificación sin conexión y la interfaz (A7). Exporta dos funciones:
-- `verificar(exportacion, acta?, confianza?)`, que da el mismo informe que el programa;
+- `verificar(exportacion, acta?, confianza?, organo?)`, que da el mismo informe que el programa. Las páginas todavía no piden el registro del órgano;
 - `huellaActo(acto)`, que da la huella del acto en hexadecimal y como `challenge` de WebAuthn. La interfaz la calcula y la enseña antes de pedir la firma a la passkey.
 
 ```bash
@@ -361,7 +408,7 @@ node --test crates/wasm/tests/node.mjs
 ```
 
 La prueba de Node carga el mismo pegamento que el navegador (`wasm-bindgen --target web`). Comprueba tres cosas:
-- los dos ejemplos y las 13 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
+- los dos ejemplos, sin y con su registro del órgano, y las 17 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
 - la huella de cada acto firmado con passkey es el `challenge` que escribió el script de Python;
 - una entrada que no vale da un error de JavaScript, no un pánico.
 
@@ -374,7 +421,7 @@ La aleatoriedad que piden las dependencias del esquema la da `crypto.getRandomVa
 - Los sellos no tienen prueba: el ejemplo no envía nada a servicios públicos. El verificador lo avisa.
 - La firma con certificado es CMS sin atributos firmados (para que sea reproducible), no CAdES-B. La AC de prueba hace de lista de confianza.
 - Las aserciones WebAuthn están construidas por el script, no por un navegador. Siguen el formato de la especificación.
-- No tiene registro del órgano ni recibos. Su apertura no cita ninguna posición del registro del órgano, y el verificador no hace los pasos 9 a 11.
+- El registro del órgano solo tiene la constitución y el asunto. No tiene altas ni bajas de credenciales, cambios de composición ni la clave de la instancia, y no hay recibos: ningún verificador hace todavía el paso 11 ni la entrada `credencial` (D25).
 - No usa la retirada ni la delegación: la Junta del escenario no admite la delegación. Las prueban los tests del verificador y los casos del motor.
 - El script no valida el YAML contra el esquema (paso 3); el verificador en Rust sí. Ninguno de los dos comprueba que quien levanta y quien visa el acta tengan el cargo que piden las reglas (R9). El script no lee las pruebas de sello (paso 8); el verificador en Rust las comprueba sin conexión, sin la cabecera del bloque. El script no tiene nivel 2; para él están los casos de [`casos/resultado.json`](../modelo-de-reglas/casos/resultado.json) y [`casos/plazos.json`](../modelo-de-reglas/casos/plazos.json).
 
@@ -392,7 +439,7 @@ Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y v
   - la sesión (D23, D28): el fin del procedimiento escrito por oposición, y la votación en sesión que abre y cierra quien preside;
   - una instancia local con el reloj real (`crates/servidor/tests/instancia_local.rs`): el programa `votaciones-servidor`, con reglas de plazos de un minuto, lleva un asunto por escrito de principio a fin por HTTP sin que nadie mueva el reloj, y su exportación pasa `votaciones-verificar`. El CI la ejecuta;
 - lo que pide el [modelo de amenazas](../modelo-de-amenazas.md), §5: una interfaz que se pueda verificar y los avisos. La credencial nueva en un asunto ya abierto está decidida (D25), y se implementa con el registro del órgano; dónde se guardan los nonces y la clave, también (D24);
-- el registro del órgano y los recibos (ML-DSA-87) en el ejemplo;
+- en el ejemplo y en el verificador, del registro del órgano: los recibos (ML-DSA-87, con las bibliotecas de D32), la clave de la instancia y las altas y bajas de credenciales con su entrada `credencial` (D25). La constitución, los asuntos y los pasos 9 y 10 ya están; en el servidor, todavía no;
 - en el verificador:
   - la firma CAdES-B, con atributos firmados, que es la de producción;
   - EdDSA y ML-DSA en las passkeys;
