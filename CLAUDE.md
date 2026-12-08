@@ -12,8 +12,8 @@ Plataforma libre de deliberación, votación y acuerdos verificables para cualqu
 7. **Contexto de la primera organización usuaria:** usa la skill `instancia-mycelium`. Lee esas fuentes; no las copies aquí.
 8. **Backlog (D8):** issues con una sola `prioridad-1..4` y épicas con sub-issues. Al empezar sin tarea, skill `revisar-backlog`; al terminar, skill `cerrar-sesion`.
 
-## Estado a 07/12/2026
-Decisiones D1–D31 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo»; hechas #2–#6, #11, #15 y #19. Lo hecho en código:
+## Estado a 08/12/2026
+Decisiones D1–D31 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo»; hechas #2–#6, #11, #12, #15 y #19. Lo hecho en código:
 - el núcleo en Rust (D20), en `crates/`:
   - el motor de reglas: el esquema, la semántica, el resultado con datos abstractos (D22) y los plazos;
   - el verificador `votaciones-verificar`, con los niveles 1 y 2. Pasa `v1-a1.json` y `v2-a1.json` y detecta las 13 manipulaciones con el mismo primer fallo que el script de Python;
@@ -25,7 +25,7 @@ Decisiones D1–D31 y requisitos R1–R20. Backlog: épica #1 «Primera prueba d
   - el almacenamiento detrás de la interfaz `Almacen`, con SQLite (por defecto) y PostgreSQL. Las cabeceras van aparte de los contenidos y sus nonces, y no se pueden cambiar. El borrado es real en SQLite (`secure_delete`); en PostgreSQL, la fila sigue en el disco hasta el VACUUM;
   - SQLite 3.54.1, sin FTS, R-Tree ni carga de extensiones (`.cargo/config.toml`);
   - la misma batería de tests para los dos. PostgreSQL se prueba con `VOTACIONES_PG_URL_PRUEBAS`; el CI levanta un servicio `postgres:18.7` para eso;
-  - **la API HTTP (D26)**, con axum 0.8 y solo HTTP/1.1. `POST /v1/organos/{organo}/asuntos/{asunto}/actos` comprueba cada acto firmado con el verificador entero (`aceptar_acto`) antes de guardarlo. Un voto entra solo con su ronda abierta. `GET …/exportacion` sirve la exportación. El binario es `votaciones-servidor <config.yaml>`. Sin autenticación (R10), solo escucha en local. Todos los actos de v1 y v2 entran por ella;
+  - **la API HTTP (D26)**, con axum 0.8 y solo HTTP/1.1. `POST /v1/organos/{organo}/asuntos/{asunto}/actos` comprueba cada acto firmado con el verificador entero (`aceptar_acto`) antes de guardarlo. Un voto entra solo con su ronda abierta. `GET …/exportacion` sirve la exportación. `GET /v1/organos/{organo}` da la instancia, sus algoritmos y las reglas del órgano con su YAML, para abrir un asunto desde la página (#20). El binario es `votaciones-servidor <config.yaml>`. Sin autenticación (R10), solo escucha en local. Todos los actos de v1 y v2 entran por ella;
   - **la capa (D27)**: por escrito, `avanzar` abre la votación, la cierra con `cierre_propuesto` (el núcleo, con el código del verificador), repite la ronda si hay empate, escribe el acta y sella cada fase, sin bajar de los plazos mínimos. Lo llama una tarea cada 30 s y la API tras cada escritura. Cada entrada de la capa pasa por el verificador antes de guardarse. El acta sale del registro y de `acta.contenido_minimo`. `POST …/propuesta` (origen `manual`) y `GET …/acta`. El sellador es una interfaz; hoy solo `SinPrueba`;
   - **la oposición y la sesión (D23, D27)**: si las oposiciones llegan al mínimo, `avanzar` escribe y sella `fin_procedimiento_escrito`. Quien preside abre y cierra la votación en sesión con `POST …/sesion/votacion` (`{"convocatoria": "primera"|"segunda"}`) y `POST …/sesion/cierre`; la capa escribe el acta igual que por escrito;
   - **D28**: las rondas van seguidas en todo el asunto. Una ronda por escrito que el fin deja abierta (`hasta_cerrar_votacion`) no tiene cierre, y la sesión vota la siguiente. Lo comprueba el nivel 2 (paso 14);
@@ -40,22 +40,24 @@ Decisiones D1–D31 y requisitos R1–R20. Backlog: épica #1 «Primera prueba d
   - los tests usan un calendario falso en memoria (`tests/comun/calendario.rs`) y no salen a la red;
   - **#19, cerrada:** una prueba real (un `c` aleatorio enviado el 07/12/2026) confirmada en los bloques 979161 y 979162, completada por el servidor y por `ots upgrade`, con las raíces comparadas con la cabecera en dos exploradores, es un vector de `crates/registro/tests/sellos_ots.rs` (`tests/datos/`). El servidor guarda el camino de cada calendario; `ots upgrade` descarta el que llega a un bloque que ya tiene: valen las dos. `ots verify` necesita un nodo de Bitcoin;
 - serde_json 1.0.157, por RUSTSEC-2026-0649 y -0650 (06/12/2026);
-- **la página de verificación sin conexión (D30, primer trozo de #12)**, en `interfaz/`:
+- **la página de verificación sin conexión (D30, #12)**, en `interfaz/`:
   - es un solo `verificar.html` con el verificador en WebAssembly dentro. Su CSP no la deja conectarse a nada, y da el mismo informe que `votaciones-verificar`;
+  - **(#20)** explica el resultado en palabras sencillas, con «Qué hacer ahora», y separa los avisos que piden atención (a la vista) de los normales (plegados), cada tipo con su explicación (`CLASES_DE_AVISO` en `verificar/verificacion.js`). Un aviso que no conoce pide atención. «Sin prueba de sello» pide atención: con `sellado: ninguno` sale siempre;
   - es JavaScript con tipos en JSDoc, sin compilar ni empaquetar: lo que está en git es lo que se publica. La arma `interfaz/ensamblar.py`, de forma determinista y sin dependencias. `typescript` 7.0.2 solo comprueba tipos, en un job del CI con `npm ci --ignore-scripts`;
   - los hashes del `.wasm` (`a3b62ac4…e969c869`) y de las dos páginas están en `interfaz/SHA256SUMS`. `interfaz/construir.sh --comprobar` reconstruye y compara: lo hacen el hook `pre-push` y el CI, en el runner y en un contenedor Debian con la imagen oficial de Rust fijada por digest. **Cada cambio del núcleo o de la interfaz cambia el hash**: hay que ejecutar `interfaz/construir.sh` y hacer commit de `SHA256SUMS`;
   - el host de construcción es `x86_64-unknown-linux-gnu`, porque cargo mete el host de rustc en el hash de metadatos de los crates (Linux arm64 y macOS arm64 dan otro `.wasm`). En otro sistema se construye con Docker (`interfaz/README.md`).
-- **la página que firma con passkey (D31, primera casilla de #12)**, en `interfaz/firmar/`:
+- **la página que firma con passkey (D31, #12)**, en `interfaz/firmar/`:
   - la sirve la instancia en `/firmar?organo=…&asunto=…`, porque WebAuthn ata la firma al origen. La protección es de detección: hash publicado, y lo registrado se verifica después;
-  - arma el acto desde la exportación, enseña el acto y su huella antes de firmar, y después vuelve a leer el registro, lo verifica y busca el acto por su huella. La apertura y los actos que no arma se pegan en JSON. «Crear mi passkey» da la credencial ES256 del censo;
+  - arma el acto desde la exportación, enseña el acto en una frase y su huella antes de firmar, y después vuelve a leer el registro, lo verifica y busca el acto por su huella;
+  - **(#20)** si el asunto no está abierto, un formulario arma la apertura por procedimiento escrito: tipo de asunto y cargos de las reglas, fechas con sus plazos mínimos y el censo, con lo que manda cada miembro (`{miembro, credencial}`, de «Crear mi passkey»). Otras aperturas y los actos que no arma se pegan en JSON. Los rechazos de la API y los errores de la passkey se explican en palabras sencillas. Descarga la exportación y el acta, y trae la guía para comprobar su hash;
   - `firmar.html` va en `SHA256SUMS`, con `connect-src 'self'`. El servidor lleva `SHA256SUMS` dentro (`include_str!`) y no arranca con `interfaz.firmar` si la página no da su hash: **tras cambiar la página, hay que recompilar el servidor**. Sirve la CSP en la cabecera y el hash en `Repr-Digest`;
-  - probada a mano con el programa, Chromium y un autenticador virtual de WebAuthn (Playwright, CDP `WebAuthn.addVirtualAuthenticator`): passkeys, apertura, votos y firmas del acta hechos en la página, y la exportación pasa `votaciones-verificar`. Los tests de Node usan una passkey falsa de `node:crypto`.
+  - **la prueba en navegador** (`interfaz/tests/navegador.mjs`, job `navegador` del CI, unos 3 min): el programa del servidor y un Chrome sin ventana con un autenticador virtual de WebAuthn, por CDP con el WebSocket de Node y sin dependencias. Crea las passkeys, abre el asunto con el formulario, vota, firma el acta, intenta un voto con la votación cerrada, descarga la exportación y el acta, y la página de verificación da el registro por bueno; el CI pasa la exportación por `votaciones-verificar`. En local, `CHROME=` apunta a un Chrome o Chromium (`interfaz/README.md`). Los tests de Node usan una passkey falsa de `node:crypto`.
 
-Hijas abiertas de #1: #12 (queda reducir el `.wasm` y la prueba en navegador en el CI), #13, #14 y #20 (la experiencia de uso de las páginas).
+Hijas abiertas de #1: #13, #14 y #20 (la experiencia de uso de las páginas: hechos los dos trozos; queda probarlas con alguien que no las conozca).
 
-Sueltas: #7 (contrato con transparencia, espera al primer acuerdo real), #8 (lo NO VERIFICADO), #9 (R19, votos fuera de la plataforma), #10 (R20, votantes que no son del órgano), #16 (autenticación R10 y avisos A8), #17 (adaptador de deliberación, D10) y #18 (el acta en el libro de actas, R15).
+Sueltas: #7 (contrato con transparencia, espera al primer acuerdo real), #8 (lo NO VERIFICADO), #9 (R19, votos fuera de la plataforma), #10 (R20, votantes que no son del órgano), #16 (autenticación R10 y avisos A8), #17 (adaptador de deliberación, D10), #18 (el acta en el libro de actas, R15) y #21 (reducir el `.wasm`, que hace pesar cada página unos 5,4 MB).
 
-**Siguiente paso:** #20, la experiencia de uso de las dos páginas, para que los cargos de la primera organización hagan la prueba de P-014 sin ayuda. Con ella, pasar al CI la prueba en navegador de la página que firma (#12), que hoy se hizo a mano con Playwright.
+**Siguiente paso:** probar las dos páginas con alguien que no las conozca (#20), con datos inventados, y apuntar en #20 lo que salga. Después, la prueba de P-014 con los cargos de la primera organización: con `sellado: opentimestamps`, para que el aviso de «sin prueba de sello» no salga.
 
 En paralelo, #13 (el registro del órgano, los recibos y la entrada `credencial` de D25) y #14 (CAdES-B, EdDSA y ML-DSA en el verificador).
 
