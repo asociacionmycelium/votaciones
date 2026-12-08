@@ -1,6 +1,6 @@
 {
   "formato": "votaciones/v1/vectores_manipulacion",
-  "nota": "Cada fichero es la exportación «original» manipulada. Un verificador tiene que rechazarlos todos, y el primer fallo que da tiene que ser «primer_fallo». Los de nivel 1 los detecta la integridad; los de nivel 2, el motor de reglas (el resultado y los plazos), y el script de referencia, que solo hace el nivel 1, no los comprueba. Si «organo» no es null, el caso se verifica con ese registro del órgano (pasos 9 y 10), que está en este mismo directorio; si es null, sin registro del órgano.",
+  "nota": "Cada fichero es la exportación «original» manipulada. Un verificador tiene que rechazarlos todos, y el primer fallo que da tiene que ser «primer_fallo». Los de nivel 1 los detecta la integridad; los de nivel 2, el motor de reglas (el resultado y los plazos), y el script de referencia, que solo hace el nivel 1, no los comprueba. Si «organo» no es null, el caso se verifica con ese registro del órgano (pasos 9 y 10), que está en este mismo directorio; si es null, sin registro del órgano. Si «recibos» no es null, también con esos recibos (paso 11).",
   "casos": [
     {
       "fichero": "01-voto-cambiado.json",
@@ -8,6 +8,7 @@
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
       "organo": null,
+      "recibos": null,
       "nivel": 1,
       "primer_fallo": "entrada 7 (voto): el contenido no coincide con su compromiso"
     },
@@ -17,6 +18,7 @@
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
       "organo": null,
+      "recibos": null,
       "nivel": 1,
       "primer_fallo": "entrada 5 (voto): el challenge no es la huella del acto"
     },
@@ -26,6 +28,7 @@
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
       "organo": null,
+      "recibos": null,
       "nivel": 1,
       "primer_fallo": "entrada 7 (voto): firma con certificado no válida"
     },
@@ -35,6 +38,7 @@
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
       "organo": null,
+      "recibos": null,
       "nivel": 1,
       "primer_fallo": "entrada 7: no se encadena con la anterior"
     },
@@ -44,6 +48,7 @@
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
       "organo": null,
+      "recibos": null,
       "nivel": 1,
       "primer_fallo": "entrada 10 (firma_acta): la cabeza que vio quien firma no es la de una entrada anterior del registro"
     },
@@ -53,6 +58,7 @@
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
       "organo": null,
+      "recibos": null,
       "nivel": 1,
       "primer_fallo": "entrada 5 (voto): la cabeza que vio quien firma no es la de una entrada anterior del registro"
     },
@@ -62,6 +68,7 @@
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
       "organo": null,
+      "recibos": null,
       "nivel": 1,
       "primer_fallo": "las reglas de la exportación no son las de la apertura"
     },
@@ -71,6 +78,7 @@
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
       "organo": null,
+      "recibos": null,
       "nivel": 1,
       "primer_fallo": "entrada 5 (voto): la cabeza que vio quien firma no es la de una entrada anterior del registro"
     },
@@ -80,6 +88,7 @@
       "original": "v1-a1.json",
       "acta": null,
       "organo": null,
+      "recibos": null,
       "nivel": 1,
       "primer_fallo": "entrada 5 (voto): la cabeza que vio quien firma no es la de una entrada anterior del registro"
     },
@@ -89,6 +98,7 @@
       "original": "v2-a1.json",
       "acta": "v2-a1-acta.txt",
       "organo": null,
+      "recibos": null,
       "nivel": 1,
       "primer_fallo": "entrada 7 (asistencia): credencial que no está en el censo"
     },
@@ -98,6 +108,7 @@
       "original": "v2-a1.json",
       "acta": null,
       "organo": null,
+      "recibos": null,
       "nivel": 2,
       "primer_fallo": "cierre 10: nivel 2: según las reglas, el quórum es 2 de 3 y se cumple"
     },
@@ -107,6 +118,7 @@
       "original": "v2-a1.json",
       "acta": null,
       "organo": null,
+      "recibos": null,
       "nivel": 2,
       "primer_fallo": "nivel 2: plazos: la ronda 1 se abre antes de la hora convocada"
     },
@@ -116,6 +128,7 @@
       "original": "v2-a1.json",
       "acta": null,
       "organo": null,
+      "recibos": null,
       "nivel": 2,
       "primer_fallo": "nivel 2: plazos: las oposiciones en plazo (1) llegan al mínimo (1): no se puede abrir la votación"
     },
@@ -125,6 +138,7 @@
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
       "organo": "14-asunto-oculto-organo.json",
+      "recibos": null,
       "nivel": 1,
       "primer_fallo": "paso 10: el asunto no está en el registro del órgano"
     },
@@ -134,6 +148,7 @@
       "original": "v1-a1.json",
       "acta": null,
       "organo": "15-censo-con-credencial-colada-organo.json",
+      "recibos": null,
       "nivel": 1,
       "primer_fallo": "paso 9: el censo de la apertura no es la composición del registro del órgano en esa posición"
     },
@@ -143,6 +158,7 @@
       "original": "v1-a1.json",
       "acta": null,
       "organo": "16-posicion-falsa-organo.json",
+      "recibos": null,
       "nivel": 1,
       "primer_fallo": "paso 9: la cabeza que cita la apertura no es la de esa posición del registro del órgano"
     },
@@ -152,8 +168,29 @@
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
       "organo": "17-constitucion-sin-una-firma-organo.json",
+      "recibos": null,
       "nivel": 1,
       "primer_fallo": "registro del órgano, entrada 0 (constitucion): falta la firma de M3"
+    },
+    {
+      "fichero": "18-recibo-de-otra-historia.json",
+      "descripcion": "el servidor da a M3 un recibo de su voto, bien firmado, en otra historia: la cabeza de esa entrada no es la del registro que exporta",
+      "original": "v1-a1.json",
+      "acta": "v1-a1-acta.txt",
+      "organo": "18-recibo-de-otra-historia-organo.json",
+      "recibos": "18-recibo-de-otra-historia-recibos.json",
+      "nivel": 1,
+      "primer_fallo": "paso 11, recibo 3: la cabeza de la entrada 7 no es la del recibo"
+    },
+    {
+      "fichero": "19-recibo-alterado.json",
+      "descripcion": "M2 cambia el número de entrada del recibo de su oposición después de recibirlo, para acusar al servidor",
+      "original": "v2-a1.json",
+      "acta": "v2-a1-acta.txt",
+      "organo": "19-recibo-alterado-organo.json",
+      "recibos": "19-recibo-alterado-recibos.json",
+      "nivel": 1,
+      "primer_fallo": "paso 11, recibo 1: la firma no vale"
     }
   ]
 }

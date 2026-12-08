@@ -9,6 +9,7 @@ pub mod formato;
 mod nivel2;
 mod organo;
 pub mod ots;
+mod recibos;
 mod verificar;
 
 pub use firmas::{ALGORITMOS_EN_CUESTION, Confianza};

@@ -73,12 +73,13 @@ fn verifica_como_el_programa() {
         Some(&leer("v1-a1-acta.txt")),
         Some(&confianza),
         None,
+        None,
     )
     .unwrap();
     assert!(informe.verifica(), "{:#?}", informe.fallos);
     // Sin confianza, el voto con certificado no vale.
-    let informe = verificar_exportacion(&leer("v1-a1.json"), None, None, None).unwrap();
+    let informe = verificar_exportacion(&leer("v1-a1.json"), None, None, None, None).unwrap();
     assert!(!informe.verifica());
     // Un fichero de confianza que no vale es un error, no un informe.
-    assert!(verificar_exportacion(&leer("v1-a1.json"), None, Some("{}"), None).is_err());
+    assert!(verificar_exportacion(&leer("v1-a1.json"), None, Some("{}"), None, None).is_err());
 }

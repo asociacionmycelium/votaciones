@@ -10,11 +10,13 @@
 //! - el paso 9: el censo de la apertura es la composición en la posición del
 //!   registro del órgano que cita;
 //! - el paso 10: el asunto está en el registro del órgano una vez, con el hash
-//!   de su apertura, y, si está cerrado, en la cabeza de su último sello.
+//!   de su apertura, y, si está cerrado, en la cabeza de su último sello;
+//! - el paso 11, con los recibos que se aporten y la clave de la instancia de
+//!   la constitución (`recibos.rs`).
 //!
-//! Las altas y bajas de credenciales, los cambios de composición y la clave de
-//! la instancia todavía no se verifican: una entrada de esos tipos da un
-//! fallo, no se ignora.
+//! Las altas y bajas de credenciales, los cambios de composición y la rotación
+//! de la clave de la instancia todavía no se verifican: una entrada de esos
+//! tipos da un fallo, no se ignora.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,12 +24,17 @@ use serde_json::Value;
 
 use crate::firmas::{ALGORITMOS_EN_CUESTION, Confianza, Fallo, Instancia, verificar_firma_de_miembro};
 use crate::formato::{ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, hash_entrada, jcs};
+use crate::recibos::{self, AsuntoConRecibos, ClaveInstancia};
 use crate::verificar::{Informe, campo, entero, hex_bytes, lista, prueba_ots, texto};
 
-/// Lo que los pasos 9 y 10 necesitan del asunto, ya verificado hasta el paso 8.
+/// Lo que los pasos 9 a 11 necesitan del asunto, ya verificado hasta el paso 8.
 pub(crate) struct AsuntoLeido<'a> {
     pub organo: &'a str,
     pub asunto: &'a str,
+    /// Las entradas de la exportación del asunto.
+    pub entradas: &'a [Value],
+    /// El hash de la cabecera de cada entrada.
+    pub cabezas: &'a [String],
     /// El acto de la apertura.
     pub apertura: &'a Value,
     /// El hash de la entrada de apertura.
@@ -36,13 +43,15 @@ pub(crate) struct AsuntoLeido<'a> {
     pub ultimo_sello: Option<&'a str>,
 }
 
-/// Verifica el registro del órgano y los pasos 9 y 10 con el asunto. Lo que
-/// está mal va a `inf.fallos`; un `Err` es un registro que no se puede leer.
+/// Verifica el registro del órgano y los pasos 9 y 10 con el asunto, y el 11
+/// con los recibos, si se dan. Lo que está mal va a `inf.fallos`; un `Err` es
+/// un registro que no se puede leer.
 pub(crate) fn comprobar(
     inf: &mut Informe,
     bytes: &[u8],
     asunto: &AsuntoLeido,
     confianza: &Confianza,
+    bytes_recibos: Option<&[u8]>,
 ) -> Result<(), Fallo> {
     let org: Value = serde_json::from_slice(bytes).map_err(|_| Fallo::new("no es JSON"))?;
     if org.get("formato").and_then(Value::as_str) != Some("votaciones/v1/exportacion_organo") {
@@ -116,6 +125,7 @@ pub(crate) fn comprobar(
         .iter()
         .filter_map(|m| Some((m.get("miembro")?.as_str()?, m)))
         .collect();
+    let mut clave: Option<ClaveInstancia> = None;
     let es_constitucion = acto.get("formato").and_then(Value::as_str) == Some(ETIQUETA_ACTO)
         && acto.get("tipo").and_then(Value::as_str) == Some("constitucion")
         && acto.get("organo").and_then(Value::as_str) == Some(id_organo)
@@ -173,6 +183,16 @@ pub(crate) fn comprobar(
                     "registro del órgano, entrada 0 (constitucion): falta la firma de {m}"
                 ));
             }
+        }
+        match recibos::leer_clave_instancia(acto) {
+            Ok(c) => {
+                clave = Some(c);
+                inf.ok
+                    .push("registro del órgano, entrada 0 (constitucion): clave de la instancia ML-DSA-87".into());
+            }
+            Err(x) => inf
+                .fallos
+                .push(format!("registro del órgano, entrada 0 (constitucion): {}", x.0)),
         }
     }
 
@@ -328,6 +348,20 @@ pub(crate) fn comprobar(
         _ => inf
             .fallos
             .push("paso 10: el registro del órgano cierra el asunto más de una vez".into()),
+    }
+
+    // 11. Los recibos que se aporten
+    if let Some(bytes_recibos) = bytes_recibos {
+        let con_recibos = AsuntoConRecibos {
+            organo: asunto.organo,
+            asunto: asunto.asunto,
+            entradas: asunto.entradas,
+            cabezas: asunto.cabezas,
+        };
+        let desde = acto.get("fecha").and_then(Value::as_str);
+        if let Err(f) = recibos::comprobar(inf, bytes_recibos, &con_recibos, clave.as_ref(), desde) {
+            inf.fallos.push(format!("recibos: {}", f.0));
+        }
     }
     Ok(())
 }

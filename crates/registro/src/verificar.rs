@@ -49,6 +49,9 @@ pub struct Aportado<'a> {
     /// La exportación del registro del órgano (`votaciones/v1/exportacion_organo`),
     /// para los pasos 9 y 10.
     pub organo: Option<&'a [u8]>,
+    /// Los recibos de la instancia (`votaciones/v1/recibos`), para el paso 11.
+    /// Necesita el registro del órgano, que tiene la clave de la instancia.
+    pub recibos: Option<&'a [u8]>,
 }
 
 pub(crate) fn campo<'a>(v: &'a Value, clave: &str) -> Result<&'a Value, Fallo> {
@@ -81,11 +84,18 @@ pub(crate) fn hex_bytes(v: &Value, clave: &str) -> Result<Vec<u8>, Fallo> {
 /// si se da, su acta. Sin el registro del órgano: avisa de que no comprueba
 /// los pasos 9 y 10.
 pub fn verificar(exportacion: &[u8], acta: Option<&[u8]>, confianza: &Confianza) -> Informe {
-    verificar_con(exportacion, &Aportado { acta, organo: None }, confianza)
+    verificar_con(
+        exportacion,
+        &Aportado {
+            acta,
+            ..Aportado::default()
+        },
+        confianza,
+    )
 }
 
-/// Verifica una exportación de un asunto con lo que se aporte: su acta y la
-/// exportación del registro del órgano.
+/// Verifica una exportación de un asunto con lo que se aporte: su acta, la
+/// exportación del registro del órgano y los recibos.
 pub fn verificar_con(exportacion: &[u8], aportado: &Aportado, confianza: &Confianza) -> Informe {
     let mut informe = Informe::default();
     if let Err(f) = verificar_en(&mut informe, exportacion, aportado, confianza, None) {
@@ -658,21 +668,28 @@ fn verificar_en(
         ));
     }
 
-    // 9 y 10. Con el registro del órgano
+    // 9 a 11. Con el registro del órgano
     if propuesta.is_none() {
         match aportado.organo {
-            None => inf
-                .avisos
-                .push("sin el registro del órgano no se comprueban los pasos 9 y 10".into()),
+            None => {
+                inf.avisos
+                    .push("sin el registro del órgano no se comprueban los pasos 9 y 10".into());
+                if aportado.recibos.is_some() {
+                    inf.avisos
+                        .push("sin el registro del órgano no se comprueban los recibos (paso 11)".into());
+                }
+            }
             Some(bytes_organo) => {
                 let asunto_leido = organo::AsuntoLeido {
                     organo,
                     asunto,
+                    entradas,
+                    cabezas: &cabezas,
                     apertura: a,
                     h_apertura: &h_apertura,
                     ultimo_sello: sellos.last().and_then(|s| s.get("cabeza")).and_then(Value::as_str),
                 };
-                if let Err(f) = organo::comprobar(inf, bytes_organo, &asunto_leido, confianza) {
+                if let Err(f) = organo::comprobar(inf, bytes_organo, &asunto_leido, confianza, aportado.recibos) {
                     inf.fallos.push(format!("registro del órgano: {}", f.0));
                 }
             }

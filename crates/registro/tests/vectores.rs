@@ -133,17 +133,20 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 17);
+    assert_eq!(casos.len(), 19);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
         assert!(!leer(caso["original"].as_str().unwrap()).is_empty(), "{fichero}");
         let acta = caso["acta"].as_str().map(leer);
-        // Los casos del registro del órgano traen el suyo; los demás van sin él.
+        // Los casos del registro del órgano traen el suyo, y los de los recibos,
+        // también sus recibos; los demás van sin ellos.
         let organo = caso["organo"].as_str().map(|o| leer(&format!("manipulaciones/{o}")));
+        let recibos = caso["recibos"].as_str().map(|r| leer(&format!("manipulaciones/{r}")));
         let aportado = Aportado {
             acta: acta.as_deref(),
             organo: organo.as_deref(),
+            recibos: recibos.as_deref(),
         };
         let informe = verificar_con(&leer(&format!("manipulaciones/{fichero}")), &aportado, &confianza);
         assert!(
@@ -169,6 +172,18 @@ fn con_su_organo(variante: &str) -> votaciones_registro::Informe {
     let aportado = Aportado {
         acta: Some(&acta),
         organo: Some(&organo),
+        recibos: None,
+    };
+    verificar_con(&leer(&format!("{variante}-a1.json")), &aportado, &confianza())
+}
+
+fn con_sus_recibos(variante: &str, recibos: &[u8]) -> votaciones_registro::Informe {
+    let acta = leer(&format!("{variante}-a1-acta.txt"));
+    let organo = leer(&format!("{variante}-organo.json"));
+    let aportado = Aportado {
+        acta: Some(&acta),
+        organo: Some(&organo),
+        recibos: Some(recibos),
     };
     verificar_con(&leer(&format!("{variante}-a1.json")), &aportado, &confianza())
 }
@@ -182,6 +197,7 @@ fn los_ejemplos_verifican_con_su_registro_del_organo() {
             "registro del órgano: cadena y compromisos de 3 entradas",
             "registro del órgano, entrada 0 (constitucion): firma de M1 con webauthn",
             "registro del órgano, entrada 0 (constitucion): firma de M3 con certificado",
+            "registro del órgano, entrada 0 (constitucion): clave de la instancia ML-DSA-87",
             "registro del órgano, sello asunto_cerrado: compromiso de la cabeza en la entrada 2",
             "paso 9: el censo es la composición del registro del órgano en su entrada 0",
             "paso 10: asunto número 1 del registro del órgano, en su entrada 1",
@@ -225,6 +241,7 @@ fn el_registro_del_organo_de_otra_variante_no_vale() {
     let aportado = Aportado {
         acta: None,
         organo: Some(&organo),
+        recibos: None,
     };
     let informe = verificar_con(&leer("v1-a1.json"), &aportado, &confianza());
     assert_eq!(
@@ -246,6 +263,7 @@ fn una_entrada_del_registro_del_organo_que_no_se_verifica_todavia_es_un_fallo() 
     let aportado = Aportado {
         acta: None,
         organo: Some(&organo),
+        recibos: None,
     };
     let informe = verificar_con(&leer("v1-a1.json"), &aportado, &confianza());
     assert_eq!(
@@ -285,4 +303,110 @@ fn lo_que_no_es_una_exportacion() {
         )
         .verifica()
     );
+}
+
+#[test]
+fn los_ejemplos_verifican_con_sus_recibos() {
+    // Un recibo por cada acto firmado: 6 en V1 y 9 en V2.
+    for (variante, cuantos) in [("v1", 6), ("v2", 9)] {
+        let informe = con_sus_recibos(variante, &leer(&format!("{variante}-a1-recibos.json")));
+        assert!(informe.verifica(), "{variante}: {:#?}", informe.fallos);
+        let paso_11: Vec<_> = informe.ok.iter().filter(|m| m.starts_with("paso 11")).collect();
+        assert_eq!(paso_11.len(), cuantos, "{variante}: {paso_11:#?}");
+        assert_eq!(
+            paso_11[0],
+            "paso 11, recibo 0: entrada 0 (apertura), firmado con la clave de la instancia"
+        );
+        // Sin recibos que falten ni avisos nuevos: el paso 11 es para los que se aportan.
+        assert!(
+            !informe.avisos.iter().any(|a| a.contains("recibo")),
+            "{:#?}",
+            informe.avisos
+        );
+    }
+}
+
+#[test]
+fn sin_recibos_no_se_avisa_del_paso_11() {
+    let informe = con_su_organo("v1");
+    assert!(informe.verifica());
+    assert!(!informe.avisos.iter().any(|a| a.contains("recibo")));
+}
+
+#[test]
+fn recibos_sin_registro_del_organo_se_avisa() {
+    let recibos = leer("v1-a1-recibos.json");
+    let aportado = Aportado {
+        acta: None,
+        organo: None,
+        recibos: Some(&recibos),
+    };
+    let informe = verificar_con(&leer("v1-a1.json"), &aportado, &confianza());
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    assert!(
+        informe
+            .avisos
+            .iter()
+            .any(|a| a == "sin el registro del órgano no se comprueban los recibos (paso 11)")
+    );
+}
+
+#[test]
+fn los_recibos_de_otra_variante_no_coinciden() {
+    // La misma clave de la instancia y el mismo asunto A-1, pero otra historia.
+    let informe = con_sus_recibos("v1", &leer("v2-a1-recibos.json"));
+    assert_eq!(
+        informe.fallos[0],
+        "paso 11, recibo 0: la cabeza de la entrada 0 no es la del recibo"
+    );
+}
+
+#[test]
+fn un_recibo_de_una_entrada_borrada_solo_comprueba_su_numero_y_su_cabeza() {
+    // R17: el contenido de un voto se borra; la cadena y su recibo siguen valiendo.
+    let mut exp: Value = serde_json::from_slice(&leer("v1-a1.json")).unwrap();
+    exp["entradas"][5]["contenido"] = Value::Null;
+    let exp = serde_json::to_vec(&exp).unwrap();
+    let organo = leer("v1-organo.json");
+    let recibos = leer("v1-a1-recibos.json");
+    let aportado = Aportado {
+        acta: None,
+        organo: Some(&organo),
+        recibos: Some(&recibos),
+    };
+    let informe = verificar_con(&exp, &aportado, &confianza());
+    assert!(
+        informe.avisos.iter().any(|a| a
+            == "paso 11, recibo 1: la entrada 5 (voto) tiene el contenido borrado; \
+                solo se comprueban su número y su cabeza"),
+        "{:#?}",
+        informe.avisos
+    );
+    assert!(
+        !informe.fallos.iter().any(|f| f.starts_with("paso 11")),
+        "{:#?}",
+        informe.fallos
+    );
+}
+
+#[test]
+fn la_constitucion_sin_clave_de_la_instancia_es_un_fallo() {
+    let mut organo: Value = serde_json::from_slice(&leer("v1-organo.json")).unwrap();
+    let acto = organo["entradas"][0]["contenido"]["acto"].as_object_mut().unwrap();
+    acto.remove("clave_instancia");
+    let organo = serde_json::to_vec(&organo).unwrap();
+    let recibos = leer("v1-a1-recibos.json");
+    let aportado = Aportado {
+        acta: None,
+        organo: Some(&organo),
+        recibos: Some(&recibos),
+    };
+    let informe = verificar_con(&leer("v1-a1.json"), &aportado, &confianza());
+    // Cambia el contenido, así que falla primero su compromiso; y sin clave, el paso 11.
+    for esperado in [
+        "registro del órgano, entrada 0 (constitucion): falta la clave de la instancia",
+        "paso 11: el registro del órgano no tiene una clave de la instancia que se pueda leer",
+    ] {
+        assert!(informe.fallos.iter().any(|f| f == esperado), "{:#?}", informe.fallos);
+    }
 }

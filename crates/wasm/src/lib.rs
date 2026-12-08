@@ -51,8 +51,8 @@ pub fn hash_de_entrada(cabecera_json: &str) -> Result<String, String> {
     hash_entrada(&cabecera).map_err(|e| e.0)
 }
 
-/// Verifica una exportación con su acta, el fichero de confianza y la
-/// exportación del registro del órgano, si se dan.
+/// Verifica una exportación con su acta, el fichero de confianza, la
+/// exportación del registro del órgano y los recibos, si se dan.
 ///
 /// Sin fichero de confianza no vale ninguna firma con certificado, como en el
 /// programa. Solo da error si el fichero de confianza no vale: lo que falla en
@@ -62,12 +62,17 @@ pub fn verificar_exportacion(
     acta: Option<&[u8]>,
     confianza_json: Option<&str>,
     organo: Option<&[u8]>,
+    recibos: Option<&[u8]>,
 ) -> Result<Informe, String> {
     let confianza = match confianza_json {
         None => Confianza::vacia(),
         Some(t) => Confianza::desde_json(t).map_err(|e| format!("confianza: {e}"))?,
     };
-    Ok(verificar_con(exportacion, &Aportado { acta, organo }, &confianza))
+    Ok(verificar_con(
+        exportacion,
+        &Aportado { acta, organo, recibos },
+        &confianza,
+    ))
 }
 
 /// El informe del verificador, para JavaScript.
@@ -121,18 +126,26 @@ impl HuellaJs {
 }
 
 /// Verifica una exportación (`votaciones/v1/exportacion`) y, si se dan, su
-/// acta, el fichero de confianza (`votaciones/v1/confianza`) y la exportación
-/// del registro del órgano (`votaciones/v1/exportacion_organo`).
+/// acta, el fichero de confianza (`votaciones/v1/confianza`), la exportación
+/// del registro del órgano (`votaciones/v1/exportacion_organo`) y los recibos
+/// (`votaciones/v1/recibos`).
 #[wasm_bindgen(js_name = verificar)]
 pub fn verificar_js(
     exportacion: &[u8],
     acta: Option<Vec<u8>>,
     confianza: Option<String>,
     organo: Option<Vec<u8>>,
+    recibos: Option<Vec<u8>>,
 ) -> Result<InformeJs, JsError> {
-    verificar_exportacion(exportacion, acta.as_deref(), confianza.as_deref(), organo.as_deref())
-        .map(InformeJs)
-        .map_err(|e| JsError::new(&e))
+    verificar_exportacion(
+        exportacion,
+        acta.as_deref(),
+        confianza.as_deref(),
+        organo.as_deref(),
+        recibos.as_deref(),
+    )
+    .map(InformeJs)
+    .map_err(|e| JsError::new(&e))
 }
 
 /// La huella del acto que se va a firmar, dado en JSON.

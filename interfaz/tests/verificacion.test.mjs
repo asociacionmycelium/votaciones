@@ -40,15 +40,16 @@ test("los dos ejemplos verifican con su acta y la confianza de prueba", () => {
 
 test("cada manipulación da el primer fallo del índice", () => {
   const { casos } = JSON.parse(readFileSync(join(ejemplos, "manipulaciones/indice.json"), "utf8"));
-  assert.equal(casos.length, 17);
+  assert.equal(casos.length, 19);
   for (const caso of casos) {
-    // Los del registro del órgano se verifican con el suyo: la página todavía
-    // no lo pide, así que se llama al núcleo directamente.
+    // Los del registro del órgano y los de los recibos se verifican con los
+    // suyos: la página todavía no los pide, así que se llama al núcleo directamente.
     const i = verificar(
       leer(`manipulaciones/${caso.fichero}`),
       caso.acta ? leer(caso.acta) : null,
       new TextDecoder().decode(confianza),
       caso.organo ? leer(`manipulaciones/${caso.organo}`) : null,
+      caso.recibos ? leer(`manipulaciones/${caso.recibos}`) : null,
     );
     const [verifica, primero] = [i.verifica, i.fallos[0]];
     i.free();

@@ -6,8 +6,9 @@ escenario de referencia (docs/escenarios/acuerdo-de-referencia.md):
 - V1: por escrito, sin oposición;
 - V2: M2 se opone, el asunto pasa a sesión y se vota en ella (D23).
 
-Cada variante tiene también el registro del órgano (D15): la constitución, y
-el asunto abierto y cerrado.
+Cada variante tiene también el registro del órgano (D15): la constitución, con
+la clave de la instancia, y el asunto abierto y cerrado. Y los recibos (D17):
+uno, firmado por la instancia con ML-DSA-87, por cada acto firmado del asunto.
 
 Todo es inventado. Las claves, los certificados y los valores secretos salen
 de semillas de prueba publicadas aquí, para que el ejemplo se pueda
@@ -15,19 +16,23 @@ reproducir byte a byte. NO SON SECRETOS: nunca se usan fuera de este ejemplo.
 
 Uso:
   registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json, v2-a1.json, sus actas,
-                                                v1-organo.json, v2-organo.json
+                                                v1-organo.json, v2-organo.json,
+                                                v1-a1-recibos.json, v2-a1-recibos.json
                                                 y confianza-de-prueba.json
   registro_ejemplo.py comprobar [EXPORTACION] [--acta FICHERO] [--organo FICHERO]
+                                [--recibos FICHERO]
                                                 verificador de nivel 1; sin argumentos,
-                                                comprueba los dos ejemplos con su acta
-                                                y su registro del órgano
+                                                comprueba los dos ejemplos con su acta,
+                                                su registro del órgano y sus recibos
   registro_ejemplo.py manipular [--salida DIR]  cambia el ejemplo de varias formas
                                                 y comprueba que cada cambio se detecta;
                                                 con --salida, escribe cada caso como
                                                 vector de test para otras implementaciones
 
 Necesita Python 3.11 o posterior, la biblioteca `cryptography` y el programa
-`openssl` (para las firmas con certificado).
+`openssl` (para las firmas con certificado). `generar` y `manipular` necesitan
+también `dilithium-py`, que firma los recibos de forma determinista (D32):
+`cryptography` no lo hace, y el ejemplo tiene que salir igual byte a byte.
 """
 from __future__ import annotations
 
@@ -48,6 +53,7 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PrivateKey, MLDSA87PublicKey
 from cryptography.hazmat.primitives.serialization import pkcs7
 from cryptography.x509.oid import NameOID
 
@@ -282,6 +288,11 @@ def fecha(dias: int, horas: int = 0, minutos: int = 0) -> str:
     return (DIA0 + dt.timedelta(days=dias, hours=horas, minutes=minutos)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def instante(texto: str) -> dt.datetime:
+    """Una fecha del formato común (RFC 3339 en UTC, sin fracciones)."""
+    return dt.datetime.strptime(texto, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+
+
 TEXTO_V1 = ("Contratar un servicio de alojamiento web gestionado para la web de la "
             "asociación, por un máximo de 15 euros al mes, durante un año.")
 TEXTO_V2 = TEXTO_V1[:-1] + (", con copias de seguridad diarias y servidores en la Unión Europea.")
@@ -299,6 +310,12 @@ class Material:
         self.clave_m3 = clave_rsa("certificado/M3")
         self.cert_m3 = certificado("M3 (miembro inventado)", self.clave_m3, NOMBRE_AC, self.ac_clave, 1001, ca=False)
         self.reglas_yaml = REGLAS.read_text(encoding="utf-8")
+        # La clave de la instancia (D17, D32). cryptography la saca de la semilla y
+        # verifica; dilithium-py firma de forma determinista (`firmar_recibo`).
+        self.semilla_instancia = bytes_de("instancia/ml-dsa-87", 32)
+        publica = MLDSA87PrivateKey.from_seed_bytes(self.semilla_instancia).public_key().public_bytes_raw()
+        self.clave_instancia = {"id": sha256_hex(publica), "alg": "ML-DSA-87", "clave_publica": b64u(publica)}
+        self._privada_instancia: bytes | None = None
         self.censo = [
             {"miembro": "M1", "cargo": "presidencia", "voto": True, "credenciales": [
                 {"metodo": "webauthn", "id": self.credenciales["M1"], "alg": "ES256",
@@ -317,6 +334,19 @@ class Material:
         contadores[m] += 1
         return firmar_webauthn(acto, self.claves[m], self.credenciales[m], contadores[m])
 
+    def firmar_recibo(self, recibo: dict) -> dict:
+        """El recibo firmado por la instancia: ML-DSA-87 puro, contexto vacío, sobre JCS(recibo)."""
+        from dilithium_py.ml_dsa import ML_DSA_87  # solo para generar el ejemplo (D32)
+
+        publica = de_b64u(self.clave_instancia["clave_publica"])
+        if self._privada_instancia is None:
+            pk, self._privada_instancia = ML_DSA_87.key_derive(self.semilla_instancia)
+            if pk != publica:
+                raise RuntimeError("dilithium-py y cryptography no dan la misma clave desde la semilla")
+        firma = ML_DSA_87.sign(self._privada_instancia, jcs(recibo), deterministic=True)
+        MLDSA87PublicKey.from_public_bytes(publica).verify(firma, jcs(recibo))  # cryptography la verifica
+        return {"recibo": recibo, "firma": b64u(firma)}
+
     def censo_con_credencial_colada(self) -> list[dict]:
         """El censo con una passkey de M2 que el registro del órgano no tiene (para una manipulación)."""
         censo = copy.deepcopy(self.censo)
@@ -329,9 +359,10 @@ class Material:
 class Organo:
     """El registro del órgano (D15) mientras se construye.
 
-    Tiene la constitución, firmada por todos los miembros, y una entrada por
-    cada asunto que se abre y que se cierra. Se sella cada entrada. Las altas
-    y bajas de credenciales y la clave de la instancia todavía no están.
+    Tiene la constitución, firmada por todos los miembros y con la clave de la
+    instancia, y una entrada por cada asunto que se abre y que se cierra. Se
+    sella cada entrada. Las altas y bajas de credenciales y la rotación de la
+    clave de la instancia todavía no están.
     """
 
     def __init__(self, mat: Material, prefijo: str = "") -> None:
@@ -366,7 +397,8 @@ class Organo:
 
     def constituir(self, cuando: str) -> None:
         acto = {"formato": ETIQUETA_ACTO, "organo": "junta_de_prueba", "asunto": None, "tipo": "constitucion",
-                "fecha": cuando, "instancia": {"origen": ORIGEN, "rp_id": RP_ID}, "composicion": self.mat.censo}
+                "fecha": cuando, "instancia": {"origen": ORIGEN, "rp_id": RP_ID}, "composicion": self.mat.censo,
+                "clave_instancia": self.mat.clave_instancia}
         firmas = [{"miembro": m["miembro"], "firma": self.mat.firmar(acto, m["miembro"], self.contadores)}
                   for m in self.mat.censo]
         self.anadir("constitucion", cuando, {"acto": acto, "firmas": firmas})
@@ -402,6 +434,7 @@ class Asunto:
         self.sellos: list[dict] = []
         self.base = {"formato": ETIQUETA_ACTO, "organo": "junta_de_prueba", "asunto": "A-1"}
         self.h_apertura = ""
+        self.recibos: list[dict] = []
 
     def firmar(self, acto: dict) -> dict:
         return self.mat.firmar(acto, acto["miembro"], self.contadores)
@@ -421,6 +454,14 @@ class Asunto:
         # La cabeza del registro que la interfaz enseña a quien va a firmar (D18)
         return hash_entrada(self.entradas[-1]["cabecera"])
 
+    def recibir(self, acto: dict) -> None:
+        """El recibo que da la instancia al aceptar el acto de la última entrada (D17), un segundo después."""
+        cabecera = self.entradas[-1]["cabecera"]
+        self.recibos.append(self.mat.firmar_recibo({
+            "formato": "votaciones/v1/recibo", "organo": "junta_de_prueba", "asunto": "A-1",
+            "n": cabecera["n"], "cabeza": hash_entrada(cabecera), "huella_acto": huella_acto(acto).hex(),
+            "fecha": desplazar(cabecera["fecha"], segundos=1), "clave": self.mat.clave_instancia["id"]}))
+
     def acto(self, tipo: str, cuando: str, campos: dict) -> str:
         """Un acto firmado por `campos["miembro"]`, que vio la cabeza actual.
 
@@ -428,7 +469,9 @@ class Asunto:
         """
         acto = {**self.base, "tipo": tipo, "apertura": self.h_apertura, "cabeza": self.cabeza(),
                 **campos, "fecha": cuando}
-        return self.anadir(tipo, cuando, {"acto": acto, "firma": self.firmar(acto)})
+        h_entrada = self.anadir(tipo, cuando, {"acto": acto, "firma": self.firmar(acto)})
+        self.recibir(acto)
+        return h_entrada
 
     def sellar(self, fase: str, cuando: str) -> dict:
         cabeza = self.cabeza()
@@ -455,6 +498,7 @@ class Asunto:
                 "registro_organo": registro_organo,
                 "censo": self.mat.censo if censo is None else censo}
         self.h_apertura = self.anadir("apertura", cuando, {"acto": acto, "firma": self.firmar(acto)})
+        self.recibir(acto)
 
     def version(self, version: str, texto: str, cuando: str) -> str:
         """Una versión de la propuesta que la capa lee de la deliberación (D10)."""
@@ -485,10 +529,19 @@ class Asunto:
             "sellos": self.sellos,
         }
 
+    def exportacion_recibos(self) -> dict:
+        """Los recibos de todos los actos firmados del asunto, juntos (cada miembro guarda los suyos)."""
+        return {
+            "formato": "votaciones/v1/recibos",
+            "nota": "Ejemplo con datos inventados. La clave de la instancia sale de una semilla publicada: no es secreta.",
+            "organo": "junta_de_prueba", "asunto": "A-1",
+            "recibos": self.recibos,
+        }
 
-def desplazar(fecha_rfc: str, horas: int = 0, minutos: int = 0) -> str:
-    f = dt.datetime.strptime(fecha_rfc, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
-    return (f + dt.timedelta(hours=horas, minutes=minutos)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+def desplazar(fecha_rfc: str, horas: int = 0, minutos: int = 0, segundos: int = 0) -> str:
+    f = instante(fecha_rfc)
+    return (f + dt.timedelta(hours=horas, minutes=minutos, seconds=segundos)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def constituido(mat: Material, prefijo: str = "") -> Organo:
@@ -499,7 +552,7 @@ def constituido(mat: Material, prefijo: str = "") -> Organo:
 
 
 def variante_v1(mat: Material, censo: list[dict] | None = None,
-                registro_organo: dict | None = None) -> tuple[dict, str, dict]:
+                registro_organo: dict | None = None) -> tuple[dict, str, dict, dict]:
     """V1: sin oposición, por escrito; el acuerdo se adopta.
 
     `censo` y `registro_organo` cambian lo que cita la apertura, para las manipulaciones.
@@ -541,10 +594,10 @@ def variante_v1(mat: Material, censo: list[dict] | None = None,
         "mayoria": {"cumple": True},
         "resultado": "adoptado"}, fecha(5), ACTA_PLANTILLA, ultimo_voto=fecha(4, horas=5))
     o.asunto_cerrado("A-1", a.sellos[-1]["cabeza"], desplazar(a.sellos[-1]["fecha"], minutos=1))
-    return a.exportacion(), acta, o.exportacion()
+    return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
 
 
-def variante_v2(mat: Material) -> tuple[dict, str, dict]:
+def variante_v2(mat: Material) -> tuple[dict, str, dict, dict]:
     """V2: M2 se opone, el asunto pasa a sesión y se adopta en ella. M3 no asiste."""
     o = constituido(mat, prefijo="v2/")
     a = Asunto(mat, prefijo="v2/")
@@ -590,24 +643,26 @@ def variante_v2(mat: Material) -> tuple[dict, str, dict]:
         "resultado": "adoptado"}, desplazar(sesion, minutos=30), ACTA_PLANTILLA_V2,
         convocatoria=fecha(1, horas=2), sesion=sesion, ultimo_voto=desplazar(sesion, minutos=16))
     o.asunto_cerrado("A-1", a.sellos[-1]["cabeza"], desplazar(a.sellos[-1]["fecha"], minutos=1))
-    return a.exportacion(), acta, o.exportacion()
+    return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
 
 
 VARIANTES = {
-    "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json"),
-    "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json"),
+    "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json", "v1-a1-recibos.json"),
+    "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", "v2-a1-recibos.json"),
 }
 
 
 def generar(salida: Path) -> None:
     mat = Material()
     salida.mkdir(parents=True, exist_ok=True)
-    for construir, fichero, fichero_acta, fichero_organo in VARIANTES.values():
-        exportacion, acta, organo = construir(mat)
+    for construir, fichero, fichero_acta, fichero_organo, fichero_recibos in VARIANTES.values():
+        exportacion, acta, organo, recibos = construir(mat)
         escribir_json(salida / fichero, exportacion)
         (salida / fichero_acta).write_text(acta, encoding="utf-8")
         escribir_json(salida / fichero_organo, organo)
-        print(f"escrito {salida / fichero}, {salida / fichero_acta} y {salida / fichero_organo}")
+        escribir_json(salida / fichero_recibos, recibos)
+        print(f"escrito {salida / fichero}, {salida / fichero_acta}, {salida / fichero_organo} "
+              f"y {salida / fichero_recibos}")
     # El ancla de confianza va aparte de la exportación: quien verifica no la toma
     # de lo que le da el servidor. En producción es la Lista de confianza de la UE.
     confianza = {
@@ -730,14 +785,16 @@ def verificar_firma(acto: dict, firma: dict, miembro: dict, instancia: dict, ac_
         raise Fallo(f"método de firma desconocido: {firma['metodo']}")
 
 
-def comprobar(ruta: Path, acta: Path | None, organo: Path | None = None, silencioso: bool = False) -> list[str]:
+def comprobar(ruta: Path, acta: Path | None, organo: Path | None = None, recibos: Path | None = None,
+              silencioso: bool = False) -> list[str]:
     exp = json.loads(ruta.read_text(encoding="utf-8"))
     org = json.loads(organo.read_text(encoding="utf-8")) if organo else None
-    return comprobar_exportacion(exp, acta.read_bytes() if acta else None, org, silencioso)
+    rec = json.loads(recibos.read_text(encoding="utf-8")) if recibos else None
+    return comprobar_exportacion(exp, acta.read_bytes() if acta else None, org, rec, silencioso)
 
 
 def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = None,
-                          silencioso: bool = False) -> list[str]:
+                          recibos: dict | None = None, silencioso: bool = False) -> list[str]:
     fallos: list[str] = []
     avisos: list[str] = []
     ok = (lambda m: None) if silencioso else (lambda m: print(f"  ok  {m}"))
@@ -911,11 +968,13 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
                   and e["contenido"]["acto"]["sha256_acta"] == sha256_hex(acta)}
         ok(f"acta firmada: {', '.join(sorted(firmas)) or 'sin firmas'}")
 
-    # 9 y 10. Con el registro del órgano
+    # 9 a 11. Con el registro del órgano
     if organo is None:
         avisos.append("sin el registro del órgano no se comprueban los pasos 9 y 10")
+        if recibos is not None:
+            avisos.append("sin el registro del órgano no se comprueban los recibos (paso 11)")
     else:
-        comprobar_con_organo(exp, organo, a, cabezas[0], ac_pem, falla, ok, avisos)
+        comprobar_con_organo(exp, organo, a, cabezas, ac_pem, falla, ok, avisos, recibos)
 
     if not silencioso:
         for av in avisos:
@@ -924,9 +983,79 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
     return fallos
 
 
-def comprobar_con_organo(exp: dict, org: dict, a: dict, h_apertura: str, ac_pem: bytes,
-                         falla, ok, avisos: list[str]) -> None:
-    """El registro del órgano (D15) y los pasos 9 y 10 con el asunto."""
+def leer_clave_instancia(acto: dict) -> MLDSA87PublicKey:
+    """La clave de la instancia de la constitución (D17, D21): ML-DSA-87, con su id."""
+    c = acto.get("clave_instancia")
+    if not isinstance(c, dict):
+        raise Fallo("falta la clave de la instancia")
+    if c.get("alg") != "ML-DSA-87":
+        raise Fallo("la clave de la instancia no es ML-DSA-87")
+    try:
+        publica = de_b64u(c["clave_publica"])
+        clave = MLDSA87PublicKey.from_public_bytes(publica)
+    except (KeyError, TypeError, ValueError):
+        raise Fallo("la clave de la instancia no se puede leer") from None
+    if c.get("id") != sha256_hex(publica):
+        raise Fallo("el id de la clave de la instancia no es su SHA-256")
+    return clave
+
+
+def comprobar_recibos(exp: dict, cabezas: list[str], recibos: dict, acto_constitucion: dict,
+                      clave: MLDSA87PublicKey | None, falla, ok, avisos: list[str]) -> None:
+    """11. Cada recibo está firmado por la instancia y coincide con el registro (D17)."""
+    if recibos.get("formato") != "votaciones/v1/recibos":
+        falla("recibos: formato desconocido")
+        return
+    if recibos.get("organo") != exp["organo"] or recibos.get("asunto") != exp["asunto"]:
+        falla("recibos: son de otro asunto")
+        return
+    if clave is None:
+        falla("paso 11: el registro del órgano no tiene una clave de la instancia que se pueda leer")
+        return
+    id_clave = acto_constitucion["clave_instancia"]["id"]
+    desde = acto_constitucion["fecha"]
+    for k, firmado in enumerate(recibos["recibos"]):
+        try:
+            r = firmado.get("recibo") if isinstance(firmado, dict) else None
+            if (not isinstance(r, dict) or r.get("formato") != "votaciones/v1/recibo"
+                    or r.get("organo") != exp["organo"] or r.get("asunto") != exp["asunto"]):
+                raise Fallo("no es un recibo de este asunto")
+            if r.get("clave") != id_clave:
+                raise Fallo("su clave no es la de la instancia en el registro del órgano")
+            try:
+                antes = instante(r["fecha"]) < instante(desde)
+            except (KeyError, TypeError, ValueError):
+                raise Fallo("su fecha no se puede leer") from None
+            if antes:
+                raise Fallo("su fecha es anterior a la de la clave de la instancia")
+            try:
+                clave.verify(de_b64u(firmado["firma"]), jcs(r))
+            except (InvalidSignature, KeyError, TypeError, ValueError):
+                raise Fallo("la firma no vale") from None
+            n = r.get("n")
+            if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n < len(cabezas):
+                raise Fallo(f"el registro no llega a la entrada {n}")
+            if r.get("cabeza") != cabezas[n]:
+                raise Fallo(f"la cabeza de la entrada {n} no es la del recibo")
+            e = exp["entradas"][n]
+            tipo = e["cabecera"]["tipo"]
+            if e["contenido"] is None:
+                avisos.append(f"paso 11, recibo {k}: la entrada {n} ({tipo}) tiene el contenido borrado; "
+                              "solo se comprueban su número y su cabeza")
+                continue
+            if "acto" not in e["contenido"]:
+                raise Fallo(f"la entrada {n} ({tipo}) no es un acto firmado")
+            if huella_acto(e["contenido"]["acto"]).hex() != r.get("huella_acto"):
+                raise Fallo(f"el acto de la entrada {n} no es el del recibo")
+            ok(f"paso 11, recibo {k}: entrada {n} ({tipo}), firmado con la clave de la instancia")
+        except Fallo as ex:
+            falla(f"paso 11, recibo {k}: {ex}")
+
+
+def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str], ac_pem: bytes,
+                         falla, ok, avisos: list[str], recibos: dict | None = None) -> None:
+    """El registro del órgano (D15) y los pasos 9 a 11 con el asunto."""
+    h_apertura = cabezas_asunto[0]
     if org.get("formato") != "votaciones/v1/exportacion_organo":
         falla("registro del órgano: formato desconocido")
         return
@@ -958,6 +1087,7 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, h_apertura: str, ac_pem:
         return
     acto = entradas[0]["contenido"]["acto"]
     composicion = {m["miembro"]: m for m in acto["composicion"]}
+    clave = None
     if (acto.get("formato") != ETIQUETA_ACTO or acto["tipo"] != "constitucion"
             or acto["organo"] != org["organo"] or acto["asunto"] is not None):
         falla("registro del órgano, entrada 0 (constitucion): el acto no es la constitución de este órgano")
@@ -978,6 +1108,11 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, h_apertura: str, ac_pem:
         for m in composicion:
             if m not in firmantes:
                 falla(f"registro del órgano, entrada 0 (constitucion): falta la firma de {m}")
+        try:
+            clave = leer_clave_instancia(acto)
+            ok("registro del órgano, entrada 0 (constitucion): clave de la instancia ML-DSA-87")
+        except Fallo as ex:
+            falla(f"registro del órgano, entrada 0 (constitucion): {ex}")
 
     # Los asuntos, con número correlativo. Lo demás todavía no se verifica.
     abiertos = 0
@@ -1049,15 +1184,20 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, h_apertura: str, ac_pem:
         else:
             ok("paso 10: el registro del órgano cierra el asunto en su último sello")
 
+    # 11. Los recibos que se aporten
+    if recibos is not None:
+        comprobar_recibos(exp, cabezas_asunto, recibos, acto, clave, falla, ok, avisos)
+
 
 # ---------------------------------------------------------------------------
 # manipular: cada cambio tiene que detectarse
 # ---------------------------------------------------------------------------
 
 def manipular(salida: Path | None = None) -> int:
-    originales = {v: json.loads((AQUI / f).read_text(encoding="utf-8")) for v, (_, f, _, _) in VARIANTES.items()}
-    actas = {v: (AQUI / a).read_bytes() for v, (_, _, a, _) in VARIANTES.items()}
-    organos = {v: json.loads((AQUI / o).read_text(encoding="utf-8")) for v, (_, _, _, o) in VARIANTES.items()}
+    originales = {v: json.loads((AQUI / f).read_text(encoding="utf-8")) for v, (_, f, _, _, _) in VARIANTES.items()}
+    actas = {v: (AQUI / a).read_bytes() for v, (_, _, a, _, _) in VARIANTES.items()}
+    organos = {v: json.loads((AQUI / o).read_text(encoding="utf-8")) for v, (_, _, _, o, _) in VARIANTES.items()}
+    recibos = {v: json.loads((AQUI / r).read_text(encoding="utf-8")) for v, (_, _, _, _, r) in VARIANTES.items()}
     material: list[Material] = []
 
     def mat() -> Material:
@@ -1104,7 +1244,8 @@ def manipular(salida: Path | None = None) -> int:
     # nivel 2, {"nivel": 2, "primer_fallo": ...}: el script no tiene nivel 2 y el
     # primer fallo lo da el verificador en Rust (crates/registro). Los del registro
     # del órgano devuelven {"organo": ...}, con el registro del órgano que va con
-    # el asunto; los demás se comprueban sin él.
+    # el asunto; los demás se comprueban sin él. Los de los recibos devuelven
+    # también {"recibos": ...}.
 
     @caso("voto-cambiado", "cambiar el sentido de un voto sin más")
     def _(exp):
@@ -1233,14 +1374,14 @@ def manipular(salida: Path | None = None) -> int:
 
     @caso("censo-con-credencial-colada", "abrir el asunto con un censo que tiene una passkey de M2 que el registro del órgano no tiene")
     def _(exp):
-        nuevo, _, org = variante_v1(mat(), censo=mat().censo_con_credencial_colada())
+        nuevo, _, org, _ = variante_v1(mat(), censo=mat().censo_con_credencial_colada())
         exp.clear()
         exp.update(nuevo)
         return {"sin_acta": True, "organo": org}
 
     @caso("posicion-falsa", "abrir el asunto citando una cabeza que no es la del registro del órgano en esa posición")
     def _(exp):
-        nuevo, _, org = variante_v1(mat(), registro_organo={"n": 0, "cabeza": bytes_de("manipulacion/cabeza", 32).hex()})
+        nuevo, _, org, _ = variante_v1(mat(), registro_organo={"n": 0, "cabeza": bytes_de("manipulacion/cabeza", 32).hex()})
         exp.clear()
         exp.update(nuevo)
         return {"sin_acta": True, "organo": org}
@@ -1255,13 +1396,37 @@ def manipular(salida: Path | None = None) -> int:
         resellar(org)
         return {"organo": org}
 
+    def recibo_de(v, exp, tipo, k=0):
+        """La posición, en los recibos de la variante, del recibo de la k-ésima entrada de ese tipo."""
+        n = idx(exp, tipo, k)
+        return next(j for j, r in enumerate(recibos[v]["recibos"]) if r["recibo"]["n"] == n)
+
+    @caso("recibo-de-otra-historia", "el servidor da a M3 un recibo de su voto, bien firmado, en otra historia: "
+          "la cabeza de esa entrada no es la del registro que exporta")
+    def _(exp):
+        rec = copy.deepcopy(recibos["v1"])
+        j = recibo_de("v1", exp, "voto", 2)
+        r = rec["recibos"][j]["recibo"]
+        # La misma entrada, con otra fecha: la cabeza que M3 vio aceptar es la de otra cadena.
+        otra = dict(exp["entradas"][r["n"]]["cabecera"], fecha=fecha(4, horas=5, minutos=30))
+        r["cabeza"] = hash_entrada(otra)
+        rec["recibos"][j] = mat().firmar_recibo(r)
+        return {"organo": organos["v1"], "recibos": rec}
+
+    @caso("recibo-alterado", "M2 cambia el número de entrada del recibo de su oposición después de recibirlo, "
+          "para acusar al servidor", "v2")
+    def _(exp):
+        rec = copy.deepcopy(recibos["v2"])
+        rec["recibos"][recibo_de("v2", exp, "oposicion")]["recibo"]["n"] += 1
+        return {"organo": organos["v2"], "recibos": rec}
+
     errores = 0
     print("Comprobación de los originales:")
     for v, exp in originales.items():
-        if comprobar_exportacion(copy.deepcopy(exp), actas[v], organos[v], silencioso=True):
-            print(f"  MAL {VARIANTES[v][1]} no verifica con {VARIANTES[v][3]}")
+        if comprobar_exportacion(copy.deepcopy(exp), actas[v], organos[v], recibos[v], silencioso=True):
+            print(f"  MAL {VARIANTES[v][1]} no verifica con {VARIANTES[v][3]} y {VARIANTES[v][4]}")
             return 1
-        print(f"  ok  {VARIANTES[v][1]} verifica con {VARIANTES[v][3]}")
+        print(f"  ok  {VARIANTES[v][1]} verifica con {VARIANTES[v][3]} y {VARIANTES[v][4]}")
     print("Manipulaciones (todas tienen que detectarse):")
     indice = []
     if salida is not None:
@@ -1272,7 +1437,8 @@ def manipular(salida: Path | None = None) -> int:
         sin_acta = meta.get("sin_acta", False)
         nivel = meta.get("nivel", 1)
         organo = meta.get("organo")
-        fallos = comprobar_exportacion(exp, None if sin_acta else actas[original], organo, silencioso=True)
+        rec = meta.get("recibos")
+        fallos = comprobar_exportacion(exp, None if sin_acta else actas[original], organo, rec, silencioso=True)
         if nivel == 1:
             # El primer fallo, sin el detalle de openssl: otra implementación tiene que dar el mismo.
             primero = re.sub(r"^(.*firma con certificado no válida): .*$", r"\1", fallos[0]) if fallos else None
@@ -1292,13 +1458,16 @@ def manipular(salida: Path | None = None) -> int:
         if salida is not None:
             fichero = f"{k:02d}-{clave}.json"
             escribir_json(salida / fichero, exp)
-            fichero_organo = None
+            fichero_organo = fichero_recibos = None
             if organo is not None:
                 fichero_organo = f"{k:02d}-{clave}-organo.json"
                 escribir_json(salida / fichero_organo, organo)
+            if rec is not None:
+                fichero_recibos = f"{k:02d}-{clave}-recibos.json"
+                escribir_json(salida / fichero_recibos, rec)
             indice.append({"fichero": fichero, "descripcion": nombre, "original": VARIANTES[original][1],
                            "acta": None if sin_acta else VARIANTES[original][2], "organo": fichero_organo,
-                           "nivel": nivel, "primer_fallo": primero})
+                           "recibos": fichero_recibos, "nivel": nivel, "primer_fallo": primero})
     if salida is not None:
         escribir_json(salida / "indice.json", {
             "formato": "votaciones/v1/vectores_manipulacion",
@@ -1307,7 +1476,7 @@ def manipular(salida: Path | None = None) -> int:
                     "integridad; los de nivel 2, el motor de reglas (el resultado y los plazos), y el script de "
                     "referencia, que solo hace el nivel 1, no los comprueba. Si «organo» no es null, el caso se "
                     "verifica con ese registro del órgano (pasos 9 y 10), que está en este mismo directorio; si "
-                    "es null, sin registro del órgano.",
+                    "es null, sin registro del órgano. Si «recibos» no es null, también con esos recibos (paso 11).",
             "casos": indice,
         })
         print(f"escritos {len(indice)} casos en {salida}")
@@ -1324,6 +1493,7 @@ def main() -> int:
     c.add_argument("exportacion", type=Path, nargs="?", default=None)
     c.add_argument("--acta", type=Path, default=None)
     c.add_argument("--organo", type=Path, default=None)
+    c.add_argument("--recibos", type=Path, default=None)
     m = sub.add_parser("manipular")
     m.add_argument("--salida", type=Path, default=None)
     a = p.parse_args()
@@ -1332,12 +1502,13 @@ def main() -> int:
         return 0
     if a.orden == "comprobar":
         if a.exportacion is not None:
-            return 1 if comprobar(a.exportacion, a.acta, a.organo) else 0
-        # Sin exportación: los ejemplos, cada uno con su acta y su registro del órgano.
+            return 1 if comprobar(a.exportacion, a.acta, a.organo, a.recibos) else 0
+        # Sin exportación: los ejemplos, cada uno con su acta, su registro del órgano y sus recibos.
         mal = False
-        for _, fichero, fichero_acta, fichero_organo in VARIANTES.values():
-            print(f"{fichero} con {fichero_organo}:")
-            mal |= bool(comprobar(AQUI / fichero, AQUI / fichero_acta, AQUI / fichero_organo))
+        for _, fichero, fichero_acta, fichero_organo, fichero_recibos in VARIANTES.values():
+            print(f"{fichero} con {fichero_organo} y {fichero_recibos}:")
+            mal |= bool(comprobar(AQUI / fichero, AQUI / fichero_acta, AQUI / fichero_organo,
+                                  AQUI / fichero_recibos))
         return 1 if mal else 0
     return manipular(a.salida)
 

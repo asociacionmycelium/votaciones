@@ -31,6 +31,10 @@ spki = "0.8.1"
 # Solo hay versión candidata compatible con x509-cert 0.3 y rsa 0.10: se fija exacta.
 cms = { version = "=0.3.0-rc.2", default-features = false }
 const-oid = { version = "0.10.3", features = ["db"] }
+# ML-DSA-87 para los recibos de la instancia (D21, D32): Rust puro y no_std, compila a wasm32.
+# GHSA-5x2r-hc65-25f9 y GHSA-h37v-hp6w-2pp8 no están en RustSec (cargo-deny no avisa): se
+# siguen también los avisos de GitHub. Revisados el 08/12/2026, sin avisos nuevos.
+ml-dsa = { version = "0.1.2", default-features = false }
 # Exacta: la CLI `wasm-bindgen` que genera el pegamento tiene que ser la misma versión
 # (crates/wasm/construir.sh).
 wasm-bindgen = "=0.2.130"
