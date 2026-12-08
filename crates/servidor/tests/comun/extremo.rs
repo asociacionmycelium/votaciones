@@ -207,29 +207,28 @@ pub async fn extremo_a_extremo<A: Almacen + 'static>(almacen: A) {
     assert_eq!(p.avanzar().await, 0);
 }
 
-/// Un órgano sin constituir (D33, mientras la página no constituye): una
-/// apertura sin registro del órgano entra como antes, y el verificador avisa
-/// de que no comprueba los pasos 9 y 10. Una que cita un registro, no.
+/// Un órgano sin constituir (D33): no se abre ningún asunto, cite o no un
+/// registro del órgano, y no queda nada escrito.
 pub async fn organo_sin_constituir<A: Almacen + 'static>(almacen: A) {
     let p = Prueba::nueva(almacen);
+    let esperado = format!(
+        "conflicto: el órgano {ORGANO} no está constituido: antes de abrir un asunto, sus miembros firman la constitución"
+    );
     let posicion = json!({ "n": 0, "cabeza": "ab".repeat(32) });
-    let (codigo, cuerpo) = p.abrir_citando(p.t0 + 3 * DIA, p.t0 + 5 * DIA, Some(posicion)).await;
-    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
-    assert_eq!(
-        cuerpo["fallos"],
-        json!(["la apertura cita el registro del órgano, pero el órgano no está constituido"])
-    );
-    let (codigo, cuerpo) = p.abrir_con(p.t0 + 3 * DIA, p.t0 + 5 * DIA).await;
-    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    for cita in [Some(posicion), None] {
+        let (codigo, cuerpo) = p.abrir_citando(p.t0 + 3 * DIA, p.t0 + 5 * DIA, cita).await;
+        assert_eq!(codigo, StatusCode::CONFLICT, "{cuerpo}");
+        assert_eq!(cuerpo["error"], json!(esperado));
+    }
     assert_eq!(p.registro_del_organo().await, None);
-    let informe = p.verificar(&p.exportacion().await, None).await;
-    assert!(informe.fallos.is_empty(), "{:#?}", informe.fallos);
-    assert!(
-        informe
-            .avisos
-            .iter()
-            .any(|a| a == "sin el registro del órgano no se comprueban los pasos 9 y 10")
-    );
+    let (codigo, _) = p
+        .pedir(
+            axum::http::Request::get(format!("/v1/organos/{ORGANO}/asuntos/{ASUNTO}/exportacion"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(codigo, StatusCode::NOT_FOUND);
 }
 
 /// Con el órgano constituido, la apertura tiene que citar su registro en una

@@ -252,9 +252,9 @@ Cada asunto se verifica solo, así que el servidor podría ocultar uno entero. T
 
 - **La constitución, con firmas asíncronas.** Quien la prepara sube el acto como borrador (`POST /v1/organos/{organo}/constitucion`). Cada miembro lo firma cuando quiere y desde donde quiere (`POST …/constitucion/firmas`). El borrador y sus firmas se guardan fuera del registro. Si el acto cambia, las firmas que había se descartan. Con la última, el servidor verifica la constitución, la escribe como la entrada 0 y la sella. `GET …/constitucion` dice cómo va.
 - **La clave de la instancia** sale del fichero de `clave_instancia`, que crea `votaciones-servidor --clave-nueva`. Su clave pública va en el acto de la constitución.
-- **Los asuntos.** En un órgano constituido, la apertura cita la posición del registro (`GET /v1/organos/{organo}` la da, con la composición). El servidor comprueba los pasos 9 y 10 antes de guardarla. La capa escribe y sella `asunto_abierto` y, cuando el asunto termina, `asunto_cerrado`.
+- **Los asuntos.** Solo se abre un asunto en un órgano constituido: si no lo está, la apertura se rechaza (409). La apertura cita la posición del registro (`GET /v1/organos/{organo}` la da, con la composición). El servidor comprueba los pasos 9 y 10 antes de guardarla. La capa escribe y sella `asunto_abierto` y, cuando el asunto termina, `asunto_cerrado`.
 - `GET /v1/organos/{organo}/registro` da la exportación del registro del órgano.
-- **Mientras la página que firma no constituye** (#13), un órgano sin constituir acepta aperturas sin registro del órgano, como antes, y el verificador avisa.
+- **La página que firma** (D31) prepara el borrador, recoge la firma de cada miembro y abre los asuntos citando el registro, con la composición como censo. Ver `interfaz/README.md`.
 
 ### Los contenidos
 

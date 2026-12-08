@@ -129,23 +129,19 @@ pub async fn aceptar_acto<A: Almacen>(
         ronda_abierta(&entradas_actuales, contenido, fecha)?;
     }
 
-    // El registro del órgano (D15, D33): si el órgano está constituido, la
-    // apertura lo cita, y se verifica con el asunto_abierto que escribirá la
-    // capa. Los actos siguientes de un asunto que lo cita se verifican con él.
+    // El registro del órgano (D15, D33): un asunto solo se abre en un órgano
+    // constituido. La apertura lo cita, y se verifica con el asunto_abierto
+    // que escribirá la capa. Los actos siguientes de un asunto que lo cita se
+    // verifican con él.
     let registro = registro_organo::registro(almacen, organo).await?;
     let con_registro = if tipo == "apertura" {
-        let cita = contenido
-            .get("acto")
-            .and_then(|a| a.get("registro_organo"))
-            .is_some_and(|r| !r.is_null());
         match &registro {
             Some(r) => ConRegistro::ConApertura(r),
-            None if cita => {
-                return Err(Rechazo::Acto(vec![
-                    "la apertura cita el registro del órgano, pero el órgano no está constituido".into(),
-                ]));
+            None => {
+                return Err(Rechazo::Conflicto(format!(
+                    "el órgano {organo} no está constituido: antes de abrir un asunto, sus miembros firman la constitución"
+                )));
             }
-            None => ConRegistro::No,
         }
     } else {
         con_registro(actual.as_ref(), registro.as_ref())
@@ -258,7 +254,8 @@ struct Destino<'a> {
 /// Con qué registro del órgano se verifica una entrada de un asunto.
 #[derive(Clone, Copy)]
 enum ConRegistro<'a> {
-    /// Sin él: el asunto no lo cita (un órgano sin constituir, D33).
+    /// Sin él: un asunto que no lo cita, abierto antes de que se exigiera la
+    /// constitución (D33), o importado así.
     No,
     /// Con el registro actual: el asunto lo cita.
     Actual(&'a Value),
