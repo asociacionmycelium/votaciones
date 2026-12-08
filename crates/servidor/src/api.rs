@@ -29,6 +29,12 @@
 //! Después de cada escritura, y cada cierto tiempo ([`avanzar_todos`]), la capa
 //! escribe lo que toca según el calendario ([`avanzar`]).
 //!
+//! - `GET /v1/organos/{organo}`: lo que necesita la página que firma para abrir
+//!   un asunto (D31): la instancia (origen e identificador WebAuthn), los
+//!   algoritmos que acepta y las reglas del órgano, con su YAML tal cual. Es
+//!   de solo lectura y no da nada que no lleve ya cada exportación. La página
+//!   calcula el SHA-256 del YAML: no se fía de uno que le diera el servidor.
+//!
 //! Los errores son `{"error": "…"}`, y un acto que el verificador rechazaría
 //! lleva además `"fallos"`.
 
@@ -104,6 +110,7 @@ impl<A> Estado<A> {
 /// Las rutas de la API.
 pub fn rutas<A: Almacen + 'static, S: Sellador + 'static>(estado: Arc<Estado<A, S>>) -> Router {
     Router::new()
+        .route("/v1/organos/{organo}", get(organo::<A, S>))
         .route("/v1/organos/{organo}/asuntos/{asunto}/actos", post(actos::<A, S>))
         .route(
             "/v1/organos/{organo}/asuntos/{asunto}/exportacion",
@@ -252,6 +259,48 @@ async fn escribir_de_la_capa<A: Almacen, S: Sellador>(
         }
         Err(r) => rechazo(&r),
     }
+}
+
+async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    Path(organo): Path<String>,
+) -> Response {
+    let Some(o) = estado.config.organos.iter().find(|o| o.id == organo) else {
+        return error(StatusCode::NOT_FOUND, &format!("no existe: el órgano {organo}"));
+    };
+    let reglas = &o.reglas;
+    let tipos: serde_json::Map<String, Value> = reglas
+        .tipos_de_asunto
+        .iter()
+        .map(|(id, t)| {
+            (
+                id.clone(),
+                json!({
+                    "se_vota": t.se_vota,
+                    "admite_procedimiento_escrito": t.admite_procedimiento_escrito.unwrap_or(true),
+                }),
+            )
+        })
+        .collect();
+    let escrito = &reglas.modalidades.procedimiento_escrito;
+    let plazos = escrito
+        .plazos_minimos
+        .as_ref()
+        .map(|p| json!({ "deliberacion": p.deliberacion, "votacion": p.votacion }));
+    Json(json!({
+        "organo": o.id,
+        "instancia": { "origen": estado.config.instancia.origen, "rp_id": estado.config.instancia.rp_id },
+        "algoritmos": estado.config.algoritmos,
+        "reglas": {
+            "fichero": o.fichero_reglas,
+            "yaml": o.yaml,
+            "version_esquema": reglas.version,
+            "cargos": reglas.cargos,
+            "tipos_de_asunto": tipos,
+            "procedimiento_escrito": { "permitido": escrito.permitido, "plazos_minimos": plazos },
+        },
+    }))
+    .into_response()
 }
 
 async fn exportacion<A: Almacen + 'static, S: Sellador + 'static>(

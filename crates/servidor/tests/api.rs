@@ -127,6 +127,39 @@ async fn la_exportacion_es_la_del_almacen() {
 }
 
 #[tokio::test]
+async fn el_organo_da_la_instancia_y_las_reglas_de_la_apertura() {
+    let dir = Directorio::nuevo();
+    let estado = preparado(&dir).await;
+    let (codigo, cuerpo) = pedir(&estado, get("/v1/organos/junta_de_prueba")).await;
+    assert_eq!(codigo, StatusCode::OK, "{cuerpo}");
+    // Lo que la página necesita para armar una apertura como la del ejemplo.
+    let apertura = &comun::exportacion("v1-a1")["entradas"][0]["contenido"]["acto"];
+    assert_eq!(cuerpo["organo"], "junta_de_prueba");
+    assert_eq!(cuerpo["instancia"], apertura["instancia"]);
+    assert_eq!(cuerpo["reglas"]["fichero"], apertura["reglas"]["fichero"]);
+    assert_eq!(
+        cuerpo["reglas"]["version_esquema"],
+        apertura["reglas"]["version_esquema"]
+    );
+    let yaml = cuerpo["reglas"]["yaml"].as_str().unwrap();
+    assert_eq!(
+        json!(votaciones_registro::formato::sha256_hex(yaml.as_bytes())),
+        apertura["reglas"]["sha256"]
+    );
+    assert_eq!(
+        cuerpo["reglas"]["cargos"],
+        json!(["presidencia", "secretaria", "tesoreria"])
+    );
+    assert_eq!(
+        cuerpo["reglas"]["tipos_de_asunto"]["acuerdo"],
+        json!({ "se_vota": true, "admite_procedimiento_escrito": true })
+    );
+    assert_eq!(cuerpo["reglas"]["procedimiento_escrito"]["permitido"], true);
+    assert!(cuerpo["reglas"]["procedimiento_escrito"]["plazos_minimos"]["deliberacion"].is_string());
+    assert!(cuerpo["algoritmos"].as_array().unwrap().iter().any(|a| a == "ES256"));
+}
+
+#[tokio::test]
 async fn lo_que_no_existe_da_404() {
     let dir = Directorio::nuevo();
     let estado = preparado(&dir).await;
@@ -139,6 +172,7 @@ async fn lo_que_no_existe_da_404() {
             "/v1/organos/junta_de_prueba/asuntos/A-9/actos",
             voto["contenido"].to_string(),
         ),
+        get("/v1/organos/organo_x"),
         get("/v1/otra/cosa"),
     ] {
         let ruta = peticion.uri().to_string();
