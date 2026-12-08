@@ -23,6 +23,7 @@ La parte de la plataforma que corre en el navegador del miembro (D20, D30, D31).
 | `construir.sh` | Construye el `.wasm` y las páginas |
 | `SHA256SUMS` | Los hashes de lo publicado: el `.wasm` y las dos páginas |
 | `tests/` | Las pruebas, con `node --test` |
+| `tests/navegador.mjs` | La prueba en navegador: un asunto de principio a fin con Chrome, el servidor y un autenticador virtual de WebAuthn, y la página de verificación al final |
 | `jsconfig.json`, `package.json`, `package-lock.json` | Solo para comprobar los tipos |
 
 ## Construir y comprobar
@@ -32,6 +33,16 @@ cargo install --locked wasm-bindgen-cli@<versión de wasm-bindgen en Cargo.toml>
 interfaz/construir.sh               # target/interfaz: verificar.html, firmar.html, el .wasm y SHA256SUMS; actualiza interfaz/SHA256SUMS
 interfaz/construir.sh --comprobar   # falla si lo construido no da los hashes de interfaz/SHA256SUMS
 node --test interfaz/tests/*.test.mjs
+```
+
+La prueba en navegador va aparte, porque necesita el servidor y Chrome o Chromium (2-3 minutos, por los plazos de un minuto de las reglas). No usa dependencias: habla con Chrome por el protocolo de DevTools con el WebSocket de Node. El CI la lanza en cada cambio del núcleo o de la interfaz.
+
+```bash
+cargo build --release -p votaciones-servidor -p votaciones-verificador
+D=$(mktemp -d)
+SERVIDOR=target/release/votaciones-servidor CHROME=<chrome o chromium> VOTACIONES_NAVEGADOR_SALIDA=$D \
+  node interfaz/tests/navegador.mjs
+target/release/votaciones-verificar $D/exportacion.json --acta $D/acta.txt --confianza docs/registro/ejemplos/confianza-de-prueba.json
 ```
 
 Si cambia el núcleo o la interfaz, cambia el hash: se construye y se hace commit de `interfaz/SHA256SUMS` con el cambio. Lo comprueban el hook `pre-push` (si lo que se sube toca `crates/`, `interfaz/`, `Cargo.toml`, `Cargo.lock` o `rust-toolchain.toml`) y el CI, en dos entornos x86_64 distintos: el runner de Ubuntu y el contenedor de abajo. Cada uno compara con el fichero de git por su cuenta: la comprobación no depende de GitHub.

@@ -79,6 +79,35 @@ jobs:
       - name: la página y el .wasm dan los hashes de interfaz/SHA256SUMS
         run: interfaz/construir.sh --comprobar
 
+  # Las dos páginas en un navegador de verdad (D31, #12): el programa del
+  # servidor sirve la página que firma, y un Chrome sin ventana, con un
+  # autenticador virtual de WebAuthn, lleva un asunto por escrito de principio a
+  # fin. Sin dependencias: Chrome por CDP con el WebSocket de Node. Tarda de dos
+  # a tres minutos, por los plazos de un minuto de las reglas.
+  navegador:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: toolchain de rust-toolchain.toml
+        run: rustup toolchain install && rustc -vV
+      - name: wasm-bindgen, de la versión de Cargo.toml
+        run: cargo install --locked wasm-bindgen-cli@$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' Cargo.toml)
+      # El servidor solo sirve la página que da el hash publicado.
+      - name: las páginas, con los hashes de interfaz/SHA256SUMS
+        run: interfaz/construir.sh --comprobar
+      - name: el servidor y el verificador
+        run: cargo build --locked --release -p votaciones-servidor -p votaciones-verificador
+      - name: un asunto firmado en la página, y la página de verificación
+        run: |
+          node --version
+          google-chrome --version
+          D=$(mktemp -d)
+          echo "SALIDA=$D" >> "$GITHUB_ENV"
+          SERVIDOR=target/release/votaciones-servidor CHROME=google-chrome VOTACIONES_NAVEGADOR_SALIDA=$D \
+            node interfaz/tests/navegador.mjs
+      - name: su exportación en el verificador
+        run: target/release/votaciones-verificar "$SALIDA/exportacion.json" --acta "$SALIDA/acta.txt" --confianza docs/registro/ejemplos/confianza-de-prueba.json
+
   tipos:
     runs-on: ubuntu-latest
     steps:
