@@ -53,7 +53,9 @@ use tokio::sync::Mutex;
 use crate::aceptar::{Rechazo, aceptar_acto, comprobar_sello};
 use crate::almacen::{self, Almacen, Error, fecha_de, nonce_nuevo};
 use crate::capa::{abrir_votacion_en_sesion, acta_del_registro, avanzar, cerrar_votacion_en_sesion, proponer_version};
+use crate::clave::ClaveInstancia;
 use crate::config::Config;
+use crate::registro_organo;
 use crate::sellador::{Sellador, SinPrueba};
 use votaciones_registro::formato::sha256_hex;
 
@@ -69,6 +71,8 @@ pub struct Estado<A, S = SinPrueba> {
     pub config: Config,
     /// El servicio de sellado de cada fase (D13).
     pub sellador: S,
+    /// La clave de la instancia (D17): va en la constitución de cada órgano.
+    pub clave: ClaveInstancia,
     /// Las escrituras van de una en una: entre la comprobación de un acto y su
     /// escritura no entra otra entrada. Por eso escribe un solo proceso (D26).
     pub escritura: Mutex<()>,
@@ -82,11 +86,12 @@ pub type Reloj = Arc<dyn Fn() -> almacen::Resultado<i64> + Send + Sync>;
 
 impl<A, S: Sellador> Estado<A, S> {
     /// El estado con el reloj del sistema y este sellador.
-    pub fn con_sellador(almacen: A, config: Config, sellador: S) -> Self {
+    pub fn con_sellador(almacen: A, config: Config, clave: ClaveInstancia, sellador: S) -> Self {
         Estado {
             almacen,
             config,
             sellador,
+            clave,
             escritura: Mutex::new(()),
             reloj: Arc::new(almacen::segundos_ahora),
         }
@@ -96,11 +101,12 @@ impl<A, S: Sellador> Estado<A, S> {
 impl<A> Estado<A> {
     /// El estado con el reloj del sistema y sin enviar nada a servicios de
     /// sellado.
-    pub fn new(almacen: A, config: Config) -> Self {
+    pub fn new(almacen: A, config: Config, clave: ClaveInstancia) -> Self {
         Estado {
             almacen,
             config,
             sellador: SinPrueba,
+            clave,
             escritura: Mutex::new(()),
             reloj: Arc::new(almacen::segundos_ahora),
         }
@@ -111,6 +117,15 @@ impl<A> Estado<A> {
 pub fn rutas<A: Almacen + 'static, S: Sellador + 'static>(estado: Arc<Estado<A, S>>) -> Router {
     Router::new()
         .route("/v1/organos/{organo}", get(organo::<A, S>))
+        .route(
+            "/v1/organos/{organo}/constitucion",
+            get(constitucion::<A, S>).post(proponer_constitucion::<A, S>),
+        )
+        .route(
+            "/v1/organos/{organo}/constitucion/firmas",
+            post(firmar_constitucion::<A, S>),
+        )
+        .route("/v1/organos/{organo}/registro", get(registro_del_organo::<A, S>))
         .route("/v1/organos/{organo}/asuntos/{asunto}/actos", post(actos::<A, S>))
         .route(
             "/v1/organos/{organo}/asuntos/{asunto}/exportacion",
@@ -177,6 +192,82 @@ async fn actos<A: Almacen + 'static, S: Sellador + 'static>(
             avanzar_y_anotar(&estado, &organo, &asunto, ahora).await;
             (StatusCode::CREATED, Json(json!({ "cabecera": cabecera }))).into_response()
         }
+        Err(r) => rechazo(&r),
+    }
+}
+
+/// Cómo va la constitución del órgano (D33).
+async fn constitucion<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    Path(organo): Path<String>,
+) -> Response {
+    match registro_organo::estado(&estado.almacen, &estado.config, &organo).await {
+        Ok(v) => Json(v).into_response(),
+        Err(r) => rechazo(&r),
+    }
+}
+
+/// Sube el borrador de la constitución (D33).
+async fn proponer_constitucion<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    Path(organo): Path<String>,
+    Cuerpo(cuerpo): Cuerpo,
+) -> Response {
+    let _turno = estado.escritura.lock().await;
+    let ahora = match (estado.reloj)() {
+        Ok(s) => s,
+        Err(e) => return interno(&e.to_string()),
+    };
+    match registro_organo::proponer(&estado.almacen, &estado.config, &estado.clave, &organo, &cuerpo, ahora).await {
+        Ok(v) => Json(v).into_response(),
+        Err(r) => rechazo(&r),
+    }
+}
+
+/// La firma de un miembro sobre el borrador de la constitución (D33). Con la
+/// última, el órgano queda constituido: 201.
+async fn firmar_constitucion<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    Path(organo): Path<String>,
+    Cuerpo(cuerpo): Cuerpo,
+) -> Response {
+    let _turno = estado.escritura.lock().await;
+    let fecha_y_nonce = (estado.reloj)().and_then(|s| Ok((fecha_de(s)?, nonce_nuevo()?)));
+    let (fecha, nonce) = match fecha_y_nonce {
+        Ok(x) => x,
+        Err(e) => return interno(&e.to_string()),
+    };
+    match registro_organo::firmar(
+        &estado.almacen,
+        &estado.config,
+        &estado.sellador,
+        &organo,
+        &cuerpo,
+        &fecha,
+        &nonce,
+    )
+    .await
+    {
+        Ok(v) if v.get("constituido") == Some(&Value::Bool(true)) => (StatusCode::CREATED, Json(v)).into_response(),
+        Ok(v) => Json(v).into_response(),
+        Err(r) => rechazo(&r),
+    }
+}
+
+/// La exportación del registro del órgano (`votaciones/v1/exportacion_organo`).
+async fn registro_del_organo<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    Path(organo): Path<String>,
+) -> Response {
+    if !estado.config.organos.iter().any(|o| o.id == organo) {
+        return error(StatusCode::NOT_FOUND, &format!("no existe: el órgano {organo}"));
+    }
+    match registro_organo::registro(&estado.almacen, &organo).await {
+        Ok(Some(v)) => Json(v).into_response(),
+        Ok(None) => error(
+            StatusCode::NOT_FOUND,
+            &format!("no existe: el registro del órgano {organo}, que no está constituido"),
+        ),
         Err(r) => rechazo(&r),
     }
 }
@@ -287,10 +378,17 @@ async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
         .plazos_minimos
         .as_ref()
         .map(|p| json!({ "deliberacion": p.deliberacion, "votacion": p.votacion }));
+    // La posición que cita la apertura de un asunto, con la composición (D15).
+    let posicion = match registro_organo::registro(&estado.almacen, &organo).await {
+        Ok(r) => r.as_ref().and_then(registro_organo::posicion),
+        Err(r) => return rechazo(&r),
+    };
     Json(json!({
         "organo": o.id,
         "instancia": { "origen": estado.config.instancia.origen, "rp_id": estado.config.instancia.rp_id },
         "algoritmos": estado.config.algoritmos,
+        "clave_instancia": estado.clave.json(),
+        "registro_organo": posicion,
         "reglas": {
             "fichero": o.fichero_reglas,
             "yaml": o.yaml,

@@ -107,7 +107,7 @@ impl Cliente {
         tipos(&self.exportacion().await)
     }
 
-    fn passkey(&self, miembro: &str) -> &Passkey {
+    pub fn passkey(&self, miembro: &str) -> &Passkey {
         &self.miembros.iter().find(|(m, _, _)| *m == miembro).unwrap().2
     }
 
@@ -116,6 +116,86 @@ impl Cliente {
         let instancia = &self.config.instancia;
         let firma = self.passkey(miembro).firmar(&acto, &instancia.origen, &instancia.rp_id);
         json!({ "acto": acto, "firma": firma })
+    }
+
+    /// Una petición a las rutas del órgano: `/v1/organos/{ORGANO}/{final_}`.
+    pub async fn al_organo(&self, metodo: &str, final_: &str, cuerpo: Option<&Value>) -> (StatusCode, Value) {
+        let ruta = if final_.is_empty() {
+            format!("/v1/organos/{ORGANO}")
+        } else {
+            format!("/v1/organos/{ORGANO}/{final_}")
+        };
+        let peticion = match cuerpo {
+            Some(c) => Request::builder()
+                .method(metodo)
+                .uri(ruta)
+                .header("content-type", "application/json")
+                .body(Body::from(c.to_string()))
+                .unwrap(),
+            None => Request::builder().method(metodo).uri(ruta).body(Body::empty()).unwrap(),
+        };
+        let (codigo, bytes) = self.pedir(peticion).await;
+        (codigo, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// La composición del órgano con las passkeys de los tres miembros.
+    pub fn composicion(&self) -> Vec<Value> {
+        self.miembros
+            .iter()
+            .map(
+                |(m, cargo, p)| json!({ "miembro": m, "cargo": cargo, "voto": true, "credenciales": [p.credencial()] }),
+            )
+            .collect()
+    }
+
+    /// El acto de la constitución, con la instancia y su clave que da la API.
+    pub async fn acto_de_constitucion(&self) -> Value {
+        let (codigo, info) = self.al_organo("GET", "", None).await;
+        assert_eq!(codigo, StatusCode::OK, "{info}");
+        json!({
+            "formato": "votaciones/v1/acto",
+            "organo": ORGANO, "asunto": null, "tipo": "constitucion",
+            "fecha": self.fecha(),
+            "instancia": info["instancia"],
+            "composicion": self.composicion(),
+            "clave_instancia": info["clave_instancia"],
+        })
+    }
+
+    /// Un miembro firma el borrador de la constitución que hay en el servidor.
+    pub async fn firmar_constitucion(&self, miembro: &str) -> (StatusCode, Value) {
+        let (codigo, estado) = self.al_organo("GET", "constitucion", None).await;
+        assert_eq!(codigo, StatusCode::OK, "{estado}");
+        let instancia = &self.config.instancia;
+        let firma = self
+            .passkey(miembro)
+            .firmar(&estado["acto"], &instancia.origen, &instancia.rp_id);
+        self.al_organo(
+            "POST",
+            "constitucion/firmas",
+            Some(&json!({ "miembro": miembro, "firma": firma })),
+        )
+        .await
+    }
+
+    /// Una firma de M1 sobre un acto cualquiera, para cuando no hay borrador.
+    pub async fn firmar_constitucion_sin_borrador(&self) -> (StatusCode, Value) {
+        let instancia = &self.config.instancia;
+        let firma = self
+            .passkey("M1")
+            .firmar(&json!({}), &instancia.origen, &instancia.rp_id);
+        self.al_organo(
+            "POST",
+            "constitucion/firmas",
+            Some(&json!({ "miembro": "M1", "firma": firma })),
+        )
+        .await
+    }
+
+    /// El registro del órgano, si está constituido.
+    pub async fn registro_del_organo(&self) -> Option<Value> {
+        let (codigo, registro) = self.al_organo("GET", "registro", None).await;
+        (codigo == StatusCode::OK).then_some(registro)
     }
 
     /// Abre el asunto por escrito con este calendario: M1 firma la apertura.

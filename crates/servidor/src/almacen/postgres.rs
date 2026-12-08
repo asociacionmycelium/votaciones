@@ -118,6 +118,10 @@ CREATE TABLE IF NOT EXISTS {c}.contenidos (
     nonce TEXT NOT NULL,
     PRIMARY KEY (organo, asunto, n)
 );
+CREATE TABLE IF NOT EXISTS {c}.borradores (
+    organo TEXT NOT NULL PRIMARY KEY,
+    borrador TEXT NOT NULL
+);
 "
         );
         cliente.batch_execute(&esquema).await.map_err(pg)?;
@@ -434,5 +438,50 @@ impl Almacen for Postgres {
             .await
             .map_err(pg)?;
         Ok(borradas > 0)
+    }
+
+    async fn guardar_borrador(&self, organo: &str, borrador: &Value) -> Resultado<()> {
+        let texto = borrador.to_string();
+        self.cliente
+            .lock()
+            .await
+            .execute(
+                &format!(
+                    "INSERT INTO {}.borradores (organo, borrador) VALUES ($1, $2)
+                     ON CONFLICT (organo) DO UPDATE SET borrador = EXCLUDED.borrador",
+                    self.c
+                ),
+                &[&organo, &texto],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(())
+    }
+
+    async fn borrador(&self, organo: &str) -> Resultado<Option<Value>> {
+        let fila = self
+            .cliente
+            .lock()
+            .await
+            .query_opt(
+                &format!("SELECT borrador FROM {}.borradores WHERE organo = $1", self.c),
+                &[&organo],
+            )
+            .await
+            .map_err(pg)?;
+        fila.map(|f| json_guardado(&f.get::<_, String>(0))).transpose()
+    }
+
+    async fn borrar_borrador(&self, organo: &str) -> Resultado<()> {
+        self.cliente
+            .lock()
+            .await
+            .execute(
+                &format!("DELETE FROM {}.borradores WHERE organo = $1", self.c),
+                &[&organo],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(())
     }
 }

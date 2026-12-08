@@ -62,6 +62,10 @@ CREATE TABLE IF NOT EXISTS contenidos.contenidos (
     nonce TEXT NOT NULL,
     PRIMARY KEY (organo, asunto, n)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS contenidos.borradores (
+    organo TEXT NOT NULL PRIMARY KEY,
+    borrador TEXT NOT NULL
+) STRICT;
 ";
 
 /// El almacenamiento en dos ficheros de SQLite.
@@ -432,6 +436,47 @@ impl Almacen for Sqlite {
                 )
                 .map_err(base)?;
             Ok(borradas > 0)
+        })
+        .await
+    }
+
+    async fn guardar_borrador(&self, organo: &str, borrador: &Value) -> Resultado<()> {
+        let organo = organo.to_string();
+        let texto = borrador.to_string();
+        self.con(move |c| {
+            c.execute(
+                "INSERT INTO contenidos.borradores (organo, borrador) VALUES (?1, ?2)
+                 ON CONFLICT (organo) DO UPDATE SET borrador = excluded.borrador",
+                params![organo, texto],
+            )
+            .map_err(base)?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn borrador(&self, organo: &str) -> Resultado<Option<Value>> {
+        let organo = organo.to_string();
+        self.con(move |c| {
+            let texto: Option<String> = c
+                .query_row(
+                    "SELECT borrador FROM contenidos.borradores WHERE organo = ?1",
+                    params![organo],
+                    |f| f.get(0),
+                )
+                .optional()
+                .map_err(base)?;
+            texto.as_deref().map(json_guardado).transpose()
+        })
+        .await
+    }
+
+    async fn borrar_borrador(&self, organo: &str) -> Resultado<()> {
+        let organo = organo.to_string();
+        self.con(move |c| {
+            c.execute("DELETE FROM contenidos.borradores WHERE organo = ?1", params![organo])
+                .map_err(base)?;
+            Ok(())
         })
         .await
     }

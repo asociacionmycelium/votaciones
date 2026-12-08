@@ -419,27 +419,33 @@ pub const FASES: &[&str] = &[
     "acta_visada",
 ];
 
-/// Sella la cabeza actual de la cadena de un asunto en la fase `fase`, con la
-/// fecha `fecha`, y guarda el sello con las pruebas iniciales del sellador,
-/// sin salir a la red. Devuelve el sello.
+/// Las fases que se sellan en el registro de un órgano (D15): cada entrada,
+/// con su tipo como fase.
+pub const FASES_DEL_ORGANO: &[&str] = &["constitucion", "asunto_abierto", "asunto_cerrado"];
+
+/// Sella la cabeza actual de la cadena de un asunto, o del registro del órgano
+/// si `asunto` es `None`, en la fase `fase`, con la fecha `fecha`, y guarda el
+/// sello con las pruebas iniciales del sellador, sin salir a la red. Devuelve
+/// el sello.
 pub async fn sellar<A: Almacen, S: Sellador>(
     almacen: &A,
     sellador: &S,
     organo: &str,
-    asunto: &str,
+    asunto: Option<&str>,
     fase: &str,
     fecha: &str,
 ) -> Resultado<Value> {
-    if !FASES.contains(&fase) {
+    let fases = if asunto.is_some() { FASES } else { FASES_DEL_ORGANO };
+    if !fases.contains(&fase) {
         return Err(Error::Cadena(format!("«{fase}» no es una fase que se selle")));
     }
-    let exportacion = almacen.exportar(organo, Some(asunto)).await?;
+    let exportacion = almacen.exportar(organo, asunto).await?;
     let ultima = exportacion
         .get("entradas")
         .and_then(Value::as_array)
         .and_then(|e| e.last())
         .and_then(|e| e.get("cabecera"))
-        .ok_or_else(|| Error::NoExiste(format!("el asunto {organo}/{asunto}")))?;
+        .ok_or_else(|| Error::NoExiste(format!("el registro {organo}/{}", asunto.unwrap_or("(órgano)"))))?;
     let hasta_n = ultima.get("n").and_then(Value::as_i64).unwrap_or(-1);
     let cabeza = hash_entrada(ultima).map_err(|e| Error::Cadena(e.0))?;
     let cabeza_bytes = de_hex(&cabeza).ok_or_else(|| Error::Cadena("cabeza no hexadecimal".into()))?;
@@ -454,7 +460,7 @@ pub async fn sellar<A: Almacen, S: Sellador>(
         "compromiso": compromiso,
         "pruebas": sellador.inicial(),
     });
-    almacen.guardar_sello(organo, Some(asunto), &sello).await?;
+    almacen.guardar_sello(organo, asunto, &sello).await?;
     Ok(sello)
 }
 

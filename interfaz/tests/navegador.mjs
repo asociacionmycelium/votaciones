@@ -20,7 +20,7 @@
 // `acta.txt`, para pasarlos por `votaciones-verificar`. Con CI=true, Chrome va
 // con --no-sandbox: Ubuntu 24.04 no deja crear el sandbox sin privilegios.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -271,6 +271,10 @@ organos:
 
 /** @param {string} config @param {string} base */
 async function arrancarServidor(config, base) {
+  // La clave de la instancia, con el programa, como en una instalación.
+  mkdirSync(join(temporal, "secretos"), { recursive: true });
+  const clave = spawnSync(servidorBin, ["--clave-nueva", join(temporal, "secretos/clave-instancia.key")]);
+  if (clave.status !== 0) throw new Error(`no se pudo crear la clave de la instancia:\n${clave.stderr}`);
   const log = [];
   const p = spawn(servidorBin, [config], { stdio: ["ignore", "ignore", "pipe"] });
   procesos.push(p);

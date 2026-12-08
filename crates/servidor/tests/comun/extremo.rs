@@ -55,7 +55,7 @@ impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
     pub fn con_sellador(almacen: A, config: Config, sellador: S) -> Prueba<A, S> {
         let t0 = fecha_unix("2026-03-02T09:00:00Z").unwrap();
         let reloj = Arc::new(AtomicI64::new(t0));
-        let mut estado = Estado::con_sellador(almacen, config.clone(), sellador);
+        let mut estado = Estado::con_sellador(almacen, config.clone(), super::clave(), sellador);
         let r = Arc::clone(&reloj);
         estado.reloj = Arc::new(move || Ok(r.load(Ordering::SeqCst)));
         let estado = Arc::new(estado);
@@ -647,4 +647,132 @@ pub async fn oposicion_con_la_votacion_abierta<A: Almacen + 'static>(almacen: A)
             "acta_visada"
         ]
     );
+}
+
+/// La constitución del órgano (D33): un borrador en el servidor y la firma de
+/// cada miembro, cada uno cuando quiere. Con la última, el registro del órgano
+/// empieza con la constitución sellada, y verifica.
+pub async fn constitucion_asincrona<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    let (codigo, estado) = p.al_organo("GET", "constitucion", None).await;
+    assert_eq!(codigo, StatusCode::OK);
+    assert_eq!(estado, json!({ "constituido": false, "acto": null }));
+    assert_eq!(p.registro_del_organo().await, None);
+    let (codigo, _) = p.firmar_constitucion_sin_borrador().await;
+    assert_eq!(codigo, StatusCode::NOT_FOUND);
+
+    // Lo que no es para esta instancia, o no es una constitución, no entra.
+    p.a_las(-3 * DIA);
+    let bueno = p.acto_de_constitucion().await;
+    let mut otra_clave = bueno.clone();
+    otra_clave["clave_instancia"]["id"] = json!("00");
+    let mut futuro = bueno.clone();
+    futuro["fecha"] = json!(fecha_rfc3339(p.t0).unwrap());
+    let mut cargo = bueno.clone();
+    cargo["composicion"][2]["cargo"] = json!("tesoreria_inventada");
+    let mut repetido = bueno.clone();
+    repetido["composicion"][2]["miembro"] = json!("M1");
+    for (malo, esperado) in [
+        (&otra_clave, StatusCode::UNPROCESSABLE_ENTITY),
+        (&futuro, StatusCode::BAD_REQUEST),
+        (&cargo, StatusCode::BAD_REQUEST),
+        (&repetido, StatusCode::BAD_REQUEST),
+    ] {
+        let (codigo, cuerpo) = p
+            .al_organo("POST", "constitucion", Some(&json!({ "acto": malo })))
+            .await;
+        assert_eq!(codigo, esperado, "{cuerpo}");
+    }
+
+    // El borrador, y M2 firma primero.
+    let (codigo, estado) = p
+        .al_organo("POST", "constitucion", Some(&json!({ "acto": bueno })))
+        .await;
+    assert_eq!(codigo, StatusCode::OK, "{estado}");
+    assert_eq!(estado["faltan"], json!(["M1", "M2", "M3"]));
+    p.a_las(-2 * DIA);
+    let (codigo, estado) = p.firmar_constitucion("M2").await;
+    assert_eq!(codigo, StatusCode::OK, "{estado}");
+    assert_eq!(estado["firmado_por"], json!(["M2"]));
+    // Firmar dos veces, la firma de otro y alguien de fuera, no.
+    assert_eq!(p.firmar_constitucion("M2").await.0, StatusCode::CONFLICT);
+    let instancia = &p.config.instancia;
+    let de_m1 = p.passkey("M1").firmar(&bueno, &instancia.origen, &instancia.rp_id);
+    let (codigo, cuerpo) = p
+        .al_organo(
+            "POST",
+            "constitucion/firmas",
+            Some(&json!({ "miembro": "M3", "firma": de_m1 })),
+        )
+        .await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
+    let (codigo, _) = p
+        .al_organo(
+            "POST",
+            "constitucion/firmas",
+            Some(&json!({ "miembro": "M9", "firma": de_m1 })),
+        )
+        .await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Volver a subir el mismo acto conserva las firmas; cambiarlo las descarta.
+    let (_, estado) = p
+        .al_organo("POST", "constitucion", Some(&json!({ "acto": bueno })))
+        .await;
+    assert_eq!(estado["firmado_por"], json!(["M2"]));
+    let mut cambiado = bueno.clone();
+    cambiado["composicion"][2]["voto"] = json!(false);
+    let (_, estado) = p
+        .al_organo("POST", "constitucion", Some(&json!({ "acto": cambiado })))
+        .await;
+    assert_eq!(estado["descartadas"], json!(["M2"]));
+    assert_eq!(estado["firmado_por"], json!([]));
+    let (_, estado) = p
+        .al_organo("POST", "constitucion", Some(&json!({ "acto": bueno })))
+        .await;
+    assert_eq!(estado["firmado_por"], json!([]));
+
+    // Cada uno desde su casa, días distintos.
+    for (dia, m) in [(-2, "M2"), (-1, "M1")] {
+        p.a_las(dia * DIA);
+        let (codigo, estado) = p.firmar_constitucion(m).await;
+        assert_eq!(codigo, StatusCode::OK, "{m}: {estado}");
+    }
+    p.a_las(-HORA);
+    let (codigo, estado) = p.firmar_constitucion("M3").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{estado}");
+    assert_eq!(estado["constituido"], true);
+
+    // El registro del órgano: la constitución con las tres firmas, sellada.
+    let registro = p.registro_del_organo().await.unwrap();
+    let entradas = registro["entradas"].as_array().unwrap();
+    assert_eq!(entradas.len(), 1);
+    assert_eq!(entradas[0]["cabecera"]["fecha"], fecha_rfc3339(p.t0 - HORA).unwrap());
+    let firmas: Vec<&Value> = entradas[0]["contenido"]["firmas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| &f["miembro"])
+        .collect();
+    assert_eq!(firmas, [&json!("M1"), &json!("M2"), &json!("M3")]);
+    assert_eq!(registro["sellos"][0]["fase"], "constitucion");
+    let informe = votaciones_registro::verificar_organo(&serde_json::to_vec(&registro).unwrap(), &p.config.confianza);
+    assert!(informe.fallos.is_empty(), "{:#?}", informe.fallos);
+    tiene(&informe, "constitucion): clave de la instancia ML-DSA-87");
+
+    // La posición que citará la apertura, y no se constituye dos veces.
+    let (_, info) = p.al_organo("GET", "", None).await;
+    assert_eq!(info["registro_organo"]["n"], 0);
+    assert_eq!(
+        info["registro_organo"]["cabeza"],
+        json!(hash_entrada(&entradas[0]["cabecera"]).unwrap())
+    );
+    assert_eq!(info["registro_organo"]["composicion"], json!(p.composicion()));
+    let (_, estado) = p.al_organo("GET", "constitucion", None).await;
+    assert_eq!(estado["constituido"], true);
+    let (codigo, _) = p
+        .al_organo("POST", "constitucion", Some(&json!({ "acto": bueno })))
+        .await;
+    assert_eq!(codigo, StatusCode::CONFLICT);
+    assert_eq!(p.firmar_constitucion_sin_borrador().await.0, StatusCode::CONFLICT);
 }

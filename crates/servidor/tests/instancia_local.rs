@@ -165,6 +165,14 @@ async fn procedimiento_escrito_con_el_reloj_real() {
     let direccion: SocketAddr = format!("127.0.0.1:{}", puerto_libre()).parse().unwrap();
     let ruta_config = escribir_config(&dir.0, direccion);
     let config = Config::cargar(&ruta_config).unwrap();
+    // La clave de la instancia, con el programa, como en una instalación.
+    std::fs::create_dir_all(dir.0.join("secretos")).unwrap();
+    let creada = Command::new(env!("CARGO_BIN_EXE_votaciones-servidor"))
+        .arg("--clave-nueva")
+        .arg(&config.clave_instancia)
+        .status()
+        .unwrap();
+    assert!(creada.success());
     let servidor = arrancar(&dir.0, &ruta_config, direccion).await;
     let cliente = Cliente::nuevo(
         config,

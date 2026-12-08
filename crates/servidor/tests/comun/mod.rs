@@ -17,7 +17,18 @@ use votaciones_registro::formato::hash_entrada;
 use votaciones_registro::{Confianza, Informe, verificar};
 use votaciones_servidor::almacen::{Error as StoreError, ReglasExportadas, nonce_de_texto};
 use votaciones_servidor::config::Conservacion;
-use votaciones_servidor::{Almacen, Config, Rechazo, Sqlite, aceptar_acto, borrar_vencidos, importar};
+use votaciones_servidor::{Almacen, ClaveInstancia, Config, Rechazo, Sqlite, aceptar_acto, borrar_vencidos, importar};
+
+/// La semilla de la clave de la instancia del ejemplo del registro
+/// (`bytes_de("instancia/ml-dsa-87", 32)` en `registro_ejemplo.py`). Es pública:
+/// solo vale para las pruebas.
+pub const SEMILLA_DEL_EJEMPLO: &str = "025b885d2c10ab8557a729be40a1df5dcc751fea18d3194d8f2965cb4f4c8a87";
+
+/// La clave de la instancia de las pruebas: la del ejemplo del registro.
+pub fn clave() -> ClaveInstancia {
+    let semilla = votaciones_registro::formato::de_hex(SEMILLA_DEL_EJEMPLO).unwrap();
+    ClaveInstancia::desde_semilla(&semilla).unwrap()
+}
 
 /// Un directorio nuevo para cada prueba, que se borra al terminar.
 pub struct Directorio(pub PathBuf);
@@ -296,6 +307,23 @@ pub async fn rechaza_lo_que_rompe_la_cadena<A: Almacen>(almacen: &A) {
     // Un sello que llega a una entrada que no existe.
     let sello = json!({ "fase": "apertura", "hasta_n": 5 });
     assert!(almacen.guardar_sello("organo_x", Some("B-1"), &sello).await.is_err());
+}
+
+/// 6b. El borrador de la constitución (D33): fuera del registro, se sustituye y se borra.
+pub async fn borrador_de_la_constitucion<A: Almacen>(almacen: &A) {
+    assert_eq!(almacen.borrador("organo_b").await.unwrap(), None);
+    let primero = json!({"acto": {"tipo": "constitucion"}, "firmas": {}});
+    almacen.guardar_borrador("organo_b", &primero).await.unwrap();
+    assert_eq!(almacen.borrador("organo_b").await.unwrap(), Some(primero));
+    let segundo = json!({"acto": {"tipo": "constitucion"}, "firmas": {"M1": {"metodo": "webauthn"}}});
+    almacen.guardar_borrador("organo_b", &segundo).await.unwrap();
+    assert_eq!(almacen.borrador("organo_b").await.unwrap(), Some(segundo));
+    // Cada órgano tiene el suyo.
+    assert_eq!(almacen.borrador("organo_c").await.unwrap(), None);
+    almacen.borrar_borrador("organo_b").await.unwrap();
+    assert_eq!(almacen.borrador("organo_b").await.unwrap(), None);
+    // Borrar lo que no está no es un error.
+    almacen.borrar_borrador("organo_b").await.unwrap();
 }
 
 /// 6. El registro de un órgano: `asunto` es `null` y no lleva reglas.

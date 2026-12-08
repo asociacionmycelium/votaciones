@@ -148,7 +148,7 @@ async fn paso<A: Almacen, S: Sellador>(
 
     // 1. El sello de la apertura
     if !leidas.sellado("apertura") {
-        sellar(almacen, sellador, organo, asunto, "apertura", &fecha).await?;
+        sellar(almacen, sellador, organo, Some(asunto), "apertura", &fecha).await?;
         avance.hecho.push("sello apertura".into());
         return Ok(true);
     }
@@ -176,7 +176,15 @@ async fn paso<A: Almacen, S: Sellador>(
                 )
                 .await?;
                 avance.hecho.push(descripcion(&cabecera));
-                sellar(almacen, sellador, organo, asunto, "fin_procedimiento_escrito", &fecha).await?;
+                sellar(
+                    almacen,
+                    sellador,
+                    organo,
+                    Some(asunto),
+                    "fin_procedimiento_escrito",
+                    &fecha,
+                )
+                .await?;
                 avance.hecho.push("sello fin_procedimiento_escrito".into());
                 return Ok(true);
             }
@@ -419,7 +427,7 @@ async fn paso_del_acta<A: Almacen, S: Sellador>(
             .collect();
         let firmada = papeles.contains("levanta") && (reglas.acta.visa.is_none() || papeles.contains("visa"));
         if firmada {
-            sellar(almacen, sellador, organo, asunto, "acta_visada", fecha).await?;
+            sellar(almacen, sellador, organo, Some(asunto), "acta_visada", fecha).await?;
             avance.hecho.push("sello acta_visada".into());
             return Ok(true);
         }
@@ -562,7 +570,7 @@ async fn cerrar<A: Almacen, S: Sellador>(
     let contenido = cierre_propuesto(&bytes, &config.confianza, ronda).map_err(|m| Rechazo::Acto(vec![m]))?;
     let cabecera = escribir(almacen, config, organo, asunto, "cierre", &contenido, None, fecha).await?;
     avance.hecho.push(descripcion(&cabecera));
-    sellar(almacen, sellador, organo, asunto, "cierre", fecha).await?;
+    sellar(almacen, sellador, organo, Some(asunto), "cierre", fecha).await?;
     avance.hecho.push("sello cierre".into());
     Ok((cabecera, contenido))
 }
@@ -616,7 +624,7 @@ async fn abrir_votacion<A: Almacen, S: Sellador>(
     )
     .await?;
     avance.hecho.push(descripcion(&cabecera));
-    sellar(almacen, sellador, organo, asunto, "apertura_votacion", fecha).await?;
+    sellar(almacen, sellador, organo, Some(asunto), "apertura_votacion", fecha).await?;
     avance.hecho.push("sello apertura_votacion".into());
     Ok(cabecera)
 }

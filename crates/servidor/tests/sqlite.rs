@@ -49,6 +49,12 @@ async fn registro_del_organo() {
     comun::registro_del_organo(&dir.sqlite()).await;
 }
 
+#[tokio::test]
+async fn borrador_de_la_constitucion() {
+    let dir = Directorio::nuevo();
+    comun::borrador_de_la_constitucion(&dir.sqlite()).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn entradas_a_la_vez() {
     let dir = Directorio::nuevo();
@@ -204,4 +210,43 @@ async fn sellado_con_pocos_calendarios() {
 async fn sellado_con_respuestas_que_no_valen() {
     let dir = Directorio::nuevo();
     comun::sellado::respuestas_que_no_valen(dir.sqlite()).await;
+}
+
+#[test]
+fn la_clave_de_la_instancia_es_la_del_ejemplo() {
+    // aws-lc-rs saca de la semilla del ejemplo la misma clave pública que
+    // escribieron cryptography y dilithium-py en la constitución, y que
+    // ml-dsa verifica (D32).
+    let organo: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(comun::ejemplos().join("v1-organo.json")).unwrap()).unwrap();
+    let en_el_ejemplo = &organo["entradas"][0]["contenido"]["acto"]["clave_instancia"];
+    assert_eq!(&comun::clave().json(), en_el_ejemplo);
+}
+
+#[test]
+fn la_clave_de_la_instancia_se_crea_y_se_lee() {
+    let dir = comun::Directorio::nuevo();
+    let ruta = dir.0.join("clave.key");
+    let creada = votaciones_servidor::ClaveInstancia::crear(&ruta).unwrap();
+    let leida = votaciones_servidor::ClaveInstancia::leer(&ruta).unwrap();
+    assert_eq!(creada.id(), leida.id());
+    assert_eq!(leida.publica().len(), 2592);
+    // No sobrescribe una que ya existe.
+    assert!(votaciones_servidor::ClaveInstancia::crear(&ruta).is_err());
+    // Ni lee una que pueden leer otros usuarios.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&ruta, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let error = votaciones_servidor::ClaveInstancia::leer(&ruta).unwrap_err();
+        assert!(error.contains("la pueden leer otros usuarios"), "{error}");
+    }
+    let falta = votaciones_servidor::ClaveInstancia::leer(&dir.0.join("no-esta.key")).unwrap_err();
+    assert!(falta.contains("--clave-nueva"), "{falta}");
+}
+
+#[tokio::test]
+async fn constitucion_asincrona() {
+    let dir = Directorio::nuevo();
+    comun::extremo::constitucion_asincrona(dir.sqlite()).await;
 }

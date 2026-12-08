@@ -56,6 +56,7 @@ con_postgres!(rechaza_lo_que_rompe_la_cadena, |a| {
     comun::rechaza_lo_que_rompe_la_cadena(&*a)
 });
 con_postgres!(registro_del_organo, |a| comun::registro_del_organo(&*a));
+con_postgres!(borrador_de_la_constitucion, |a| comun::borrador_de_la_constitucion(&*a));
 con_postgres!(entradas_a_la_vez, |a| comun::entradas_a_la_vez(a));
 con_postgres!(aceptar_el_ejemplo_v1, |a| comun::aceptar_el_ejemplo(&*a, "v1-a1"));
 con_postgres!(aceptar_el_ejemplo_v2, |a| comun::aceptar_el_ejemplo(&*a, "v2-a1"));
@@ -80,6 +81,7 @@ con_postgres!(las_cabeceras_no_se_cambian, |a| async move {
     );
 });
 con_postgres!(extremo_a_extremo, |a| comun::extremo::extremo_a_extremo(a));
+con_postgres!(constitucion_asincrona, |a| comun::extremo::constitucion_asincrona(a));
 con_postgres!(
     empate_repite_la_votacion,
     |a| comun::extremo::empate_repite_la_votacion(a)

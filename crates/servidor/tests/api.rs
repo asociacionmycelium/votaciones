@@ -63,7 +63,7 @@ async fn preparado(dir: &Directorio) -> Arc<Estado<Sqlite>> {
     let original = comun::exportacion("v1-a1");
     let (i, _) = primer_voto(&original);
     comun::reproducir(&almacen, &config, &original, 0, i).await;
-    let mut estado = Estado::new(almacen, config);
+    let mut estado = Estado::new(almacen, config, comun::clave());
     estado.reloj = Arc::new(reloj_del_primer_voto);
     Arc::new(estado)
 }

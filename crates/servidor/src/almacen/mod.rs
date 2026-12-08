@@ -134,6 +134,17 @@ pub trait Almacen: Send + Sync {
         asunto: Option<&str>,
         n: i64,
     ) -> impl Future<Output = Resultado<bool>> + Send;
+
+    /// Guarda el borrador de la constitución de un órgano: el acto y las
+    /// firmas que han llegado (D33). Va fuera del registro, con los
+    /// contenidos, y se puede cambiar: sustituye al que hubiera.
+    fn guardar_borrador(&self, organo: &str, borrador: &Value) -> impl Future<Output = Resultado<()>> + Send;
+
+    /// El borrador de la constitución del órgano, si lo hay.
+    fn borrador(&self, organo: &str) -> impl Future<Output = Resultado<Option<Value>>> + Send;
+
+    /// Borra el borrador de la constitución del órgano, si lo hay.
+    fn borrar_borrador(&self, organo: &str) -> impl Future<Output = Resultado<()>> + Send;
 }
 
 /// Un almacenamiento compartido es un almacenamiento: así la API y otras
@@ -196,6 +207,18 @@ impl<A: Almacen> Almacen for std::sync::Arc<A> {
         n: i64,
     ) -> impl Future<Output = Resultado<bool>> + Send {
         (**self).borrar_contenido(organo, asunto, n)
+    }
+
+    fn guardar_borrador(&self, organo: &str, borrador: &Value) -> impl Future<Output = Resultado<()>> + Send {
+        (**self).guardar_borrador(organo, borrador)
+    }
+
+    fn borrador(&self, organo: &str) -> impl Future<Output = Resultado<Option<Value>>> + Send {
+        (**self).borrador(organo)
+    }
+
+    fn borrar_borrador(&self, organo: &str) -> impl Future<Output = Resultado<()>> + Send {
+        (**self).borrar_borrador(organo)
     }
 }
 
