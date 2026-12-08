@@ -13,7 +13,7 @@ Plataforma libre de deliberación, votación y acuerdos verificables para cualqu
 8. **Backlog (D8):** issues con una sola `prioridad-1..4` y épicas con sub-issues. Al empezar sin tarea, skill `revisar-backlog`; al terminar, skill `cerrar-sesion`.
 
 ## Estado a 08/12/2026
-Decisiones D1–D34 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo»; hechas #2–#6, #11, #12, #15, #16 y #19. Lo hecho en código:
+Decisiones D1–D35 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo»; hechas #2–#6, #11, #12, #15, #16 y #19. Lo hecho en código:
 - el núcleo en Rust (D20), en `crates/`:
   - el motor de reglas: el esquema, la semántica, el resultado con datos abstractos (D22) y los plazos;
   - el verificador `votaciones-verificar`, con los niveles 1 y 2. Pasa `v1-a1.json` y `v2-a1.json` y detecta las 17 manipulaciones con el mismo primer fallo que el script de Python;
@@ -51,6 +51,12 @@ Decisiones D1–D34 y requisitos R1–R20. Backlog: épica #1 «Primera prueba d
   - los tests usan un calendario falso en memoria (`tests/comun/calendario.rs`) y no salen a la red;
   - **#19, cerrada:** una prueba real (un `c` aleatorio enviado el 07/12/2026) confirmada en los bloques 979161 y 979162, completada por el servidor y por `ots upgrade`, con las raíces comparadas con la cabecera en dos exploradores, es un vector de `crates/registro/tests/sellos_ots.rs` (`tests/datos/`). El servidor guarda el camino de cada calendario; `ots upgrade` descarta el que llega a un bloque que ya tiene: valen las dos. `ots verify` necesita un nodo de Bitcoin;
 - serde_json 1.0.157, por RUSTSEC-2026-0649 y -0650 (06/12/2026);
+- **la imagen del servidor (D35, primer trozo de #22)**, en `imagen/`:
+  - `imagen/Dockerfile` para amd64 y arm64, sobre `distroless/cc-debian13:nonroot` (uid 65532, con los certificados raíz que usa el cliente de OpenTimestamps), con las bases fijadas por digest. La página se construye en x86_64 con `construir.sh --comprobar`: si no da su hash, la imagen no sale. El servidor se compila en cruzado a arm64 (`gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross`, `AWS_LC_SYS_USE_SYSTEM=0`), sin emular. **El digest de distroless cambia con cada actualización de Debian: se renueva a mano**;
+  - `imagen/probar.sh`, la prueba de humo del CI y de local: corre como nonroot, `/firmar` da el hash con `Repr-Digest` y `no-transform`, la API sin sesión da 401 y una clave legible por otros no arranca;
+  - `.github/workflows/imagen.yml`: prueba amd64 y compila arm64 en cada cambio, y en `main` publica `ghcr.io/asociacionmycelium/votaciones-servidor:sha-<7>` (pública), sin atestaciones. La primera es `sha-c1f2988`. El binario arm64 no se ha ejecutado aún: esta máquina no emula arm64;
+  - `/firmar` sale con `Cache-Control: no-cache, no-transform`. Una CDN lo respeta solo en parte: la guía dice qué apagar aparte;
+  - `docs/despliegue.md`, la guía genérica, y el ejemplo `crates/servidor/ejemplos/instancia-en-contenedor.yaml`. Con `fsGroup`, Kubernetes deja el secreto de la clave en 0440 y el servidor no arranca: initContainer a un `emptyDir` en memoria, o `defaultUser` desde 1.38;
 - **la página de verificación sin conexión (D30, #12)**, en `interfaz/`:
   - es un solo `verificar.html` con el verificador en WebAssembly dentro. Su CSP no la deja conectarse a nada, y da el mismo informe que `votaciones-verificar`;
   - **(#20)** explica el resultado en palabras sencillas, con «Qué hacer ahora», y separa los avisos que piden atención (a la vista) de los normales (plegados), cada tipo con su explicación (`CLASES_DE_AVISO` en `verificar/verificacion.js`). Un aviso que no conoce pide atención. «Sin prueba de sello» pide atención: con `sellado: ninguno` sale siempre;
@@ -68,11 +74,17 @@ Decisiones D1–D34 y requisitos R1–R20. Backlog: épica #1 «Primera prueba d
   - `firmar.html` va en `SHA256SUMS`, con `connect-src 'self'`. El servidor lleva `SHA256SUMS` dentro (`include_str!`) y no arranca con `interfaz.firmar` si la página no da su hash: **tras cambiar la página, hay que recompilar el servidor**. Sirve la CSP en la cabecera y el hash en `Repr-Digest`;
   - **la prueba en navegador** (`interfaz/tests/navegador.mjs`, job `navegador` del CI, unos 3 min): el programa del servidor y un Chrome sin ventana con un autenticador virtual de WebAuthn, por CDP con el WebSocket de Node y sin dependencias. Crea las passkeys, constituye el órgano (borrador y tres firmas por separado), abre el asunto citando el registro, vota, firma el acta, intenta un voto con la votación cerrada, descarga los cuatro ficheros, y la página de verificación da el registro por bueno con el registro del órgano y los recibos; el CI pasa lo descargado por `votaciones-verificar --organo --recibos`. En local, `CHROME=` apunta a un Chrome o Chromium (`interfaz/README.md`). Los tests de Node usan una passkey falsa de `node:crypto`.
 
-Hijas abiertas de #1: #13 (hechos el registro del órgano y los recibos de punta a punta: verificadores, servidor, las dos páginas y la exigencia de D33; quedan las altas y bajas de D25 y la rotación de la clave de la instancia), #14 (las passkeys ML-DSA esperan a los autenticadores), #20 (la experiencia de uso: queda probarlas con alguien que no las conozca) y #22 (desplegar la instancia de prueba: el código ya no la bloquea).
+Hijas abiertas de #1: #13 (hechos el registro del órgano y los recibos de punta a punta: verificadores, servidor, las dos páginas y la exigencia de D33; quedan las altas y bajas de D25 y la rotación de la clave de la instancia), #14 (las passkeys ML-DSA esperan a los autenticadores), #20 (la experiencia de uso: queda probarlas con alguien que no las conozca) y #22 (desplegar la instancia de prueba: hecha la imagen; quedan el sitio, el origen HTTPS, la configuración de dev y prod y la promoción por digest).
 
 Sueltas: #7 (contrato con transparencia, espera al primer acuerdo real), #8 (lo NO VERIFICADO), #9 (R19, votos fuera de la plataforma), #10 (R20, votantes que no son del órgano), #17 (adaptador de deliberación, D10), #18 (el acta en el libro de actas, R15), #21 (reducir el `.wasm`, que hace pesar cada página unos 5,4 MB), #23 (entrar por OIDC con el proveedor de identidad de la organización, R10) y #24 (el canal externo de los avisos, A8).
 
-**Siguiente paso:** #22, desplegar la instancia de prueba: la imagen reproducible, dónde va, el origen HTTPS con el proxy y la configuración (`operadores`, `sellado: opentimestamps`, la conservación y la clave de la instancia como secreto). Es lo que falta para la prueba de P-014 con los cargos de la primera organización.
+**Siguiente paso:** el segundo trozo de #22, con dos entornos (dev y prod):
+- los workflows `release-dev` y `release-prod`, copiados de los de transparencia (promoción por digest al repositorio GitOps, con los secretos `GITOPS_REPO` y `GITOPS_SSH_KEY`, que pone la persona);
+- lo que despliega la sesión que lleva la infraestructura (ver la memoria del repositorio): con el texto aprobado por la persona antes de enviarlo;
+- la aceptación en dev: un asunto inventado de la constitución al acta, verificado con `--organo --recibos`;
+- para P-014, en `documentos`: quien termina el TLS delante de la instancia ve qué acto firma cada seudónimo, y la Junta tiene que saberlo.
+
+Es lo que falta para la prueba de P-014 con los cargos de la primera organización.
 
 En paralelo: probar las dos páginas con alguien que no las conozca (#20), ahora con la constitución, y apuntar en #20 lo que salga. Después, las altas y bajas (D25) y la rotación de la clave en #13, #14 y OIDC (#23), con el proveedor de identidad de la primera organización.
 
