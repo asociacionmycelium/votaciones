@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 use votaciones_registro::formato::de_b64u;
-use votaciones_wasm::{hash_de_entrada, huella_del_acto, verificar_exportacion};
+use votaciones_wasm::{hash_de_entrada, huella_del_acto, reto_de_sesion_b64u, verificar_exportacion};
 
 fn ejemplos() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/registro/ejemplos")
@@ -82,4 +82,16 @@ fn verifica_como_el_programa() {
     assert!(!informe.verifica());
     // Un fichero de confianza que no vale es un error, no un informe.
     assert!(verificar_exportacion(&leer("v1-a1.json"), None, Some("{}"), None, None).is_err());
+}
+
+#[test]
+fn el_reto_de_sesion_tiene_su_propia_etiqueta() {
+    // D34: el mismo vector que `formato.rs` y `node.mjs`.
+    let nonce = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+    assert_eq!(
+        reto_de_sesion_b64u(nonce).unwrap(),
+        "Jj5K8PZkchBLRnO8y4vNbGz1QUnKlrM0xGgOJJjklIA"
+    );
+    assert!(reto_de_sesion_b64u("no es base64url!").is_err());
+    assert!(reto_de_sesion_b64u("AAEC").is_err());
 }

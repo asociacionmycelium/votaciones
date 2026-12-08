@@ -16,7 +16,7 @@ const raiz = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const web = join(raiz, "target/wasm/web");
 const ejemplos = join(raiz, "docs/registro/ejemplos");
 
-const { initSync, verificar, huellaActo, hashEntrada } = await import(join(web, "votaciones_wasm.js"));
+const { initSync, verificar, huellaActo, hashEntrada, retoDeSesion } = await import(join(web, "votaciones_wasm.js"));
 initSync({ module: readFileSync(join(web, "votaciones_wasm_bg.wasm")) });
 
 const leer = (nombre) => readFileSync(join(ejemplos, nombre));
@@ -106,6 +106,14 @@ test("el hash de cada entrada es el anterior de la siguiente (D31)", () => {
     }
   }
   assert.throws(() => hashEntrada("[1]"), /no es un objeto/);
+});
+
+test("el reto de sesión tiene su propia etiqueta (D34)", () => {
+  assert.equal(
+    retoDeSesion("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"),
+    "Jj5K8PZkchBLRnO8y4vNbGz1QUnKlrM0xGgOJJjklIA",
+  );
+  assert.throws(() => retoDeSesion("AAEC"), /32 bytes/);
 });
 
 test("lo que no vale da un error de JavaScript, no un pánico", () => {

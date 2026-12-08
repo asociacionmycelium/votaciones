@@ -6,16 +6,18 @@
 //! - `huellaActo`: la huella del acto que se va a firmar, que la interfaz
 //!   enseña y pasa como `challenge` a la passkey (A7);
 //! - `hashEntrada`: el hash de la cabecera de una entrada, con el que la
-//!   interfaz que firma saca la `apertura` y la `cabeza` del acto (D31).
+//!   interfaz que firma saca la `apertura` y la `cabeza` del acto (D31);
+//! - `retoDeSesion`: el `challenge` del inicio de sesión, con su propia
+//!   etiqueta para que nunca sea la huella de un acto (D34).
 //!
 //! Las funciones de Rust (`verificar_exportacion`, `huella_del_acto`,
-//! `hash_de_entrada`) no
+//! `hash_de_entrada`, `reto_de_sesion_b64u`) no
 //! dependen de JavaScript y se prueban en nativo. Los envoltorios de
 //! `#[wasm_bindgen]` solo convierten los tipos. Se construye con
 //! `crates/wasm/construir.sh` y se prueba en Node con `crates/wasm/tests/node.mjs`.
 
 use serde_json::Value;
-use votaciones_registro::formato::{b64u, hash_entrada, hex, huella_acto};
+use votaciones_registro::formato::{b64u, de_b64u, hash_entrada, hex, huella_acto, reto_de_sesion};
 use votaciones_registro::{Aportado, Confianza, Informe, verificar_con};
 use wasm_bindgen::prelude::*;
 
@@ -49,6 +51,16 @@ pub fn hash_de_entrada(cabecera_json: &str) -> Result<String, String> {
         return Err("la cabecera no es un objeto JSON".into());
     }
     hash_entrada(&cabecera).map_err(|e| e.0)
+}
+
+/// El `challenge` del inicio de sesión, en base64url, a partir del nonce que
+/// da el servidor, también en base64url (D34).
+pub fn reto_de_sesion_b64u(nonce_b64u: &str) -> Result<String, String> {
+    let nonce = de_b64u(nonce_b64u).ok_or("el nonce no es base64url")?;
+    if nonce.len() != 32 {
+        return Err("el nonce no tiene 32 bytes".into());
+    }
+    Ok(b64u(&reto_de_sesion(&nonce)))
 }
 
 /// Verifica una exportación con su acta, el fichero de confianza, la
@@ -158,4 +170,10 @@ pub fn huella_acto_js(acto: &str) -> Result<HuellaJs, JsError> {
 #[wasm_bindgen(js_name = hashEntrada)]
 pub fn hash_entrada_js(cabecera: &str) -> Result<String, JsError> {
     hash_de_entrada(cabecera).map_err(|e| JsError::new(&e))
+}
+
+/// El `challenge` del inicio de sesión, dado el nonce del servidor (D34).
+#[wasm_bindgen(js_name = retoDeSesion)]
+pub fn reto_de_sesion_js(nonce: &str) -> Result<String, JsError> {
+    reto_de_sesion_b64u(nonce).map_err(|e| JsError::new(&e))
 }

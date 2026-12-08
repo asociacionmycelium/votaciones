@@ -83,6 +83,24 @@ fn binario(v: &Value, clave: &str) -> Result<Vec<u8>, Fallo> {
 /// Passkey: `challenge` = huella del acto, origen y `rpIdHash` de la apertura,
 /// banderas UP y UV, y la firma con la clave pública del censo.
 pub fn verificar_webauthn(acto: &Value, firma: &Value, credencial: &Value, instancia: &Instancia) -> Result<(), Fallo> {
+    let huella = huella_acto(acto).map_err(|e| Fallo::new(e.0))?;
+    verificar_asercion(&huella, "la huella del acto", firma, credencial, instancia)
+}
+
+/// Una aserción WebAuthn sobre un `challenge` dado: el tipo, el `challenge`,
+/// el origen y el `rpIdHash` de la instancia, las banderas UP y UV, y la firma
+/// con la clave pública de la credencial. `que` dice qué es el `challenge`
+/// en el mensaje del fallo.
+///
+/// La usan los actos (con la huella del acto) y el inicio de sesión del
+/// servidor (con el reto de la sesión, D34).
+pub fn verificar_asercion(
+    challenge: &[u8],
+    que: &str,
+    firma: &Value,
+    credencial: &Value,
+    instancia: &Instancia,
+) -> Result<(), Fallo> {
     let client_data_bytes = binario(firma, "client_data_json")?;
     let client_data: Value =
         serde_json::from_slice(&client_data_bytes).map_err(|_| Fallo::new("clientDataJSON no es JSON"))?;
@@ -90,9 +108,8 @@ pub fn verificar_webauthn(acto: &Value, firma: &Value, credencial: &Value, insta
     if client_data.get("type").and_then(Value::as_str) != Some("webauthn.get") {
         return Err(Fallo::new("clientDataJSON no es de tipo webauthn.get"));
     }
-    let huella = huella_acto(acto).map_err(|e| Fallo::new(e.0))?;
-    if client_data.get("challenge").and_then(Value::as_str) != Some(b64u(&huella).as_str()) {
-        return Err(Fallo::new("el challenge no es la huella del acto"));
+    if client_data.get("challenge").and_then(Value::as_str) != Some(b64u(challenge).as_str()) {
+        return Err(Fallo::new(format!("el challenge no es {que}")));
     }
     if client_data.get("origin").and_then(Value::as_str) != Some(instancia.origen) {
         return Err(Fallo::new("origen distinto del de la apertura"));

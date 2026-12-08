@@ -14,6 +14,9 @@ pub const ETIQUETA_CONTENIDO: &str = "votaciones/v1/contenido";
 pub const ETIQUETA_ACTO: &str = "votaciones/v1/acto";
 /// Etiqueta del compromiso que se sella.
 pub const ETIQUETA_SELLO: &str = "votaciones/v1/sello";
+/// Etiqueta del reto de inicio de sesión (D34). Es distinta de la del acto:
+/// una aserción de inicio de sesión nunca vale como firma de un acto (A14).
+pub const ETIQUETA_SESION: &str = "votaciones/v1/sesion";
 
 /// Un valor que no se puede serializar en el JSON canónico del registro.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +136,12 @@ pub fn huella_acto(acto: &Value) -> Result<[u8; 32], NoCanonico> {
     Ok(h(ETIQUETA_ACTO, &[&jcs(acto)?]))
 }
 
+/// Reto de inicio de sesión: `H("votaciones/v1/sesion", nonce)`. Es el
+/// `challenge` que firma la passkey al entrar (D34).
+pub fn reto_de_sesion(nonce: &[u8]) -> [u8; 32] {
+    h(ETIQUETA_SESION, &[nonce])
+}
+
 /// Compromiso que se sella: `H("votaciones/v1/sello", nonce ‖ cabeza)`.
 pub fn compromiso_sello(nonce: &[u8], cabeza: &[u8]) -> String {
     hex(&h(ETIQUETA_SELLO, &[nonce, cabeza]))
@@ -197,6 +206,17 @@ mod tests {
     fn jcs_rechaza_decimales_y_claves_no_ascii() {
         assert!(jcs(&json!({"a": 0.5})).is_err());
         assert!(jcs(&json!({"año": 1})).is_err());
+    }
+
+    #[test]
+    fn el_reto_de_sesion_no_es_la_huella_de_un_acto() {
+        // Vector fijo: la interfaz (`retoDeSesion`) tiene que dar lo mismo.
+        let nonce: Vec<u8> = (0u8..32).collect();
+        assert_eq!(
+            hex(&reto_de_sesion(&nonce)),
+            "263e4af0f66472104b4673bccb8bcd6c6cf54149ca96b334c4680e2498e49480"
+        );
+        assert_ne!(reto_de_sesion(&nonce), h(ETIQUETA_ACTO, &[&nonce]));
     }
 
     #[test]
