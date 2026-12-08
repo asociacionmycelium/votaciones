@@ -128,6 +128,21 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 <p class="entrada">Aquí se constituye el órgano, se abren sus asuntos y se firma en ellos. Antes de pedir la firma a tu passkey, esta página te enseña el acto que vas a firmar y su huella. La huella la calcula aquí el núcleo en WebAssembly, no el servidor. Después, la página vuelve a leer el registro del asunto, lo verifica y te dice si lo registrado es lo que firmaste.</p>
 <p id="estado" role="status">Cargando el núcleo…</p>
 
+<section id="sesion" aria-label="Tu sesión">
+<p class="dato" id="sesion-quien">Para ver el órgano y firmar en él, entra con tu passkey. Al entrar, tu passkey firma un reto de la instancia, que no es ningún acto.</p>
+<div id="entrar">
+<p><label for="entrar-con">Con qué passkey</label><br><select id="entrar-con"></select></p>
+<p><button type="button" class="principal" id="boton-entrar">Entrar con mi passkey</button></p>
+</div>
+<p><button type="button" id="boton-salir" hidden>Salir</button></p>
+</section>
+
+<section id="novedades" hidden>
+<h2>Desde tu última visita</h2>
+<p class="dato" id="novedades-intro"></p>
+<ul class="lista-censo" id="novedades-lista"></ul>
+</section>
+
 <section id="asunto" aria-label="El asunto" hidden>
 <h2 id="titulo-asunto">El asunto</h2>
 <p class="dato" id="datos-asunto"></p>
@@ -143,7 +158,7 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 <p><label for="constituir-quien">Quién firma</label><br><select id="constituir-quien"></select></p>
 <p><button type="button" id="boton-constitucion">Preparar mi firma</button></p>
 </div>
-<details class="plegado" id="constituir-nuevo">
+<details class="plegado" id="constituir-nuevo" hidden>
 <summary>Preparar el borrador</summary>
 <p class="dato" id="constituir-aviso"></p>
 <p class="dato">Cada miembro crea su passkey en esta página («Crear mi passkey», abajo) y te manda lo que le da. Pega aquí lo de cada uno, en su fila.</p>
@@ -199,6 +214,13 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 <textarea id="abrir-pegado" spellcheck="false"></textarea>
 <p><button type="button" id="boton-abrir-pegado">Preparar la apertura pegada</button></p>
 </details>
+</section>
+
+<section id="propuesta" hidden>
+<h2>Enviar la propuesta</h2>
+<p class="entrada">Mientras no haya herramienta de deliberación, quien opera la instancia envía aquí el texto de la propuesta. Queda en el registro del asunto con el origen «manual», y la votación se abre sobre la última versión.</p>
+<p><label for="propuesta-texto">El texto de la propuesta</label><br><textarea id="propuesta-texto" spellcheck="true"></textarea></p>
+<p><button type="button" id="boton-propuesta">Enviar la propuesta</button></p>
 </section>
 
 <section id="preparar" hidden>
@@ -264,7 +286,7 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 
 <details id="alta">
 <summary>Crear mi passkey</summary>
-<p class="entrada">Crea una passkey para esta instancia y manda lo que te da a quien prepara la constitución del órgano, por correo o por mensaje. Es tu seudónimo con tu clave pública: no da acceso a nada. La passkey se queda en tu dispositivo.</p>
+<p class="entrada">Crea una passkey para esta instancia y manda lo que te da a quien prepara la constitución del órgano, por correo o por mensaje. Es tu seudónimo con tu clave pública: no da acceso a nada. La passkey se queda en tu dispositivo. Cuando estés en el borrador o en el órgano, entras con ella.</p>
 <p><label for="seudonimo">Tu seudónimo en el órgano</label><br><input type="text" id="seudonimo" autocomplete="off"></p>
 <p><button type="button" id="boton-alta">Crear la passkey</button></p>
 <pre class="acto" id="credencial" hidden></pre>

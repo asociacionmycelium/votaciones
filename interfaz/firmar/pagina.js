@@ -6,6 +6,11 @@
 // lo envía y vuelve a leer la exportación para verificarla y buscar el acto
 // firmado, y guarda en el navegador el recibo que da la instancia (D17).
 //
+// Antes de nada, quien la usa entra con su passkey: firma un reto de la
+// instancia con su propia etiqueta, que no es nunca la huella de un acto (D34,
+// A14). Al entrar, enseña lo nuevo en el registro del órgano desde la última
+// visita, que guarda este navegador (A8).
+//
 // Si el órgano no está constituido, prepara el borrador de la constitución y
 // cada miembro lo firma cuando quiere (D33). Si está constituido y el asunto
 // no está abierto, arma la apertura con un formulario: cita el registro del
@@ -14,7 +19,7 @@
 // interfaz/ensamblar.py quita las líneas de import y junta este fichero con el
 // pegamento de wasm-bindgen, verificar/verificacion.js y firma.js en un solo
 // módulo.
-import { initSync, verificar, huellaActo, hashEntrada } from "votaciones-wasm";
+import { initSync, verificar, huellaActo, hashEntrada, retoDeSesion } from "votaciones-wasm";
 import { bytesDeBase64, informeDe, sha256Hex } from "../verificar/verificacion.js";
 import {
   ACTOS_DE_MIEMBRO,
@@ -27,6 +32,7 @@ import {
   camposDe,
   constitucionDesdeFormulario,
   credencialDe,
+  cuerpoDeEntrada,
   duracionLegible,
   entradaConHuella,
   envioDeAlta,
@@ -38,10 +44,13 @@ import {
   leerEnvioDeAlta,
   mensajeDePasskey,
   mensajeDeRechazo,
+  novedadesDelRegistro,
   passkeysDe,
   peticionDeAlta,
+  peticionDeEntrada,
   peticionDeFirma,
   plazosMinimosDe,
+  recordarPasskey,
   resumenDeActo,
   textoDeVersion,
   ultimaDeTipo,
@@ -52,6 +61,8 @@ import {
  * @typedef {import("./firma.js").HuellaDeActo} HuellaDeActo
  * @typedef {import("./firma.js").ActoDeMiembro} ActoDeMiembro
  * @typedef {import("./firma.js").InfoOrgano} InfoOrgano
+ * @typedef {import("./firma.js").PasskeyRecordada} PasskeyRecordada
+ * @typedef {{ credencial: string, operador: boolean, organos: { organo: string, miembro: string, constituido: boolean }[] }} Sesion
  */
 
 const nucleoFirma = { huellaActo, hashEntrada };
@@ -73,6 +84,8 @@ const parametros = new URLSearchParams(location.search);
 const organo = parametros.get("organo") ?? "";
 const asunto = parametros.get("asunto") ?? "";
 
+/** Quién ha entrado: `GET /v1/sesion`. @type {Sesion | null} */
+let sesionActual = null;
 /** @type {Json | null} */
 let exportacionActual = null;
 /** @type {{ texto: string, sha: string, bytes: Uint8Array } | null} */
@@ -129,6 +142,21 @@ function mensajeDe(e) {
   return e instanceof Error ? e.message : String(e);
 }
 
+/**
+ * Una petición a la instancia. Si responde 401, la sesión ha caducado: la
+ * página vuelve a pedir que se entre.
+ * @param {string} ruta
+ * @param {RequestInit} [opciones]
+ */
+async function api(ruta, opciones = {}) {
+  const r = await fetch(ruta, { cache: "no-store", ...opciones });
+  if (r.status === 401 && sesionActual) {
+    sesionActual = null;
+    pintarSesion();
+  }
+  return r;
+}
+
 /** @param {string} final_ */
 function rutaApi(final_) {
   return `/v1/organos/${encodeURIComponent(organo)}/asuntos/${encodeURIComponent(asunto)}/${final_}`;
@@ -144,16 +172,16 @@ function rutaOrgano(final_) {
  * @returns {Promise<{ json: Json, bytes: Uint8Array } | null>}
  */
 async function leerExportacion() {
-  const r = await fetch(rutaApi("exportacion"), { cache: "no-store" });
+  const r = await api(rutaApi("exportacion"));
   if (r.status === 404) return null;
-  if (!r.ok) throw new Error(`la instancia responde ${r.status} a la exportación`);
+  if (!r.ok) throw new Error(mensajeDeRechazo(r.status, await r.json().catch(() => null)));
   const bytes = new Uint8Array(await r.arrayBuffer());
   return { json: JSON.parse(new TextDecoder().decode(bytes)), bytes };
 }
 
 /** El acta del asunto, si la hay, con su SHA-256 calculado aquí. */
 async function leerActa() {
-  const r = await fetch(rutaApi("acta"), { cache: "no-store" });
+  const r = await api(rutaApi("acta"));
   if (!r.ok) return null;
   const bytes = new Uint8Array(await r.arrayBuffer());
   return { texto: new TextDecoder().decode(bytes), sha: await sha256Hex(bytes), bytes };
@@ -164,7 +192,7 @@ async function leerActa() {
  * aquí, del YAML.
  */
 async function leerOrgano() {
-  const r = await fetch(rutaOrgano(""), { cache: "no-store" });
+  const r = await api(rutaOrgano(""));
   const cuerpo = await r.json().catch(() => null);
   if (!r.ok) throw new Error(mensajeDeRechazo(r.status, cuerpo));
   const info = /** @type {InfoOrgano} */ (cuerpo);
@@ -173,7 +201,7 @@ async function leerOrgano() {
 
 /** Cómo va la constitución: el borrador, quién ha firmado y quién falta. */
 async function leerConstitucion() {
-  const r = await fetch(rutaOrgano("constitucion"), { cache: "no-store" });
+  const r = await api(rutaOrgano("constitucion"));
   const cuerpo = await r.json().catch(() => null);
   if (!r.ok) throw new Error(mensajeDeRechazo(r.status, cuerpo));
   return cuerpo;
@@ -184,9 +212,9 @@ async function leerConstitucion() {
  * @returns {Promise<{ json: Json, bytes: Uint8Array } | null>}
  */
 async function leerRegistroOrgano() {
-  const r = await fetch(rutaOrgano("registro"), { cache: "no-store" });
+  const r = await api(rutaOrgano("registro"));
   if (r.status === 404) return null;
-  if (!r.ok) throw new Error(`la instancia responde ${r.status} al registro del órgano`);
+  if (!r.ok) throw new Error(mensajeDeRechazo(r.status, await r.json().catch(() => null)));
   const bytes = new Uint8Array(await r.arrayBuffer());
   return { json: JSON.parse(new TextDecoder().decode(bytes)), bytes };
 }
@@ -200,6 +228,202 @@ async function recargar() {
   pintarConstitucion();
   pintarAsunto();
   pintarTipos();
+}
+
+// ---------------------------------------------------------------------------
+// La sesión (D34) y lo nuevo desde la última visita (A8).
+
+/** El seudónimo de quien ha entrado en este órgano, o "". */
+function miMiembro() {
+  return sesionActual?.organos.find((o) => o.organo === organo)?.miembro ?? "";
+}
+
+const CLAVE_PASSKEYS = "votaciones/passkeys";
+
+/** Las passkeys de esta instancia que recuerda el navegador. @returns {PasskeyRecordada[]} */
+function passkeysRecordadas() {
+  try {
+    const lista = JSON.parse(localStorage.getItem(CLAVE_PASSKEYS) ?? "[]");
+    return Array.isArray(lista)
+      ? lista.filter((p) => p && typeof p.id === "string" && p.id !== "" && typeof p.miembro === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Recuerda una passkey en el navegador: solo su id y el seudónimo, que no
+ * dan acceso a nada.
+ * @param {PasskeyRecordada} passkey
+ */
+function recordar(passkey) {
+  try {
+    localStorage.setItem(CLAVE_PASSKEYS, JSON.stringify(recordarPasskey(passkeysRecordadas(), passkey)));
+  } catch {
+    // Sin almacenamiento: se entra con una passkey descubrible.
+  }
+}
+
+/** Las passkeys que se ofrecen para entrar, en el desplegable. */
+function pintarPasskeysParaEntrar() {
+  const quien = elementoFirma("entrar-con", HTMLSelectElement);
+  const otra = /** @type {HTMLOptionElement} */ (crear("option", "Otra passkey de este dispositivo"));
+  otra.value = "";
+  quien.replaceChildren(
+    ...passkeysRecordadas().map((p) => {
+      const o = /** @type {HTMLOptionElement} */ (crear("option", p.miembro || p.id));
+      o.value = p.id;
+      return o;
+    }),
+    otra,
+  );
+}
+
+/** Esconde lo que no se puede ver sin sesión. */
+function esconderSinSesion() {
+  for (const id of ["asunto", "constituir", "ir", "abrir", "propuesta", "preparar", "revisar", "descargas", "novedades"]) {
+    elementoFirma(id, HTMLElement).hidden = true;
+  }
+}
+
+/** Quién ha entrado, o el botón para entrar. */
+function pintarSesion() {
+  const texto = elementoFirma("sesion-quien", HTMLElement);
+  elementoFirma("entrar", HTMLElement).hidden = Boolean(sesionActual);
+  elementoFirma("boton-salir", HTMLButtonElement).hidden = !sesionActual;
+  if (!sesionActual) {
+    texto.textContent =
+      "Para ver el órgano y firmar en él, entra con tu passkey. Al entrar, tu passkey firma un reto de la instancia, que no es ningún acto.";
+    pintarPasskeysParaEntrar();
+    esconderSinSesion();
+    return;
+  }
+  const yo = miMiembro();
+  const partes = [];
+  if (yo) partes.push(`Has entrado como ${yo} en el órgano ${organo}.`);
+  else if (sesionActual.operador) {
+    partes.push("Has entrado como quien opera la instancia: subes el borrador de la constitución y envías la propuesta, pero no firmas en el órgano.");
+  } else partes.push(`Has entrado, pero tu passkey no es de ningún miembro del órgano ${organo}.`);
+  if (yo && sesionActual.operador) partes.push("También operas la instancia.");
+  texto.textContent = partes.join(" ");
+}
+
+/**
+ * Quién ha entrado, según la instancia, o null si no hay sesión.
+ * @returns {Promise<Sesion | null>}
+ */
+async function leerSesion() {
+  const r = await fetch("/v1/sesion", { cache: "no-store" });
+  if (r.status === 401) return null;
+  const cuerpo = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(mensajeDeRechazo(r.status, cuerpo));
+  return /** @type {Sesion} */ (cuerpo);
+}
+
+/** Entra con la passkey: un reto de la instancia, su firma y la cookie. */
+async function entrar() {
+  avisar("Pidiendo un reto a la instancia…");
+  const r = await api("/v1/sesion/reto", { method: "POST" });
+  const c = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(mensajeDeRechazo(r.status, c));
+  const nonce = String(c?.nonce ?? "");
+  const reto = retoDeSesion(nonce);
+  const elegida = elementoFirma("entrar-con", HTMLSelectElement).value;
+  avisar("Esperando a tu passkey…");
+  let asercion;
+  try {
+    asercion = await navigator.credentials.get({ publicKey: peticionDeEntrada(reto, location.hostname, elegida ? [elegida] : []) });
+  } catch (e) {
+    throw new Error(mensajeDePasskey(e));
+  }
+  if (!(asercion instanceof PublicKeyCredential)) throw new Error("la passkey no ha respondido");
+  const cuerpo = cuerpoDeEntrada(/** @type {any} */ (asercion), nonce, reto, location.origin);
+  const respuesta = await api("/v1/sesion", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(cuerpo),
+  });
+  const quien = await respuesta.json().catch(() => null);
+  if (!respuesta.ok) throw new Error(mensajeDeRechazo(respuesta.status, quien));
+  sesionActual = /** @type {Sesion} */ (quien);
+  const anterior = passkeysRecordadas().find((p) => p.id === cuerpo.credencial);
+  recordar({ id: cuerpo.credencial, miembro: miMiembro() || anterior?.miembro || (sesionActual.operador ? "quien opera" : "") });
+  pintarSesion();
+  await cargar();
+}
+
+async function salir() {
+  await api("/v1/sesion", { method: "DELETE" });
+  sesionActual = null;
+  preparado = null;
+  pintarSesion();
+  elementoFirma("resultado", HTMLElement).hidden = true;
+  avisar("Has salido. Para volver, entra con tu passkey.");
+}
+
+/**
+ * Lo nuevo en el registro del órgano desde la última visita de quien ha
+ * entrado. La última visita la guarda este navegador, no la instancia, que
+ * podría mentir sobre ella (A8).
+ */
+async function pintarNovedades() {
+  const seccion = elementoFirma("novedades", HTMLElement);
+  const registro = sesionActual && organoActual?.info.registro_organo ? await leerRegistroOrgano() : null;
+  if (!registro || !sesionActual) {
+    seccion.hidden = true;
+    return;
+  }
+  const clave = `votaciones/visto/${organo}/${sesionActual.credencial}`;
+  let vista = null;
+  try {
+    const guardada = localStorage.getItem(clave);
+    vista = guardada === null ? null : Number(guardada);
+  } catch {
+    // Sin almacenamiento: cada visita es la primera.
+  }
+  const { lineas, ultima } = novedadesDelRegistro(registro.json, vista);
+  const total = ultima + 1;
+  elementoFirma("novedades-intro", HTMLElement).textContent =
+    vista === null
+      ? `Es tu primera visita desde este navegador. El registro del órgano tiene ${total === 1 ? "una entrada" : `${total} entradas`}:`
+      : lineas.length === 0
+        ? "No hay nada nuevo en el registro del órgano desde tu última visita."
+        : lineas.length === 1
+          ? "Hay una entrada nueva en el registro del órgano desde tu última visita:"
+          : `Hay ${lineas.length} entradas nuevas en el registro del órgano desde tu última visita:`;
+  elementoFirma("novedades-lista", HTMLElement).replaceChildren(...lineas.map((l) => crear("li", l)));
+  seccion.hidden = false;
+  try {
+    localStorage.setItem(clave, String(ultima));
+  } catch {
+    // Sin almacenamiento: no se recuerda.
+  }
+}
+
+/** La propuesta manual, de quien opera (D27, D34). */
+async function enviarPropuesta() {
+  const caja = elementoFirma("propuesta-texto", HTMLTextAreaElement);
+  const texto = caja.value.trim();
+  if (!texto) throw new Error("escribe el texto de la propuesta");
+  avisar("Enviando la propuesta…");
+  const respuesta = await api(rutaApi("propuesta"), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ texto }),
+  });
+  const cuerpo = await respuesta.json().catch(() => null);
+  if (!respuesta.ok) {
+    pintarRechazo(respuesta, cuerpo, "No enviada");
+    avisar("La instancia no ha registrado la propuesta.");
+    return;
+  }
+  caja.value = "";
+  await recargar();
+  pintarResultado(true, "Propuesta registrada", [
+    `La propuesta está en la entrada ${cuerpo?.cabecera?.n} del asunto, con el origen «manual». La votación se abre sobre la última versión.`,
+  ]);
+  avisar("Propuesta registrada.");
 }
 
 // ---------------------------------------------------------------------------
@@ -265,6 +489,8 @@ function pintarAsunto() {
   elementoFirma("ir", HTMLElement).hidden = !constituido || Boolean(asunto);
   elementoFirma("asunto", HTMLElement).hidden = !asunto;
   elementoFirma("abrir", HTMLElement).hidden = Boolean(exp) || !asunto || !constituido;
+  elementoFirma("propuesta", HTMLElement).hidden = !exp || !sesionActual?.operador;
+  elementoFirma("constituir-nuevo", HTMLDetailsElement).hidden = !sesionActual?.operador;
   elementoFirma("preparar", HTMLElement).hidden = !exp;
   elementoFirma("descargas", HTMLElement).hidden = !exp && !constituido;
   elementoFirma("boton-descargar-exportacion", HTMLButtonElement).hidden = !exp;
@@ -296,7 +522,10 @@ function pintarAsunto() {
       return o;
     }),
   );
-  if (elegido) miembros.value = elegido;
+  const censo = (apertura.censo ?? []).map((/** @type {Json} */ m) => m.miembro);
+  // Quien ha entrado firma como sí mismo; si no es del censo, lo que había.
+  if (censo.includes(miMiembro())) miembros.value = miMiembro();
+  else if (elegido) miembros.value = elegido;
 }
 
 /** El borrador de la constitución, quién ha firmado y quién falta. */
@@ -328,7 +557,8 @@ function pintarConstitucion() {
       return o;
     }),
   );
-  if (faltan.includes(elegido)) quien.value = elegido;
+  if (faltan.includes(miMiembro())) quien.value = miMiembro();
+  else if (faltan.includes(elegido)) quien.value = elegido;
 }
 
 function pintarTipos() {
@@ -501,7 +731,8 @@ function pintarCensoDeApertura() {
       return o;
     }),
   );
-  if (seudonimos.includes(elegido)) quien.value = elegido;
+  if (seudonimos.includes(miMiembro())) quien.value = miMiembro();
+  else if (seudonimos.includes(elegido)) quien.value = elegido;
 }
 
 /**
@@ -716,7 +947,7 @@ function pintarRechazo(respuesta, cuerpo, titular) {
  */
 async function subirBorrador(acto) {
   avisar("Subiendo el borrador…");
-  const respuesta = await fetch(rutaOrgano("constitucion"), {
+  const respuesta = await api(rutaOrgano("constitucion"), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ acto }),
@@ -779,7 +1010,7 @@ async function firmar() {
   const firma = firmaDe(/** @type {any} */ (credencial), huella, origen);
   avisar("Enviando la firma…");
   const constitucion = accion === "constitucion";
-  const respuesta = await fetch(constitucion ? rutaOrgano("constitucion/firmas") : rutaApi("actos"), {
+  const respuesta = await api(constitucion ? rutaOrgano("constitucion/firmas") : rutaApi("actos"), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(constitucion ? { miembro, firma } : { acto, firma }),
@@ -917,6 +1148,8 @@ async function darDeAlta() {
   }
   if (!(alta instanceof PublicKeyCredential)) throw new Error("no se ha creado la passkey");
   const envio = envioDeAlta(seudonimo, credencialDe(/** @type {any} */ (alta)));
+  recordar({ id: alta.id, miembro: seudonimo });
+  if (!sesionActual) pintarPasskeysParaEntrar();
   const salida = elementoFirma("credencial", HTMLElement);
   salida.textContent = JSON.stringify(envio, null, 2);
   salida.hidden = false;
@@ -974,6 +1207,9 @@ async function empezar() {
   alPulsar("boton-preparar-constitucion", prepararConstitucion);
   alPulsar("boton-constitucion", prepararFirmaDeConstitucion);
   alPulsar("boton-ir", irAlAsunto);
+  alPulsar("boton-entrar", entrar);
+  alPulsar("boton-salir", salir);
+  alPulsar("boton-propuesta", enviarPropuesta);
   alPulsar("boton-anadir-miembro", () => {
     if (!organoActual) return;
     elementoFirma("constituir-composicion", HTMLElement).append(filaDeMiembro(organoActual.info));
@@ -991,7 +1227,24 @@ async function empezar() {
     return;
   }
   try {
+    sesionActual = await leerSesion();
+  } catch (e) {
+    avisar(`No se ha podido hablar con la instancia: ${mensajeDe(e)}`);
+    return;
+  }
+  pintarSesion();
+  if (!sesionActual) {
+    avisar("Entra con tu passkey para ver el órgano.");
+    return;
+  }
+  await cargar();
+}
+
+/** Lee el órgano y el asunto con la sesión abierta, y lo pinta todo. */
+async function cargar() {
+  try {
     await recargar();
+    await pintarNovedades();
     const constituido = Boolean(organoActual?.info.registro_organo);
     avisar(
       !constituido

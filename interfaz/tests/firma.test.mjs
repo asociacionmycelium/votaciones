@@ -29,14 +29,18 @@ import {
   bytesDeBase64url,
   camposDe,
   credencialDe,
+  cuerpoDeEntrada,
   entradaConHuella,
   fechaDeActo,
   firmaDe,
   huellaDe,
   instanciaDe,
   passkeysDe,
+  novedadesDelRegistro,
   peticionDeAlta,
+  peticionDeEntrada,
   peticionDeFirma,
+  recordarPasskey,
   textoDeVersion,
 } from "../firmar/firma.js";
 
@@ -44,7 +48,7 @@ const raiz = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const web = join(raiz, "target/wasm/web");
 const ejemplos = join(raiz, "docs/registro/ejemplos");
 
-const { initSync, huellaActo, hashEntrada } = await import(join(web, "votaciones_wasm.js"));
+const { initSync, huellaActo, hashEntrada, retoDeSesion } = await import(join(web, "votaciones_wasm.js"));
 initSync({ module: readFileSync(join(web, "votaciones_wasm_bg.wasm")) });
 const nucleo = { huellaActo, hashEntrada };
 
@@ -127,6 +131,8 @@ test("una passkey nueva da la credencial del censo, y su firma de un acto se com
   assert.deepEqual(alta.pubKeyCredParams, [{ type: "public-key", alg: -7 }]);
   assert.equal(alta.rp.id, rpId);
   assert.equal(alta.user.name, "M9");
+  // Descubrible, para entrar sin que el navegador recuerde su id (D34).
+  assert.equal(alta.authenticatorSelection?.residentKey, "required");
   assert.throws(() => peticionDeAlta(rpId, "M9", new Uint8Array(10)), /64 bytes/);
   const credencial = credencialDe(pk.alta);
   assert.deepEqual(Object.keys(credencial).sort(), ["alg", "clave_publica", "id", "metodo"]);
@@ -392,4 +398,79 @@ test("los rechazos de la instancia y los errores de la passkey, en palabras senc
   assert.match(mensajeDePasskey(error("NotAllowedError")), /se ha cancelado/);
   assert.match(mensajeDePasskey(error("SecurityError")), /https/);
   assert.match(mensajeDePasskey(new Error("otra cosa")), /otra cosa/);
+});
+
+test("entrar: la passkey firma el reto de la sesión, que no es la huella de ningún acto (D34, A14)", () => {
+  const origen = "https://votaciones.example";
+  const rpId = "votaciones.example";
+  const pk = passkeyFalsa(rpId);
+  const credencial = credencialDe(pk.alta);
+  // El mismo vector que formato.rs: H("votaciones/v1/sesion", nonce).
+  const nonce = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+  const reto = retoDeSesion(nonce);
+  assert.equal(reto, "Jj5K8PZkchBLRnO8y4vNbGz1QUnKlrM0xGgOJJjklIA");
+  assert.equal(base64url(sha256(Buffer.concat([Buffer.from("votaciones/v1/sesion\0"), Buffer.from(bytesDeBase64url(nonce))]))), reto);
+
+  const peticion = peticionDeEntrada(reto, rpId, [credencial.id]);
+  assert.equal(base64url(peticion.challenge), reto);
+  assert.equal(peticion.userVerification, "required");
+  assert.deepEqual(peticionDeEntrada(reto, rpId, []).allowCredentials, []);
+  const cuerpo = cuerpoDeEntrada(pk.obtener(peticion, origen), nonce, reto, origen);
+  assert.deepEqual(Object.keys(cuerpo).sort(), ["authenticator_data", "client_data_json", "credencial", "firma", "nonce"]);
+  assert.equal(cuerpo.nonce, nonce);
+  assert.equal(cuerpo.credencial, credencial.id);
+  // Lo que firmó la passkey no es la huella de un acto.
+  const acto = { formato: "votaciones/v1/acto", organo: "o", asunto: "a", tipo: "voto", miembro: "M9" };
+  assert.notEqual(huellaDe(nucleo, acto).challenge, reto);
+  // Otro reto u otro origen: la página no lo envía.
+  const otro = peticionDeEntrada(huellaDe(nucleo, acto).challenge, rpId, [credencial.id]);
+  assert.throws(() => cuerpoDeEntrada(pk.obtener(otro, origen), nonce, reto, origen), /otro reto/);
+  assert.throws(() => cuerpoDeEntrada(pk.obtener(peticion, "https://otra.example"), nonce, reto, origen), /otra\.example/);
+  assert.throws(() => retoDeSesion("AAEC"), /32 bytes/);
+});
+
+test("el navegador recuerda las passkeys sin repetir, la última primero", () => {
+  let lista = recordarPasskey([], { id: "a", miembro: "M1" });
+  lista = recordarPasskey(lista, { id: "b", miembro: "M2" });
+  lista = recordarPasskey(lista, { id: "a", miembro: "M1" });
+  assert.deepEqual(lista, [{ id: "a", miembro: "M1" }, { id: "b", miembro: "M2" }]);
+  assert.deepEqual(recordarPasskey(/** @type {any} */ ("no es una lista"), { id: "c", miembro: "" }), [{ id: "c", miembro: "" }]);
+  assert.deepEqual(recordarPasskey(/** @type {any} */ ([null, { id: 1 }]), { id: "c", miembro: "" }), [{ id: "c", miembro: "" }]);
+});
+
+test("lo nuevo en el registro del órgano desde la última visita (A8)", () => {
+  const registro = exportacion("v1-organo.json");
+  const primera = novedadesDelRegistro(registro, null);
+  assert.equal(primera.ultima, 2);
+  assert.equal(primera.lineas.length, 3);
+  assert.match(primera.lineas[0], /^Entrada 0, .*: el órgano quedó constituido, con M1, M2, M3\.$/);
+  assert.match(primera.lineas[1], /^Entrada 1, .*: se abrió el asunto A-1\.$/);
+  assert.match(primera.lineas[2], /^Entrada 2, .*: se cerró el asunto A-1\.$/);
+  assert.deepEqual(novedadesDelRegistro(registro, 1).lineas, primera.lineas.slice(2));
+  assert.deepEqual(novedadesDelRegistro(registro, 2).lineas, []);
+  // Un contenido borrado por su plazo, o un tipo que la página no conoce.
+  const borrado = structuredClone(registro);
+  borrado.entradas[1].contenido = null;
+  borrado.entradas[2].cabecera.tipo = "alta_credencial";
+  const [, abierto, otro] = novedadesDelRegistro(borrado, null).lineas;
+  assert.match(abierto, /contenido borrado/);
+  assert.match(otro, /«alta_credencial»/);
+  assert.deepEqual(novedadesDelRegistro({}, null), { lineas: [], ultima: -1 });
+});
+
+test("sin sesión o sin permiso, en palabras sencillas (D34)", () => {
+  assert.match(mensajeDeRechazo(401, { error: "sin sesión: entra con tu passkey" }), /Entrar con mi passkey/);
+  assert.match(
+    mensajeDeRechazo(401, { error: "no se ha podido entrar: el reto no vale o ha caducado, vuelve a intentarlo" }),
+    /ha caducado/,
+  );
+  assert.match(mensajeDeRechazo(401, { error: "no se ha podido entrar: la instancia no conoce esta passkey" }), /no conoce esta passkey/);
+  assert.match(mensajeDeRechazo(401, { error: "no se ha podido entrar: origen distinto del de la apertura" }), /no acepta la firma/);
+  assert.match(mensajeDeRechazo(403, { error: "sin permiso: solo quien opera la instancia" }), /quien opera/);
+  assert.match(
+    mensajeDeRechazo(403, { error: "sin permiso: la votación en sesión la abre y la cierra quien convocó (M1)" }),
+    /quien convocó/,
+  );
+  assert.match(mensajeDeRechazo(403, { error: "sin permiso: la petición viene de otro sitio" }), /otro sitio/);
+  assert.match(mensajeDeRechazo(403, { error: "sin permiso: solo los miembros del órgano junta" }), /no es de un miembro/);
 });

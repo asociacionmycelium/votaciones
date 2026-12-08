@@ -320,6 +320,104 @@ export function firmaDe(asercion, huella, origen) {
 }
 
 /**
+ * Las opciones de `navigator.credentials.get` para entrar en la instancia
+ * (D34). El `challenge` es el reto de la sesión, `H("votaciones/v1/sesion",
+ * nonce)`, que calcula el núcleo: no es nunca la huella de un acto (A14). Si
+ * el navegador recuerda passkeys de esta instancia, solo valen esas; si no,
+ * vale cualquier passkey descubrible de este sitio.
+ *
+ * @param {string} reto el `challenge` en base64url
+ * @param {string} rpId
+ * @param {string[]} passkeys los id de las passkeys recordadas
+ * @returns {PublicKeyCredentialRequestOptions}
+ */
+export function peticionDeEntrada(reto, rpId, passkeys) {
+  return {
+    challenge: /** @type {BufferSource} */ (bytesDeBase64url(reto)),
+    rpId,
+    allowCredentials: passkeys.map((id) => ({ type: "public-key", id: /** @type {BufferSource} */ (bytesDeBase64url(id)) })),
+    userVerification: "required",
+    timeout: 120000,
+  };
+}
+
+/**
+ * El cuerpo de `POST /v1/sesion` a partir de la respuesta de la passkey.
+ * Comprueba antes que firmó el reto de la sesión en este origen.
+ *
+ * @param {Asercion} asercion
+ * @param {string} nonce el nonce del servidor, en base64url
+ * @param {string} reto el reto que se pidió firmar, en base64url
+ * @param {string} origen
+ * @returns {Record<string, string>}
+ */
+export function cuerpoDeEntrada(asercion, nonce, reto, origen) {
+  const clientData = JSON.parse(new TextDecoder().decode(asercion.response.clientDataJSON));
+  if (clientData.type !== "webauthn.get") throw new Error("la passkey no ha firmado una aserción");
+  if (clientData.challenge !== reto) throw new Error("la passkey ha firmado otro reto");
+  if (clientData.origin !== origen) throw new Error(`la passkey ha firmado para ${clientData.origin}, no para ${origen}`);
+  return {
+    nonce,
+    credencial: asercion.id,
+    authenticator_data: base64url(asercion.response.authenticatorData),
+    client_data_json: base64url(asercion.response.clientDataJSON),
+    firma: base64url(asercion.response.signature),
+  };
+}
+
+/**
+ * Una passkey que recuerda el navegador: su id y el seudónimo con el que se
+ * creó o con el que entró.
+ * @typedef {{ id: string, miembro: string }} PasskeyRecordada
+ */
+
+/**
+ * La lista de passkeys recordadas con una más, sin repetir id. La última va
+ * primero.
+ *
+ * @param {PasskeyRecordada[]} lista
+ * @param {PasskeyRecordada} nueva
+ * @returns {PasskeyRecordada[]}
+ */
+export function recordarPasskey(lista, nueva) {
+  const validas = Array.isArray(lista) ? lista.filter((p) => p && typeof p.id === "string" && typeof p.miembro === "string") : [];
+  return [nueva, ...validas.filter((p) => p.id !== nueva.id)];
+}
+
+/**
+ * Lo que ha pasado en el registro del órgano desde la última visita (A8,
+ * D34), en palabras sencillas: las entradas con número mayor que `vista`.
+ * Con `vista` nula, es la primera visita desde este navegador y son todas.
+ *
+ * @param {Json} registro la exportación del registro del órgano
+ * @param {number | null} vista el número de la última entrada que se vio
+ * @returns {{ lineas: string[], ultima: number }}
+ */
+export function novedadesDelRegistro(registro, vista) {
+  const entradas = Array.isArray(registro?.entradas) ? registro.entradas : [];
+  const ultima = entradas.length ? Number(entradas[entradas.length - 1].cabecera.n) : -1;
+  const nuevas = entradas.filter((/** @type {Json} */ e) => vista === null || Number(e.cabecera.n) > vista);
+  const lineas = nuevas.map((/** @type {Json} */ e) => {
+    const { n, tipo, fecha } = e.cabecera;
+    const c = e.contenido ?? null;
+    const cuando = fechaLegible(fecha);
+    switch (tipo) {
+      case "constitucion": {
+        const miembros = Array.isArray(c?.acto?.composicion) ? c.acto.composicion.map((/** @type {Json} */ m) => m.miembro).join(", ") : "";
+        return `Entrada ${n}, ${cuando}: el órgano quedó constituido${miembros ? `, con ${miembros}` : ""}.`;
+      }
+      case "asunto_abierto":
+        return `Entrada ${n}, ${cuando}: se abrió el asunto ${c?.asunto ?? "(contenido borrado)"}.`;
+      case "asunto_cerrado":
+        return `Entrada ${n}, ${cuando}: se cerró el asunto ${c?.asunto ?? "(contenido borrado)"}.`;
+      default:
+        return `Entrada ${n}, ${cuando}: «${tipo}». Léela en la exportación del registro del órgano.`;
+    }
+  });
+  return { lineas, ultima };
+}
+
+/**
  * Las opciones de `navigator.credentials.create` para dar de alta una passkey
  * de un miembro, solo con ES256.
  *
@@ -335,7 +433,8 @@ export function peticionDeAlta(rpId, miembro, aleatorio) {
     user: { id: /** @type {BufferSource} */ (aleatorio.slice(32)), name: miembro, displayName: miembro },
     challenge: /** @type {BufferSource} */ (aleatorio.slice(0, 32)),
     pubKeyCredParams: [{ type: "public-key", alg: COSE_ES256 }],
-    authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
+    // Descubrible: así se puede entrar sin que el navegador recuerde su id (D34).
+    authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" },
     attestation: "none",
     timeout: 120000,
   };
@@ -761,6 +860,20 @@ export function mensajeDeRechazo(estado, cuerpo) {
   const error = typeof cuerpo?.error === "string" ? cuerpo.error : "";
   const fallos = Array.isArray(cuerpo?.fallos) ? cuerpo.fallos.map(String) : [];
   const primero = fallos[0] ?? error;
+  if (estado === 401) {
+    if (/el reto no vale/.test(error)) return "La entrada ha caducado o ya se usó: vuelve a pulsar «Entrar con mi passkey».";
+    if (/no conoce esta passkey/.test(error)) {
+      return "La instancia no conoce esta passkey. Si todavía no estás en el órgano, manda tu passkey a quien prepara la constitución; si ya estás, entra con la passkey que mandaste.";
+    }
+    if (/no se ha podido entrar/.test(error)) return `No se ha podido entrar: la instancia no acepta la firma de tu passkey (${error}).`;
+    return "Tienes que entrar con tu passkey: pulsa «Entrar con mi passkey».";
+  }
+  if (estado === 403) {
+    if (/quien opera/.test(error)) return "Esto lo hace quien opera la instancia, no un miembro.";
+    if (/quien convocó/.test(error)) return "La votación en sesión la abre y la cierra quien convocó la sesión.";
+    if (/otro sitio/.test(error)) return "La petición viene de otro sitio: abre esta página desde la dirección de la instancia.";
+    return "Tu passkey no es de un miembro de este órgano o de este asunto: no puedes hacer esto.";
+  }
   if (estado === 422) {
     if (/la ronda \d+ ya está cerrada/.test(primero)) return "La votación ya se cerró: tu voto no entra.";
     if (/fuera de plazo/.test(primero)) return "La votación terminó antes de que llegara tu voto: no entra.";

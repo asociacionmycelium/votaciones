@@ -1,8 +1,10 @@
 // La prueba en navegador de las dos páginas (D30, D31, #12): el programa
 // `votaciones-servidor` sirve la página que firma, y un Chrome sin ventana, con
 // un autenticador virtual de WebAuthn, lleva un asunto por escrito de principio
-// a fin. Las passkeys se crean en la página; en ella se prepara la
-// constitución del órgano y la firma cada miembro (D33), y se firman la
+// a fin. Las passkeys se crean en la página; cada uno entra con la suya antes
+// de nada (D34). Quien opera la instancia, con una passkey que va en la
+// configuración y se añade al autenticador, prepara la constitución del
+// órgano y envía la propuesta; la firma cada miembro (D33), y se firman la
 // apertura, que cita el registro del órgano, los votos y las firmas del acta.
 // Cada acto trae su recibo, que la página comprueba y guarda. Al final, la
 // página de verificación sin conexión, abierta como fichero, da el registro
@@ -25,14 +27,14 @@
 // con --no-sandbox: Ubuntu 24.04 no deja crear el sandbox sin privilegios.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { fechaDeActo, huellaDe } from "../firmar/firma.js";
+import { base64url, fechaDeActo, huellaDe } from "../firmar/firma.js";
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const ORGANO = "junta_de_prueba";
@@ -50,7 +52,7 @@ const sumas = Object.fromEntries(
   readFileSync(join(raiz, "interfaz/SHA256SUMS"), "utf8").trim().split("\n").map((l) => l.split("  ").reverse()),
 );
 
-const { initSync, huellaActo, hashEntrada } = await import(join(raiz, "target/wasm/web/votaciones_wasm.js"));
+const { initSync, huellaActo, hashEntrada, retoDeSesion } = await import(join(raiz, "target/wasm/web/votaciones_wasm.js"));
 initSync({ module: readFileSync(join(raiz, "target/wasm/web/votaciones_wasm_bg.wasm")) });
 const nucleo = { huellaActo, hashEntrada };
 
@@ -239,8 +241,56 @@ process.on("exit", () => {
 
 const yaml = (ruta) => JSON.stringify(ruta);
 
-/** @param {number} puerto */
-function escribirConfig(puerto) {
+/**
+ * La passkey de quien opera la instancia: la crea Node, su credencial va en
+ * `operadores` y su clave privada se añade al autenticador virtual (D34).
+ */
+function passkeyDeOperador() {
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const spki = publicKey.export({ type: "spki", format: "der" });
+  const idBytes = sha256(spki).subarray(0, 16);
+  return {
+    privateKey,
+    idBytes,
+    credencial: { metodo: "webauthn", id: base64url(idBytes), alg: "ES256", clave_publica: base64url(spki) },
+    pkcs8: privateKey.export({ type: "pkcs8", format: "der" }),
+  };
+}
+
+/**
+ * Entra desde Node con la passkey de quien opera, como lo haría su
+ * navegador, y da la cookie de la sesión: para leer por la API.
+ * @param {string} base @param {string} origen @param {ReturnType<typeof passkeyDeOperador>} operador
+ */
+async function cookieDeOperador(base, origen, operador) {
+  const { nonce } = await (await fetch(`${base}/v1/sesion/reto`, { method: "POST", headers: { origin: origen } })).json();
+  const clientDataJSON = Buffer.from(
+    JSON.stringify({ type: "webauthn.get", challenge: retoDeSesion(nonce), origin: origen, crossOrigin: false }),
+  );
+  const authenticatorData = Buffer.concat([sha256("localhost"), Buffer.from([0x05, 0, 0, 0, 1])]);
+  const firma = sign("sha256", Buffer.concat([authenticatorData, sha256(clientDataJSON)]), {
+    key: operador.privateKey,
+    dsaEncoding: "der",
+  });
+  const r = await fetch(`${base}/v1/sesion`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: origen },
+    body: JSON.stringify({
+      nonce,
+      credencial: operador.credencial.id,
+      authenticator_data: base64url(authenticatorData),
+      client_data_json: base64url(clientDataJSON),
+      firma: base64url(firma),
+    }),
+  });
+  assert.equal(r.status, 200, `entrar desde Node: ${r.status} ${await r.text()}`);
+  const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0];
+  assert.match(cookie, /^votaciones_sesion=./);
+  return cookie;
+}
+
+/** @param {number} puerto @param {object} credencialDeOperador */
+function escribirConfig(puerto, credencialDeOperador) {
   const docs = join(raiz, "docs");
   const reglas = join(raiz, "crates/servidor/ejemplos/junta-de-prueba-rapida.yaml");
   const texto = `# Instancia local de la prueba en navegador (interfaz/tests/navegador.mjs). Datos inventados.
@@ -267,6 +317,9 @@ organos:
     reglas: ${yaml(reglas)}
   - id: asamblea_de_prueba
     reglas: ${yaml(join(docs, "modelo-de-reglas/ejemplos/asamblea-de-prueba.yaml"))}
+operadores:
+  - nombre: operador
+    credencial: ${JSON.stringify(credencialDeOperador)}
 `;
   const ruta = join(temporal, "instancia.yaml");
   writeFileSync(ruta, texto);
@@ -333,7 +386,7 @@ async function arrancarChrome() {
   // WebAuthn pide que el documento tenga el foco; sin ventana, se emula.
   await pestana.enviar("Emulation.setFocusEmulationEnabled", { enabled: true });
   await pestana.enviar("WebAuthn.enable", { enableUI: false });
-  await pestana.enviar("WebAuthn.addVirtualAuthenticator", {
+  const { authenticatorId } = await pestana.enviar("WebAuthn.addVirtualAuthenticator", {
     options: {
       protocol: "ctap2",
       transport: "internal",
@@ -343,36 +396,70 @@ async function arrancarChrome() {
       automaticPresenceSimulation: true,
     },
   });
-  return { cdp, pestana };
+  return { cdp, pestana, authenticatorId };
 }
 
 // ---------------------------------------------------------------------------
 // El asunto, por la API y en la página.
 
-/** @param {string} base */
-function api(base) {
+/** @param {string} base @param {string} cookie la sesión de quien opera */
+function api(base, cookie) {
   const ruta = (final_) => `${base}/v1/organos/${ORGANO}/asuntos/${ASUNTO}/${final_}`;
+  const conSesion = { headers: { cookie } };
   return {
+    /** Una lectura con la sesión de quien opera. @param {string} url */
+    leer: (url) => fetch(url, conSesion),
     async exportacion() {
-      const r = await fetch(ruta("exportacion"));
+      const r = await fetch(ruta("exportacion"), conSesion);
       if (r.status === 404) return null;
       assert.equal(r.status, 200, `exportación: ${r.status}`);
       return r.json();
     },
     async acta() {
-      const r = await fetch(ruta("acta"));
+      const r = await fetch(ruta("acta"), conSesion);
       assert.equal(r.status, 200, `acta: ${r.status}`);
       return r.text();
     },
-    async propuesta(texto) {
-      const r = await fetch(ruta("propuesta"), {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ texto }),
-      });
-      assert.equal(r.status, 201, `propuesta: ${r.status} ${await r.text()}`);
-    },
   };
+}
+
+/**
+ * Entra en la página con la passkey de `quien` (D34), si no ha entrado ya:
+ * sale de la sesión que haya, elige su passkey y la firma el reto. Al final,
+ * la página está en `url` y lista.
+ *
+ * @param {Pestana} pestana
+ * @param {string} url
+ * @param {string} quien el seudónimo, o «quien opera»
+ * @param {string} credencial el id de su passkey
+ * @param {(e: string) => boolean} lista cuándo está lista la página
+ */
+async function entrarComo(pestana, url, quien, credencial, lista) {
+  await pestana.navegar(url);
+  await pestana.esperarEstado("la página", (e) => e.startsWith("Listo") || e.startsWith("Entra con tu passkey"));
+  const yaEs = await pestana.evaluar(`document.getElementById("sesion-quien").textContent`);
+  if (!(await pestana.evaluar(`document.getElementById("boton-salir").hidden`))) {
+    if (yaEs.includes(quien === "quien opera" ? "como quien opera" : `como ${quien} `)) {
+      await pestana.esperarEstado(`la página para ${quien}`, lista);
+      return;
+    }
+    await pestana.clic("#boton-salir");
+    await pestana.esperarEstado("la salida", (e) => e.startsWith("Has salido"));
+  }
+  const elegida = await pestana.evaluar(`(() => {
+    const s = document.getElementById("entrar-con");
+    s.value = ${JSON.stringify(credencial)};
+    return s.value;
+  })()`);
+  assert.equal(elegida, credencial, `la página no ofrece la passkey de ${quien} para entrar`);
+  await pestana.clic("#boton-entrar");
+  await pestana.esperarEstado(`la entrada de ${quien}`, (e) => {
+    if (e.startsWith("No se ha podido")) throw new Error(`la página dice: ${e}`);
+    return lista(e);
+  });
+  const texto = await pestana.evaluar(`document.getElementById("sesion-quien").textContent`);
+  assert.ok(texto.includes(quien === "quien opera" ? "como quien opera" : `como ${quien} `), texto);
+  paso(`${quien} entra con su passkey`);
 }
 
 const tipos = (exp) => (exp?.entradas ?? []).map((e) => e.cabecera.tipo);
@@ -432,12 +519,10 @@ async function prepararYFirmar(pestana, quien, { boton = "#boton-preparar", espe
 async function elegir(pestana, url, miembro, tipo) {
   await pestana.navegar(url);
   await pestana.esperarEstado("la página lista", (e) => e.startsWith("Listo"));
-  await pestana.evaluar(`(() => {
-    const s = document.getElementById("miembro");
-    s.value = ${JSON.stringify(miembro)};
-    s.dispatchEvent(new Event("change"));
-    return s.value === ${JSON.stringify(miembro)};
-  })()`);
+  // Quien ha entrado ya está elegido (D34).
+  const elegido = await pestana.evaluar(`document.getElementById("miembro").value`);
+  assert.equal(elegido, miembro, `la página no elige a ${miembro}, que ha entrado`);
+  await pestana.evaluar(`document.getElementById("miembro").dispatchEvent(new Event("change"))`);
   await pestana.clic(`input[name="tipo"][value="${tipo}"]`);
 }
 
@@ -445,11 +530,17 @@ async function principal() {
   const puerto = await puertoLibre();
   const base = `http://127.0.0.1:${puerto}`;
   const origen = `http://localhost:${puerto}`;
-  const { ruta: config, reglas } = escribirConfig(puerto);
+  const operador = passkeyDeOperador();
+  const { ruta: config, reglas } = escribirConfig(puerto, operador.credencial);
   const erroresServidor = await arrancarServidor(config, base);
   paso(`servidor en ${base}`);
-  const { cdp, pestana } = await arrancarChrome();
-  const asunto = api(base);
+  const { cdp, pestana, authenticatorId } = await arrancarChrome();
+  // Sin sesión, la API no da nada (D34).
+  for (const ruta of [`/v1/organos/${ORGANO}`, `/v1/organos/${ORGANO}/registro`, `/v1/organos/${ORGANO}/asuntos/${ASUNTO}/exportacion`]) {
+    assert.equal((await fetch(`${base}${ruta}`)).status, 401, `${ruta} sin sesión`);
+  }
+  const asunto = api(base, await cookieDeOperador(base, origen, operador));
+  const OPERA = "quien opera";
   const urlOrgano = `${origen}/firmar?organo=${ORGANO}`;
   const urlFirmar = `${urlOrgano}&asunto=${ASUNTO}`;
 
@@ -460,9 +551,11 @@ async function principal() {
     assert.equal(sha256(html).toString("hex"), sumas["firmar.html"], "la página servida no es la de interfaz/SHA256SUMS");
     assert.equal(r.headers.get("repr-digest"), `sha-256=:${sha256(html).toString("base64")}:`);
 
-    // Las passkeys de los tres miembros, creadas en la página.
+    // Sin sesión, la página solo deja entrar y crear una passkey.
     await pestana.navegar(urlOrgano);
-    await pestana.esperarEstado("la página lista", (e) => e.startsWith("Listo. El órgano no está constituido"));
+    await pestana.esperarEstado("la página sin sesión", (e) => e.startsWith("Entra con tu passkey"));
+    assert.equal(await pestana.evaluar(`document.getElementById("constituir").hidden`), true);
+    // Las passkeys de los tres miembros, creadas en la página.
     /** @type {Record<string, object>} */
     const credenciales = {};
     for (const m of ["M1", "M2", "M3"]) {
@@ -475,13 +568,32 @@ async function principal() {
       credenciales[m] = envio;
     }
     paso("tres passkeys creadas en la página");
+    // La passkey de quien opera, en el mismo autenticador, después de las de
+    // los miembros: con ella antes, el autenticador virtual no crea la tercera.
+    await pestana.enviar("WebAuthn.addCredential", {
+      authenticatorId,
+      credential: {
+        credentialId: operador.idBytes.toString("base64"),
+        isResidentCredential: true,
+        rpId: "localhost",
+        privateKey: operador.pkcs8.toString("base64"),
+        userHandle: randomBytes(16).toString("base64"),
+        signCount: 0,
+      },
+    });
+    // El navegador de quien opera la recuerda como si ya hubiera entrado.
+    await pestana.evaluar(`(() => {
+      const lista = JSON.parse(localStorage.getItem("votaciones/passkeys") ?? "[]");
+      localStorage.setItem("votaciones/passkeys", JSON.stringify([...lista, { id: ${JSON.stringify(operador.credencial.id)}, miembro: ${JSON.stringify(OPERA)} }]));
+      return true;
+    })()`);
+    const idDe = (/** @type {string} */ m) => (m === OPERA ? operador.credencial.id : credenciales[m].credencial.id);
 
     // El borrador de la constitución (D33): cada fila de la composición
     // recibe lo que dio «Crear mi passkey» a cada miembro. Quien lo sube no
     // firma.
     const cargos = { M1: "presidencia", M2: "secretaria", M3: "tesoreria" };
-    await pestana.navegar(urlOrgano);
-    await pestana.esperarEstado("el formulario de la constitución", (e) => e.startsWith("Listo. El órgano no está constituido"));
+    await entrarComo(pestana, urlOrgano, OPERA, idDe(OPERA), (e) => e.startsWith("Listo. El órgano no está constituido"));
     await pestana.evaluar(`(() => {
       const envios = ${JSON.stringify(Object.values(credenciales).map((e) => JSON.stringify(e, null, 2)))};
       const cargos = ${JSON.stringify(Object.values(cargos))};
@@ -510,20 +622,16 @@ async function principal() {
     // Cada miembro firma el borrador cuando quiere: con la última firma, el
     // órgano queda constituido.
     for (const m of ["M2", "M1", "M3"]) {
-      await pestana.navegar(urlOrgano);
-      await pestana.esperarEstado(`el borrador para ${m}`, (e) => e.startsWith("Listo. Hay un borrador"));
-      await pestana.evaluar(`(() => {
-        const s = document.getElementById("constituir-quien");
-        s.value = ${JSON.stringify(m)};
-        return s.value === ${JSON.stringify(m)};
-      })()`);
+      await entrarComo(pestana, urlOrgano, m, idDe(m), (e) => e.startsWith("Listo. Hay un borrador"));
+      // Quien ha entrado ya está elegido para firmar.
+      assert.equal(await pestana.evaluar(`document.getElementById("constituir-quien").value`), m);
       const { acto } = await prepararYFirmar(pestana, `firma de la constitución de ${m}`, {
         boton: "#boton-constitucion",
         esperado: m === "M3" ? "Órgano constituido" : "Firma registrada",
       });
       assert.deepEqual(acto, constitucion, `${m} no firma el borrador que se subió`);
     }
-    const registroOrgano = await (await fetch(`${base}/v1/organos/${ORGANO}/registro`)).json();
+    const registroOrgano = await (await asunto.leer(`${base}/v1/organos/${ORGANO}/registro`)).json();
     assert.deepEqual(
       registroOrgano.entradas.map((e) => e.cabecera.tipo),
       ["constitucion"],
@@ -534,8 +642,10 @@ async function principal() {
     // La apertura, con el formulario: un minuto de deliberación y uno de
     // votación, el mínimo de las reglas, con un margen. El censo es la
     // composición del registro del órgano.
-    await pestana.navegar(urlFirmar);
-    await pestana.esperarEstado("el formulario de apertura", (e) => e.startsWith("Listo. El asunto no está abierto"));
+    await entrarComo(pestana, urlFirmar, "M1", idDe("M1"), (e) => e.startsWith("Listo. El asunto no está abierto"));
+    // Al entrar, lo nuevo en el registro del órgano desde la última visita (A8).
+    assert.match(await pestana.texto("novedades-intro"), /primera visita desde este navegador\. El registro del órgano tiene una entrada:/);
+    assert.match(await pestana.texto("novedades-lista"), /el órgano quedó constituido, con M1, M2, M3/);
     const ahora = Date.now();
     const deliberacionHasta = new Date(Math.ceil((ahora + 65_000) / 1000) * 1000);
     const votacionHasta = new Date(deliberacionHasta.getTime() + 65_000);
@@ -547,7 +657,7 @@ async function principal() {
       poner("abrir-tipo", "acuerdo");
       poner("abrir-deliberacion", ${JSON.stringify(fechaLocal(deliberacionHasta))});
       poner("abrir-votacion", ${JSON.stringify(fechaLocal(votacionHasta))});
-      document.getElementById("abrir-quien").value = "M1";
+      if (document.getElementById("abrir-quien").value !== "M1") throw new Error("la página no elige a M1, que ha entrado");
       return true;
     })()`);
     const { acto: apertura, resumen } = await prepararYFirmar(pestana, "apertura (M1)", { boton: "#boton-abrir" });
@@ -570,7 +680,14 @@ async function principal() {
       apertura.censo,
       ["M1", "M2", "M3"].map((m) => ({ miembro: m, cargo: cargos[m], voto: true, credenciales: [credenciales[m].credencial] })),
     );
-    await asunto.propuesta(TEXTO);
+    // La propuesta la envía quien opera, desde la página (D34).
+    await entrarComo(pestana, urlFirmar, OPERA, idDe(OPERA), (e) => e.startsWith("Listo. Elige quién firma"));
+    await pestana.evaluar(`document.getElementById("propuesta-texto").value = ${JSON.stringify(TEXTO)}`);
+    await pestana.clic("#boton-propuesta");
+    await pestana.esperarEstado("la propuesta", (e) => {
+      if (e.startsWith("No se ha podido") || e.startsWith("La instancia no ha")) throw new Error(`la página dice: ${e}`);
+      return e === "Propuesta registrada.";
+    });
     assert.deepEqual(tipos(await asunto.exportacion()), ["apertura", "version_propuesta"]);
 
     // La tarea del programa abre la votación al terminar la deliberación.
@@ -581,6 +698,17 @@ async function principal() {
       ["M2", "a_favor"],
       ["M3", "en_contra"],
     ]) {
+      await entrarComo(pestana, urlFirmar, miembro, idDe(miembro), (e) => e.startsWith("Listo. Elige quién firma"));
+      // Lo nuevo desde la última visita lo guarda el navegador por passkey (A8).
+      // M1 ya vio el asunto abierto al cargar la página con su sesión, antes
+      // de salir; M2 no ha visto el registro del órgano desde que existe.
+      if (miembro === "M1") {
+        assert.equal(await pestana.texto("novedades-intro"), "No hay nada nuevo en el registro del órgano desde tu última visita.");
+      }
+      if (miembro === "M2") {
+        assert.match(await pestana.texto("novedades-intro"), /primera visita desde este navegador\. El registro del órgano tiene 2 entradas:/);
+        assert.match(await pestana.texto("novedades-lista"), new RegExp(`se abrió el asunto ${ASUNTO}`));
+      }
       await elegir(pestana, urlFirmar, miembro, "voto");
       const texto = await esperar(`el texto que vota ${miembro}`, ESPERA_PAGINA, () => pestana.texto("texto-voto"));
       assert.equal(texto, TEXTO, `${miembro} no ve el texto propuesto`);
@@ -598,6 +726,7 @@ async function principal() {
       ["M2", "levanta"],
       ["M1", "visa"],
     ]) {
+      await entrarComo(pestana, urlFirmar, miembro, idDe(miembro), (e) => e.startsWith("Listo. Elige quién firma"));
       await elegir(pestana, urlFirmar, miembro, "firma_acta");
       const sha = await esperar(`el SHA-256 del acta para ${miembro}`, ESPERA_PAGINA, () => pestana.texto("sha-acta"));
       assert.match(sha, /Es el del registro\.$/, sha);
@@ -606,6 +735,7 @@ async function principal() {
     }
 
     // Con la votación cerrada, la página explica por qué no entra un voto.
+    await entrarComo(pestana, urlFirmar, "M3", idDe("M3"), (e) => e.startsWith("Listo. Elige quién firma"));
     await elegir(pestana, urlFirmar, "M3", "voto");
     await pestana.clic(`input[name="opcion"][value="a_favor"]`);
     const { resultado: rechazo } = await prepararYFirmar(pestana, "voto tardío de M3", { esperado: "No registrado" });
@@ -651,7 +781,7 @@ async function principal() {
         }
       });
       if (original) {
-        const bytes = Buffer.from(await (await fetch(original)).arrayBuffer());
+        const bytes = Buffer.from(await (await asunto.leer(original)).arrayBuffer());
         assert.ok(descargado[clave].equals(bytes), `${fichero}: no son los bytes de la instancia`);
       }
     }

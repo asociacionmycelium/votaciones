@@ -35,7 +35,7 @@ interfaz/construir.sh --comprobar   # falla si lo construido no da los hashes de
 node --test interfaz/tests/*.test.mjs
 ```
 
-La prueba en navegador va aparte, porque necesita el servidor y Chrome o Chromium (2-3 minutos, por los plazos de un minuto de las reglas). No usa dependencias: habla con Chrome por el protocolo de DevTools con el WebSocket de Node. El CI la lanza en cada cambio del núcleo o de la interfaz.
+La prueba en navegador va aparte, porque necesita el servidor y Chrome o Chromium (2-3 minutos, por los plazos de un minuto de las reglas). No usa dependencias: habla con Chrome por el protocolo de DevTools con el WebSocket de Node. Cada miembro entra con la passkey que crea en la página. La passkey de quien opera la crea Node: va en `operadores` y se añade al autenticador virtual (`WebAuthn.addCredential`). El CI la lanza en cada cambio del núcleo o de la interfaz.
 
 ```bash
 cargo build --release -p votaciones-servidor -p votaciones-verificador
@@ -113,13 +113,16 @@ Sin línea de órdenes: guarda la página desde el navegador («Guardar como», 
 ### Qué hace y qué no
 
 - La dirección es `/firmar?organo=…&asunto=…`. Sin asunto, la página constituye el órgano o, si ya está constituido, lleva a un asunto.
-- Si el órgano no está constituido (D33), alguien prepara el borrador de la constitución con un formulario: la composición (lo que ha mandado cada miembro desde «Crear mi passkey», con su cargo y si vota) y la clave de la instancia, que da `GET /v1/organos/{organo}`. Lo sube sin firmarlo. Cada miembro entra después, cuando quiere, elige su seudónimo y firma el borrador con su passkey. Con la última firma, el órgano queda constituido.
+- Antes de nada, se entra con la passkey (D34). La instancia da un nonce, y la passkey firma el reto `H("votaciones/v1/sesion", nonce)`, que calcula el núcleo: no es nunca la huella de un acto (A14). Entra quien está en la composición del órgano, en el borrador de su constitución o en `operadores` de la configuración. La sesión dura 8 horas. El navegador recuerda el id de cada passkey creada o usada aquí, con su seudónimo, para elegir con cuál se entra; sin ninguna, vale cualquier passkey de este sitio.
+- Al entrar, si el órgano está constituido, la página enseña lo nuevo en el registro del órgano desde la última visita (A8). La última visita la guarda el navegador, no la instancia.
+- Quien opera la instancia sube el borrador de la constitución y envía la propuesta, mientras no haya herramienta de deliberación. Sin su sesión, la página no enseña esos formularios, y la instancia los rechaza.
+- Si el órgano no está constituido (D33), quien opera prepara el borrador de la constitución con un formulario: la composición (lo que ha mandado cada miembro desde «Crear mi passkey», con su cargo y si vota) y la clave de la instancia, que da `GET /v1/organos/{organo}`. Lo sube sin firmarlo. Cada miembro entra después, cuando quiere, elige su seudónimo y firma el borrador con su passkey. Con la última firma, el órgano queda constituido.
 - Lee la exportación del asunto y arma el acto con el núcleo: la apertura y la cabeza del registro, el miembro y la fecha, y los campos de cada acto. Para un voto enseña el texto que se vota y comprueba su SHA-256; para el acta, el texto del acta y su SHA-256 calculado en la página.
 - Enseña el acto entero y su huella. La huella es el `challenge` de la passkey: si el navegador firmara otra cosa, la página no la envía.
 - Después de enviarlo, vuelve a leer la exportación y el registro del órgano, los verifica con el núcleo, con el recibo que ha dado la instancia (paso 11), y busca el acto por su huella.
 - Guarda el recibo de cada acto en el navegador (`localStorage`), por órgano y asunto. Si el navegador no deja, lo dice, y el recibo queda en la página hasta que se cierra.
 - Si el asunto no está abierto, quien lo abre lo hace con un formulario: título, tipo de asunto y las fechas de la deliberación y de la votación (con los plazos mínimos de las reglas). La apertura cita la última posición del registro del órgano, y el censo es su composición, tal cual. Las reglas y la instancia las da `GET /v1/organos/{organo}`; la página calcula el SHA-256 de las reglas. El formulario arma aperturas por procedimiento escrito. Otra apertura, y cualquier acto que la página no arma, se pega en JSON: la página lo enseña igual antes de firmarlo.
-- «Crear mi passkey» da el seudónimo con su credencial pública (ES256), `{"miembro": …, "credencial": …}`, para mandarlo a quien prepara la constitución. Quien la prepara lo pega en la fila de ese miembro.
+- «Crear mi passkey» da el seudónimo con su credencial pública (ES256), `{"miembro": …, "credencial": …}`, para mandarlo a quien prepara la constitución. Quien la prepara lo pega en la fila de ese miembro. La passkey es descubrible (`residentKey: "required"`), para entrar desde otro navegador. La de quien opera sale igual, y su `credencial` va en `operadores`.
 - Antes de firmar, la página dice en una frase qué se firma, con las fechas en la hora local y en UTC. El acto entero va debajo, plegado.
 - Si la instancia rechaza el acto, o la passkey no firma, la página dice por qué en palabras sencillas. Lo que respondió la instancia queda plegado debajo.
 - «Descargar la exportación», «Descargar el acta», «Descargar el registro del órgano» y «Descargar mis recibos» bajan los ficheros para verificar sin la instancia. La página de verificación sin conexión los lee todos, igual que `votaciones-verificar` (`--organo`, `--recibos`).
