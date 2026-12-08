@@ -410,3 +410,30 @@ fn la_constitucion_sin_clave_de_la_instancia_es_un_fallo() {
         assert!(informe.fallos.iter().any(|f| f == esperado), "{:#?}", informe.fallos);
     }
 }
+
+#[test]
+fn el_registro_del_organo_se_verifica_solo() {
+    for variante in ["v1", "v2"] {
+        let informe = votaciones_registro::verificar_organo(&leer(&format!("{variante}-organo.json")), &confianza());
+        assert!(informe.verifica(), "{variante}: {:#?}", informe.fallos);
+        assert!(
+            informe
+                .ok
+                .iter()
+                .any(|m| m == "registro del órgano, entrada 0 (constitucion): clave de la instancia ML-DSA-87")
+        );
+        // Sin asunto no hay pasos 9 a 11.
+        assert!(!informe.ok.iter().any(|m| m.starts_with("paso")));
+    }
+    // El mismo primer fallo que con un asunto.
+    let informe = votaciones_registro::verificar_organo(
+        &leer("manipulaciones/17-constitucion-sin-una-firma-organo.json"),
+        &confianza(),
+    );
+    assert_eq!(
+        informe.fallos,
+        ["registro del órgano, entrada 0 (constitucion): falta la firma de M3"]
+    );
+    assert!(!votaciones_registro::verificar_organo(b"no", &confianza()).verifica());
+    assert!(!votaciones_registro::verificar_organo(&leer("v1-a1.json"), &confianza()).verifica());
+}

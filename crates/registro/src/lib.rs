@@ -13,4 +13,5 @@ mod recibos;
 mod verificar;
 
 pub use firmas::{ALGORITMOS_EN_CUESTION, Confianza};
+pub use organo::verificar_organo;
 pub use verificar::{Aportado, Informe, cierre_propuesto, verificar, verificar_con};
