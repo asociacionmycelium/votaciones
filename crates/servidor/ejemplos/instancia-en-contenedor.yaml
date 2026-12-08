@@ -1,0 +1,56 @@
+# Configuración de una instancia en la imagen del servidor (D35), detrás de un
+# proxy que pone el TLS. Datos inventados. La guía está en docs/despliegue.md.
+#
+# La imagen la lee de /config/instancia.yaml. Las rutas relativas son relativas
+# a este fichero.
+instancia:
+  origen: https://votaciones.example
+  rp_id: votaciones.example
+# Fuera de una dirección local, el origen tiene que ser https (D34). El TLS lo
+# pone el proxy de delante, que llega al contenedor por este puerto.
+escucha: 0.0.0.0:8080
+# SQLite en el volumen de datos (D24). Las dos bases se copian juntas.
+almacenamiento:
+  sqlite:
+    registro: /datos/registro.sqlite
+    contenidos: /datos/contenidos.sqlite
+# La clave de la instancia, aparte de los datos (K3, D33). Solo la puede leer el
+# usuario de la imagen: con permisos de grupo o de otros, el servidor no arranca.
+# Cada entorno tiene la suya.
+clave_instancia: /secretos/clave-instancia.key
+algoritmos: [ES256, EdDSA, ML-DSA-65, RSA]
+# Los plazos de conservación no tienen valor por defecto (D19): cada
+# organización los fija según su base jurídica. Los de aquí son de ejemplo.
+conservacion:
+  deliberacion: P26W
+  actos: sin_limite
+  capa: sin_limite
+sellado:
+  opentimestamps:
+    calendarios:
+      - https://a.pool.opentimestamps.org
+      - https://b.pool.opentimestamps.org
+      - https://a.pool.eternitywall.com
+      - https://ots.btc.catallaxy.com
+    minimo: 2
+    confianza:
+      - https://*.calendar.opentimestamps.org
+      - https://*.calendar.eternitywall.com
+      - https://*.calendar.catallaxy.com
+    revisar_cada: PT1H
+# La página que firma va en la imagen. El servidor solo la sirve si da el hash
+# publicado de su versión (D31).
+interfaz:
+  firmar: /usr/share/votaciones/firmar.html
+# Las reglas de cada órgano se montan en /config/reglas.
+organos:
+  - id: junta_de_prueba
+    reglas: reglas/junta-de-prueba-a.yaml
+  - id: asamblea_de_prueba
+    reglas: reglas/asamblea-de-prueba.yaml
+# Quien opera la instancia (D34). La credencial es la que da «Crear mi passkey»
+# en /firmar. Sin operadores, nadie puede subir el borrador de la constitución.
+#
+# operadores:
+#   - nombre: operacion
+#     credencial: { metodo: webauthn, id: <id>, alg: ES256, clave_publica: <SPKI en base64url> }

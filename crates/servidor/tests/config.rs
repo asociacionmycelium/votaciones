@@ -40,6 +40,35 @@ fn el_ejemplo_carga() {
     assert_eq!(config.sellado, Sellado::Ninguno);
 }
 
+/// El ejemplo de la imagen (D35): escucha fuera de local con un origen https,
+/// sella con OpenTimestamps y sirve la página de la imagen. Sus reglas se
+/// montan en /config/reglas; aquí, las del ejemplo del modelo de reglas.
+#[test]
+fn el_ejemplo_en_contenedor_carga() {
+    let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/modelo-de-reglas/ejemplos");
+    let yaml = std::fs::read_to_string(ejemplos().join("instancia-en-contenedor.yaml"))
+        .unwrap()
+        .replace("reglas: reglas/", &format!("reglas: {}/", docs.display()));
+    let config = Config::desde_yaml(&yaml, Path::new("/config")).unwrap();
+    assert!(!config.escucha.ip().is_loopback());
+    assert_eq!(config.instancia.origen, "https://votaciones.example");
+    assert_eq!(config.clave_instancia, Path::new("/secretos/clave-instancia.key"));
+    assert_eq!(
+        config.interfaz_firmar.as_deref(),
+        Some(Path::new("/usr/share/votaciones/firmar.html"))
+    );
+    let Almacenamiento::Sqlite { registro, contenidos } = &config.almacenamiento else {
+        panic!("{:?}", config.almacenamiento);
+    };
+    assert!(registro.starts_with("/datos") && contenidos.starts_with("/datos"));
+    let Sellado::OpenTimestamps(ots) = &config.sellado else {
+        panic!("{:?}", config.sellado);
+    };
+    assert_eq!((ots.calendarios.len(), ots.minimo), (4, 2));
+    assert_eq!(config.organos.len(), 2);
+    assert!(config.operadores.is_empty());
+}
+
 const OTS: &str = "sellado:
   opentimestamps:
     calendarios: [https://a.pool.opentimestamps.org/, https://b.pool.opentimestamps.org, http://127.0.0.1:9]

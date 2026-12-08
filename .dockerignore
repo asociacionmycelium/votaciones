@@ -1,0 +1,13 @@
+# Lo que no entra en el contexto de imagen/Dockerfile: lo construido, el
+# historial, las dependencias de npm y los ajustes locales.
+.git
+target
+**/node_modules
+.claude
+.playwright-mcp
+**/*.sqlite
+**/*.sqlite3
+**/*.db
+**/*.key
+.env
+.env.*

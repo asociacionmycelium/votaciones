@@ -1,0 +1,125 @@
+# La imagen del servidor (D35): se construye y se prueba en cada cambio del
+# servidor o de la interfaz y, en main, se publica en GHCR como sha-<7>, para
+# linux/amd64 y linux/arm64. No despliega: cada entorno se promociona por digest
+# (docs/despliegue.md).
+#
+# Sin acciones de terceros: docker y buildx ya vienen en el runner, y aquí se
+# llaman directamente.
+name: imagen
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - ".dockerignore"
+      - "crates/**"
+      - "interfaz/**"
+      - "docs/modelo-de-reglas/**"
+      - "imagen/**"
+      - ".github/workflows/imagen.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - ".dockerignore"
+      - "crates/**"
+      - "interfaz/**"
+      - "docs/modelo-de-reglas/**"
+      - "imagen/**"
+      - ".github/workflows/imagen.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: imagen-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGEN: ghcr.io/asociacionmycelium/votaciones-servidor
+  # BuildKit para el build multiarquitectura, fijado por digest.
+  BUILDKIT: moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+
+jobs:
+  prueba:
+    name: construye y prueba (amd64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Construye
+        run: docker buildx build --platform linux/amd64 --load -t votaciones-servidor:prueba -f imagen/Dockerfile .
+      - name: Arranca como en un clúster
+        run: imagen/probar.sh votaciones-servidor:prueba
+
+  # La compilación cruzada a arm64 también en los PR: un fallo de arm64 no se
+  # descubre al publicar.
+  arm64:
+    name: construye (arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Builder multiarquitectura
+        run: docker buildx create --name multi --driver docker-container --driver-opt "image=$BUILDKIT" --use
+      - name: Construye
+        run: docker buildx build --platform linux/arm64 -f imagen/Dockerfile .
+
+  publica:
+    name: publica en GHCR (amd64 + arm64)
+    needs: [prueba, arm64]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Etiqueta y builder multiarquitectura
+        run: |
+          echo "ETIQUETA=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          docker buildx create --name multi --driver docker-container --driver-opt "image=$BUILDKIT" --use
+      - name: Entra en GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      # Sin atestaciones de buildx: su procedencia copia el evento de GitHub
+      # entero (mensajes de commit, autores, quién hizo el push) dentro de la
+      # imagen. Ya es público en el repositorio, pero si un día hubiera que
+      # borrar algo del historial, la imagen lo seguiría llevando.
+      - name: Construye y publica
+        run: |
+          docker buildx build --platform linux/amd64,linux/arm64 --push \
+            --provenance=false --sbom=false \
+            -t "$IMAGEN:$ETIQUETA" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.licenses=AGPL-3.0-or-later" \
+            --metadata-file meta.json \
+            -f imagen/Dockerfile .
+      - name: Resumen
+        run: |
+          digest=$(jq -r '."containerimage.digest"' meta.json)
+          arqs=$(docker buildx imagetools inspect "$IMAGEN:$ETIQUETA" --raw \
+            | jq -r '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort | unique | join(",")')
+          case ",$arqs," in *,amd64,*arm64,*) ;; *) echo "::error::a la imagen le falta amd64 o arm64 ($arqs)"; exit 1 ;; esac
+          pagina=$(awk '$2 == "firmar.html" { print $1 }' interfaz/SHA256SUMS)
+          {
+            echo "| imagen | etiqueta | digest | arquitecturas | firmar.html |"
+            echo "|---|---|---|---|---|"
+            echo "| \`$IMAGEN\` | \`$ETIQUETA\` | \`$digest\` | $arqs | \`$pagina\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Sale de GHCR
+        if: always()
+        run: docker logout ghcr.io
