@@ -98,6 +98,9 @@ organos:
     reglas: {junta}
   - id: asamblea_de_prueba
     reglas: {asamblea}
+operadores:
+  - nombre: operador
+    credencial: {operador}
 ",
         registro = ruta_yaml(&dir.join("datos/registro.sqlite")),
         contenidos = ruta_yaml(&dir.join("datos/contenidos.sqlite")),
@@ -105,6 +108,7 @@ organos:
         confianza = ruta_yaml(&docs.join("registro/ejemplos/confianza-de-prueba.json")),
         junta = ruta_yaml(&raiz.join("ejemplos/junta-de-prueba-rapida.yaml")),
         asamblea = ruta_yaml(&docs.join("modelo-de-reglas/ejemplos/asamblea-de-prueba.yaml")),
+        operador = comun::passkey::Passkey::operador().credencial(),
     );
     let ruta = dir.join("instancia.yaml");
     std::fs::write(&ruta, texto).unwrap();

@@ -262,3 +262,15 @@ async fn apertura_con_el_registro_del_organo() {
     let dir = Directorio::nuevo();
     comun::extremo::apertura_con_el_registro_del_organo(dir.sqlite()).await;
 }
+
+#[tokio::test]
+async fn entrar_con_passkey() {
+    let dir = Directorio::nuevo();
+    comun::sesiones::entrar_con_passkey(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn permisos_de_cada_ruta() {
+    let dir = Directorio::nuevo();
+    comun::sesiones::permisos_de_cada_ruta(dir.sqlite()).await;
+}

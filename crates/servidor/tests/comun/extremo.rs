@@ -18,7 +18,7 @@ use votaciones_reglas::{fecha_rfc3339, fecha_unix};
 use votaciones_servidor::api::{Estado, avanzar_todos, rutas};
 use votaciones_servidor::{Almacen, Config, Sellador, SinPrueba, avanzar};
 
-use super::cliente::{ASUNTO, Cliente, ORGANO, Transporte, fases};
+use super::cliente::{ASUNTO, Cliente, OPERADOR, ORGANO, Transporte, fases};
 use super::config;
 
 const DIA: i64 = 86_400;
@@ -211,6 +211,15 @@ pub async fn extremo_a_extremo<A: Almacen + 'static>(almacen: A) {
 /// registro del órgano, y no queda nada escrito.
 pub async fn organo_sin_constituir<A: Almacen + 'static>(almacen: A) {
     let p = Prueba::nueva(almacen);
+    // Sin borrador, la instancia no conoce a M1: no puede entrar (D34).
+    let (codigo, _) = p.abrir_con(p.t0 + 3 * DIA, p.t0 + 5 * DIA).await;
+    assert_eq!(codigo, StatusCode::UNAUTHORIZED);
+    // Con el borrador, M1 entra, pero el órgano sigue sin constituir.
+    let acto = p.acto_de_constitucion().await;
+    let (codigo, cuerpo) = p
+        .al_organo("POST", "constitucion", Some(&json!({ "acto": acto })))
+        .await;
+    assert_eq!(codigo, StatusCode::OK, "{cuerpo}");
     let esperado = format!(
         "conflicto: el órgano {ORGANO} no está constituido: antes de abrir un asunto, sus miembros firman la constitución"
     );
@@ -221,13 +230,8 @@ pub async fn organo_sin_constituir<A: Almacen + 'static>(almacen: A) {
         assert_eq!(cuerpo["error"], json!(esperado));
     }
     assert_eq!(p.registro_del_organo().await, None);
-    let (codigo, _) = p
-        .pedir(
-            axum::http::Request::get(format!("/v1/organos/{ORGANO}/asuntos/{ASUNTO}/exportacion"))
-                .body(axum::body::Body::empty())
-                .unwrap(),
-        )
-        .await;
+    let ruta = format!("/v1/organos/{ORGANO}/asuntos/{ASUNTO}/exportacion");
+    let (codigo, _) = p.enviar(Some(OPERADOR), "GET", &ruta, None).await;
     assert_eq!(codigo, StatusCode::NOT_FOUND);
 }
 
@@ -507,7 +511,7 @@ impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
     }
 
     /// M1, que preside, convoca la sesión telemática para `primera`.
-    async fn convocar(&self, primera: i64) -> (StatusCode, Value) {
+    pub async fn convocar(&self, primera: i64) -> (StatusCode, Value) {
         self.acto(
             "convocatoria",
             "M1",
@@ -820,8 +824,9 @@ pub async fn constitucion_asincrona<A: Almacen + 'static>(almacen: A) {
     assert_eq!(codigo, StatusCode::OK);
     assert_eq!(estado, json!({ "constituido": false, "acto": null }));
     assert_eq!(p.registro_del_organo().await, None);
+    // Sin borrador, la instancia no conoce la passkey de M1: no puede entrar.
     let (codigo, _) = p.firmar_constitucion_sin_borrador().await;
-    assert_eq!(codigo, StatusCode::NOT_FOUND);
+    assert_eq!(codigo, StatusCode::UNAUTHORIZED);
 
     // Lo que no es para esta instancia, o no es una constitución, no entra.
     p.a_las(-3 * DIA);

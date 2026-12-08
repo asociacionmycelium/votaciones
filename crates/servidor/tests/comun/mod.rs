@@ -7,6 +7,7 @@ pub mod cliente;
 pub mod extremo;
 pub mod passkey;
 pub mod sellado;
+pub mod sesiones;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -401,9 +402,16 @@ pub async fn entradas_a_la_vez<A: Almacen + 'static>(almacen: Arc<A>) {
 // Aceptar actos firmados (D26)
 // ---------------------------------------------------------------------------
 
-/// La configuración de la instancia de prueba (`ejemplos/instancia-de-prueba.yaml`).
+/// La configuración de la instancia de prueba (`ejemplos/instancia-de-prueba.yaml`),
+/// con la passkey de quien opera en `operadores` (D34).
 pub fn config() -> Config {
-    Config::cargar(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ejemplos/instancia-de-prueba.yaml")).unwrap()
+    let mut config =
+        Config::cargar(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ejemplos/instancia-de-prueba.yaml")).unwrap();
+    config.operadores = vec![votaciones_servidor::config::Operador {
+        nombre: "operador".into(),
+        credencial: passkey::Passkey::operador().credencial(),
+    }];
+    config
 }
 
 fn tiene_acto(e: &Value) -> bool {

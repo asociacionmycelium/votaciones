@@ -5,7 +5,8 @@
 instancia:
   origen: https://votaciones.example
   rp_id: votaciones.example
-# Solo una dirección local mientras la API no autentique (D26).
+# Dónde escucha la API. Fuera de una dirección local, el origen tiene que ser
+# https: la cookie de la sesión va solo por https (D34).
 escucha: 127.0.0.1:8080
 almacenamiento:
   sqlite:
@@ -50,3 +51,10 @@ organos:
     reglas: ../../../docs/modelo-de-reglas/ejemplos/junta-de-prueba-a.yaml
   - id: asamblea_de_prueba
     reglas: ../../../docs/modelo-de-reglas/ejemplos/asamblea-de-prueba.yaml
+# Quien opera la instancia (D34): sube el borrador de la constitución y envía la
+# propuesta manual. Entra con su passkey; la credencial es la que da «Crear mi
+# passkey» en /firmar. Sin operadores, nadie puede subir un borrador.
+#
+# operadores:
+#   - nombre: operacion
+#     credencial: { metodo: webauthn, id: <id>, alg: ES256, clave_publica: <SPKI en base64url> }

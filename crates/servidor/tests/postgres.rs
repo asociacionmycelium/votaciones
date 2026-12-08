@@ -106,3 +106,5 @@ con_postgres!(organo_sin_constituir, |a| comun::extremo::organo_sin_constituir(a
 con_postgres!(apertura_con_el_registro_del_organo, |a| {
     comun::extremo::apertura_con_el_registro_del_organo(a)
 });
+con_postgres!(entrar_con_passkey, |a| comun::sesiones::entrar_con_passkey(a));
+con_postgres!(permisos_de_cada_ruta, |a| comun::sesiones::permisos_de_cada_ruta(a));

@@ -6,8 +6,9 @@
 //! que lleva una contraseña, no va en el fichero: va en una variable de entorno
 //! cuyo nombre dice el fichero.
 //!
-//! La API todavía no autentica (R10), así que solo escucha en una dirección
-//! local (D26).
+//! La API autentica a cada miembro y a quien opera la instancia (R10, D34).
+//! Quien opera entra con una passkey de `operadores`. Fuera de una dirección
+//! local, el origen tiene que ser `https` (D34).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -59,6 +60,17 @@ struct Fichero {
     organos: Vec<OrganoFichero>,
     #[serde(default)]
     interfaz: Option<InterfazFichero>,
+    #[serde(default)]
+    operadores: Vec<OperadorFichero>,
+}
+
+/// Quien opera la instancia (D34): un nombre y la credencial que da «Crear mi
+/// passkey» en la página que firma.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OperadorFichero {
+    nombre: String,
+    credencial: serde_json::Value,
 }
 
 /// Las páginas que sirve la instancia (D31).
@@ -335,13 +347,23 @@ pub struct Organo {
     pub reglas: Reglas,
 }
 
+/// Quien opera la instancia (D34): sube el borrador de la constitución y
+/// envía la propuesta manual. No firma nada del registro.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Operador {
+    /// Un nombre para el registro del proceso. No va en ningún registro.
+    pub nombre: String,
+    /// La credencial WebAuthn, `{metodo, id, alg, clave_publica}`.
+    pub credencial: serde_json::Value,
+}
+
 /// La configuración de la instancia, ya comprobada.
 #[derive(Debug, Clone)]
 pub struct Config {
     /// Origen web e identificador WebAuthn.
     pub instancia: Instancia,
-    /// Dirección y puerto en los que escucha la API. Solo una dirección local
-    /// mientras la API no autentique (D26).
+    /// Dirección y puerto en los que escucha la API. Fuera de una dirección
+    /// local, el origen es `https` (D34).
     pub escucha: SocketAddr,
     /// Dónde se guardan los registros.
     pub almacenamiento: Almacenamiento,
@@ -361,6 +383,8 @@ pub struct Config {
     /// La página que firma con passkey (D31), si la instancia la sirve. Se
     /// sirve solo si su hash es el publicado de esta versión.
     pub interfaz_firmar: Option<PathBuf>,
+    /// Quienes operan la instancia, con su passkey (D34).
+    pub operadores: Vec<Operador>,
 }
 
 impl Config {
@@ -465,11 +489,12 @@ impl Config {
                 .parse::<SocketAddr>()
                 .map_err(|_| Error(format!("escucha: «{texto}» no es una dirección y un puerto")))?,
         };
-        if !escucha.ip().is_loopback() {
+        if !escucha.ip().is_loopback() && !f.instancia.origen.starts_with("https://") {
             return Err(Error(format!(
-                "escucha: {escucha} no es una dirección local. La API todavía no autentica (R10, D26)"
+                "escucha: {escucha} no es una dirección local, y el origen no es https: la cookie de la sesión va solo por https (D34)"
             )));
         }
+        let operadores = operadores_desde(f.operadores, &f.algoritmos)?;
         let confianza = match &f.confianza {
             None => Confianza::vacia(),
             Some(p) => {
@@ -491,7 +516,15 @@ impl Config {
             sellado,
             organos,
             interfaz_firmar: f.interfaz.map(|i| resolver(&i.firmar)),
+            operadores,
         })
+    }
+
+    /// Quien opera con esta credencial, si es de `operadores`.
+    pub fn operador(&self, credencial: &str) -> Option<&Operador> {
+        self.operadores
+            .iter()
+            .find(|o| o.credencial.get("id").and_then(serde_json::Value::as_str) == Some(credencial))
     }
 
     /// Los algoritmos aceptados que están en cuestión (D21, K5): el verificador
@@ -503,4 +536,37 @@ impl Config {
             .filter(|a| ALGORITMOS_EN_CUESTION.contains(a))
             .collect()
     }
+}
+
+/// Comprueba `operadores`: un nombre y una credencial WebAuthn por operador,
+/// con un algoritmo que la instancia acepta, sin repetir nombre ni credencial.
+fn operadores_desde(lista: Vec<OperadorFichero>, algoritmos: &[String]) -> Result<Vec<Operador>, Error> {
+    let mut operadores: Vec<Operador> = Vec::new();
+    for o in lista {
+        let c = &o.credencial;
+        let campo = |k: &str| c.get(k).and_then(serde_json::Value::as_str).unwrap_or("");
+        let malo = |m: &str| Error(format!("operadores: {}: {m}", o.nombre));
+        if o.nombre.is_empty() {
+            return Err(Error("operadores: falta el nombre".into()));
+        }
+        if campo("metodo") != "webauthn" {
+            return Err(malo("la credencial no es una passkey (metodo: webauthn)"));
+        }
+        if campo("id").is_empty() || votaciones_registro::formato::de_b64u(campo("clave_publica")).is_none() {
+            return Err(malo("a la credencial le falta «id» o «clave_publica» en base64url"));
+        }
+        if !algoritmos.iter().any(|a| a == campo("alg")) {
+            return Err(malo(&format!("la instancia no acepta el algoritmo «{}»", campo("alg"))));
+        }
+        if operadores.iter().any(|p| {
+            p.nombre == o.nombre || p.credencial.get("id").and_then(serde_json::Value::as_str) == Some(campo("id"))
+        }) {
+            return Err(malo("nombre o credencial repetidos"));
+        }
+        operadores.push(Operador {
+            nombre: o.nombre,
+            credencial: o.credencial,
+        });
+    }
+    Ok(operadores)
 }

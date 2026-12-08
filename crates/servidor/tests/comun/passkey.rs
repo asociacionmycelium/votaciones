@@ -1,15 +1,17 @@
 //! Una passkey de prueba (ES256): firma un acto como lo haría un navegador
 //! con WebAuthn, con `challenge` igual a la huella del acto
 //! (`docs/registro/README.md`, «Métodos de firma»). Es la misma construcción
-//! que `firmar_webauthn` del script de referencia. Las claves son nuevas en
-//! cada prueba: no sirven fuera de ella.
+//! que `firmar_webauthn` del script de referencia. Firma también el reto de
+//! inicio de sesión (D34). Las claves de los miembros son nuevas en cada
+//! prueba; la de quien opera sale de una semilla fija, publicada aquí, para
+//! que vaya en la configuración: no sirve fuera de las pruebas.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
 use serde_json::{Value, json};
-use votaciones_registro::formato::{b64u, huella_acto, sha256};
+use votaciones_registro::formato::{b64u, de_b64u, huella_acto, reto_de_sesion, sha256};
 
 /// La cabecera DER de una clave pública P-256 en SPKI (id-ecPublicKey,
 /// prime256v1), antes del punto sin comprimir.
@@ -42,6 +44,16 @@ impl Passkey {
         }
     }
 
+    /// La passkey de quien opera la instancia de prueba: siempre la misma, para
+    /// que su credencial vaya en `operadores` de la configuración (D34).
+    pub fn operador() -> Passkey {
+        Passkey {
+            id: b64u(b"operador-de-prueba"),
+            clave: SigningKey::from_slice(&[7u8; 32]).unwrap(),
+            contador: AtomicU32::new(0),
+        }
+    }
+
     /// La credencial pública, como va en el censo.
     pub fn credencial(&self) -> Value {
         let mut spki = SPKI_P256.to_vec();
@@ -51,16 +63,36 @@ impl Passkey {
 
     /// La firma de un acto para la instancia `origen` (`rp_id`).
     pub fn firmar(&self, acto: &Value, origen: &str, rp_id: &str) -> Value {
+        self.asercion(&huella_acto(acto).unwrap(), origen, rp_id, 0x01 | 0x04)
+    }
+
+    /// El cuerpo de `POST /v1/sesion` para entrar con el nonce del servidor:
+    /// la aserción sobre el reto de la sesión (D34).
+    pub fn entrar(&self, nonce: &str, origen: &str, rp_id: &str) -> Value {
+        let reto = reto_de_sesion(&de_b64u(nonce).unwrap());
+        self.entrar_sobre(nonce, &reto, origen, rp_id, 0x01 | 0x04)
+    }
+
+    /// Como [`Passkey::entrar`], con otro `challenge` y otras banderas, para
+    /// probar lo que no vale.
+    pub fn entrar_sobre(&self, nonce: &str, challenge: &[u8], origen: &str, rp_id: &str, banderas: u8) -> Value {
+        let mut cuerpo = self.asercion(challenge, origen, rp_id, banderas);
+        cuerpo["nonce"] = json!(nonce);
+        cuerpo
+    }
+
+    /// Una aserción WebAuthn sobre `challenge`, con estas banderas.
+    pub fn asercion(&self, challenge: &[u8], origen: &str, rp_id: &str, banderas: u8) -> Value {
         let client_data = serde_json::to_vec(&json!({
             "type": "webauthn.get",
-            "challenge": b64u(&huella_acto(acto).unwrap()),
+            "challenge": b64u(challenge),
             "origin": origen,
             "crossOrigin": false,
         }))
         .unwrap();
         let contador = self.contador.fetch_add(1, Ordering::SeqCst) + 1;
         let mut auth_data = sha256(rp_id.as_bytes()).to_vec();
-        auth_data.push(0x01 | 0x04); // UP y UV
+        auth_data.push(banderas);
         auth_data.extend_from_slice(&contador.to_be_bytes());
         let mut mensaje = auth_data.clone();
         mensaje.extend_from_slice(&sha256(&client_data));

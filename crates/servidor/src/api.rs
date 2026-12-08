@@ -1,6 +1,10 @@
 //! La API HTTP del servidor (D26). HTTP/1.1 sin TLS, detrás de un proxy que
-//! pone el TLS (D24). Sin autenticación todavía (R10): la configuración solo
-//! deja escuchar en una dirección local.
+//! pone el TLS (D24). Cada ruta, salvo las de la sesión, pide una sesión
+//! abierta con passkey y un permiso que sale del registro ([`crate::sesion`],
+//! D34): sin sesión, 401; sin permiso, 403.
+//!
+//! - `POST /v1/sesion/reto`, `POST /v1/sesion`, `GET /v1/sesion` y
+//!   `DELETE /v1/sesion`: entrar con passkey, quién ha entrado y salir.
 //!
 //! - `POST /v1/organos/{organo}/asuntos/{asunto}/actos`: un acto firmado por
 //!   un miembro, `{"acto": …, "firma": …}`. Se comprueba con el verificador
@@ -11,8 +15,7 @@
 //!   del asunto (R16).
 //! - `POST /v1/organos/{organo}/asuntos/{asunto}/propuesta`: una versión de la
 //!   propuesta, `{"texto": …}`, con origen `manual` (D27). Es una entrada de la
-//!   capa: cuando haya autenticación, solo la podrá pedir quien opere la
-//!   instancia.
+//!   capa, y la pide quien opera la instancia.
 //! - `GET /v1/organos/{organo}/asuntos/{asunto}/acta`: el borrador del acta
 //!   que está en el registro, en texto. Es el que firman quien la levanta y
 //!   quien la visa.
@@ -23,10 +26,9 @@
 //! - `POST /v1/organos/{organo}/asuntos/{asunto}/sesion/cierre`: cierra la
 //!   ronda abierta en sesión con el cierre que calcula el núcleo (D27).
 //!
-//! Las dos rutas de la sesión las pide quien preside: en sesión, quien preside
-//! decide cuándo se vota. Son entradas de la capa, como la propuesta. Cuando
-//! haya autenticación (R10), solo las podrá pedir quien preside; hasta
-//! entonces, el servidor solo escucha en una dirección local.
+//! Las dos rutas de la sesión las pide quien firmó la última convocatoria del
+//! asunto: en sesión, quien convoca decide cuándo se vota (D27, D34). Son
+//! entradas de la capa, como la propuesta.
 //!
 //! Después de cada escritura, y cada cierto tiempo ([`avanzar_todos`]), la capa
 //! escribe lo que toca según el calendario ([`avanzar`]).
@@ -34,7 +36,7 @@
 //! - `GET /v1/organos/{organo}`: lo que necesita la página que firma para abrir
 //!   un asunto (D31): la instancia (origen e identificador WebAuthn), los
 //!   algoritmos que acepta y las reglas del órgano, con su YAML tal cual. Es
-//!   de solo lectura y no da nada que no lleve ya cada exportación. La página
+//!   de solo lectura y la leen los miembros y quien opera. La página
 //!   calcula el SHA-256 del YAML: no se fía de uno que le diera el servidor.
 //!
 //! Los errores son `{"error": "…"}`, y un acto que el verificador rechazaría
@@ -48,6 +50,11 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+
+use crate::sesion::{
+    self, Quien, Sesiones, exigir_convocante, exigir_lector_del_asunto, exigir_lector_del_organo, exigir_miembro,
+    exigir_miembro_del_asunto, exigir_operador,
+};
 use axum::{Json, extract::FromRequest};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -81,6 +88,8 @@ pub struct Estado<A, S = SinPrueba> {
     /// Los segundos desde 1970 con los que se fecha cada entrada. Es el reloj
     /// del sistema; los tests ponen otro.
     pub reloj: Reloj,
+    /// Los retos de entrada y las sesiones abiertas, en memoria (D34).
+    pub sesiones: Sesiones,
 }
 
 /// Un reloj: los segundos desde 1970.
@@ -96,6 +105,7 @@ impl<A, S: Sellador> Estado<A, S> {
             clave,
             escritura: Mutex::new(()),
             reloj: Arc::new(almacen::segundos_ahora),
+            sesiones: Sesiones::default(),
         }
     }
 }
@@ -111,6 +121,7 @@ impl<A> Estado<A> {
             clave,
             escritura: Mutex::new(()),
             reloj: Arc::new(almacen::segundos_ahora),
+            sesiones: Sesiones::default(),
         }
     }
 }
@@ -118,6 +129,13 @@ impl<A> Estado<A> {
 /// Las rutas de la API.
 pub fn rutas<A: Almacen + 'static, S: Sellador + 'static>(estado: Arc<Estado<A, S>>) -> Router {
     Router::new()
+        .route("/v1/sesion/reto", post(sesion::reto::<A, S>))
+        .route(
+            "/v1/sesion",
+            post(sesion::entrar::<A, S>)
+                .get(sesion::sesion::<A, S>)
+                .delete(sesion::salir::<A, S>),
+        )
         .route("/v1/organos/{organo}", get(organo::<A, S>))
         .route(
             "/v1/organos/{organo}/constitucion",
@@ -151,7 +169,7 @@ pub fn rutas<A: Almacen + 'static, S: Sellador + 'static>(estado: Arc<Estado<A, 
 }
 
 /// El cuerpo JSON, con el error en el formato de la API.
-struct Cuerpo(Value);
+pub struct Cuerpo(pub Value);
 
 impl<S: Send + Sync> FromRequest<S> for Cuerpo {
     type Rejection = Response;
@@ -171,8 +189,12 @@ fn rechazo_json(r: &JsonRejection) -> Response {
 async fn actos<A: Almacen + 'static, S: Sellador + 'static>(
     State(estado): State<Arc<Estado<A, S>>>,
     Path((organo, asunto)): Path<(String, String)>,
+    quien: Quien,
     Cuerpo(contenido): Cuerpo,
 ) -> Response {
+    if let Err(r) = exigir_miembro_del_asunto(&estado, quien, &organo, &asunto).await {
+        return r;
+    }
     let _turno = estado.escritura.lock().await;
     let ahora_y_nonce = (estado.reloj)().and_then(|s| Ok((s, fecha_de(s)?, nonce_nuevo()?)));
     let (ahora, fecha, nonce) = match ahora_y_nonce {
@@ -213,7 +235,11 @@ async fn actos<A: Almacen + 'static, S: Sellador + 'static>(
 async fn constitucion<A: Almacen + 'static, S: Sellador + 'static>(
     State(estado): State<Arc<Estado<A, S>>>,
     Path(organo): Path<String>,
+    quien: Quien,
 ) -> Response {
+    if let Err(r) = exigir_lector_del_organo(&estado, quien, &organo).await {
+        return r;
+    }
     match registro_organo::estado(&estado.almacen, &estado.config, &organo).await {
         Ok(v) => Json(v).into_response(),
         Err(r) => rechazo(&r),
@@ -224,8 +250,12 @@ async fn constitucion<A: Almacen + 'static, S: Sellador + 'static>(
 async fn proponer_constitucion<A: Almacen + 'static, S: Sellador + 'static>(
     State(estado): State<Arc<Estado<A, S>>>,
     Path(organo): Path<String>,
+    quien: Quien,
     Cuerpo(cuerpo): Cuerpo,
 ) -> Response {
+    if let Err(r) = exigir_operador(&estado, quien) {
+        return r;
+    }
     let _turno = estado.escritura.lock().await;
     let ahora = match (estado.reloj)() {
         Ok(s) => s,
@@ -242,8 +272,12 @@ async fn proponer_constitucion<A: Almacen + 'static, S: Sellador + 'static>(
 async fn firmar_constitucion<A: Almacen + 'static, S: Sellador + 'static>(
     State(estado): State<Arc<Estado<A, S>>>,
     Path(organo): Path<String>,
+    quien: Quien,
     Cuerpo(cuerpo): Cuerpo,
 ) -> Response {
+    if let Err(r) = exigir_miembro(&estado, quien, &organo).await {
+        return r;
+    }
     let _turno = estado.escritura.lock().await;
     let fecha_y_nonce = (estado.reloj)().and_then(|s| Ok((fecha_de(s)?, nonce_nuevo()?)));
     let (fecha, nonce) = match fecha_y_nonce {
@@ -271,9 +305,10 @@ async fn firmar_constitucion<A: Almacen + 'static, S: Sellador + 'static>(
 async fn registro_del_organo<A: Almacen + 'static, S: Sellador + 'static>(
     State(estado): State<Arc<Estado<A, S>>>,
     Path(organo): Path<String>,
+    quien: Quien,
 ) -> Response {
-    if !estado.config.organos.iter().any(|o| o.id == organo) {
-        return error(StatusCode::NOT_FOUND, &format!("no existe: el órgano {organo}"));
+    if let Err(r) = exigir_lector_del_organo(&estado, quien, &organo).await {
+        return r;
     }
     match registro_organo::registro(&estado.almacen, &organo).await {
         Ok(Some(v)) => Json(v).into_response(),
@@ -288,8 +323,12 @@ async fn registro_del_organo<A: Almacen + 'static, S: Sellador + 'static>(
 async fn propuesta<A: Almacen + 'static, S: Sellador + 'static>(
     State(estado): State<Arc<Estado<A, S>>>,
     Path((organo, asunto)): Path<(String, String)>,
+    quien: Quien,
     Cuerpo(cuerpo): Cuerpo,
 ) -> Response {
+    if let Err(r) = exigir_operador(&estado, quien) {
+        return r;
+    }
     let Some(texto) = cuerpo.get("texto").and_then(Value::as_str).map(str::to_string) else {
         return error(StatusCode::BAD_REQUEST, "petición no válida: falta «texto»");
     };
@@ -302,8 +341,12 @@ async fn propuesta<A: Almacen + 'static, S: Sellador + 'static>(
 async fn sesion_votacion<A: Almacen + 'static, S: Sellador + 'static>(
     State(estado): State<Arc<Estado<A, S>>>,
     Path((organo, asunto)): Path<(String, String)>,
+    quien: Quien,
     Cuerpo(cuerpo): Cuerpo,
 ) -> Response {
+    if let Err(r) = exigir_convocante(&estado, quien, &organo, &asunto).await {
+        return r;
+    }
     let Some(convocatoria) = cuerpo.get("convocatoria").and_then(Value::as_str).map(str::to_string) else {
         return error(StatusCode::BAD_REQUEST, "petición no válida: falta «convocatoria»");
     };
@@ -325,8 +368,12 @@ async fn sesion_votacion<A: Almacen + 'static, S: Sellador + 'static>(
 async fn sesion_cierre<A: Almacen + 'static, S: Sellador + 'static>(
     State(estado): State<Arc<Estado<A, S>>>,
     Path((organo, asunto)): Path<(String, String)>,
+    quien: Quien,
     Cuerpo(_): Cuerpo,
 ) -> Response {
+    if let Err(r) = exigir_convocante(&estado, quien, &organo, &asunto).await {
+        return r;
+    }
     escribir_de_la_capa(&estado, &organo, &asunto, async |fecha: &str| {
         cerrar_votacion_en_sesion(
             &estado.almacen,
@@ -368,7 +415,11 @@ async fn escribir_de_la_capa<A: Almacen, S: Sellador>(
 async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
     State(estado): State<Arc<Estado<A, S>>>,
     Path(organo): Path<String>,
+    quien: Quien,
 ) -> Response {
+    if let Err(r) = exigir_lector_del_organo(&estado, quien, &organo).await {
+        return r;
+    }
     let Some(o) = estado.config.organos.iter().find(|o| o.id == organo) else {
         return error(StatusCode::NOT_FOUND, &format!("no existe: el órgano {organo}"));
     };
@@ -417,9 +468,10 @@ async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
 async fn exportacion<A: Almacen + 'static, S: Sellador + 'static>(
     State(estado): State<Arc<Estado<A, S>>>,
     Path((organo, asunto)): Path<(String, String)>,
+    quien: Quien,
 ) -> Response {
-    if !estado.config.organos.iter().any(|o| o.id == organo) {
-        return error(StatusCode::NOT_FOUND, &format!("no existe: el órgano {organo}"));
+    if let Err(r) = exigir_lector_del_asunto(&estado, quien, &organo, &asunto).await {
+        return r;
     }
     match estado.almacen.exportar(&organo, Some(&asunto)).await {
         Ok(v) => Json(v).into_response(),
@@ -432,7 +484,11 @@ async fn exportacion<A: Almacen + 'static, S: Sellador + 'static>(
 async fn acta<A: Almacen + 'static, S: Sellador + 'static>(
     State(estado): State<Arc<Estado<A, S>>>,
     Path((organo, asunto)): Path<(String, String)>,
+    quien: Quien,
 ) -> Response {
+    if let Err(r) = exigir_lector_del_asunto(&estado, quien, &organo, &asunto).await {
+        return r;
+    }
     let exportacion = match estado.almacen.exportar(&organo, Some(&asunto)).await {
         Ok(v) => v,
         Err(e) => return rechazo(&Rechazo::from(e)),
@@ -517,7 +573,7 @@ pub async fn avanzar_todos<A: Almacen, S: Sellador>(estado: &Estado<A, S>) -> us
     escritos
 }
 
-fn rechazo(r: &Rechazo) -> Response {
+pub(crate) fn rechazo(r: &Rechazo) -> Response {
     match r {
         Rechazo::Peticion(_) => error(StatusCode::BAD_REQUEST, &r.to_string()),
         Rechazo::NoExiste(_) => error(StatusCode::NOT_FOUND, &r.to_string()),
@@ -531,13 +587,13 @@ fn rechazo(r: &Rechazo) -> Response {
     }
 }
 
-fn error(estado: StatusCode, mensaje: &str) -> Response {
+pub(crate) fn error(estado: StatusCode, mensaje: &str) -> Response {
     (estado, Json(json!({ "error": mensaje }))).into_response()
 }
 
 /// Un error del servidor: el detalle va al registro del proceso, no a quien
 /// llama.
-fn interno(detalle: &str) -> Response {
+pub(crate) fn interno(detalle: &str) -> Response {
     eprintln!("votaciones-servidor: {detalle}");
     error(StatusCode::INTERNAL_SERVER_ERROR, "error interno del servidor")
 }

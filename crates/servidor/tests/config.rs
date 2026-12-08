@@ -190,7 +190,7 @@ fn organos_y_sus_reglas() {
 }
 
 #[test]
-fn escucha_solo_en_local_mientras_no_haya_autenticacion() {
+fn escucha_fuera_de_local_solo_con_https() {
     let sin_escucha = ejemplo().replace("escucha: 127.0.0.1:8080\n", "");
     let config = Config::desde_yaml(&sin_escucha, &ejemplos()).unwrap();
     assert_eq!(config.escucha.to_string(), "127.0.0.1:8080");
@@ -199,13 +199,69 @@ fn escucha_solo_en_local_mientras_no_haya_autenticacion() {
         Config::desde_yaml(&ipv6, &ejemplos()).unwrap().escucha.to_string(),
         "[::1]:9000"
     );
-    for (malo, esperado) in [
-        ("escucha: 0.0.0.0:8080", "no es una dirección local"),
-        ("escucha: 192.0.2.10:8080", "no es una dirección local"),
-        ("escucha: localhost", "no es una dirección y un puerto"),
+    // D34: con autenticación, escucha en cualquier dirección si el origen es https.
+    let fuera = ejemplo().replace("escucha: 127.0.0.1:8080", "escucha: 0.0.0.0:8080");
+    assert_eq!(
+        Config::desde_yaml(&fuera, &ejemplos()).unwrap().escucha.to_string(),
+        "0.0.0.0:8080"
+    );
+    let sin_https = fuera.replace(
+        "origen: https://votaciones.example",
+        "origen: http://votaciones.example",
+    );
+    assert!(
+        error(&sin_https).contains("el origen no es https"),
+        "{}",
+        error(&sin_https)
+    );
+    let en_local = ejemplo().replace("origen: https://votaciones.example", "origen: http://localhost:8080");
+    assert!(Config::desde_yaml(&en_local, &ejemplos()).is_ok());
+    let malo = ejemplo().replace("escucha: 127.0.0.1:8080", "escucha: localhost");
+    assert!(
+        error(&malo).contains("no es una dirección y un puerto"),
+        "{}",
+        error(&malo)
+    );
+}
+
+#[test]
+fn operadores_con_su_passkey() {
+    let clave = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE";
+    let operador = |nombre: &str, id: &str, alg: &str| {
+        format!(
+            "  - nombre: {nombre}\n    credencial: {{ metodo: webauthn, id: {id}, alg: {alg}, clave_publica: {clave} }}\n"
+        )
+    };
+    let con = |lista: &str| format!("{}operadores:\n{lista}", ejemplo());
+    // Sin operadores, la instancia no tiene a nadie que suba un borrador.
+    assert!(
+        Config::desde_yaml(&ejemplo(), &ejemplos())
+            .unwrap()
+            .operadores
+            .is_empty()
+    );
+    let config = Config::desde_yaml(&con(&operador("operacion", "b3A", "ES256")), &ejemplos()).unwrap();
+    assert_eq!(config.operadores.len(), 1);
+    assert_eq!(config.operador("b3A").unwrap().nombre, "operacion");
+    assert!(config.operador("otra").is_none());
+    for (lista, esperado) in [
+        (operador("o", "b3A", "ML-DSA-87"), "no acepta el algoritmo"),
+        (operador("o", "\"\"", "ES256"), "falta «id»"),
+        (
+            operador("o", "b3A", "ES256") + &operador("p", "b3A", "ES256"),
+            "repetidos",
+        ),
+        (
+            operador("o", "b3A", "ES256") + &operador("o", "cXE", "ES256"),
+            "repetidos",
+        ),
+        (
+            "  - nombre: o\n    credencial: { metodo: certificado, id: b3A }\n".to_string(),
+            "no es una passkey",
+        ),
     ] {
-        let yaml = ejemplo().replace("escucha: 127.0.0.1:8080", malo);
-        assert!(error(&yaml).contains(esperado), "{malo}: {}", error(&yaml));
+        let e = error(&con(&lista));
+        assert!(e.contains(esperado), "{lista}: {e}");
     }
 }
 

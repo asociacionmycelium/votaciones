@@ -111,7 +111,10 @@ async fn servir<A: Almacen + 'static, S: Sellador + 'static>(
     let oyente = tokio::net::TcpListener::bind(escucha)
         .await
         .map_err(|e| format!("{escucha}: {e}"))?;
-    eprintln!("votaciones-servidor: escucha en http://{escucha} (sin autenticación: solo local)");
+    eprintln!(
+        "votaciones-servidor: escucha en http://{escucha}, con {} operadores",
+        config.operadores.len()
+    );
     let estado = Arc::new(Estado::con_sellador(almacen, config, clave, sellador));
     let del_reloj = Arc::clone(&estado);
     tokio::spawn(async move {

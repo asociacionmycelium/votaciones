@@ -3,9 +3,9 @@
 //! (D26). La API acepta los actos que firman los miembros y sirve la
 //! exportación y el acta. La capa escribe sus propias entradas (D27): la versión
 //! de la propuesta, y, por escrito, la apertura de la votación, el cierre y el
-//! acta según el calendario, con un sello en cada fase. Las rutas de la sesión,
-//! OpenTimestamps, el adaptador de deliberación, los avisos y la autenticación
-//! vienen después (#11).
+//! acta según el calendario, con un sello en cada fase. Cada miembro y quien
+//! opera la instancia entran con su passkey, y cada ruta pide su permiso
+//! ([`sesion`], D34).
 //!
 //! El servidor no es de confianza para la integridad (D14): todo lo que guarda
 //! se comprueba con el verificador, que usa el mismo núcleo. Antes de guardar
@@ -21,6 +21,7 @@ pub mod config;
 pub mod interfaz;
 pub mod registro_organo;
 pub mod sellador;
+pub mod sesion;
 
 pub use aceptar::{Rechazo, aceptar_acto, anadir_de_la_capa};
 pub use almacen::postgres::Postgres;

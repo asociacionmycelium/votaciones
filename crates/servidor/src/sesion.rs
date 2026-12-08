@@ -1,0 +1,542 @@
+//! El inicio de sesión y los permisos de cada ruta (R10, D34).
+//!
+//! **Entrar con passkey.** `POST /v1/sesion/reto` da un nonce de 32 bytes, de
+//! un solo uso, que caduca a los 5 minutos. La página firma con la passkey el
+//! reto `H("votaciones/v1/sesion", nonce)`, que no es nunca la huella de un
+//! acto (A14), y lo envía a `POST /v1/sesion` con la aserción. Entra una
+//! credencial que está en `operadores`, en la composición de un órgano o en el
+//! borrador de la constitución de un órgano sin constituir.
+//!
+//! **La sesión** es un token aleatorio de 32 bytes en una cookie `HttpOnly`,
+//! `Secure` y `SameSite=Strict`. El servidor guarda en memoria su SHA-256, la
+//! identidad y la caducidad, a las 8 horas: no deja en la base de datos un
+//! registro de accesos (R17). Al reiniciar, hay que volver a entrar.
+//! `GET /v1/sesion` dice quién es y de qué órganos; `DELETE /v1/sesion` sale.
+//!
+//! **Los permisos** se calculan en cada petición con el registro, no se guardan
+//! en la sesión: quien opera no tiene los permisos de un miembro sin colar una
+//! credencial, y eso se ve (A6).
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use axum::Json;
+use axum::extract::{FromRequestParts, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use serde_json::{Value, json};
+use votaciones_registro::firmas::{Instancia, verificar_asercion};
+use votaciones_registro::formato::{b64u, de_b64u, reto_de_sesion, sha256};
+
+use crate::aceptar::Rechazo;
+use crate::almacen::{Almacen, Error};
+use crate::api::{Estado, error, rechazo};
+use crate::registro_organo;
+use crate::sellador::Sellador;
+
+/// Cuánto vale un reto: 5 minutos.
+pub const RETO_SEGUNDOS: i64 = 5 * 60;
+/// Cuánto dura una sesión: 8 horas.
+pub const SESION_SEGUNDOS: i64 = 8 * 60 * 60;
+/// Cuántos retos sin usar se guardan como mucho. Pasado el límite, no se dan
+/// más hasta que caduquen.
+const RETOS_MAXIMOS: usize = 10_000;
+/// El nombre de la cookie de la sesión.
+pub const COOKIE: &str = "votaciones_sesion";
+
+/// Quién ha entrado. Hoy solo con passkey; OIDC será otra variante (D34).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Identidad {
+    /// La credencial WebAuthn con la que entró, por su `id`.
+    Passkey(String),
+}
+
+impl Identidad {
+    fn credencial(&self) -> &str {
+        match self {
+            Identidad::Passkey(id) => id,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Sesion {
+    identidad: Identidad,
+    caduca: i64,
+}
+
+/// Los retos y las sesiones vivas, en memoria (D34).
+#[derive(Debug, Default)]
+pub struct Sesiones {
+    retos: Mutex<HashMap<[u8; 32], i64>>,
+    sesiones: Mutex<HashMap<[u8; 32], Sesion>>,
+}
+
+impl Sesiones {
+    fn reto_nuevo(&self, ahora: i64) -> Result<[u8; 32], &'static str> {
+        let mut retos = self.retos.lock().map_err(|_| "cerrojo envenenado")?;
+        retos.retain(|_, caduca| *caduca > ahora);
+        if retos.len() >= RETOS_MAXIMOS {
+            return Err("demasiados retos sin usar: vuelve a intentarlo en unos minutos");
+        }
+        let nonce = aleatorio()?;
+        retos.insert(nonce, ahora + RETO_SEGUNDOS);
+        Ok(nonce)
+    }
+
+    /// Gasta el reto: vale una sola vez, aunque la aserción no valga.
+    fn gastar_reto(&self, nonce: &[u8], ahora: i64) -> bool {
+        let Ok(clave) = <[u8; 32]>::try_from(nonce) else {
+            return false;
+        };
+        let Ok(mut retos) = self.retos.lock() else {
+            return false;
+        };
+        retos.remove(&clave).is_some_and(|caduca| caduca > ahora)
+    }
+
+    /// Abre una sesión para una identidad ya comprobada y da su token, el
+    /// valor de la cookie. Lo usan `POST /v1/sesion`, después de comprobar la
+    /// aserción, y las pruebas que no prueban la entrada.
+    pub fn abrir(&self, identidad: Identidad, ahora: i64) -> Result<String, &'static str> {
+        let token = aleatorio()?;
+        let mut sesiones = self.sesiones.lock().map_err(|_| "cerrojo envenenado")?;
+        sesiones.retain(|_, s| s.caduca > ahora);
+        sesiones.insert(
+            sha256(&token),
+            Sesion {
+                identidad,
+                caduca: ahora + SESION_SEGUNDOS,
+            },
+        );
+        Ok(b64u(&token))
+    }
+
+    fn de(&self, token: &str, ahora: i64) -> Option<Identidad> {
+        let token = de_b64u(token)?;
+        let sesiones = self.sesiones.lock().ok()?;
+        sesiones
+            .get(&sha256(&token))
+            .filter(|s| s.caduca > ahora)
+            .map(|s| s.identidad.clone())
+    }
+
+    fn cerrar(&self, token: &str) {
+        if let (Some(token), Ok(mut sesiones)) = (de_b64u(token), self.sesiones.lock()) {
+            sesiones.remove(&sha256(&token));
+        }
+    }
+}
+
+fn aleatorio() -> Result<[u8; 32], &'static str> {
+    let mut b = [0u8; 32];
+    getrandom::fill(&mut b).map_err(|_| "sin fuente de azar")?;
+    Ok(b)
+}
+
+/// El token de la cookie de la sesión, si la petición la trae.
+fn token_de(cabeceras: &HeaderMap) -> Option<String> {
+    cabeceras
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|par| par.trim().split_once('='))
+        .find(|(nombre, _)| *nombre == COOKIE)
+        .map(|(_, valor)| valor.to_string())
+}
+
+/// Una petición que escribe y trae `Origin` tiene que traer el de la instancia:
+/// otro sitio no envía peticiones con la cookie del miembro (D34).
+fn origen_ajeno(metodo: &Method, cabeceras: &HeaderMap, origen: &str) -> bool {
+    if matches!(*metodo, Method::GET | Method::HEAD) {
+        return false;
+    }
+    cabeceras
+        .get(header::ORIGIN)
+        .is_some_and(|o| o.to_str().map_or(true, |o| o != origen))
+}
+
+/// Quién hace la petición: la identidad de su sesión, si tiene una viva.
+/// Rechaza con 403 una petición que escribe desde otro origen.
+pub struct Quien(pub Option<Identidad>);
+
+impl<A: Almacen + 'static, S: Sellador + 'static> FromRequestParts<Arc<Estado<A, S>>> for Quien {
+    type Rejection = Response;
+
+    async fn from_request_parts(partes: &mut Parts, estado: &Arc<Estado<A, S>>) -> Result<Self, Self::Rejection> {
+        if origen_ajeno(&partes.method, &partes.headers, &estado.config.instancia.origen) {
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "sin permiso: la petición viene de otro sitio",
+            ));
+        }
+        let Some(token) = token_de(&partes.headers) else {
+            return Ok(Quien(None));
+        };
+        let ahora = (estado.reloj)().map_err(|e| crate::api::interno(&e.to_string()))?;
+        Ok(Quien(estado.sesiones.de(&token, ahora)))
+    }
+}
+
+impl Quien {
+    /// La identidad, o 401 si no hay sesión.
+    pub fn exigir(self) -> Result<Identidad, Response> {
+        self.0
+            .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "sin sesión: entra con tu passkey"))
+    }
+}
+
+fn prohibido(mensaje: &str) -> Response {
+    error(StatusCode::FORBIDDEN, &format!("sin permiso: {mensaje}"))
+}
+
+/// El miembro con esta credencial en una composición o un censo.
+fn miembro_con(lista: &Value, credencial: &str) -> Option<String> {
+    lista.as_array()?.iter().find_map(|m| {
+        let suya = m
+            .get("credenciales")?
+            .as_array()?
+            .iter()
+            .any(|c| c.get("id").and_then(Value::as_str) == Some(credencial));
+        suya.then(|| m.get("miembro")?.as_str().map(str::to_string)).flatten()
+    })
+}
+
+/// La composición del órgano: la del registro o, sin constituir, la del
+/// borrador de la constitución. `None` si no hay ninguna.
+async fn composicion<A: Almacen>(almacen: &A, organo: &str) -> Result<Option<(Value, bool)>, Rechazo> {
+    if let Some(r) = registro_organo::registro(almacen, organo).await? {
+        let c = registro_organo::posicion(&r).and_then(|p| p.get("composicion").cloned());
+        return Ok(c.map(|c| (c, true)));
+    }
+    Ok(almacen
+        .borrador(organo)
+        .await?
+        .and_then(|b| b.pointer("/acto/composicion").cloned())
+        .map(|c| (c, false)))
+}
+
+/// El miembro del órgano que entró con esta identidad, si lo es.
+pub async fn miembro_del_organo<A: Almacen>(
+    almacen: &A,
+    organo: &str,
+    identidad: &Identidad,
+) -> Result<Option<String>, Rechazo> {
+    Ok(composicion(almacen, organo)
+        .await?
+        .and_then(|(c, _)| miembro_con(&c, identidad.credencial())))
+}
+
+/// Si quien entró opera la instancia.
+pub fn es_operador<A, S>(estado: &Estado<A, S>, identidad: &Identidad) -> bool {
+    estado.config.operador(identidad.credencial()).is_some()
+}
+
+fn existe<A, S>(estado: &Estado<A, S>, organo: &str) -> Result<(), Response> {
+    if estado.config.organos.iter().any(|o| o.id == organo) {
+        Ok(())
+    } else {
+        Err(error(StatusCode::NOT_FOUND, &format!("no existe: el órgano {organo}")))
+    }
+}
+
+/// Quien opera la instancia.
+pub fn exigir_operador<A, S>(estado: &Estado<A, S>, quien: Quien) -> Result<(), Response> {
+    let id = quien.exigir()?;
+    if es_operador(estado, &id) {
+        Ok(())
+    } else {
+        Err(prohibido("solo quien opera la instancia"))
+    }
+}
+
+/// Un miembro del órgano: de su composición o, sin constituir, del borrador.
+pub async fn exigir_miembro<A: Almacen, S>(estado: &Estado<A, S>, quien: Quien, organo: &str) -> Result<(), Response> {
+    let id = quien.exigir()?;
+    existe(estado, organo)?;
+    match miembro_del_organo(&estado.almacen, organo, &id).await {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(prohibido(&format!("solo los miembros del órgano {organo}"))),
+        Err(r) => Err(rechazo(&r)),
+    }
+}
+
+/// Un miembro del órgano o quien opera: leen el órgano.
+pub async fn exigir_lector_del_organo<A: Almacen, S>(
+    estado: &Estado<A, S>,
+    quien: Quien,
+    organo: &str,
+) -> Result<(), Response> {
+    let id = quien.exigir()?;
+    existe(estado, organo)?;
+    if es_operador(estado, &id) {
+        return Ok(());
+    }
+    match miembro_del_organo(&estado.almacen, organo, &id).await {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(prohibido(&format!(
+            "solo los miembros del órgano {organo} y quien opera la instancia"
+        ))),
+        Err(r) => Err(rechazo(&r)),
+    }
+}
+
+/// El censo de la apertura del asunto, si existe.
+async fn censo<A: Almacen>(almacen: &A, organo: &str, asunto: &str) -> Result<Option<Value>, Response> {
+    match almacen.exportar(organo, Some(asunto)).await {
+        Ok(e) => Ok(e.pointer("/entradas/0/contenido/acto/censo").cloned()),
+        Err(Error::NoExiste(_)) => Ok(None),
+        Err(e) => Err(rechazo(&Rechazo::from(e))),
+    }
+}
+
+/// Un miembro del órgano o del censo del asunto: envía un acto.
+pub async fn exigir_miembro_del_asunto<A: Almacen, S>(
+    estado: &Estado<A, S>,
+    quien: Quien,
+    organo: &str,
+    asunto: &str,
+) -> Result<(), Response> {
+    let id = quien.exigir()?;
+    existe(estado, organo)?;
+    if del_organo_o_del_asunto(estado, &id, organo, asunto).await? {
+        Ok(())
+    } else {
+        Err(prohibido(&format!("solo los miembros del órgano {organo}")))
+    }
+}
+
+/// Un miembro del órgano, del censo del asunto o quien opera: leen el asunto.
+pub async fn exigir_lector_del_asunto<A: Almacen, S>(
+    estado: &Estado<A, S>,
+    quien: Quien,
+    organo: &str,
+    asunto: &str,
+) -> Result<(), Response> {
+    let id = quien.exigir()?;
+    existe(estado, organo)?;
+    if es_operador(estado, &id) || del_organo_o_del_asunto(estado, &id, organo, asunto).await? {
+        Ok(())
+    } else {
+        Err(prohibido(&format!(
+            "solo los miembros del órgano {organo} y quien opera la instancia"
+        )))
+    }
+}
+
+async fn del_organo_o_del_asunto<A: Almacen, S>(
+    estado: &Estado<A, S>,
+    id: &Identidad,
+    organo: &str,
+    asunto: &str,
+) -> Result<bool, Response> {
+    match miembro_del_organo(&estado.almacen, organo, id).await {
+        Ok(Some(_)) => return Ok(true),
+        Ok(None) => {}
+        Err(r) => return Err(rechazo(&r)),
+    }
+    let censo = censo(&estado.almacen, organo, asunto).await?;
+    Ok(censo.is_some_and(|c| miembro_con(&c, id.credencial()).is_some()))
+}
+
+/// Quien firmó la última convocatoria del asunto: abre y cierra la votación en
+/// sesión (D34). Las reglas dicen qué cargo convoca; el producto no fija
+/// ninguno.
+pub async fn exigir_convocante<A: Almacen, S>(
+    estado: &Estado<A, S>,
+    quien: Quien,
+    organo: &str,
+    asunto: &str,
+) -> Result<(), Response> {
+    let id = quien.exigir()?;
+    existe(estado, organo)?;
+    let exportacion = match estado.almacen.exportar(organo, Some(asunto)).await {
+        Ok(e) => e,
+        Err(e) => return Err(rechazo(&Rechazo::from(e))),
+    };
+    let entradas = exportacion.get("entradas").and_then(Value::as_array);
+    let convocante = entradas
+        .into_iter()
+        .flatten()
+        .rfind(|e| e.pointer("/cabecera/tipo").and_then(Value::as_str) == Some("convocatoria"))
+        .and_then(|e| e.pointer("/contenido/acto/miembro"))
+        .and_then(Value::as_str);
+    // Sin convocatoria no hay votación en sesión que abrir ni cerrar: a un
+    // miembro, la capa le dice por qué (409).
+    let Some(convocante) = convocante else {
+        return if del_organo_o_del_asunto(estado, &id, organo, asunto).await? {
+            Ok(())
+        } else {
+            Err(prohibido(&format!("solo los miembros del órgano {organo}")))
+        };
+    };
+    let censo = exportacion.pointer("/entradas/0/contenido/acto/censo").cloned();
+    let quien_es = censo.and_then(|c| miembro_con(&c, id.credencial()));
+    if quien_es.as_deref() == Some(convocante) {
+        Ok(())
+    } else {
+        Err(prohibido(&format!(
+            "la votación en sesión la abre y la cierra quien convocó ({convocante})"
+        )))
+    }
+}
+
+// --- Las rutas de la sesión ------------------------------------------------
+
+/// `POST /v1/sesion/reto`: un nonce para entrar.
+pub async fn reto<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    metodo: Method,
+    cabeceras: HeaderMap,
+) -> Response {
+    if origen_ajeno(&metodo, &cabeceras, &estado.config.instancia.origen) {
+        return prohibido("la petición viene de otro sitio");
+    }
+    let ahora = match (estado.reloj)() {
+        Ok(s) => s,
+        Err(e) => return crate::api::interno(&e.to_string()),
+    };
+    match estado.sesiones.reto_nuevo(ahora) {
+        Ok(nonce) => Json(json!({ "nonce": b64u(&nonce), "caduca_en": RETO_SEGUNDOS })).into_response(),
+        Err(m) => error(StatusCode::SERVICE_UNAVAILABLE, m),
+    }
+}
+
+/// La credencial con este `id`: de `operadores`, de la composición de un
+/// órgano o del borrador de su constitución.
+async fn credencial<A: Almacen, S>(estado: &Estado<A, S>, id: &str) -> Result<Option<Value>, Rechazo> {
+    if let Some(o) = estado.config.operador(id) {
+        return Ok(Some(o.credencial.clone()));
+    }
+    for organo in &estado.config.organos {
+        let Some((c, _)) = composicion(&estado.almacen, &organo.id).await? else {
+            continue;
+        };
+        let encontrada = c
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get("credenciales").and_then(Value::as_array))
+            .flatten()
+            .find(|c| c.get("id").and_then(Value::as_str) == Some(id));
+        if let Some(c) = encontrada {
+            return Ok(Some(c.clone()));
+        }
+    }
+    Ok(None)
+}
+
+/// `POST /v1/sesion`: entrar con una aserción de passkey sobre el reto,
+/// `{nonce, credencial, client_data_json, authenticator_data, firma}`.
+pub async fn entrar<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    metodo: Method,
+    cabeceras: HeaderMap,
+    cuerpo: crate::api::Cuerpo,
+) -> Response {
+    let cuerpo = cuerpo.0;
+    if origen_ajeno(&metodo, &cabeceras, &estado.config.instancia.origen) {
+        return prohibido("la petición viene de otro sitio");
+    }
+    let ahora = match (estado.reloj)() {
+        Ok(s) => s,
+        Err(e) => return crate::api::interno(&e.to_string()),
+    };
+    let texto = |k: &str| cuerpo.get(k).and_then(Value::as_str);
+    let (Some(nonce), Some(id)) = (texto("nonce").and_then(de_b64u), texto("credencial")) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "petición no válida: faltan «nonce» o «credencial»",
+        );
+    };
+    if !estado.sesiones.gastar_reto(&nonce, ahora) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "no se ha podido entrar: el reto no vale o ha caducado, vuelve a intentarlo",
+        );
+    }
+    let credencial = match credencial(&estado, id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => {
+            return error(
+                StatusCode::UNAUTHORIZED,
+                "no se ha podido entrar: la instancia no conoce esta passkey",
+            );
+        }
+        Err(r) => return rechazo(&r),
+    };
+    let instancia = Instancia {
+        origen: &estado.config.instancia.origen,
+        rp_id: &estado.config.instancia.rp_id,
+    };
+    let reto = reto_de_sesion(&nonce);
+    if let Err(f) = verificar_asercion(&reto, "el reto de la sesión", &cuerpo, &credencial, &instancia) {
+        return error(StatusCode::UNAUTHORIZED, &format!("no se ha podido entrar: {}", f.0));
+    }
+    let identidad = Identidad::Passkey(id.to_string());
+    let token = match estado.sesiones.abrir(identidad.clone(), ahora) {
+        Ok(t) => t,
+        Err(m) => return crate::api::interno(m),
+    };
+    let cookie = format!("{COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={SESION_SEGUNDOS}");
+    let mut respuesta = match quien_es(&estado, &identidad).await {
+        Ok(v) => Json(v).into_response(),
+        Err(r) => return r,
+    };
+    if let Ok(v) = HeaderValue::from_str(&cookie) {
+        respuesta.headers_mut().insert(header::SET_COOKIE, v);
+    }
+    respuesta
+}
+
+/// Quién es y de qué órganos es miembro.
+async fn quien_es<A: Almacen, S>(estado: &Estado<A, S>, identidad: &Identidad) -> Result<Value, Response> {
+    let mut organos = Vec::new();
+    for o in &estado.config.organos {
+        let comp = composicion(&estado.almacen, &o.id).await.map_err(|r| rechazo(&r))?;
+        if let Some((c, constituido)) = comp
+            && let Some(m) = miembro_con(&c, identidad.credencial())
+        {
+            organos.push(json!({ "organo": o.id, "miembro": m, "constituido": constituido }));
+        }
+    }
+    Ok(json!({
+        "credencial": identidad.credencial(),
+        "operador": es_operador(estado, identidad),
+        "organos": organos,
+    }))
+}
+
+/// `GET /v1/sesion`: quién ha entrado, o 401.
+pub async fn sesion<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    quien: Quien,
+) -> Response {
+    let id = match quien.exigir() {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    match quien_es(&estado, &id).await {
+        Ok(v) => Json(v).into_response(),
+        Err(r) => r,
+    }
+}
+
+/// `DELETE /v1/sesion`: salir.
+pub async fn salir<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    _quien: Quien,
+    cabeceras: HeaderMap,
+) -> Response {
+    if let Some(token) = token_de(&cabeceras) {
+        estado.sesiones.cerrar(&token);
+    }
+    let borrar = format!("{COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0");
+    let mut r = StatusCode::NO_CONTENT.into_response();
+    if let Ok(v) = HeaderValue::from_str(&borrar) {
+        r.headers_mut().insert(header::SET_COOKIE, v);
+    }
+    r
+}

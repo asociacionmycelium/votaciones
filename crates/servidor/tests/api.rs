@@ -1,5 +1,7 @@
 //! La API HTTP (D26), con SQLite y sin abrir un puerto: cada petición va
-//! directa al enrutador.
+//! directa al enrutador. La entrada con passkey se prueba aparte
+//! (`comun::sesiones`): aquí, cada petición lleva una sesión abierta sin
+//! aserción, la de M1 del ejemplo para escribir y la de quien opera para leer.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 mod comun;
@@ -16,6 +18,7 @@ use votaciones_reglas::fecha_unix;
 use votaciones_servidor::Sqlite;
 use votaciones_servidor::almacen::Resultado;
 use votaciones_servidor::api::{CUERPO_MAXIMO, Estado, rutas};
+use votaciones_servidor::sesion::{COOKIE, Identidad};
 
 /// Un directorio nuevo para cada prueba, que se borra al terminar.
 struct Directorio(PathBuf);
@@ -68,7 +71,32 @@ async fn preparado(dir: &Directorio) -> Arc<Estado<Sqlite>> {
     Arc::new(estado)
 }
 
-async fn pedir(estado: &Arc<Estado<Sqlite>>, peticion: Request<Body>) -> (StatusCode, Value) {
+/// La credencial de M1 en el censo del ejemplo.
+fn credencial_de_m1() -> String {
+    let apertura = &comun::exportacion("v1-a1")["entradas"][0]["contenido"]["acto"];
+    let m1 = apertura["censo"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["miembro"] == "M1")
+        .unwrap();
+    m1["credenciales"][0]["id"].as_str().unwrap().to_string()
+}
+
+/// Con la sesión de M1 del ejemplo para escribir, y la de quien opera para leer.
+async fn pedir(estado: &Arc<Estado<Sqlite>>, mut peticion: Request<Body>) -> (StatusCode, Value) {
+    let credencial = if peticion.method() == "GET" {
+        comun::passkey::Passkey::operador().id
+    } else {
+        credencial_de_m1()
+    };
+    let token = estado
+        .sesiones
+        .abrir(Identidad::Passkey(credencial), (estado.reloj)().unwrap())
+        .unwrap();
+    peticion
+        .headers_mut()
+        .insert("cookie", format!("{COOKIE}={token}").parse().unwrap());
     let respuesta = rutas(Arc::clone(estado)).oneshot(peticion).await.unwrap();
     let codigo = respuesta.status();
     let bytes = respuesta.into_body().collect().await.unwrap().to_bytes();

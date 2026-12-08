@@ -2,13 +2,19 @@
 //! enviarlos a la API y leer la exportación y el acta. Llega a la API en
 //! memoria, sin abrir un puerto, o por HTTP a un servidor que escucha en local
 //! (`tests/instancia_local.rs`). Datos inventados.
+//!
+//! Cada petición va con la sesión de quien la hace (D34): el autor de un acto o
+//! de una firma de la constitución, quien opera para el borrador, la propuesta
+//! y las lecturas, y M1, que convoca en las pruebas, para la votación en
+//! sesión. Entra con su passkey la primera vez y cuando la sesión caduca.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -21,6 +27,10 @@ use votaciones_servidor::Config;
 use super::passkey::Passkey;
 
 pub const ORGANO: &str = "junta_de_prueba";
+/// Quien opera la instancia, como actor de una petición.
+pub const OPERADOR: &str = "operador";
+/// Quien convoca la sesión en las pruebas.
+pub const CONVOCA: &str = "M1";
 pub const ASUNTO: &str = "A-7";
 
 /// Cómo llegan las peticiones a la API.
@@ -40,6 +50,10 @@ pub struct Cliente {
     transporte: Transporte,
     reloj: Reloj,
     miembros: Vec<(&'static str, &'static str, Passkey)>,
+    /// La passkey de quien opera, en `operadores` de la configuración.
+    operador: Passkey,
+    /// La cookie de la sesión de cada actor.
+    cookies: Mutex<HashMap<String, String>>,
     /// Los recibos que ha devuelto la API por cada acto aceptado (D17).
     recibos: Mutex<Vec<Value>>,
 }
@@ -55,6 +69,8 @@ impl Cliente {
                 ("M2", "secretaria", Passkey::nueva()),
                 ("M3", "tesoreria", Passkey::nueva()),
             ],
+            operador: Passkey::operador(),
+            cookies: Mutex::new(HashMap::new()),
             recibos: Mutex::new(Vec::new()),
         }
     }
@@ -71,25 +87,159 @@ impl Cliente {
         format!("/v1/organos/{ORGANO}/asuntos/{ASUNTO}/{final_}")
     }
 
+    /// Una petición tal cual, sin sesión.
     pub async fn pedir(&self, peticion: Request<Body>) -> (StatusCode, Vec<u8>) {
+        let (codigo, _, cuerpo) = self.pedir_con_cabeceras(peticion).await;
+        (codigo, cuerpo)
+    }
+
+    /// Una petición tal cual, con las cabeceras de la respuesta.
+    pub async fn pedir_con_cabeceras(&self, peticion: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
         match &self.transporte {
             Transporte::Memoria(rutas) => {
                 let respuesta = rutas.clone().oneshot(peticion).await.unwrap();
                 let codigo = respuesta.status();
+                let cabeceras = respuesta.headers().clone();
                 let bytes = respuesta.into_body().collect().await.unwrap().to_bytes();
-                (codigo, bytes.to_vec())
+                (codigo, cabeceras, bytes.to_vec())
             }
             Transporte::Http(direccion) => por_http(*direccion, peticion).await,
         }
     }
 
-    pub async fn post(&self, final_: &str, cuerpo: &Value) -> (StatusCode, Value) {
-        let peticion = Request::post(self.ruta(final_))
+    /// La passkey de un actor: un miembro o quien opera.
+    pub fn passkey_de(&self, actor: &str) -> &Passkey {
+        if actor == OPERADOR {
+            &self.operador
+        } else {
+            self.passkey(actor)
+        }
+    }
+
+    /// Entra con la passkey del actor (D34) y guarda su cookie. `None` si la
+    /// instancia no le deja entrar, por ejemplo porque no conoce su passkey.
+    pub async fn entrar(&self, actor: &str) -> Option<String> {
+        let (codigo, reto) = self.enviar(None, "POST", "/v1/sesion/reto", None).await;
+        assert_eq!(codigo, StatusCode::OK, "{reto}");
+        let instancia = &self.config.instancia;
+        let cuerpo =
+            self.passkey_de(actor)
+                .entrar(reto["nonce"].as_str().unwrap(), &instancia.origen, &instancia.rp_id);
+        let peticion = Request::post("/v1/sesion")
             .header("content-type", "application/json")
             .body(Body::from(cuerpo.to_string()))
             .unwrap();
-        let (codigo, bytes) = self.pedir(peticion).await;
-        let cuerpo: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        let (codigo, cabeceras, _) = self.pedir_con_cabeceras(peticion).await;
+        if codigo != StatusCode::OK {
+            return None;
+        }
+        let cookie = cookie_de(&cabeceras)?;
+        self.cookies.lock().unwrap().insert(actor.to_string(), cookie.clone());
+        Some(cookie)
+    }
+
+    /// Una petición como `actor`, con su sesión. Si no tiene, o si la API
+    /// responde 401 porque ha caducado, entra con su passkey y la repite.
+    pub async fn enviar(
+        &self,
+        actor: Option<&str>,
+        metodo: &str,
+        ruta: &str,
+        cuerpo: Option<&Value>,
+    ) -> (StatusCode, Value) {
+        let (codigo, bytes) = self.enviar_bytes(actor, metodo, ruta, cuerpo).await;
+        (codigo, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    async fn enviar_bytes(
+        &self,
+        actor: Option<&str>,
+        metodo: &str,
+        ruta: &str,
+        cuerpo: Option<&Value>,
+    ) -> (StatusCode, Vec<u8>) {
+        let guardada = actor.and_then(|a| self.cookies.lock().unwrap().get(a).cloned());
+        let cookie = match (actor, guardada) {
+            (_, Some(c)) => Some(c),
+            (Some(a), None) => Box::pin(self.entrar(a)).await,
+            (None, None) => None,
+        };
+        let (codigo, bytes) = self.una_vez(cookie.as_deref(), metodo, ruta, cuerpo).await;
+        if codigo != StatusCode::UNAUTHORIZED || actor.is_none() || ruta.starts_with("/v1/sesion") {
+            return (codigo, bytes);
+        }
+        let Some(cookie) = Box::pin(self.entrar(actor.unwrap())).await else {
+            return (codigo, bytes);
+        };
+        self.una_vez(Some(&cookie), metodo, ruta, cuerpo).await
+    }
+
+    async fn una_vez(
+        &self,
+        cookie: Option<&str>,
+        metodo: &str,
+        ruta: &str,
+        cuerpo: Option<&Value>,
+    ) -> (StatusCode, Vec<u8>) {
+        let mut peticion = Request::builder().method(metodo).uri(ruta);
+        if let Some(c) = cookie {
+            peticion = peticion.header(header::COOKIE, format!("{}={c}", votaciones_servidor::sesion::COOKIE));
+        }
+        let peticion = match cuerpo {
+            Some(c) => peticion
+                .header("content-type", "application/json")
+                .body(Body::from(c.to_string()))
+                .unwrap(),
+            None => peticion.body(Body::empty()).unwrap(),
+        };
+        self.pedir(peticion).await
+    }
+
+    /// Una petición con esta cookie (o ninguna) y esta cabecera `Origin` (o
+    /// ninguna), sin entrar ni repetir: para probar la sesión.
+    pub async fn pedir_con(
+        &self,
+        cookie: Option<&str>,
+        origen: Option<&str>,
+        metodo: &str,
+        ruta: &str,
+        cuerpo: Option<&Value>,
+    ) -> (StatusCode, HeaderMap, Value) {
+        let mut peticion = Request::builder().method(metodo).uri(ruta);
+        if let Some(c) = cookie {
+            peticion = peticion.header(header::COOKIE, format!("{}={c}", votaciones_servidor::sesion::COOKIE));
+        }
+        if let Some(o) = origen {
+            peticion = peticion.header(header::ORIGIN, o);
+        }
+        let peticion = match cuerpo {
+            Some(c) => peticion
+                .header("content-type", "application/json")
+                .body(Body::from(c.to_string()))
+                .unwrap(),
+            None => peticion.body(Body::empty()).unwrap(),
+        };
+        let (codigo, cabeceras, bytes) = self.pedir_con_cabeceras(peticion).await;
+        (codigo, cabeceras, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// Quién hace cada `POST` al asunto: el autor del acto, quien opera para la
+    /// propuesta y quien convoca para la votación en sesión.
+    fn actor_de(final_: &str, cuerpo: &Value) -> String {
+        match final_ {
+            "actos" => cuerpo["acto"]["miembro"].as_str().unwrap_or(OPERADOR).to_string(),
+            "propuesta" => OPERADOR.into(),
+            _ => CONVOCA.into(),
+        }
+    }
+
+    pub async fn post(&self, final_: &str, cuerpo: &Value) -> (StatusCode, Value) {
+        self.post_como(&Self::actor_de(final_, cuerpo), final_, cuerpo).await
+    }
+
+    /// Un `POST` al asunto como este actor.
+    pub async fn post_como(&self, actor: &str, final_: &str, cuerpo: &Value) -> (StatusCode, Value) {
+        let (codigo, cuerpo) = self.enviar(Some(actor), "POST", &self.ruta(final_), Some(cuerpo)).await;
         if final_ == "actos" && codigo == StatusCode::CREATED {
             assert!(cuerpo["recibo"].is_object(), "acto aceptado sin recibo: {cuerpo}");
             self.recibos.lock().unwrap().push(cuerpo["recibo"].clone());
@@ -108,16 +258,15 @@ impl Cliente {
     }
 
     pub async fn exportacion(&self) -> Value {
-        let (codigo, bytes) = self
-            .pedir(Request::get(self.ruta("exportacion")).body(Body::empty()).unwrap())
+        let (codigo, cuerpo) = self
+            .enviar(Some(OPERADOR), "GET", &self.ruta("exportacion"), None)
             .await;
-        assert_eq!(codigo, StatusCode::OK);
-        serde_json::from_slice(&bytes).unwrap()
+        assert_eq!(codigo, StatusCode::OK, "{cuerpo}");
+        cuerpo
     }
 
     pub async fn acta(&self) -> (StatusCode, Vec<u8>) {
-        self.pedir(Request::get(self.ruta("acta")).body(Body::empty()).unwrap())
-            .await
+        self.enviar_bytes(Some(OPERADOR), "GET", &self.ruta("acta"), None).await
     }
 
     /// Las cabeceras de la exportación, por tipo.
@@ -137,23 +286,35 @@ impl Cliente {
     }
 
     /// Una petición a las rutas del órgano: `/v1/organos/{ORGANO}/{final_}`.
+    /// La firma de la constitución la envía el miembro que firma; lo demás,
+    /// quien opera.
     pub async fn al_organo(&self, metodo: &str, final_: &str, cuerpo: Option<&Value>) -> (StatusCode, Value) {
+        let actor = match (final_, cuerpo) {
+            // La envía quien firma; si no es de la junta de prueba, M1.
+            ("constitucion/firmas", Some(c)) => c["miembro"]
+                .as_str()
+                .filter(|m| self.miembros.iter().any(|(x, _, _)| x == m))
+                .unwrap_or("M1")
+                .to_string(),
+            _ => OPERADOR.to_string(),
+        };
+        self.al_organo_como(&actor, metodo, final_, cuerpo).await
+    }
+
+    /// Como [`Cliente::al_organo`], como este actor.
+    pub async fn al_organo_como(
+        &self,
+        actor: &str,
+        metodo: &str,
+        final_: &str,
+        cuerpo: Option<&Value>,
+    ) -> (StatusCode, Value) {
         let ruta = if final_.is_empty() {
             format!("/v1/organos/{ORGANO}")
         } else {
             format!("/v1/organos/{ORGANO}/{final_}")
         };
-        let peticion = match cuerpo {
-            Some(c) => Request::builder()
-                .method(metodo)
-                .uri(ruta)
-                .header("content-type", "application/json")
-                .body(Body::from(c.to_string()))
-                .unwrap(),
-            None => Request::builder().method(metodo).uri(ruta).body(Body::empty()).unwrap(),
-        };
-        let (codigo, bytes) = self.pedir(peticion).await;
-        (codigo, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        self.enviar(Some(actor), metodo, &ruta, cuerpo).await
     }
 
     /// La composición del órgano con las passkeys de los tres miembros.
@@ -382,9 +543,20 @@ pub fn fases(exportacion: &Value) -> Vec<String> {
         .collect()
 }
 
+/// El valor de la cookie de la sesión que pone la respuesta.
+pub fn cookie_de(cabeceras: &HeaderMap) -> Option<String> {
+    let nombre = format!("{}=", votaciones_servidor::sesion::COOKIE);
+    cabeceras
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|v| v.strip_prefix(&nombre)?.split(';').next().map(str::to_string))
+        .filter(|c| !c.is_empty())
+}
+
 /// Una petición por HTTP/1.0: el servidor responde sin `chunked` y cierra la
 /// conexión al terminar, así que basta leer hasta el final.
-async fn por_http(direccion: SocketAddr, peticion: Request<Body>) -> (StatusCode, Vec<u8>) {
+async fn por_http(direccion: SocketAddr, peticion: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
     let (partes, cuerpo) = peticion.into_parts();
     let cuerpo = cuerpo.collect().await.unwrap().to_bytes();
     let mut texto = format!(
@@ -416,5 +588,20 @@ async fn por_http(direccion: SocketAddr, peticion: Request<Body>) -> (StatusCode
         !cabeceras.to_ascii_lowercase().contains("transfer-encoding"),
         "{cabeceras}"
     );
-    (StatusCode::from_u16(codigo).unwrap(), respuesta[fin + 4..].to_vec())
+    let mut mapa = HeaderMap::new();
+    for linea in cabeceras.lines().skip(1) {
+        if let Some((nombre, valor)) = linea.split_once(':')
+            && let (Ok(n), Ok(v)) = (
+                HeaderName::from_bytes(nombre.trim().as_bytes()),
+                HeaderValue::from_str(valor.trim()),
+            )
+        {
+            mapa.append(n, v);
+        }
+    }
+    (
+        StatusCode::from_u16(codigo).unwrap(),
+        mapa,
+        respuesta[fin + 4..].to_vec(),
+    )
 }
