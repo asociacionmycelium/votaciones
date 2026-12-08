@@ -9,7 +9,15 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { bytesDeBase64, clasificarFichero, informeDe, sha256Hex } from "../verificar/verificacion.js";
+import {
+  CLASES_DE_AVISO,
+  bytesDeBase64,
+  clasificarFichero,
+  gruposDeAvisos,
+  informeDe,
+  resumenDeInforme,
+  sha256Hex,
+} from "../verificar/verificacion.js";
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const web = join(raiz, "target/wasm/web");
@@ -59,4 +67,76 @@ test("el SHA-256 y el base64 son los de siempre", async () => {
   assert.equal(await sha256Hex(datos), createHash("sha256").update(datos).digest("hex"));
   const b64 = Buffer.from(datos).toString("base64");
   assert.deepEqual(bytesDeBase64(b64.replace(/(.{120})/g, "$1\n")), datos);
+});
+
+// Los avisos tal como los escribe el núcleo (crates/registro/src/verificar.rs,
+// nivel2.rs, crates/reglas/src/plazos.rs), uno de cada tipo.
+const AVISOS_DEL_NUCLEO = {
+  algoritmo_en_cuestion: "3 firma(s) de M1 con ES256: algoritmo en cuestión (D21); su prueba de fecha es el sello",
+  sello_pendiente: "sello cierre: OpenTimestamps pendiente en https://a.pool.opentimestamps.org",
+  contenido_borrado: "entrada 3 (version_propuesta): contenido borrado; solo se comprueba la cadena",
+  sin_sello: "sello apertura: sin prueba de opentimestamps (sin sellar: esta instancia no envía nada a servicios públicos)",
+  sello_desconocido: "sello cierre: atestación de OpenTimestamps desconocida (0102030405060708), sin comprobar",
+  reglas_no_valen: "nivel 2: las reglas de la apertura no valen; no se comprueban los plazos ni se recalcula el resultado",
+  plazos: "nivel 2: plazos: el tipo de asunto «estatutos» pide una convocatoria específica, que el registro todavía no recoge",
+};
+
+test("cada tipo de aviso del núcleo tiene su clase, y lo que no se conoce pide atención", () => {
+  assert.deepEqual(Object.keys(AVISOS_DEL_NUCLEO).sort(), CLASES_DE_AVISO.map((c) => c.clave).sort());
+  for (const [clave, aviso] of Object.entries(AVISOS_DEL_NUCLEO)) {
+    const [g] = gruposDeAvisos([aviso]);
+    assert.equal(g.clave, clave, aviso);
+  }
+  const [desconocido] = gruposDeAvisos(["un aviso que el núcleo todavía no daba"]);
+  assert.equal(desconocido.grupo, "atencion");
+  assert.deepEqual(desconocido.avisos, ["un aviso que el núcleo todavía no daba"]);
+});
+
+test("los normales son el algoritmo en cuestión, el sello pendiente y el contenido borrado", () => {
+  const normales = CLASES_DE_AVISO.filter((c) => c.grupo === "normal").map((c) => c.clave);
+  assert.deepEqual(normales.sort(), ["algoritmo_en_cuestion", "contenido_borrado", "sello_pendiente"]);
+});
+
+test("los avisos de los ejemplos y de las manipulaciones son todos de un tipo conocido", () => {
+  const { casos } = JSON.parse(readFileSync(join(ejemplos, "manipulaciones/indice.json"), "utf8"));
+  const ficheros = ["v1-a1.json", "v2-a1.json", ...casos.map((c) => `manipulaciones/${c.fichero}`)];
+  for (const f of ficheros) {
+    const r = informeDe(verificar, leer(f), null, confianza);
+    for (const g of gruposDeAvisos(r.avisos)) assert.ok(!g.clave.startsWith("otro:"), `${f}: ${g.avisos[0]}`);
+  }
+});
+
+test("los avisos van juntos por tipo, primero los que piden atención", () => {
+  const r = informeDe(verificar, leer("v1-a1.json"), leer("v1-a1-acta.txt"), confianza);
+  const grupos = gruposDeAvisos(r.avisos);
+  assert.deepEqual(
+    grupos.map((g) => [g.clave, g.grupo, g.avisos.length]),
+    [
+      ["sin_sello", "atencion", 4],
+      ["algoritmo_en_cuestion", "normal", 2],
+    ],
+  );
+  assert.equal(grupos.flatMap((g) => g.avisos).length, r.avisos.length);
+});
+
+test("el resumen dice en palabras sencillas qué significa el resultado y qué hacer", () => {
+  const bien = informeDe(verificar, leer("v1-a1.json"), leer("v1-a1-acta.txt"), confianza);
+  const r = resumenDeInforme(bien, { conActa: true, conConfianza: true });
+  assert.equal(r.titular, "El acuerdo verifica.");
+  assert.deepEqual(r.pasos, ["Lee los avisos que piden atención, abajo."]);
+
+  const sinActa = resumenDeInforme({ ...bien, avisos: [] }, { conActa: false, conConfianza: true });
+  assert.equal(sinActa.pasos.length, 1);
+  assert.match(sinActa.pasos[0], /el acta/);
+
+  // Sin el fichero de confianza falla la firma con certificado: el resumen lo pide.
+  const sinConfianza = informeDe(verificar, leer("v1-a1.json"), null, null);
+  const s = resumenDeInforme(sinConfianza, { conActa: false, conConfianza: false });
+  assert.match(s.titular, /^No te fíes/);
+  assert.match(s.pasos[0], /autoridades de confianza/);
+
+  const manipulado = informeDe(verificar, leer("manipulaciones/01-voto-cambiado.json"), null, confianza);
+  const m = resumenDeInforme(manipulado, { conActa: false, conConfianza: true });
+  assert.match(m.titular, /^No te fíes/);
+  assert.ok(m.pasos.every((p) => !/confianza/.test(p)), m.pasos.join(" "));
 });

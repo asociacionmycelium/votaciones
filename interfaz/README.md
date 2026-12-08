@@ -78,6 +78,12 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/r" -w /r/interfaz 
 
 La página da el mismo informe que el programa `votaciones-verificar`. Lo que necesita la red (comparar la raíz de Merkle de un sello con su bloque) queda como aviso.
 
+Arriba dice, en palabras sencillas, qué significa el resultado y qué hacer después. Los avisos van en dos grupos, cada tipo con su explicación:
+- **piden atención**: una fase sin sello, unas reglas que no se pueden leer, lo que las reglas piden y el registro no recoge, y cualquier aviso que la página no conozca;
+- **normales**, plegados: el algoritmo en cuestión (D21), un sello pendiente de su bloque y un contenido borrado por su plazo de conservación.
+
+Qué aviso va en cada grupo está en `verificar/verificacion.js` (`CLASES_DE_AVISO`). Si el núcleo da un aviso nuevo, sale en «piden atención» hasta que se le dé su clase.
+
 ## La página que firma (D31)
 
 WebAuthn ata la firma al origen de la apertura, así que esta página la sirve la instancia, en `/firmar?organo=<órgano>&asunto=<asunto>`. Se configura en la instancia con la página que da `construir.sh`:

@@ -6,11 +6,20 @@
 // interfaz/ensamblar.py quita las dos líneas de import y junta este fichero con
 // el pegamento de wasm-bindgen y con verificacion.js en un solo módulo.
 import { initSync, verificar } from "votaciones-wasm";
-import { TIPOS_DE_FICHERO, bytesDeBase64, clasificarFichero, informeDe, sha256Hex } from "./verificacion.js";
+import {
+  TIPOS_DE_FICHERO,
+  bytesDeBase64,
+  clasificarFichero,
+  gruposDeAvisos,
+  informeDe,
+  resumenDeInforme,
+  sha256Hex,
+} from "./verificacion.js";
 
 /**
  * @typedef {import("./verificacion.js").TipoDeFichero} TipoDeFichero
  * @typedef {import("./verificacion.js").ResultadoVerificacion} ResultadoVerificacion
+ * @typedef {import("./verificacion.js").GrupoDeAvisos} GrupoDeAvisos
  * @typedef {{ nombre: string, datos: Uint8Array, sha: string }} FicheroCargado
  */
 
@@ -79,39 +88,72 @@ async function cargar(tipo, fichero) {
   comprobar();
 }
 
+/**
+ * Una lista con un elemento por mensaje.
+ * @param {string} etiqueta
+ * @param {string[]} mensajes
+ * @param {string} [clase]
+ */
+function lista(etiqueta, mensajes, clase) {
+  const l = nuevo(etiqueta, undefined, clase);
+  for (const m of mensajes) l.append(nuevo("li", m));
+  return l;
+}
+
+/**
+ * Un grupo de avisos: su explicación y los mensajes del núcleo, tal cual.
+ * @param {GrupoDeAvisos} g
+ */
+function pintarGrupo(g) {
+  const item = nuevo("li");
+  item.append(nuevo("p", g.explicacion, "explicacion"), lista("ul", g.avisos, "mensajes"));
+  return item;
+}
+
 /** @param {ResultadoVerificacion} r */
 function pintarInforme(r) {
   const resultado = elemento("resultado", HTMLElement);
-  const sello = nuevo("p", r.verifica ? "Verifica" : "No verifica", `sello ${r.verifica ? "bien" : "mal"}`);
-  const resumen = nuevo(
-    "p",
-    r.verifica
-      ? `El registro, sus firmas y su resultado cuadran: ${r.ok.length} comprobaciones sin ningún fallo.`
-      : `El primer fallo es el que importa: los siguientes pueden venir de él.`,
-    "resumen",
-  );
+  const resumen = resumenDeInforme(r, { conActa: cargados.acta !== null, conConfianza: cargados.confianza !== null });
   /** @type {HTMLElement[]} */
-  const partes = [sello, resumen];
+  const partes = [
+    nuevo("p", r.verifica ? "Verifica" : "No verifica", `sello ${r.verifica ? "bien" : "mal"}`),
+    nuevo("p", resumen.titular, "titular"),
+    nuevo("p", resumen.detalle, "resumen"),
+  ];
+  if (resumen.pasos.length) {
+    partes.push(nuevo("h3", "Qué hacer ahora"), lista("ul", resumen.pasos, "pasos-siguientes"));
+  }
 
   if (r.fallos.length) {
     partes.push(nuevo("h3", `Fallos (${r.fallos.length})`));
-    const lista = nuevo("ol", undefined, "fallos");
-    r.fallos.forEach((m, i) => lista.append(nuevo("li", m, i === 0 ? "primero" : undefined)));
-    partes.push(lista);
+    const fallos = lista("ol", r.fallos, "fallos");
+    fallos.firstElementChild?.classList.add("primero");
+    partes.push(fallos);
   }
-  if (r.avisos.length) {
-    partes.push(nuevo("h3", `Avisos (${r.avisos.length})`));
-    const nota = nuevo("p", "Lo que el verificador no ha podido comprobar sin conexión, o conviene saber.", "nota");
-    const lista = nuevo("ul", undefined, "avisos");
-    for (const m of r.avisos) lista.append(nuevo("li", m));
-    partes.push(nota, lista);
+
+  const grupos = gruposDeAvisos(r.avisos);
+  const atencion = grupos.filter((g) => g.grupo === "atencion");
+  const normales = grupos.filter((g) => g.grupo === "normal");
+  if (atencion.length) {
+    const n = atencion.reduce((s, g) => s + g.avisos.length, 0);
+    partes.push(nuevo("h3", `Piden atención (${n})`));
+    const l = nuevo("ul", undefined, "avisos atencion");
+    for (const g of atencion) l.append(pintarGrupo(g));
+    partes.push(l);
   }
-  const detalles = nuevo("details", undefined, "ok");
-  detalles.append(nuevo("summary", `Lo que está bien (${r.ok.length})`));
-  const lista = nuevo("ul");
-  for (const m of r.ok) lista.append(nuevo("li", m));
-  detalles.append(lista);
-  partes.push(detalles);
+  if (normales.length) {
+    const n = normales.reduce((s, g) => s + g.avisos.length, 0);
+    const detalles = nuevo("details", undefined, "plegado normales");
+    detalles.append(nuevo("summary", `Avisos normales (${n}): lo esperado, no hace falta hacer nada`));
+    const l = nuevo("ul", undefined, "avisos");
+    for (const g of normales) l.append(pintarGrupo(g));
+    detalles.append(l);
+    partes.push(detalles);
+  }
+
+  const ok = nuevo("details", undefined, "plegado ok");
+  ok.append(nuevo("summary", `Lo que se ha comprobado y está bien (${r.ok.length})`), lista("ul", r.ok));
+  partes.push(ok);
 
   resultado.replaceChildren(...partes);
   resultado.hidden = false;
@@ -120,7 +162,12 @@ function pintarInforme(r) {
 /** @param {string} mensaje */
 function pintarError(mensaje) {
   const resultado = elemento("resultado", HTMLElement);
-  resultado.replaceChildren(nuevo("p", "No verifica", "sello mal"), nuevo("p", mensaje, "resumen"));
+  resultado.replaceChildren(
+    nuevo("p", "No verifica", "sello mal"),
+    nuevo("p", "El fichero de las autoridades de confianza no vale.", "titular"),
+    nuevo("p", mensaje, "resumen"),
+    nuevo("p", "Quítalo y vuelve a mirar el resultado, o pide el fichero bueno a la organización.", "resumen"),
+  );
   resultado.hidden = false;
 }
 

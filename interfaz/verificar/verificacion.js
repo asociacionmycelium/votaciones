@@ -67,6 +67,150 @@ export function informeDe(verificarFn, exportacion, acta, confianza) {
 }
 
 /**
+ * Un tipo de aviso del núcleo, con lo que significa en palabras sencillas.
+ * «normal» es lo que se espera en un registro bueno; «atencion», lo que pide
+ * que alguien lo mire.
+ * @typedef {object} ClaseDeAviso
+ * @property {string} clave
+ * @property {"normal" | "atencion"} grupo
+ * @property {RegExp} patron
+ * @property {string} explicacion
+ */
+
+/**
+ * Los avisos que da el núcleo (crates/registro/src/verificar.rs, nivel2.rs y
+ * crates/reglas/src/plazos.rs). Un aviso que no está aquí pide atención: es lo
+ * seguro si el núcleo añade uno nuevo.
+ * @type {readonly ClaseDeAviso[]}
+ */
+export const CLASES_DE_AVISO = [
+  {
+    clave: "algoritmo_en_cuestion",
+    grupo: "normal",
+    patron: /: algoritmo en cuestión \(D21\); su prueba de fecha es el sello$/,
+    explicacion:
+      "Estas firmas valen. Su algoritmo está en cuestión por avisos de seguridad recientes: si un día dejara de ser seguro, el sello del registro prueba que se firmaron antes.",
+  },
+  {
+    clave: "sello_pendiente",
+    grupo: "normal",
+    patron: /^sello \S+: OpenTimestamps pendiente en /,
+    explicacion:
+      "El sello de fecha está enviado y espera a entrar en un bloque de Bitcoin, lo que tarda unas horas. Vuelve a descargar la exportación más tarde y verifícala otra vez.",
+  },
+  {
+    clave: "contenido_borrado",
+    grupo: "normal",
+    patron: /: contenido borrado; solo se comprueba la cadena$/,
+    explicacion:
+      "El contenido de estas entradas se borró al acabar su plazo de conservación. La cadena que las une se sigue comprobando entera.",
+  },
+  {
+    clave: "sin_sello",
+    grupo: "atencion",
+    patron: /^sello \S+: sin prueba de /,
+    explicacion:
+      "Estas fases no tienen una prueba de fecha independiente: la instancia no las selló, y nada de fuera prueba cuándo se escribió el registro. En una prueba con datos inventados es lo esperado; en un acuerdo real, pregunta a quien administra la instancia.",
+  },
+  {
+    clave: "sello_desconocido",
+    grupo: "atencion",
+    patron: /^sello \S+: atestación de OpenTimestamps desconocida/,
+    explicacion: "Un sello trae una prueba de un tipo que este verificador no conoce, y no la ha comprobado.",
+  },
+  {
+    clave: "reglas_no_valen",
+    grupo: "atencion",
+    patron: /^nivel 2: (las reglas de la apertura no valen|la modalidad «[^»]*» no se conoce)/,
+    explicacion:
+      "El verificador no ha podido leer las reglas o la modalidad del asunto: no ha comprobado los plazos ni ha recalculado el resultado.",
+  },
+  {
+    clave: "plazos",
+    grupo: "atencion",
+    patron: /^nivel 2: plazos: /,
+    explicacion: "Las reglas del órgano piden algo que el registro todavía no recoge. Compruébalo a mano.",
+  },
+];
+
+/**
+ * Los avisos de un mismo tipo, juntos.
+ * @typedef {object} GrupoDeAvisos
+ * @property {string} clave
+ * @property {"normal" | "atencion"} grupo
+ * @property {string} explicacion
+ * @property {string[]} avisos los mensajes del núcleo, tal cual
+ */
+
+/**
+ * Junta los avisos por su tipo, con su explicación. Primero van los que piden
+ * atención; dentro de cada grupo, en el orden en que aparecen.
+ *
+ * @param {string[]} avisos
+ * @returns {GrupoDeAvisos[]}
+ */
+export function gruposDeAvisos(avisos) {
+  /** @type {Map<string, GrupoDeAvisos>} */
+  const grupos = new Map();
+  for (const aviso of avisos) {
+    const clase = CLASES_DE_AVISO.find((c) => c.patron.test(aviso));
+    const clave = clase?.clave ?? `otro:${aviso}`;
+    let g = grupos.get(clave);
+    if (!g) {
+      g = clase
+        ? { clave, grupo: clase.grupo, explicacion: clase.explicacion, avisos: [] }
+        : { clave, grupo: "atencion", explicacion: "El verificador avisa de esto. Léelo con atención.", avisos: [] };
+      grupos.set(clave, g);
+    }
+    g.avisos.push(aviso);
+  }
+  const todos = [...grupos.values()];
+  return [...todos.filter((g) => g.grupo === "atencion"), ...todos.filter((g) => g.grupo === "normal")];
+}
+
+/**
+ * Lo que significa el informe, en palabras sencillas, y qué hacer después.
+ * @typedef {object} ResumenDeInforme
+ * @property {string} titular
+ * @property {string} detalle
+ * @property {string[]} pasos
+ */
+
+/**
+ * @param {ResultadoVerificacion} informe
+ * @param {{ conActa: boolean, conConfianza: boolean }} dados qué ficheros se dieron además de la exportación
+ * @returns {ResumenDeInforme}
+ */
+export function resumenDeInforme(informe, dados) {
+  /** @type {string[]} */
+  const pasos = [];
+  if (!informe.verifica) {
+    const primero = informe.fallos[0] ?? "";
+    if (!dados.conConfianza && primero.includes("no encadena con ninguna autoridad de confianza")) {
+      pasos.push(
+        "Alguien firmó con un certificado electrónico. Da también el fichero de las autoridades de confianza y vuelve a mirar el resultado.",
+      );
+    }
+    pasos.push("Guarda los ficheros tal como están, sin abrirlos con otro programa.");
+    pasos.push("Avisa a quien preside el órgano y a quien administra la instancia, con el primer fallo de la lista.");
+    return {
+      titular: "No te fíes de este registro: algo no cuadra.",
+      detalle: "El primer fallo es el que importa: los siguientes pueden venir de él.",
+      pasos,
+    };
+  }
+  const atencion = gruposDeAvisos(informe.avisos).filter((g) => g.grupo === "atencion");
+  if (atencion.length) pasos.push("Lee los avisos que piden atención, abajo.");
+  if (!dados.conActa) pasos.push("Si tienes el acta, dala también: así se comprueba que es la del registro y quién la firmó.");
+  return {
+    titular: "El acuerdo verifica.",
+    detalle:
+      "Nadie ha cambiado, quitado ni añadido nada desde que se registró. Cada firma es de quien dice el censo, y el resultado es el que dan las reglas del órgano.",
+    pasos,
+  };
+}
+
+/**
  * Dice qué es un fichero por su contenido: una exportación o un fichero de
  * confianza por su `formato`; cualquier otro texto, un acta.
  *

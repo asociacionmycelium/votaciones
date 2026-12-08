@@ -69,14 +69,27 @@ button {
 @keyframes estampar { from { transform: rotate(-2deg) scale(1.12); opacity: 0; } to { transform: rotate(-2deg) scale(1); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .sello { animation: none; } }
 .resumen { font-size: 1.125rem; }
-.fallos, .avisos, .ok ul { padding-left: 1.4rem; margin: 0 0 1rem; }
-.fallos li, .avisos li, .ok li { margin: .3rem 0; overflow-wrap: anywhere; }
+.titular { font-size: 1.25rem; font-weight: 700; margin-bottom: .35rem; }
+.fallos, .ok ul, .pasos-siguientes { padding-left: 1.4rem; margin: 0 0 1rem; }
+.fallos li, .ok li, .pasos-siguientes li { margin: .3rem 0; overflow-wrap: anywhere; }
 .fallos li { color: var(--mal); }
 .fallos li.primero { font-weight: 700; }
-.avisos li { color: var(--aviso); }
-.nota { color: var(--tinta-suave); font-size: .9375rem; margin-bottom: .4rem; }
-details.ok { margin-top: 1.5rem; }
-details.ok summary { cursor: pointer; font-weight: 700; }
+.avisos { list-style: none; padding: 0; margin: 0 0 1rem; }
+.avisos > li { margin: .6rem 0; padding: .1rem 0 .1rem .9rem; border-left: 3px solid var(--regla); }
+.avisos.atencion > li { border-left-color: var(--aviso); }
+.avisos .explicacion { margin: 0 0 .25rem; }
+.avisos.atencion .explicacion { color: var(--aviso); font-weight: 600; }
+.avisos .mensajes { margin: 0; padding-left: 1.2rem; color: var(--tinta-suave); font-family: var(--mono); font-size: .8125rem; }
+.avisos .mensajes li { margin: .15rem 0; overflow-wrap: anywhere; }
+details.plegado { margin-top: 1.25rem; }
+details.plegado summary, details.guia summary { cursor: pointer; font-weight: 700; }
+.pasos { padding-left: 1.4rem; margin: 0 0 1rem; max-width: 38rem; }
+.pasos li { margin: .35rem 0; }
+details.guia { margin: 0 0 1.5rem; padding: .6rem .9rem; background: #fff; border: 1px solid var(--regla); border-radius: 3px; }
+details.guia[open] summary { margin-bottom: .5rem; }
+.ordenes { margin: 0 0 .75rem; padding-left: 1.2rem; }
+.ordenes li { margin: .3rem 0; }
+.ordenes code { overflow-wrap: anywhere; }
 
 footer { margin-top: 3.5rem; padding-top: 1rem; border-top: 1px solid var(--regla); color: var(--tinta-suave); font-size: .9375rem; }
 footer .huella { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
@@ -91,26 +104,42 @@ footer .huella { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
 <body>
 <main>
 <h1>Verificar un acuerdo</h1>
-<p class="entrada">Comprueba la exportación de un asunto: que nadie ha cambiado, quitado ni añadido nada, que cada firma vale y que el resultado es el que dan las reglas del órgano. Los ficheros no salen de este ordenador.</p>
+<p class="entrada">Comprueba el registro de un asunto: que nadie ha cambiado, quitado ni añadido nada, que cada firma vale y que el resultado es el que dan las reglas del órgano. Los ficheros no salen de este ordenador: esta página no se conecta a nada.</p>
+
+<ol class="pasos">
+  <li>Comprueba que esta página es la publicada (abajo, cómo se hace). Basta una vez por cada versión.</li>
+  <li>Elige los ficheros del asunto, o suéltalos en cualquier parte de la página. Solo hace falta la exportación.</li>
+  <li>Lee el resultado: en verde, el acuerdo verifica; en rojo, algo no cuadra.</li>
+</ol>
+
+<details class="guia" id="guia-hash">
+<summary>Cómo comprobar que esta página es la publicada</summary>
+<p>Una página cambiada podría decir que todo está bien, así que esta página no se puede comprobar a sí misma. Hay que calcular el SHA-256 del fichero <code>verificar.html</code> con una herramienta del propio ordenador y compararlo con el publicado.</p>
+<ul class="ordenes">
+  <li><strong>Windows:</strong> abre «Símbolo del sistema» en la carpeta del fichero y escribe <code>certutil -hashfile verificar.html SHA256</code></li>
+  <li><strong>macOS:</strong> abre «Terminal» en la carpeta del fichero y escribe <code>shasum -a 256 verificar.html</code></li>
+  <li><strong>Linux:</strong> <code>sha256sum verificar.html</code></li>
+</ul>
+<p>El resultado son 64 letras y números. Tienen que ser los de la línea de <code>verificar.html</code> en el fichero <code>interfaz/SHA256SUMS</code> del repositorio de votaciones, en la versión que dice el pie de esta página. Si no coinciden, no uses esta página.</p>
+</details>
 
 <h2>Los ficheros</h2>
-<p class="entrada">Elígelos aquí o suéltalos en cualquier parte de la página.</p>
 <ul class="ficheros">
   <li>
     <label for="fichero-exportacion">La exportación del asunto</label>
-    <span class="para">El fichero JSON que descargó cada miembro o que publica la organización.</span>
+    <span class="para">El fichero JSON con todo el registro del asunto. Lo descarga cualquier miembro de la instancia (la dirección termina en <code>/exportacion</code>) o lo publica la organización.</span>
     <div class="fila"><input type="file" id="fichero-exportacion" accept=".json,application/json"></div>
     <div class="info" id="info-exportacion" aria-live="polite"></div>
   </li>
   <li>
     <label for="fichero-acta">El acta</label>
-    <span class="para">Opcional. Si se da, se comprueba que es la del registro.</span>
+    <span class="para">Opcional. El texto del acta. Si lo das, se comprueba que es la del registro y quién la firmó.</span>
     <div class="fila"><input type="file" id="fichero-acta" accept=".txt,text/plain"><button type="button" id="quitar-acta" hidden>Quitar el acta</button></div>
     <div class="info" id="info-acta" aria-live="polite"></div>
   </li>
   <li>
     <label for="fichero-confianza">Las autoridades de confianza</label>
-    <span class="para">Opcional. Sin este fichero no vale ninguna firma con certificado.</span>
+    <span class="para">Opcional. Solo hace falta si alguien firmó con un certificado electrónico y no con una passkey: es la lista de las autoridades que emiten los certificados.</span>
     <div class="fila"><input type="file" id="fichero-confianza" accept=".json,application/json"><button type="button" id="quitar-confianza" hidden>Quitar el fichero de confianza</button></div>
     <div class="info" id="info-confianza" aria-live="polite"></div>
   </li>
@@ -121,7 +150,7 @@ footer .huella { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
 </main>
 
 <footer>
-  <p>Esta página es el verificador de votaciones {{VERSION}} en WebAssembly. No se conecta a nada: su política de seguridad no le deja. Para saber que es la publicada, compara el SHA-256 de este fichero con el de <code>interfaz/SHA256SUMS</code> en el repositorio (<code>sha256sum verificar.html</code>).
+  <p>Esta página es el verificador de votaciones {{VERSION}} en WebAssembly. No se conecta a nada: su política de seguridad no se lo deja. Cómo saber que es la publicada: arriba, en «Cómo comprobar que esta página es la publicada».
   <span class="huella">SHA-256 del verificador que lleva dentro: {{SHA_NUCLEO}}</span></p>
 </footer>
 <script type="application/octet-stream" id="nucleo">{{NUCLEO}}</script>
