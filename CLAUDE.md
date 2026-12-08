@@ -13,12 +13,13 @@ Plataforma libre de deliberación, votación y acuerdos verificables para cualqu
 8. **Backlog (D8):** issues con una sola `prioridad-1..4` y épicas con sub-issues. Al empezar sin tarea, skill `revisar-backlog`; al terminar, skill `cerrar-sesion`.
 
 ## Estado a 08/12/2026
-Decisiones D1–D31 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo»; hechas #2–#6, #11, #12, #15 y #19. Lo hecho en código:
+Decisiones D1–D32 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo»; hechas #2–#6, #11, #12, #15 y #19. Lo hecho en código:
 - el núcleo en Rust (D20), en `crates/`:
   - el motor de reglas: el esquema, la semántica, el resultado con datos abstractos (D22) y los plazos;
-  - el verificador `votaciones-verificar`, con los niveles 1 y 2. Pasa `v1-a1.json` y `v2-a1.json` y detecta las 13 manipulaciones con el mismo primer fallo que el script de Python;
+  - el verificador `votaciones-verificar`, con los niveles 1 y 2. Pasa `v1-a1.json` y `v2-a1.json` y detecta las 17 manipulaciones con el mismo primer fallo que el script de Python;
+  - **el registro del órgano (D15, D16; primer trozo de #13)**, en el ejemplo (`v1-organo.json`, `v2-organo.json`: la constitución firmada por todos y el asunto abierto y cerrado; la apertura cita `registro_organo`) y en los dos verificadores (`crates/registro/src/organo.rs`), con los pasos 9 y 10 y cuatro manipulaciones nuevas. `--organo` en el programa, cuarto argumento de `verificar` en el wasm. Sin él, avisa (normal en la página). Una entrada de alta, baja, composición o clave todavía es un fallo. El servidor aún no lleva registro del órgano;
   - el WebAssembly (`crates/wasm`): `verificar`, `huellaActo` (A7) y `hashEntrada` (D31);
-- D21, la agilidad criptográfica: P-256 y Ed25519 están en cuestión (K5), y los recibos pasan a ML-DSA-87;
+- D21, la agilidad criptográfica: P-256 y Ed25519 están en cuestión (K5), y los recibos pasan a ML-DSA-87. **D32** fija las bibliotecas: `ml-dsa` (RustCrypto) en el verificador y el wasm, `aws-lc-rs` para firmar en el servidor, y en el script `cryptography` más `dilithium-py` para la firma determinista del ejemplo. `cargo-deny` no ve dos de los avisos de `ml-dsa` (solo en GitHub): hay que seguir también esos;
 - D23: la sesión va en la cadena de cada asunto;
 - **el servidor (D24, #11, cerrada)**, en `crates/servidor`:
   - la configuración de la instancia, con un ejemplo en `crates/servidor/ejemplos/`. La conservación no tiene valor por defecto (D19);
@@ -44,7 +45,7 @@ Decisiones D1–D31 y requisitos R1–R20. Backlog: épica #1 «Primera prueba d
   - es un solo `verificar.html` con el verificador en WebAssembly dentro. Su CSP no la deja conectarse a nada, y da el mismo informe que `votaciones-verificar`;
   - **(#20)** explica el resultado en palabras sencillas, con «Qué hacer ahora», y separa los avisos que piden atención (a la vista) de los normales (plegados), cada tipo con su explicación (`CLASES_DE_AVISO` en `verificar/verificacion.js`). Un aviso que no conoce pide atención. «Sin prueba de sello» pide atención: con `sellado: ninguno` sale siempre;
   - es JavaScript con tipos en JSDoc, sin compilar ni empaquetar: lo que está en git es lo que se publica. La arma `interfaz/ensamblar.py`, de forma determinista y sin dependencias. `typescript` 7.0.2 solo comprueba tipos, en un job del CI con `npm ci --ignore-scripts`;
-  - los hashes del `.wasm` (`a3b62ac4…e969c869`) y de las dos páginas están en `interfaz/SHA256SUMS`. `interfaz/construir.sh --comprobar` reconstruye y compara: lo hacen el hook `pre-push` y el CI, en el runner y en un contenedor Debian con la imagen oficial de Rust fijada por digest. **Cada cambio del núcleo o de la interfaz cambia el hash**: hay que ejecutar `interfaz/construir.sh` y hacer commit de `SHA256SUMS`;
+  - los hashes del `.wasm` (`8ef0d8f0…48bdb49d`) y de las dos páginas están en `interfaz/SHA256SUMS`. `interfaz/construir.sh --comprobar` reconstruye y compara: lo hacen el hook `pre-push` y el CI, en el runner y en un contenedor Debian con la imagen oficial de Rust fijada por digest. **Cada cambio del núcleo o de la interfaz cambia el hash**: hay que ejecutar `interfaz/construir.sh` y hacer commit de `SHA256SUMS`;
   - el host de construcción es `x86_64-unknown-linux-gnu`, porque cargo mete el host de rustc en el hash de metadatos de los crates (Linux arm64 y macOS arm64 dan otro `.wasm`). En otro sistema se construye con Docker (`interfaz/README.md`).
 - **la página que firma con passkey (D31, #12)**, en `interfaz/firmar/`:
   - la sirve la instancia en `/firmar?organo=…&asunto=…`, porque WebAuthn ata la firma al origen. La protección es de detección: hash publicado, y lo registrado se verifica después;
@@ -53,13 +54,13 @@ Decisiones D1–D31 y requisitos R1–R20. Backlog: épica #1 «Primera prueba d
   - `firmar.html` va en `SHA256SUMS`, con `connect-src 'self'`. El servidor lleva `SHA256SUMS` dentro (`include_str!`) y no arranca con `interfaz.firmar` si la página no da su hash: **tras cambiar la página, hay que recompilar el servidor**. Sirve la CSP en la cabecera y el hash en `Repr-Digest`;
   - **la prueba en navegador** (`interfaz/tests/navegador.mjs`, job `navegador` del CI, unos 3 min): el programa del servidor y un Chrome sin ventana con un autenticador virtual de WebAuthn, por CDP con el WebSocket de Node y sin dependencias. Crea las passkeys, abre el asunto con el formulario, vota, firma el acta, intenta un voto con la votación cerrada, descarga la exportación y el acta, y la página de verificación da el registro por bueno; el CI pasa la exportación por `votaciones-verificar`. En local, `CHROME=` apunta a un Chrome o Chromium (`interfaz/README.md`). Los tests de Node usan una passkey falsa de `node:crypto`.
 
-Hijas abiertas de #1: #13, #14 y #20 (la experiencia de uso de las páginas: hechos los dos trozos; queda probarlas con alguien que no las conozca).
+Hijas abiertas de #1: #13 (hecho el registro del órgano con los pasos 9 y 10; quedan los recibos ML-DSA-87 y el paso 11, las altas y bajas con la entrada `credencial` de D25, y el registro del órgano en el servidor), #14 y #20 (la experiencia de uso de las páginas: hechos los dos trozos; queda probarlas con alguien que no las conozca).
 
 Sueltas: #7 (contrato con transparencia, espera al primer acuerdo real), #8 (lo NO VERIFICADO), #9 (R19, votos fuera de la plataforma), #10 (R20, votantes que no son del órgano), #16 (autenticación R10 y avisos A8), #17 (adaptador de deliberación, D10), #18 (el acta en el libro de actas, R15) y #21 (reducir el `.wasm`, que hace pesar cada página unos 5,4 MB).
 
 **Siguiente paso:** probar las dos páginas con alguien que no las conozca (#20), con datos inventados, y apuntar en #20 lo que salga. Después, la prueba de P-014 con los cargos de la primera organización: con `sellado: opentimestamps`, para que el aviso de «sin prueba de sello» no salga.
 
-En paralelo, #13 (el registro del órgano, los recibos y la entrada `credencial` de D25) y #14 (CAdES-B, EdDSA y ML-DSA en el verificador).
+En paralelo, el siguiente trozo de #13: la clave de la instancia en la constitución y los recibos ML-DSA-87 con el paso 11, con las bibliotecas de D32 (antes, volver a mirar sus avisos). Después, las altas y bajas (D25). Y #14 (CAdES-B, EdDSA y ML-DSA en el verificador), que reutiliza `ml-dsa`.
 
 ## Código
 El núcleo está en `crates/` (D20), con la versión de Rust fijada en `rust-toolchain.toml`; el servidor, en `crates/servidor` (D24). Antes de cada commit de código: `cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`. Los vectores del registro los genera `docs/registro/ejemplos/registro_ejemplo.py` (`generar` y `manipular --salida`). No se editan a mano. La interfaz está en `interfaz/` (D30): si un commit cambia `crates/` o `interfaz/`, ejecuta antes `interfaz/construir.sh` y `node --test interfaz/tests/*.test.mjs`, y haz commit de `interfaz/SHA256SUMS`.
