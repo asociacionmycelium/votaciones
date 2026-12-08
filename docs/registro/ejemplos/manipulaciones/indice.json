@@ -1,12 +1,13 @@
 {
   "formato": "votaciones/v1/vectores_manipulacion",
-  "nota": "Cada fichero es la exportación «original» manipulada. Un verificador tiene que rechazarlos todos, y el primer fallo que da tiene que ser «primer_fallo». Los de nivel 1 los detecta la integridad; los de nivel 2, el motor de reglas (el resultado y los plazos), y el script de referencia, que solo hace el nivel 1, no los comprueba.",
+  "nota": "Cada fichero es la exportación «original» manipulada. Un verificador tiene que rechazarlos todos, y el primer fallo que da tiene que ser «primer_fallo». Los de nivel 1 los detecta la integridad; los de nivel 2, el motor de reglas (el resultado y los plazos), y el script de referencia, que solo hace el nivel 1, no los comprueba. Si «organo» no es null, el caso se verifica con ese registro del órgano (pasos 9 y 10), que está en este mismo directorio; si es null, sin registro del órgano.",
   "casos": [
     {
       "fichero": "01-voto-cambiado.json",
       "descripcion": "cambiar el sentido de un voto sin más",
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
+      "organo": null,
       "nivel": 1,
       "primer_fallo": "entrada 7 (voto): el contenido no coincide con su compromiso"
     },
@@ -15,6 +16,7 @@
       "descripcion": "cambiar un voto con passkey y rehacer su compromiso y la cadena (como haría el administrador)",
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
+      "organo": null,
       "nivel": 1,
       "primer_fallo": "entrada 5 (voto): el challenge no es la huella del acto"
     },
@@ -23,6 +25,7 @@
       "descripcion": "cambiar un voto con certificado y rehacer todo",
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
+      "organo": null,
       "nivel": 1,
       "primer_fallo": "entrada 7 (voto): firma con certificado no válida"
     },
@@ -31,6 +34,7 @@
       "descripcion": "quitar un voto del registro",
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
+      "organo": null,
       "nivel": 1,
       "primer_fallo": "entrada 7: no se encadena con la anterior"
     },
@@ -39,6 +43,7 @@
       "descripcion": "inflar el recuento del cierre y rehacer la cadena",
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
+      "organo": null,
       "nivel": 1,
       "primer_fallo": "entrada 10 (firma_acta): la cabeza que vio quien firma no es la de una entrada anterior del registro"
     },
@@ -47,6 +52,7 @@
       "descripcion": "cambiar el texto de la versión votada después de votar",
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
+      "organo": null,
       "nivel": 1,
       "primer_fallo": "entrada 5 (voto): la cabeza que vio quien firma no es la de una entrada anterior del registro"
     },
@@ -55,6 +61,7 @@
       "descripcion": "cambiar las reglas aplicadas",
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
+      "organo": null,
       "nivel": 1,
       "primer_fallo": "las reglas de la exportación no son las de la apertura"
     },
@@ -63,6 +70,7 @@
       "descripcion": "cambiar un comentario leído y rehacer la cadena",
       "original": "v1-a1.json",
       "acta": "v1-a1-acta.txt",
+      "organo": null,
       "nivel": 1,
       "primer_fallo": "entrada 5 (voto): la cabeza que vio quien firma no es la de una entrada anterior del registro"
     },
@@ -71,6 +79,7 @@
       "descripcion": "con el asunto en curso, sin acta: cambiar un comentario leído y rehacer la cadena y los sellos",
       "original": "v1-a1.json",
       "acta": null,
+      "organo": null,
       "nivel": 1,
       "primer_fallo": "entrada 5 (voto): la cabeza que vio quien firma no es la de una entrada anterior del registro"
     },
@@ -79,6 +88,7 @@
       "descripcion": "en sesión: añadir la asistencia de quien no asistió, con la firma de otro, y rehacer la cadena",
       "original": "v2-a1.json",
       "acta": "v2-a1-acta.txt",
+      "organo": null,
       "nivel": 1,
       "primer_fallo": "entrada 7 (asistencia): credencial que no está en el censo"
     },
@@ -87,6 +97,7 @@
       "descripcion": "en sesión, sin acta: contar en el quórum a quien no firmó su asistencia",
       "original": "v2-a1.json",
       "acta": null,
+      "organo": null,
       "nivel": 2,
       "primer_fallo": "cierre 10: nivel 2: según las reglas, el quórum es 2 de 3 y se cumple"
     },
@@ -95,6 +106,7 @@
       "descripcion": "en sesión, sin acta: abrir la votación antes de la hora convocada",
       "original": "v2-a1.json",
       "acta": null,
+      "organo": null,
       "nivel": 2,
       "primer_fallo": "nivel 2: plazos: la ronda 1 se abre antes de la hora convocada"
     },
@@ -103,8 +115,45 @@
       "descripcion": "abrir la votación por escrito pese a la oposición, sin terminar el procedimiento",
       "original": "v2-a1.json",
       "acta": null,
+      "organo": null,
       "nivel": 2,
       "primer_fallo": "nivel 2: plazos: las oposiciones en plazo (1) llegan al mínimo (1): no se puede abrir la votación"
+    },
+    {
+      "fichero": "14-asunto-oculto.json",
+      "descripcion": "ocultar el asunto entero: quitarlo del registro del órgano y rehacer su cadena y sus sellos",
+      "original": "v1-a1.json",
+      "acta": "v1-a1-acta.txt",
+      "organo": "14-asunto-oculto-organo.json",
+      "nivel": 1,
+      "primer_fallo": "paso 10: el asunto no está en el registro del órgano"
+    },
+    {
+      "fichero": "15-censo-con-credencial-colada.json",
+      "descripcion": "abrir el asunto con un censo que tiene una passkey de M2 que el registro del órgano no tiene",
+      "original": "v1-a1.json",
+      "acta": null,
+      "organo": "15-censo-con-credencial-colada-organo.json",
+      "nivel": 1,
+      "primer_fallo": "paso 9: el censo de la apertura no es la composición del registro del órgano en esa posición"
+    },
+    {
+      "fichero": "16-posicion-falsa.json",
+      "descripcion": "abrir el asunto citando una cabeza que no es la del registro del órgano en esa posición",
+      "original": "v1-a1.json",
+      "acta": null,
+      "organo": "16-posicion-falsa-organo.json",
+      "nivel": 1,
+      "primer_fallo": "paso 9: la cabeza que cita la apertura no es la de esa posición del registro del órgano"
+    },
+    {
+      "fichero": "17-constitucion-sin-una-firma.json",
+      "descripcion": "quitar de la constitución del órgano la firma de un miembro y rehacer su cadena",
+      "original": "v1-a1.json",
+      "acta": "v1-a1-acta.txt",
+      "organo": "17-constitucion-sin-una-firma-organo.json",
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 0 (constitucion): falta la firma de M3"
     }
   ]
 }

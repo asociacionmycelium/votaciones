@@ -9,7 +9,7 @@ use serde_json::Value;
 use x509_cert::Certificate;
 use x509_cert::ext::pkix::{BasicConstraints, KeyUsage};
 
-use crate::formato::{b64u, de_b64u, huella_acto, sha256};
+use crate::formato::{b64u, de_b64u, fecha_unix, huella_acto, jcs, sha256};
 
 /// Por qué una firma no vale. El texto va al informe del verificador.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,6 +188,51 @@ fn encadena(cert: &Certificate, confianza: &Confianza, cuando: i64) -> Result<()
         return Err(Fallo::new("el certificado no es para firmar"));
     }
     Ok(())
+}
+
+/// La firma de un miembro sobre un acto, con una de sus credenciales: la de
+/// `credencial` si es una passkey, o su certificado. `miembro` es su entrada
+/// en el censo de un asunto o en la composición del registro del órgano.
+///
+/// Devuelve el algoritmo de la passkey, para avisar de los que están en
+/// cuestión (D21).
+pub fn verificar_firma_de_miembro(
+    acto: &Value,
+    firma: &Value,
+    miembro: &Value,
+    instancia: &Instancia,
+    confianza: &Confianza,
+) -> Result<Option<String>, Fallo> {
+    let metodo = texto(firma, "metodo")?;
+    let credenciales: Vec<&Value> = miembro
+        .get("credenciales")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Fallo::new("«credenciales» no es una lista"))?
+        .iter()
+        .filter(|c| c.get("metodo").and_then(Value::as_str) == Some(metodo))
+        .collect();
+    match metodo {
+        "webauthn" => {
+            let id = texto(firma, "credencial")?;
+            let cred = credenciales
+                .iter()
+                .find(|c| c.get("id").and_then(Value::as_str) == Some(id))
+                .ok_or_else(|| Fallo::new("credencial que no está en el censo"))?;
+            verificar_webauthn(acto, firma, cred, instancia)?;
+            Ok(Some(texto(cred, "alg")?.to_string()))
+        }
+        "certificado" => {
+            let cred = credenciales
+                .first()
+                .ok_or_else(|| Fallo::new("el miembro no tiene certificado en el censo"))?;
+            let cuando = fecha_unix(texto(acto, "fecha")?)
+                .ok_or_else(|| Fallo::new("la fecha del acto no es RFC 3339 en UTC"))?;
+            let contenido_firmado = jcs(acto).map_err(|x| Fallo::new(x.0))?;
+            verificar_certificado(&contenido_firmado, firma, cred, confianza, cuando)?;
+            Ok(None)
+        }
+        otro => Err(Fallo::new(format!("método de firma desconocido: {otro}"))),
+    }
 }
 
 /// Certificado: firma CMS separada sobre `JCS(acto)`, del certificado del

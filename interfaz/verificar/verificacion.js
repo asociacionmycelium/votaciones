@@ -32,6 +32,7 @@
  * @param {Uint8Array} exportacion
  * @param {Uint8Array | null} [acta]
  * @param {string | null} [confianza]
+ * @param {Uint8Array | null} [organo] la exportación del registro del órgano
  * @returns {InformeNucleo}
  */
 
@@ -94,7 +95,7 @@ export const CLASES_DE_AVISO = [
   {
     clave: "sello_pendiente",
     grupo: "normal",
-    patron: /^sello \S+: OpenTimestamps pendiente en /,
+    patron: /^(registro del órgano, )?sello \S+: OpenTimestamps pendiente en /,
     explicacion:
       "El sello de fecha está enviado y espera a entrar en un bloque de Bitcoin, lo que tarda unas horas. Vuelve a descargar la exportación más tarde y verifícala otra vez.",
   },
@@ -106,16 +107,23 @@ export const CLASES_DE_AVISO = [
       "El contenido de estas entradas se borró al acabar su plazo de conservación. La cadena que las une se sigue comprobando entera.",
   },
   {
+    clave: "sin_registro_del_organo",
+    grupo: "normal",
+    patron: /^sin el registro del órgano no se comprueban los pasos 9 y 10$/,
+    explicacion:
+      "Sin el registro del órgano no se comprueba que el censo del asunto sea el del órgano ni que el asunto esté en su lista de asuntos. Todo lo demás se ha comprobado.",
+  },
+  {
     clave: "sin_sello",
     grupo: "atencion",
-    patron: /^sello \S+: sin prueba de /,
+    patron: /^(registro del órgano, )?sello \S+: sin prueba de /,
     explicacion:
       "Estas fases no tienen una prueba de fecha independiente: la instancia no las selló, y nada de fuera prueba cuándo se escribió el registro. En una prueba con datos inventados es lo esperado; en un acuerdo real, pregunta a quien administra la instancia.",
   },
   {
     clave: "sello_desconocido",
     grupo: "atencion",
-    patron: /^sello \S+: atestación de OpenTimestamps desconocida/,
+    patron: /^(registro del órgano, )?sello \S+: atestación de OpenTimestamps desconocida/,
     explicacion: "Un sello trae una prueba de un tipo que este verificador no conoce, y no la ha comprobado.",
   },
   {

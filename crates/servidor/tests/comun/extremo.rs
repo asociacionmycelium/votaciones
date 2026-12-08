@@ -89,12 +89,15 @@ impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
 }
 
 /// Lo que se espera de un informe del verificador: sin fallos, y solo los
-/// avisos de los sellos sin prueba y de ES256 en cuestión (D21).
+/// avisos de los sellos sin prueba, de ES256 en cuestión (D21) y de que no se
+/// da el registro del órgano: el servidor todavía no lo lleva (#13).
 pub fn sin_fallos(informe: &Informe) {
     assert!(informe.fallos.is_empty(), "fallos: {:#?}", informe.fallos);
     for a in &informe.avisos {
         assert!(
-            (a.starts_with("sello ") && a.contains("sin prueba")) || a.contains("algoritmo en cuestión"),
+            (a.starts_with("sello ") && a.contains("sin prueba"))
+                || a.contains("algoritmo en cuestión")
+                || a == "sin el registro del órgano no se comprueban los pasos 9 y 10",
             "aviso inesperado: {a}"
         );
     }

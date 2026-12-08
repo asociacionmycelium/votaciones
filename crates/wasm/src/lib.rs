@@ -16,7 +16,7 @@
 
 use serde_json::Value;
 use votaciones_registro::formato::{b64u, hash_entrada, hex, huella_acto};
-use votaciones_registro::{Confianza, Informe, verificar};
+use votaciones_registro::{Aportado, Confianza, Informe, verificar_con};
 use wasm_bindgen::prelude::*;
 
 /// La huella de un acto: en hexadecimal y como `challenge` de WebAuthn (base64url).
@@ -51,7 +51,8 @@ pub fn hash_de_entrada(cabecera_json: &str) -> Result<String, String> {
     hash_entrada(&cabecera).map_err(|e| e.0)
 }
 
-/// Verifica una exportación con su acta y el fichero de confianza, si se dan.
+/// Verifica una exportación con su acta, el fichero de confianza y la
+/// exportación del registro del órgano, si se dan.
 ///
 /// Sin fichero de confianza no vale ninguna firma con certificado, como en el
 /// programa. Solo da error si el fichero de confianza no vale: lo que falla en
@@ -60,12 +61,13 @@ pub fn verificar_exportacion(
     exportacion: &[u8],
     acta: Option<&[u8]>,
     confianza_json: Option<&str>,
+    organo: Option<&[u8]>,
 ) -> Result<Informe, String> {
     let confianza = match confianza_json {
         None => Confianza::vacia(),
         Some(t) => Confianza::desde_json(t).map_err(|e| format!("confianza: {e}"))?,
     };
-    Ok(verificar(exportacion, acta, &confianza))
+    Ok(verificar_con(exportacion, &Aportado { acta, organo }, &confianza))
 }
 
 /// El informe del verificador, para JavaScript.
@@ -119,14 +121,16 @@ impl HuellaJs {
 }
 
 /// Verifica una exportación (`votaciones/v1/exportacion`) y, si se dan, su
-/// acta y el fichero de confianza (`votaciones/v1/confianza`).
+/// acta, el fichero de confianza (`votaciones/v1/confianza`) y la exportación
+/// del registro del órgano (`votaciones/v1/exportacion_organo`).
 #[wasm_bindgen(js_name = verificar)]
 pub fn verificar_js(
     exportacion: &[u8],
     acta: Option<Vec<u8>>,
     confianza: Option<String>,
+    organo: Option<Vec<u8>>,
 ) -> Result<InformeJs, JsError> {
-    verificar_exportacion(exportacion, acta.as_deref(), confianza.as_deref())
+    verificar_exportacion(exportacion, acta.as_deref(), confianza.as_deref(), organo.as_deref())
         .map(InformeJs)
         .map_err(|e| JsError::new(&e))
 }

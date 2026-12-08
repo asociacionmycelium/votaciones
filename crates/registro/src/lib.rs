@@ -7,8 +7,9 @@
 pub mod firmas;
 pub mod formato;
 mod nivel2;
+mod organo;
 pub mod ots;
 mod verificar;
 
 pub use firmas::{ALGORITMOS_EN_CUESTION, Confianza};
-pub use verificar::{Informe, cierre_propuesto, verificar};
+pub use verificar::{Aportado, Informe, cierre_propuesto, verificar, verificar_con};

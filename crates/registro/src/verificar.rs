@@ -2,7 +2,8 @@
 //!
 //! El nivel 1, la integridad, sigue los pasos 1 a 8 del diseño, en el mismo
 //! orden que el verificador de referencia en Python
-//! (`docs/registro/ejemplos/registro_ejemplo.py`). Además valida las reglas con
+//! (`docs/registro/ejemplos/registro_ejemplo.py`), y después, si se da el
+//! registro del órgano, los pasos 9 y 10 (`organo.rs`). Además valida las reglas con
 //! el motor (paso 3) y avisa de los algoritmos en cuestión (D21). El nivel 2
 //! recalcula el resultado de cada cierre con el motor de reglas (`nivel2.rs`);
 //! va al final, para que el primer fallo sea el mismo que en Python. Comprueba
@@ -14,14 +15,12 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use crate::firmas::{ALGORITMOS_EN_CUESTION, Confianza, Fallo, Instancia, verificar_certificado, verificar_webauthn};
-use crate::formato::{
-    ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, de_hex, fecha_unix, hash_entrada, hex, jcs, sha256_hex,
-};
+use crate::firmas::{ALGORITMOS_EN_CUESTION, Confianza, Fallo, Instancia, verificar_firma_de_miembro};
+use crate::formato::{ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, de_hex, hash_entrada, hex, sha256_hex};
 use crate::nivel2::{
     self, ActoDeSesion, AperturaLeida, CierreLeido, ConvocatoriaDelRegistro, Fechado, FinLeido, Hechos, NoCalculado,
 };
-use crate::ots;
+use crate::{organo, ots};
 use votaciones_reglas::Reglas;
 
 /// El resultado de verificar una exportación.
@@ -42,37 +41,54 @@ impl Informe {
     }
 }
 
-fn campo<'a>(v: &'a Value, clave: &str) -> Result<&'a Value, Fallo> {
+/// Lo que se da para verificar además de la exportación del asunto.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Aportado<'a> {
+    /// El acta (paso 7).
+    pub acta: Option<&'a [u8]>,
+    /// La exportación del registro del órgano (`votaciones/v1/exportacion_organo`),
+    /// para los pasos 9 y 10.
+    pub organo: Option<&'a [u8]>,
+}
+
+pub(crate) fn campo<'a>(v: &'a Value, clave: &str) -> Result<&'a Value, Fallo> {
     v.get(clave).ok_or_else(|| Fallo::new(format!("falta «{clave}»")))
 }
 
-fn texto<'a>(v: &'a Value, clave: &str) -> Result<&'a str, Fallo> {
+pub(crate) fn texto<'a>(v: &'a Value, clave: &str) -> Result<&'a str, Fallo> {
     campo(v, clave)?
         .as_str()
         .ok_or_else(|| Fallo::new(format!("«{clave}» no es texto")))
 }
 
-fn entero(v: &Value, clave: &str) -> Result<i64, Fallo> {
+pub(crate) fn entero(v: &Value, clave: &str) -> Result<i64, Fallo> {
     campo(v, clave)?
         .as_i64()
         .ok_or_else(|| Fallo::new(format!("«{clave}» no es un entero")))
 }
 
-fn lista<'a>(v: &'a Value, clave: &str) -> Result<&'a Vec<Value>, Fallo> {
+pub(crate) fn lista<'a>(v: &'a Value, clave: &str) -> Result<&'a Vec<Value>, Fallo> {
     campo(v, clave)?
         .as_array()
         .ok_or_else(|| Fallo::new(format!("«{clave}» no es una lista")))
 }
 
-fn hex_bytes(v: &Value, clave: &str) -> Result<Vec<u8>, Fallo> {
+pub(crate) fn hex_bytes(v: &Value, clave: &str) -> Result<Vec<u8>, Fallo> {
     de_hex(texto(v, clave)?).ok_or_else(|| Fallo::new(format!("«{clave}» no es hexadecimal")))
 }
 
 /// Verifica una exportación de un asunto (`votaciones/v1/exportacion`) y,
-/// si se da, su acta.
+/// si se da, su acta. Sin el registro del órgano: avisa de que no comprueba
+/// los pasos 9 y 10.
 pub fn verificar(exportacion: &[u8], acta: Option<&[u8]>, confianza: &Confianza) -> Informe {
+    verificar_con(exportacion, &Aportado { acta, organo: None }, confianza)
+}
+
+/// Verifica una exportación de un asunto con lo que se aporte: su acta y la
+/// exportación del registro del órgano.
+pub fn verificar_con(exportacion: &[u8], aportado: &Aportado, confianza: &Confianza) -> Informe {
     let mut informe = Informe::default();
-    if let Err(f) = verificar_en(&mut informe, exportacion, acta, confianza, None) {
+    if let Err(f) = verificar_en(&mut informe, exportacion, aportado, confianza, None) {
         informe.fallos.push(f.0);
     }
     informe
@@ -91,7 +107,14 @@ pub fn verificar(exportacion: &[u8], acta: Option<&[u8]>, confianza: &Confianza)
 pub fn cierre_propuesto(exportacion: &[u8], confianza: &Confianza, ronda: i64) -> Result<Value, String> {
     let mut informe = Informe::default();
     let mut propuesta = Propuesta { ronda, cierre: None };
-    verificar_en(&mut informe, exportacion, None, confianza, Some(&mut propuesta)).map_err(|f| f.0)?;
+    verificar_en(
+        &mut informe,
+        exportacion,
+        &Aportado::default(),
+        confianza,
+        Some(&mut propuesta),
+    )
+    .map_err(|f| f.0)?;
     propuesta
         .cierre
         .unwrap_or_else(|| Err("no se ha podido leer el registro".into()))
@@ -213,10 +236,11 @@ fn proponer(
 fn verificar_en(
     inf: &mut Informe,
     bytes: &[u8],
-    acta: Option<&[u8]>,
+    aportado: &Aportado,
     confianza: &Confianza,
     propuesta: Option<&mut Propuesta>,
 ) -> Result<(), Fallo> {
+    let acta = aportado.acta;
     let exp: Value = serde_json::from_slice(bytes).map_err(|_| Fallo::new("la exportación no es JSON"))?;
     if exp.get("formato").and_then(Value::as_str) != Some("votaciones/v1/exportacion") {
         return Err(Fallo::new("formato de exportación desconocido"));
@@ -392,35 +416,10 @@ fn verificar_en(
                 .get(miembro_id)
                 .ok_or_else(|| Fallo::new("quien firma no está en el censo"))?;
             let metodo = texto(firma, "metodo")?;
-            let credenciales: Vec<&Value> = lista(miembro, "credenciales")?
-                .iter()
-                .filter(|c| c.get("metodo").and_then(Value::as_str) == Some(metodo))
-                .collect();
-            match metodo {
-                "webauthn" => {
-                    let id = texto(firma, "credencial")?;
-                    let cred = credenciales
-                        .iter()
-                        .find(|c| c.get("id").and_then(Value::as_str) == Some(id))
-                        .ok_or_else(|| Fallo::new("credencial que no está en el censo"))?;
-                    verificar_webauthn(acto, firma, cred, &instancia)?;
-                    let alg = texto(cred, "alg")?;
-                    if ALGORITMOS_EN_CUESTION.contains(&alg) {
-                        *en_cuestion
-                            .entry((miembro_id.to_string(), alg.to_string()))
-                            .or_default() += 1;
-                    }
-                }
-                "certificado" => {
-                    let cred = credenciales
-                        .first()
-                        .ok_or_else(|| Fallo::new("el miembro no tiene certificado en el censo"))?;
-                    let cuando = fecha_unix(texto(acto, "fecha")?)
-                        .ok_or_else(|| Fallo::new("la fecha del acto no es RFC 3339 en UTC"))?;
-                    let contenido_firmado = jcs(acto).map_err(|x| Fallo::new(x.0))?;
-                    verificar_certificado(&contenido_firmado, firma, cred, confianza, cuando)?;
-                }
-                otro => return Err(Fallo::new(format!("método de firma desconocido: {otro}"))),
+            if let Some(alg) = verificar_firma_de_miembro(acto, firma, miembro, &instancia, confianza)?
+                && ALGORITMOS_EN_CUESTION.contains(&alg.as_str())
+            {
+                *en_cuestion.entry((miembro_id.to_string(), alg)).or_default() += 1;
             }
             if tipo == "voto" {
                 if miembro.get("voto").and_then(Value::as_bool) != Some(true) {
@@ -604,7 +603,7 @@ fn verificar_en(
                         .push(format!("sello {fase}: sin prueba de {servicio} ({nota})"));
                 }
                 Some(prueba) if servicio == "opentimestamps" => {
-                    prueba_ots(inf, fase, texto(s, "compromiso")?, prueba);
+                    prueba_ots(inf, &format!("sello {fase}"), texto(s, "compromiso")?, prueba);
                 }
                 Some(_) => inf
                     .avisos
@@ -659,6 +658,27 @@ fn verificar_en(
         ));
     }
 
+    // 9 y 10. Con el registro del órgano
+    if propuesta.is_none() {
+        match aportado.organo {
+            None => inf
+                .avisos
+                .push("sin el registro del órgano no se comprueban los pasos 9 y 10".into()),
+            Some(bytes_organo) => {
+                let asunto_leido = organo::AsuntoLeido {
+                    organo,
+                    asunto,
+                    apertura: a,
+                    h_apertura: &h_apertura,
+                    ultimo_sello: sellos.last().and_then(|s| s.get("cabeza")).and_then(Value::as_str),
+                };
+                if let Err(f) = organo::comprobar(inf, bytes_organo, &asunto_leido, confianza) {
+                    inf.fallos.push(format!("registro del órgano: {}", f.0));
+                }
+            }
+        }
+    }
+
     // Nivel 2: los plazos y el resultado de cada cierre
     hechos.cierres = cierres;
     if let Some(p) = propuesta {
@@ -680,7 +700,7 @@ fn verificar_en(
 /// resumen es el compromiso del sello. Sin conexión: de cada atestación de
 /// Bitcoin da el bloque y la raíz de Merkle que tiene que tener, y la
 /// comparación con la cabecera del bloque se hace fuera (`ots verify`).
-fn prueba_ots(inf: &mut Informe, fase: &str, compromiso: &str, prueba: &Value) {
+pub(crate) fn prueba_ots(inf: &mut Informe, sello: &str, compromiso: &str, prueba: &Value) {
     let marca = prueba
         .as_str()
         .and_then(|t| STANDARD.decode(t).ok())
@@ -689,39 +709,35 @@ fn prueba_ots(inf: &mut Informe, fase: &str, compromiso: &str, prueba: &Value) {
     let marca = match marca {
         Ok(m) => m,
         Err(e) => {
-            inf.fallos.push(format!(
-                "sello {fase}: la prueba de OpenTimestamps no se puede leer: {e}"
-            ));
+            inf.fallos
+                .push(format!("{sello}: la prueba de OpenTimestamps no se puede leer: {e}"));
             return;
         }
     };
     if de_hex(compromiso).as_deref() != Some(marca.mensaje.as_slice()) {
-        inf.fallos.push(format!(
-            "sello {fase}: la prueba de OpenTimestamps no es del compromiso"
-        ));
+        inf.fallos
+            .push(format!("{sello}: la prueba de OpenTimestamps no es del compromiso"));
         return;
     }
     let todas = marca.todas();
     if todas.is_empty() {
         inf.fallos.push(format!(
-            "sello {fase}: la prueba de OpenTimestamps no tiene ninguna atestación"
+            "{sello}: la prueba de OpenTimestamps no tiene ninguna atestación"
         ));
     }
     for (mensaje, a) in todas {
         match a {
-            ots::Atestacion::Pendiente(uri) => inf
-                .avisos
-                .push(format!("sello {fase}: OpenTimestamps pendiente en {uri}")),
+            ots::Atestacion::Pendiente(uri) => inf.avisos.push(format!("{sello}: OpenTimestamps pendiente en {uri}")),
             ots::Atestacion::Bitcoin(altura) if mensaje.len() == 32 => inf.ok.push(format!(
-                "sello {fase}: OpenTimestamps en el bloque {altura} de Bitcoin, raíz de Merkle {}; \
+                "{sello}: OpenTimestamps en el bloque {altura} de Bitcoin, raíz de Merkle {}; \
                  compruébala contra la cabecera del bloque (ots verify)",
                 ots::raiz_merkle_mostrada(mensaje)
             )),
             ots::Atestacion::Bitcoin(altura) => inf.fallos.push(format!(
-                "sello {fase}: la atestación del bloque {altura} no llega a una raíz de Merkle de 32 bytes"
+                "{sello}: la atestación del bloque {altura} no llega a una raíz de Merkle de 32 bytes"
             )),
             ots::Atestacion::Desconocida(etiqueta, _) => inf.avisos.push(format!(
-                "sello {fase}: atestación de OpenTimestamps desconocida ({}), sin comprobar",
+                "{sello}: atestación de OpenTimestamps desconocida ({}), sin comprobar",
                 hex(etiqueta)
             )),
         }

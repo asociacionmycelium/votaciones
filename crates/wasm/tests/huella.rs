@@ -68,11 +68,17 @@ fn un_acto_que_no_vale_da_error() {
 #[test]
 fn verifica_como_el_programa() {
     let confianza = String::from_utf8(leer("confianza-de-prueba.json")).unwrap();
-    let informe = verificar_exportacion(&leer("v1-a1.json"), Some(&leer("v1-a1-acta.txt")), Some(&confianza)).unwrap();
+    let informe = verificar_exportacion(
+        &leer("v1-a1.json"),
+        Some(&leer("v1-a1-acta.txt")),
+        Some(&confianza),
+        None,
+    )
+    .unwrap();
     assert!(informe.verifica(), "{:#?}", informe.fallos);
     // Sin confianza, el voto con certificado no vale.
-    let informe = verificar_exportacion(&leer("v1-a1.json"), None, None).unwrap();
+    let informe = verificar_exportacion(&leer("v1-a1.json"), None, None, None).unwrap();
     assert!(!informe.verifica());
     // Un fichero de confianza que no vale es un error, no un informe.
-    assert!(verificar_exportacion(&leer("v1-a1.json"), None, Some("{}")).is_err());
+    assert!(verificar_exportacion(&leer("v1-a1.json"), None, Some("{}"), None).is_err());
 }

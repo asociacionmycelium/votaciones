@@ -6,16 +6,21 @@ escenario de referencia (docs/escenarios/acuerdo-de-referencia.md):
 - V1: por escrito, sin oposición;
 - V2: M2 se opone, el asunto pasa a sesión y se vota en ella (D23).
 
+Cada variante tiene también el registro del órgano (D15): la constitución, y
+el asunto abierto y cerrado.
+
 Todo es inventado. Las claves, los certificados y los valores secretos salen
 de semillas de prueba publicadas aquí, para que el ejemplo se pueda
 reproducir byte a byte. NO SON SECRETOS: nunca se usan fuera de este ejemplo.
 
 Uso:
-  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json, v2-a1.json, sus actas
+  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json, v2-a1.json, sus actas,
+                                                v1-organo.json, v2-organo.json
                                                 y confianza-de-prueba.json
-  registro_ejemplo.py comprobar [EXPORTACION] [--acta FICHERO]
+  registro_ejemplo.py comprobar [EXPORTACION] [--acta FICHERO] [--organo FICHERO]
                                                 verificador de nivel 1; sin argumentos,
-                                                comprueba los dos ejemplos
+                                                comprueba los dos ejemplos con su acta
+                                                y su registro del órgano
   registro_ejemplo.py manipular [--salida DIR]  cambia el ejemplo de varias formas
                                                 y comprueba que cada cambio se detecta;
                                                 con --salida, escribe cada caso como
@@ -305,12 +310,88 @@ class Material:
                 {"metodo": "certificado", "certificado": b64u(self.cert_m3.public_bytes(serialization.Encoding.DER))}]},
         ]
 
+    def firmar(self, acto: dict, m: str, contadores: dict[str, int]) -> dict:
+        """La firma de `m` sobre el acto: passkey (M1 y M2) o certificado (M3)."""
+        if m == "M3":
+            return firmar_certificado(acto, self.cert_m3, self.clave_m3)
+        contadores[m] += 1
+        return firmar_webauthn(acto, self.claves[m], self.credenciales[m], contadores[m])
+
+    def censo_con_credencial_colada(self) -> list[dict]:
+        """El censo con una passkey de M2 que el registro del órgano no tiene (para una manipulación)."""
+        censo = copy.deepcopy(self.censo)
+        colada = clave_ec("webauthn/colada")
+        censo[1]["credenciales"].append({"metodo": "webauthn", "id": b64u(bytes_de("credencial/colada", 16)),
+                                         "alg": "ES256", "clave_publica": spki(colada)})
+        return censo
+
+
+class Organo:
+    """El registro del órgano (D15) mientras se construye.
+
+    Tiene la constitución, firmada por todos los miembros, y una entrada por
+    cada asunto que se abre y que se cierra. Se sella cada entrada. Las altas
+    y bajas de credenciales y la clave de la instancia todavía no están.
+    """
+
+    def __init__(self, mat: Material, prefijo: str = "") -> None:
+        self.mat = mat
+        self.prefijo = prefijo
+        self.contadores = {"M1": 0, "M2": 0}
+        self.entradas: list[dict] = []
+        self.sellos: list[dict] = []
+
+    def anadir(self, tipo: str, cuando: str, contenido: dict) -> None:
+        n = len(self.entradas)
+        nonce = bytes_de(f"{self.prefijo}organo/nonce/entrada/{n}", 32)
+        cabecera = {
+            "organo": "junta_de_prueba", "asunto": None, "n": n, "tipo": tipo, "fecha": cuando,
+            "anterior": hash_entrada(self.entradas[-1]["cabecera"]) if self.entradas else None,
+            "contenido": compromiso_contenido(nonce, contenido),
+        }
+        self.entradas.append({"cabecera": cabecera, "contenido": contenido, "nonce": nonce.hex()})
+        # Se sella cada entrada (D15)
+        cabeza = hash_entrada(cabecera)
+        nonce_sello = bytes_de(f"{self.prefijo}organo/nonce/sello/{n}", 32)
+        self.sellos.append({
+            "fase": tipo, "fecha": desplazar(cuando, minutos=1), "hasta_n": n, "cabeza": cabeza,
+            "nonce": nonce_sello.hex(), "compromiso": compromiso_sello(nonce_sello, cabeza),
+            "pruebas": [{"servicio": "opentimestamps", "prueba": None,
+                         "nota": "no sellado en el ejemplo: no se envía nada a servicios públicos"}],
+        })
+
+    def posicion(self) -> dict:
+        """La posición del registro que cita la apertura de un asunto: número y cabeza."""
+        return {"n": len(self.entradas) - 1, "cabeza": hash_entrada(self.entradas[-1]["cabecera"])}
+
+    def constituir(self, cuando: str) -> None:
+        acto = {"formato": ETIQUETA_ACTO, "organo": "junta_de_prueba", "asunto": None, "tipo": "constitucion",
+                "fecha": cuando, "instancia": {"origen": ORIGEN, "rp_id": RP_ID}, "composicion": self.mat.censo}
+        firmas = [{"miembro": m["miembro"], "firma": self.mat.firmar(acto, m["miembro"], self.contadores)}
+                  for m in self.mat.censo]
+        self.anadir("constitucion", cuando, {"acto": acto, "firmas": firmas})
+
+    def asunto_abierto(self, asunto: str, h_apertura: str, cuando: str) -> None:
+        numero = 1 + sum(1 for e in self.entradas if e["cabecera"]["tipo"] == "asunto_abierto")
+        self.anadir("asunto_abierto", cuando, {"asunto": asunto, "numero": numero, "apertura": h_apertura})
+
+    def asunto_cerrado(self, asunto: str, cabeza: str, cuando: str) -> None:
+        self.anadir("asunto_cerrado", cuando, {"asunto": asunto, "cabeza": cabeza})
+
+    def exportacion(self) -> dict:
+        return {
+            "formato": "votaciones/v1/exportacion_organo",
+            "nota": "Ejemplo con datos inventados. Claves y valores secretos derivados de semillas publicadas: no son secretos.",
+            "organo": "junta_de_prueba",
+            "entradas": self.entradas,
+            "sellos": self.sellos,
+        }
+
 
 class Asunto:
     """El registro de un asunto mientras se construye.
 
-    `prefijo` separa los nonces de cada variante. La V1 no lleva prefijo, para
-    que su exportación siga igual byte a byte.
+    `prefijo` separa los nonces de cada variante. La V1 no lleva prefijo.
     """
 
     def __init__(self, mat: Material, prefijo: str = "") -> None:
@@ -323,11 +404,7 @@ class Asunto:
         self.h_apertura = ""
 
     def firmar(self, acto: dict) -> dict:
-        m = acto["miembro"]
-        if m == "M3":
-            return firmar_certificado(acto, self.mat.cert_m3, self.mat.clave_m3)
-        self.contadores[m] += 1
-        return firmar_webauthn(acto, self.mat.claves[m], self.mat.credenciales[m], self.contadores[m])
+        return self.mat.firmar(acto, acto["miembro"], self.contadores)
 
     def anadir(self, tipo: str, cuando: str, contenido: dict) -> str:
         n = len(self.entradas)
@@ -365,8 +442,8 @@ class Asunto:
         self.sellos.append(sello)
         return sello
 
-    def abrir(self, cuando: str, **campos) -> None:
-        """La apertura, firmada por quien abre (M1)."""
+    def abrir(self, cuando: str, registro_organo: dict, censo: list[dict] | None = None, **campos) -> None:
+        """La apertura, firmada por quien abre (M1), en una posición del registro del órgano."""
         acto = {**self.base, "tipo": "apertura", "miembro": "M1", "fecha": cuando,
                 "asunto_detalle": {"tipo_de_asunto": "acuerdo",
                                    "titulo": "Contratar un servicio de alojamiento para la web de la asociación"},
@@ -375,7 +452,8 @@ class Asunto:
                            "version_esquema": 1},
                 "instancia": {"origen": ORIGEN, "rp_id": RP_ID},
                 "deliberacion": {"herramienta": "loomio", "hilo": "threads/41"},
-                "censo": self.mat.censo}
+                "registro_organo": registro_organo,
+                "censo": self.mat.censo if censo is None else censo}
         self.h_apertura = self.anadir("apertura", cuando, {"acto": acto, "firma": self.firmar(acto)})
 
     def version(self, version: str, texto: str, cuando: str) -> str:
@@ -413,13 +491,26 @@ def desplazar(fecha_rfc: str, horas: int = 0, minutos: int = 0) -> str:
     return (f + dt.timedelta(hours=horas, minutes=minutos)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def variante_v1(mat: Material) -> tuple[dict, str]:
-    """V1: sin oposición, por escrito; el acuerdo se adopta."""
+def constituido(mat: Material, prefijo: str = "") -> Organo:
+    """El registro del órgano con su constitución, el día antes de abrir el asunto."""
+    o = Organo(mat, prefijo)
+    o.constituir(fecha(-1))
+    return o
+
+
+def variante_v1(mat: Material, censo: list[dict] | None = None,
+                registro_organo: dict | None = None) -> tuple[dict, str, dict]:
+    """V1: sin oposición, por escrito; el acuerdo se adopta.
+
+    `censo` y `registro_organo` cambian lo que cita la apertura, para las manipulaciones.
+    """
+    o = constituido(mat)
     a = Asunto(mat)
-    # 0. Apertura
-    a.abrir(fecha(0), modalidad="procedimiento_escrito",
+    # 0. Apertura, en la posición del registro del órgano después de su constitución
+    a.abrir(fecha(0), registro_organo or o.posicion(), censo, modalidad="procedimiento_escrito",
             calendario={"deliberacion_hasta": fecha(3), "votacion_hasta": fecha(5)})
     a.sellar("apertura", fecha(0, minutos=1))
+    o.asunto_abierto("A-1", a.h_apertura, fecha(0, minutos=2))
 
     # 1-3. Lo que la capa lee de la deliberación (D10)
     a.version("v1", TEXTO_V1, fecha(0, minutos=5))
@@ -449,16 +540,19 @@ def variante_v1(mat: Material) -> tuple[dict, str]:
         "quorum": {"base": 3, "asistentes": 3, "cumple": True},
         "mayoria": {"cumple": True},
         "resultado": "adoptado"}, fecha(5), ACTA_PLANTILLA, ultimo_voto=fecha(4, horas=5))
-    return a.exportacion(), acta
+    o.asunto_cerrado("A-1", a.sellos[-1]["cabeza"], desplazar(a.sellos[-1]["fecha"], minutos=1))
+    return a.exportacion(), acta, o.exportacion()
 
 
-def variante_v2(mat: Material) -> tuple[dict, str]:
+def variante_v2(mat: Material) -> tuple[dict, str, dict]:
     """V2: M2 se opone, el asunto pasa a sesión y se adopta en ella. M3 no asiste."""
+    o = constituido(mat, prefijo="v2/")
     a = Asunto(mat, prefijo="v2/")
     # 0-1. Apertura por escrito y la propuesta
-    a.abrir(fecha(0), modalidad="procedimiento_escrito",
+    a.abrir(fecha(0), o.posicion(), modalidad="procedimiento_escrito",
             calendario={"deliberacion_hasta": fecha(3), "votacion_hasta": fecha(5)})
     a.sellar("apertura", fecha(0, minutos=1))
+    o.asunto_abierto("A-1", a.h_apertura, fecha(0, minutos=2))
     h_v1 = a.version("v1", TEXTO_V1, fecha(0, minutos=5))
 
     # 2-3. M2 se opone, y el procedimiento escrito termina: el asunto pasa a sesión
@@ -495,23 +589,25 @@ def variante_v2(mat: Material) -> tuple[dict, str]:
         "mayoria": {"cumple": True},
         "resultado": "adoptado"}, desplazar(sesion, minutos=30), ACTA_PLANTILLA_V2,
         convocatoria=fecha(1, horas=2), sesion=sesion, ultimo_voto=desplazar(sesion, minutos=16))
-    return a.exportacion(), acta
+    o.asunto_cerrado("A-1", a.sellos[-1]["cabeza"], desplazar(a.sellos[-1]["fecha"], minutos=1))
+    return a.exportacion(), acta, o.exportacion()
 
 
 VARIANTES = {
-    "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt"),
-    "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt"),
+    "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json"),
+    "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json"),
 }
 
 
 def generar(salida: Path) -> None:
     mat = Material()
     salida.mkdir(parents=True, exist_ok=True)
-    for construir, fichero, fichero_acta in VARIANTES.values():
-        exportacion, acta = construir(mat)
+    for construir, fichero, fichero_acta, fichero_organo in VARIANTES.values():
+        exportacion, acta, organo = construir(mat)
         escribir_json(salida / fichero, exportacion)
         (salida / fichero_acta).write_text(acta, encoding="utf-8")
-        print(f"escrito {salida / fichero} y {salida / fichero_acta}")
+        escribir_json(salida / fichero_organo, organo)
+        print(f"escrito {salida / fichero}, {salida / fichero_acta} y {salida / fichero_organo}")
     # El ancla de confianza va aparte de la exportación: quien verifica no la toma
     # de lo que le da el servidor. En producción es la Lista de confianza de la UE.
     confianza = {
@@ -618,12 +714,30 @@ def verificar_certificado(acto: dict, firma: dict, cred: dict, ac_pem: bytes) ->
         raise Fallo("el certificado firmante no es el del censo")
 
 
-def comprobar(ruta: Path, acta: Path | None, silencioso: bool = False) -> list[str]:
+def verificar_firma(acto: dict, firma: dict, miembro: dict, instancia: dict, ac_pem: bytes) -> None:
+    """La firma de `miembro` sobre el acto, con una de sus credenciales."""
+    creds = [c for c in miembro["credenciales"] if c["metodo"] == firma["metodo"]]
+    if firma["metodo"] == "webauthn":
+        creds = [c for c in creds if c["id"] == firma["credencial"]]
+        if not creds:
+            raise Fallo("credencial que no está en el censo")
+        verificar_webauthn(acto, firma, creds[0], instancia)
+    elif firma["metodo"] == "certificado":
+        if not creds:
+            raise Fallo("el miembro no tiene certificado en el censo")
+        verificar_certificado(acto, firma, creds[0], ac_pem)
+    else:
+        raise Fallo(f"método de firma desconocido: {firma['metodo']}")
+
+
+def comprobar(ruta: Path, acta: Path | None, organo: Path | None = None, silencioso: bool = False) -> list[str]:
     exp = json.loads(ruta.read_text(encoding="utf-8"))
-    return comprobar_exportacion(exp, acta.read_bytes() if acta else None, silencioso)
+    org = json.loads(organo.read_text(encoding="utf-8")) if organo else None
+    return comprobar_exportacion(exp, acta.read_bytes() if acta else None, org, silencioso)
 
 
-def comprobar_exportacion(exp: dict, acta: bytes | None, silencioso: bool = False) -> list[str]:
+def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = None,
+                          silencioso: bool = False) -> list[str]:
     fallos: list[str] = []
     avisos: list[str] = []
     ok = (lambda m: None) if silencioso else (lambda m: print(f"  ok  {m}"))
@@ -712,18 +826,7 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, silencioso: bool = Fals
             miembro = censo.get(acto["miembro"])
             if miembro is None:
                 raise Fallo("quien firma no está en el censo")
-            creds = [c for c in miembro["credenciales"] if c["metodo"] == firma["metodo"]]
-            if firma["metodo"] == "webauthn":
-                creds = [c for c in creds if c["id"] == firma["credencial"]]
-                if not creds:
-                    raise Fallo("credencial que no está en el censo")
-                verificar_webauthn(acto, firma, creds[0], a["instancia"])
-            elif firma["metodo"] == "certificado":
-                if not creds:
-                    raise Fallo("el miembro no tiene certificado en el censo")
-                verificar_certificado(acto, firma, creds[0], ac_pem)
-            else:
-                raise Fallo(f"método de firma desconocido: {firma['metodo']}")
+            verificar_firma(acto, firma, miembro, a["instancia"], ac_pem)
             if tipo == "voto":
                 if not miembro["voto"]:
                     raise Fallo("vota quien no tiene voto")
@@ -808,6 +911,12 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, silencioso: bool = Fals
                   and e["contenido"]["acto"]["sha256_acta"] == sha256_hex(acta)}
         ok(f"acta firmada: {', '.join(sorted(firmas)) or 'sin firmas'}")
 
+    # 9 y 10. Con el registro del órgano
+    if organo is None:
+        avisos.append("sin el registro del órgano no se comprueban los pasos 9 y 10")
+    else:
+        comprobar_con_organo(exp, organo, a, cabezas[0], ac_pem, falla, ok, avisos)
+
     if not silencioso:
         for av in avisos:
             print(f"  --  {av}")
@@ -815,13 +924,146 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, silencioso: bool = Fals
     return fallos
 
 
+def comprobar_con_organo(exp: dict, org: dict, a: dict, h_apertura: str, ac_pem: bytes,
+                         falla, ok, avisos: list[str]) -> None:
+    """El registro del órgano (D15) y los pasos 9 y 10 con el asunto."""
+    if org.get("formato") != "votaciones/v1/exportacion_organo":
+        falla("registro del órgano: formato desconocido")
+        return
+    if org["organo"] != exp["organo"]:
+        falla("registro del órgano: es de otro órgano")
+        return
+    entradas = org["entradas"]
+
+    # Compromisos y cadena, como en un asunto, con "asunto": null
+    cabezas: list[str] = []
+    for i, e in enumerate(entradas):
+        c = e["cabecera"]
+        if c["n"] != i or c["asunto"] is not None or c["organo"] != org["organo"]:
+            falla(f"registro del órgano, entrada {i}: número, asunto u órgano no cuadran")
+        anterior = cabezas[-1] if cabezas else None
+        if c["anterior"] != anterior:
+            falla(f"registro del órgano, entrada {i}: no se encadena con la anterior")
+        if e["contenido"] is None:
+            avisos.append(f"registro del órgano, entrada {i} ({c['tipo']}): contenido borrado; "
+                          "solo se comprueba la cadena")
+        elif compromiso_contenido(bytes.fromhex(e["nonce"]), e["contenido"]) != c["contenido"]:
+            falla(f"registro del órgano, entrada {i} ({c['tipo']}): el contenido no coincide con su compromiso")
+        cabezas.append(hash_entrada(c))
+    ok(f"registro del órgano: cadena y compromisos de {len(entradas)} entradas")
+
+    # La constitución, firmada por todos los miembros de su composición (D16)
+    if not entradas or entradas[0]["cabecera"]["tipo"] != "constitucion" or entradas[0]["contenido"] is None:
+        falla("registro del órgano: la primera entrada no es una constitución legible")
+        return
+    acto = entradas[0]["contenido"]["acto"]
+    composicion = {m["miembro"]: m for m in acto["composicion"]}
+    if (acto.get("formato") != ETIQUETA_ACTO or acto["tipo"] != "constitucion"
+            or acto["organo"] != org["organo"] or acto["asunto"] is not None):
+        falla("registro del órgano, entrada 0 (constitucion): el acto no es la constitución de este órgano")
+    else:
+        firmantes = set()
+        for f in entradas[0]["contenido"]["firmas"]:
+            m = f["miembro"]
+            try:
+                if m not in composicion:
+                    raise Fallo("no está en la composición")
+                if m in firmantes:
+                    raise Fallo("firma dos veces")
+                verificar_firma(acto, f["firma"], composicion[m], acto["instancia"], ac_pem)
+                firmantes.add(m)
+                ok(f"registro del órgano, entrada 0 (constitucion): firma de {m} con {f['firma']['metodo']}")
+            except Fallo as ex:
+                falla(f"registro del órgano, entrada 0 (constitucion): firma de {m}: {ex}")
+        for m in composicion:
+            if m not in firmantes:
+                falla(f"registro del órgano, entrada 0 (constitucion): falta la firma de {m}")
+
+    # Los asuntos, con número correlativo. Lo demás todavía no se verifica.
+    abiertos = 0
+    for i, e in enumerate(entradas[1:], start=1):
+        tipo = e["cabecera"]["tipo"]
+        if e["contenido"] is None:
+            continue
+        if tipo == "asunto_abierto":
+            abiertos += 1
+            if e["contenido"]["numero"] != abiertos:
+                falla(f"registro del órgano, entrada {i} (asunto_abierto): el número no es el siguiente")
+        elif tipo != "asunto_cerrado":
+            falla(f"registro del órgano, entrada {i} ({tipo}): este tipo de entrada todavía no se verifica")
+
+    # Sellos del registro del órgano
+    for s in org["sellos"]:
+        n = s["hasta_n"]
+        if n >= len(cabezas) or cabezas[n] != s["cabeza"]:
+            falla(f"registro del órgano, sello {s['fase']}: la cabeza no es la de la entrada {n}")
+        elif compromiso_sello(bytes.fromhex(s["nonce"]), s["cabeza"]) != s["compromiso"]:
+            falla(f"registro del órgano, sello {s['fase']}: el compromiso no corresponde a la cabeza")
+        else:
+            ok(f"registro del órgano, sello {s['fase']}: compromiso de la cabeza en la entrada {n}")
+        for p in s["pruebas"]:
+            if p["prueba"] is None:
+                avisos.append(f"registro del órgano, sello {s['fase']}: sin prueba de {p['servicio']} "
+                              f"({p.get('nota', '')})")
+
+    # 9. El censo de la apertura es la composición en la posición que cita (D16)
+    posicion = a.get("registro_organo")
+    n = None
+    if not isinstance(posicion, dict):
+        falla("paso 9: la apertura no cita el registro del órgano")
+    elif not (isinstance(posicion.get("n"), int) and 0 <= posicion["n"] < len(entradas)):
+        falla("paso 9: la apertura cita una posición que no está en el registro del órgano")
+    elif posicion.get("cabeza") != cabezas[posicion["n"]]:
+        falla("paso 9: la cabeza que cita la apertura no es la de esa posición del registro del órgano")
+    else:
+        n = posicion["n"]
+        # Hasta que haya altas, bajas y cambios de composición, es la de la constitución.
+        if jcs(a["censo"]) != jcs(acto["composicion"]):
+            falla("paso 9: el censo de la apertura no es la composición del registro del órgano en esa posición")
+        else:
+            ok(f"paso 9: el censo es la composición del registro del órgano en su entrada {n}")
+
+    # 10. El asunto está en el registro del órgano, con el hash de su apertura (D15)
+    def del_asunto(tipo):
+        return [(i, e["contenido"]) for i, e in enumerate(entradas)
+                if e["cabecera"]["tipo"] == tipo and e["contenido"] is not None
+                and e["contenido"]["asunto"] == exp["asunto"]]
+
+    abierto = del_asunto("asunto_abierto")
+    if not abierto:
+        falla("paso 10: el asunto no está en el registro del órgano")
+    elif len(abierto) > 1:
+        falla("paso 10: el asunto está más de una vez en el registro del órgano")
+    elif abierto[0][1]["apertura"] != h_apertura:
+        falla("paso 10: el registro del órgano abre el asunto con otra apertura")
+    elif n is not None and abierto[0][0] <= n:
+        falla("paso 10: el registro del órgano abre el asunto antes de la posición que cita su apertura")
+    else:
+        ok(f"paso 10: asunto número {abierto[0][1]['numero']} del registro del órgano, en su entrada {abierto[0][0]}")
+    cerrado = del_asunto("asunto_cerrado")
+    if len(cerrado) > 1:
+        falla("paso 10: el registro del órgano cierra el asunto más de una vez")
+    elif cerrado:
+        if not exp["sellos"] or cerrado[0][1]["cabeza"] != exp["sellos"][-1]["cabeza"]:
+            falla("paso 10: el registro del órgano cierra el asunto en una cabeza que no es la de su último sello")
+        else:
+            ok("paso 10: el registro del órgano cierra el asunto en su último sello")
+
+
 # ---------------------------------------------------------------------------
 # manipular: cada cambio tiene que detectarse
 # ---------------------------------------------------------------------------
 
 def manipular(salida: Path | None = None) -> int:
-    originales = {v: json.loads((AQUI / f).read_text(encoding="utf-8")) for v, (_, f, _) in VARIANTES.items()}
-    actas = {v: (AQUI / a).read_bytes() for v, (_, _, a) in VARIANTES.items()}
+    originales = {v: json.loads((AQUI / f).read_text(encoding="utf-8")) for v, (_, f, _, _) in VARIANTES.items()}
+    actas = {v: (AQUI / a).read_bytes() for v, (_, _, a, _) in VARIANTES.items()}
+    organos = {v: json.loads((AQUI / o).read_text(encoding="utf-8")) for v, (_, _, _, o) in VARIANTES.items()}
+    material: list[Material] = []
+
+    def mat() -> Material:
+        if not material:
+            material.append(Material())
+        return material[0]
 
     def recomprometer(exp, i):
         e = exp["entradas"][i]
@@ -858,9 +1100,11 @@ def manipular(salida: Path | None = None) -> int:
             return f
         return registrar
 
-    # Una función de caso devuelve, si hace falta, {"sin_acta": True} y, para los de
+    # Una función de caso devuelve, si hace falta, {"sin_acta": True}; para los de
     # nivel 2, {"nivel": 2, "primer_fallo": ...}: el script no tiene nivel 2 y el
-    # primer fallo lo da el verificador en Rust (crates/registro).
+    # primer fallo lo da el verificador en Rust (crates/registro). Los del registro
+    # del órgano devuelven {"organo": ...}, con el registro del órgano que va con
+    # el asunto; los demás se comprueban sin él.
 
     @caso("voto-cambiado", "cambiar el sentido de un voto sin más")
     def _(exp):
@@ -976,13 +1220,48 @@ def manipular(salida: Path | None = None) -> int:
                 "primer_fallo": "nivel 2: plazos: las oposiciones en plazo (1) llegan al mínimo (1): "
                                 "no se puede abrir la votación"}
 
+    @caso("asunto-oculto", "ocultar el asunto entero: quitarlo del registro del órgano y rehacer su cadena y sus sellos")
+    def _(exp):
+        org = copy.deepcopy(organos["v1"])
+        quedan = [j for j, e in enumerate(org["entradas"]) if e["cabecera"]["tipo"] not in ("asunto_abierto", "asunto_cerrado")]
+        org["entradas"] = [org["entradas"][j] for j in quedan]
+        org["sellos"] = [dict(s, hasta_n=quedan.index(s["hasta_n"])) for s in org["sellos"] if s["hasta_n"] in quedan]
+        renumerar(org)
+        reencadenar(org, 1)
+        resellar(org)
+        return {"organo": org}
+
+    @caso("censo-con-credencial-colada", "abrir el asunto con un censo que tiene una passkey de M2 que el registro del órgano no tiene")
+    def _(exp):
+        nuevo, _, org = variante_v1(mat(), censo=mat().censo_con_credencial_colada())
+        exp.clear()
+        exp.update(nuevo)
+        return {"sin_acta": True, "organo": org}
+
+    @caso("posicion-falsa", "abrir el asunto citando una cabeza que no es la del registro del órgano en esa posición")
+    def _(exp):
+        nuevo, _, org = variante_v1(mat(), registro_organo={"n": 0, "cabeza": bytes_de("manipulacion/cabeza", 32).hex()})
+        exp.clear()
+        exp.update(nuevo)
+        return {"sin_acta": True, "organo": org}
+
+    @caso("constitucion-sin-una-firma", "quitar de la constitución del órgano la firma de un miembro y rehacer su cadena")
+    def _(exp):
+        org = copy.deepcopy(organos["v1"])
+        firmas = org["entradas"][0]["contenido"]["firmas"]
+        firmas[:] = [f for f in firmas if f["miembro"] != "M3"]
+        recomprometer(org, 0)
+        reencadenar(org, 1)
+        resellar(org)
+        return {"organo": org}
+
     errores = 0
     print("Comprobación de los originales:")
     for v, exp in originales.items():
-        if comprobar_exportacion(copy.deepcopy(exp), actas[v], silencioso=True):
-            print(f"  MAL {VARIANTES[v][1]} no verifica")
+        if comprobar_exportacion(copy.deepcopy(exp), actas[v], organos[v], silencioso=True):
+            print(f"  MAL {VARIANTES[v][1]} no verifica con {VARIANTES[v][3]}")
             return 1
-        print(f"  ok  {VARIANTES[v][1]} verifica")
+        print(f"  ok  {VARIANTES[v][1]} verifica con {VARIANTES[v][3]}")
     print("Manipulaciones (todas tienen que detectarse):")
     indice = []
     if salida is not None:
@@ -992,7 +1271,8 @@ def manipular(salida: Path | None = None) -> int:
         meta = f(exp) or {}
         sin_acta = meta.get("sin_acta", False)
         nivel = meta.get("nivel", 1)
-        fallos = comprobar_exportacion(exp, None if sin_acta else actas[original], silencioso=True)
+        organo = meta.get("organo")
+        fallos = comprobar_exportacion(exp, None if sin_acta else actas[original], organo, silencioso=True)
         if nivel == 1:
             # El primer fallo, sin el detalle de openssl: otra implementación tiene que dar el mismo.
             primero = re.sub(r"^(.*firma con certificado no válida): .*$", r"\1", fallos[0]) if fallos else None
@@ -1012,16 +1292,22 @@ def manipular(salida: Path | None = None) -> int:
         if salida is not None:
             fichero = f"{k:02d}-{clave}.json"
             escribir_json(salida / fichero, exp)
+            fichero_organo = None
+            if organo is not None:
+                fichero_organo = f"{k:02d}-{clave}-organo.json"
+                escribir_json(salida / fichero_organo, organo)
             indice.append({"fichero": fichero, "descripcion": nombre, "original": VARIANTES[original][1],
-                           "acta": None if sin_acta else VARIANTES[original][2], "nivel": nivel,
-                           "primer_fallo": primero})
+                           "acta": None if sin_acta else VARIANTES[original][2], "organo": fichero_organo,
+                           "nivel": nivel, "primer_fallo": primero})
     if salida is not None:
         escribir_json(salida / "indice.json", {
             "formato": "votaciones/v1/vectores_manipulacion",
             "nota": "Cada fichero es la exportación «original» manipulada. Un verificador tiene que rechazarlos "
                     "todos, y el primer fallo que da tiene que ser «primer_fallo». Los de nivel 1 los detecta la "
                     "integridad; los de nivel 2, el motor de reglas (el resultado y los plazos), y el script de "
-                    "referencia, que solo hace el nivel 1, no los comprueba.",
+                    "referencia, que solo hace el nivel 1, no los comprueba. Si «organo» no es null, el caso se "
+                    "verifica con ese registro del órgano (pasos 9 y 10), que está en este mismo directorio; si "
+                    "es null, sin registro del órgano.",
             "casos": indice,
         })
         print(f"escritos {len(indice)} casos en {salida}")
@@ -1037,6 +1323,7 @@ def main() -> int:
     c = sub.add_parser("comprobar")
     c.add_argument("exportacion", type=Path, nargs="?", default=None)
     c.add_argument("--acta", type=Path, default=None)
+    c.add_argument("--organo", type=Path, default=None)
     m = sub.add_parser("manipular")
     m.add_argument("--salida", type=Path, default=None)
     a = p.parse_args()
@@ -1045,12 +1332,12 @@ def main() -> int:
         return 0
     if a.orden == "comprobar":
         if a.exportacion is not None:
-            return 1 if comprobar(a.exportacion, a.acta) else 0
-        # Sin exportación: los ejemplos, cada uno con su acta.
+            return 1 if comprobar(a.exportacion, a.acta, a.organo) else 0
+        # Sin exportación: los ejemplos, cada uno con su acta y su registro del órgano.
         mal = False
-        for _, fichero, fichero_acta in VARIANTES.values():
-            print(f"{fichero}:")
-            mal |= bool(comprobar(AQUI / fichero, AQUI / fichero_acta))
+        for _, fichero, fichero_acta, fichero_organo in VARIANTES.values():
+            print(f"{fichero} con {fichero_organo}:")
+            mal |= bool(comprobar(AQUI / fichero, AQUI / fichero_acta, AQUI / fichero_organo))
         return 1 if mal else 0
     return manipular(a.salida)
 

@@ -40,11 +40,20 @@ test("los dos ejemplos verifican con su acta y la confianza de prueba", () => {
 
 test("cada manipulación da el primer fallo del índice", () => {
   const { casos } = JSON.parse(readFileSync(join(ejemplos, "manipulaciones/indice.json"), "utf8"));
-  assert.equal(casos.length, 13);
+  assert.equal(casos.length, 17);
   for (const caso of casos) {
-    const r = informeDe(verificar, leer(`manipulaciones/${caso.fichero}`), caso.acta ? leer(caso.acta) : null, confianza);
-    assert.equal(r.verifica, false, caso.fichero);
-    assert.equal(r.fallos[0], caso.primer_fallo, caso.fichero);
+    // Los del registro del órgano se verifican con el suyo: la página todavía
+    // no lo pide, así que se llama al núcleo directamente.
+    const i = verificar(
+      leer(`manipulaciones/${caso.fichero}`),
+      caso.acta ? leer(caso.acta) : null,
+      new TextDecoder().decode(confianza),
+      caso.organo ? leer(`manipulaciones/${caso.organo}`) : null,
+    );
+    const [verifica, primero] = [i.verifica, i.fallos[0]];
+    i.free();
+    assert.equal(verifica, false, caso.fichero);
+    assert.equal(primero, caso.primer_fallo, caso.fichero);
   }
 });
 
@@ -79,6 +88,7 @@ const AVISOS_DEL_NUCLEO = {
   sello_desconocido: "sello cierre: atestación de OpenTimestamps desconocida (0102030405060708), sin comprobar",
   reglas_no_valen: "nivel 2: las reglas de la apertura no valen; no se comprueban los plazos ni se recalcula el resultado",
   plazos: "nivel 2: plazos: el tipo de asunto «estatutos» pide una convocatoria específica, que el registro todavía no recoge",
+  sin_registro_del_organo: "sin el registro del órgano no se comprueban los pasos 9 y 10",
 };
 
 test("cada tipo de aviso del núcleo tiene su clase, y lo que no se conoce pide atención", () => {
@@ -92,9 +102,26 @@ test("cada tipo de aviso del núcleo tiene su clase, y lo que no se conoce pide 
   assert.deepEqual(desconocido.avisos, ["un aviso que el núcleo todavía no daba"]);
 });
 
-test("los normales son el algoritmo en cuestión, el sello pendiente y el contenido borrado", () => {
+test("los normales son el algoritmo en cuestión, el sello pendiente, el contenido borrado y la falta del registro del órgano", () => {
   const normales = CLASES_DE_AVISO.filter((c) => c.grupo === "normal").map((c) => c.clave);
-  assert.deepEqual(normales.sort(), ["algoritmo_en_cuestion", "contenido_borrado", "sello_pendiente"]);
+  assert.deepEqual(normales.sort(), ["algoritmo_en_cuestion", "contenido_borrado", "sello_pendiente", "sin_registro_del_organo"]);
+});
+
+test("los avisos del registro del órgano son de los mismos tipos que los del asunto", () => {
+  for (const [aviso, clave] of [
+    ["registro del órgano: 1 firma(s) de M1 con ES256: algoritmo en cuestión (D21); su prueba de fecha es el sello", "algoritmo_en_cuestion"],
+    ["registro del órgano, sello constitucion: sin prueba de opentimestamps (no sellado)", "sin_sello"],
+    ["registro del órgano, sello asunto_abierto: OpenTimestamps pendiente en https://a.pool.opentimestamps.org", "sello_pendiente"],
+    ["registro del órgano, entrada 2 (asunto_cerrado): contenido borrado; solo se comprueba la cadena", "contenido_borrado"],
+  ]) {
+    assert.equal(gruposDeAvisos([aviso])[0].clave, clave, aviso);
+  }
+  // Y los que da el ejemplo con su registro del órgano, todos conocidos.
+  const i = verificar(leer("v1-a1.json"), leer("v1-a1-acta.txt"), new TextDecoder().decode(confianza), leer("v1-organo.json"));
+  const avisos = [...i.avisos];
+  i.free();
+  assert.ok(avisos.some((a) => a.startsWith("registro del órgano, ")));
+  for (const g of gruposDeAvisos(avisos)) assert.ok(!g.clave.startsWith("otro:"), g.avisos[0]);
 });
 
 test("los avisos de los ejemplos y de las manipulaciones son todos de un tipo conocido", () => {
@@ -114,6 +141,7 @@ test("los avisos van juntos por tipo, primero los que piden atención", () => {
     [
       ["sin_sello", "atencion", 4],
       ["algoritmo_en_cuestion", "normal", 2],
+      ["sin_registro_del_organo", "normal", 1],
     ],
   );
   assert.equal(grupos.flatMap((g) => g.avisos).length, r.avisos.length);

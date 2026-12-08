@@ -23,8 +23,8 @@ const leer = (nombre) => readFileSync(join(ejemplos, nombre));
 const texto = (nombre) => leer(nombre).toString("utf8");
 const confianza = texto("confianza-de-prueba.json");
 
-function informe(exportacion, acta, conConfianza = true) {
-  const i = verificar(leer(exportacion), acta ? leer(acta) : null, conConfianza ? confianza : null);
+function informe(exportacion, acta, conConfianza = true, organo = null) {
+  const i = verificar(leer(exportacion), acta ? leer(acta) : null, conConfianza ? confianza : null, organo ? leer(organo) : null);
   const r = { verifica: i.verifica, ok: i.ok, fallos: i.fallos, avisos: i.avisos };
   i.free();
   return r;
@@ -32,14 +32,20 @@ function informe(exportacion, acta, conConfianza = true) {
 
 test("los dos ejemplos verifican", () => {
   for (const [ejemplo, esperados] of [
-    ["v1-a1", ["entrada 7 (voto): firma de M3 con certificado", "cierre 8: nivel 2: el resultado «adoptado» es el que dan las reglas", "acta: coincide con el registro y con el sello del cierre"]],
-    ["v2-a1", ["entrada 6 (asistencia): firma de M2 con webauthn", "nivel 2: plazos de la sesión convocada en la entrada 4", "cierre 10: nivel 2: el resultado «adoptado» es el que dan las reglas"]],
+    ["v1", ["entrada 7 (voto): firma de M3 con certificado", "cierre 8: nivel 2: el resultado «adoptado» es el que dan las reglas", "acta: coincide con el registro y con el sello del cierre"]],
+    ["v2", ["entrada 6 (asistencia): firma de M2 con webauthn", "nivel 2: plazos de la sesión convocada en la entrada 4", "cierre 10: nivel 2: el resultado «adoptado» es el que dan las reglas"]],
   ]) {
-    const i = informe(`${ejemplo}.json`, `${ejemplo}-acta.txt`);
+    const i = informe(`${ejemplo}-a1.json`, `${ejemplo}-a1-acta.txt`);
     assert.equal(i.verifica, true, `${ejemplo}: ${i.fallos.join("; ")}`);
     for (const e of esperados) {
       assert.ok(i.ok.some((m) => m.includes(e)), `${ejemplo}: falta «${e}»`);
     }
+    assert.ok(i.avisos.includes("sin el registro del órgano no se comprueban los pasos 9 y 10"), ejemplo);
+    // Con su registro del órgano, también los pasos 9 y 10.
+    const c = informe(`${ejemplo}-a1.json`, `${ejemplo}-a1-acta.txt`, true, `${ejemplo}-organo.json`);
+    assert.equal(c.verifica, true, `${ejemplo} con su órgano: ${c.fallos.join("; ")}`);
+    assert.ok(c.ok.includes("paso 9: el censo es la composición del registro del órgano en su entrada 0"), ejemplo);
+    assert.ok(c.ok.includes("paso 10: asunto número 1 del registro del órgano, en su entrada 1"), ejemplo);
   }
 });
 
@@ -51,9 +57,9 @@ test("sin ancla de confianza la firma con certificado no vale", () => {
 
 test("cada manipulación se detecta con su primer fallo", () => {
   const { casos } = JSON.parse(texto("manipulaciones/indice.json"));
-  assert.equal(casos.length, 13);
+  assert.equal(casos.length, 17);
   for (const caso of casos) {
-    const i = informe(`manipulaciones/${caso.fichero}`, caso.acta);
+    const i = informe(`manipulaciones/${caso.fichero}`, caso.acta, true, caso.organo && `manipulaciones/${caso.organo}`);
     assert.equal(i.verifica, false, `NO se detecta: ${caso.descripcion} (${caso.fichero})`);
     assert.equal(i.fallos[0], caso.primer_fallo, caso.fichero);
   }
@@ -100,13 +106,20 @@ test("lo que no vale da un error de JavaScript, no un pánico", () => {
 
 test("el mismo informe que el programa nativo", { skip: !process.env.VOTACIONES_VERIFICAR }, () => {
   const casos = [
-    ["v1-a1.json", "v1-a1-acta.txt"],
-    ["v2-a1.json", "v2-a1-acta.txt"],
-    ...JSON.parse(texto("manipulaciones/indice.json")).casos.map((c) => [`manipulaciones/${c.fichero}`, c.acta]),
+    ["v1-a1.json", "v1-a1-acta.txt", null],
+    ["v2-a1.json", "v2-a1-acta.txt", null],
+    ["v1-a1.json", "v1-a1-acta.txt", "v1-organo.json"],
+    ["v2-a1.json", "v2-a1-acta.txt", "v2-organo.json"],
+    ...JSON.parse(texto("manipulaciones/indice.json")).casos.map((c) => [
+      `manipulaciones/${c.fichero}`,
+      c.acta,
+      c.organo && `manipulaciones/${c.organo}`,
+    ]),
   ];
-  for (const [exportacion, acta] of casos) {
+  for (const [exportacion, acta, organo] of casos) {
     const args = [join(ejemplos, exportacion), "--confianza", join(ejemplos, "confianza-de-prueba.json")];
     if (acta) args.push("--acta", join(ejemplos, acta));
+    if (organo) args.push("--organo", join(ejemplos, organo));
     let salida;
     try {
       salida = execFileSync(process.env.VOTACIONES_VERIFICAR, args, { encoding: "utf8" });
@@ -115,7 +128,7 @@ test("el mismo informe que el programa nativo", { skip: !process.env.VOTACIONES_
     }
     const lineas = salida.split("\n");
     const con = (prefijo) => lineas.filter((l) => l.startsWith(prefijo)).map((l) => l.slice(prefijo.length));
-    const i = informe(exportacion, acta);
+    const i = informe(exportacion, acta, true, organo);
     assert.deepEqual(i.ok, con("  ok  "), `${exportacion}: ok`);
     assert.deepEqual(i.fallos, con("  MAL "), `${exportacion}: fallos`);
     assert.deepEqual(i.avisos, con("  --  "), `${exportacion}: avisos`);

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 use votaciones_registro::formato::hash_entrada;
-use votaciones_registro::{Confianza, verificar};
+use votaciones_registro::{Aportado, Confianza, verificar, verificar_con};
 
 fn ejemplos() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/registro/ejemplos")
@@ -133,13 +133,19 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 13);
+    assert_eq!(casos.len(), 17);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
         assert!(!leer(caso["original"].as_str().unwrap()).is_empty(), "{fichero}");
         let acta = caso["acta"].as_str().map(leer);
-        let informe = verificar(&leer(&format!("manipulaciones/{fichero}")), acta.as_deref(), &confianza);
+        // Los casos del registro del órgano traen el suyo; los demás van sin él.
+        let organo = caso["organo"].as_str().map(|o| leer(&format!("manipulaciones/{o}")));
+        let aportado = Aportado {
+            acta: acta.as_deref(),
+            organo: organo.as_deref(),
+        };
+        let informe = verificar_con(&leer(&format!("manipulaciones/{fichero}")), &aportado, &confianza);
         assert!(
             !informe.verifica(),
             "NO se detecta: {} ({fichero})",
@@ -155,6 +161,115 @@ fn cada_manipulacion_se_detecta() {
             "{fichero}: nivel {nivel}"
         );
     }
+}
+
+fn con_su_organo(variante: &str) -> votaciones_registro::Informe {
+    let acta = leer(&format!("{variante}-a1-acta.txt"));
+    let organo = leer(&format!("{variante}-organo.json"));
+    let aportado = Aportado {
+        acta: Some(&acta),
+        organo: Some(&organo),
+    };
+    verificar_con(&leer(&format!("{variante}-a1.json")), &aportado, &confianza())
+}
+
+#[test]
+fn los_ejemplos_verifican_con_su_registro_del_organo() {
+    for variante in ["v1", "v2"] {
+        let informe = con_su_organo(variante);
+        assert!(informe.verifica(), "{variante}: {:#?}", informe.fallos);
+        for esperado in [
+            "registro del órgano: cadena y compromisos de 3 entradas",
+            "registro del órgano, entrada 0 (constitucion): firma de M1 con webauthn",
+            "registro del órgano, entrada 0 (constitucion): firma de M3 con certificado",
+            "registro del órgano, sello asunto_cerrado: compromiso de la cabeza en la entrada 2",
+            "paso 9: el censo es la composición del registro del órgano en su entrada 0",
+            "paso 10: asunto número 1 del registro del órgano, en su entrada 1",
+            "paso 10: el registro del órgano cierra el asunto en su último sello",
+        ] {
+            assert!(
+                informe.ok.iter().any(|m| m == esperado),
+                "{variante}: falta «{esperado}»: {:#?}",
+                informe.ok
+            );
+        }
+        // Con él, ya no se avisa de que faltan los pasos 9 y 10.
+        assert!(!informe.avisos.iter().any(|a| a.contains("pasos 9 y 10")));
+        // El nivel 2 sigue después de los pasos 9 y 10.
+        assert!(
+            informe
+                .ok
+                .iter()
+                .any(|m| m.contains("nivel 2: el resultado «adoptado»"))
+        );
+    }
+}
+
+#[test]
+fn sin_registro_del_organo_se_avisa() {
+    let informe = verificar(&leer("v1-a1.json"), Some(&leer("v1-a1-acta.txt")), &confianza());
+    assert!(informe.verifica());
+    assert!(
+        informe
+            .avisos
+            .iter()
+            .any(|a| a == "sin el registro del órgano no se comprueban los pasos 9 y 10")
+    );
+}
+
+#[test]
+fn el_registro_del_organo_de_otra_variante_no_vale() {
+    // Mismo órgano y mismo asunto A-1, pero otra historia: su constitución
+    // tiene otra cabeza, y la apertura de V1 no está en él.
+    let organo = leer("v2-organo.json");
+    let aportado = Aportado {
+        acta: None,
+        organo: Some(&organo),
+    };
+    let informe = verificar_con(&leer("v1-a1.json"), &aportado, &confianza());
+    assert_eq!(
+        informe.fallos,
+        [
+            "paso 9: la cabeza que cita la apertura no es la de esa posición del registro del órgano",
+            "paso 10: el registro del órgano abre el asunto con otra apertura",
+            "paso 10: el registro del órgano cierra el asunto en una cabeza que no es la de su último sello",
+        ]
+    );
+}
+
+#[test]
+fn una_entrada_del_registro_del_organo_que_no_se_verifica_todavia_es_un_fallo() {
+    // Las altas y bajas de credenciales llegan con D25: hasta entonces, no se ignoran.
+    let mut organo: Value = serde_json::from_slice(&leer("v1-organo.json")).unwrap();
+    organo["entradas"][2]["cabecera"]["tipo"] = "alta_credencial".into();
+    let organo = serde_json::to_vec(&organo).unwrap();
+    let aportado = Aportado {
+        acta: None,
+        organo: Some(&organo),
+    };
+    let informe = verificar_con(&leer("v1-a1.json"), &aportado, &confianza());
+    assert_eq!(
+        informe.fallos[0],
+        "registro del órgano, entrada 2 (alta_credencial): este tipo de entrada todavía no se verifica"
+    );
+}
+
+#[test]
+fn las_cabeceras_del_registro_del_organo_dan_la_misma_cadena_que_python() {
+    let org: Value = serde_json::from_slice(&leer("v1-organo.json")).unwrap();
+    let entradas = org["entradas"].as_array().unwrap();
+    for par in entradas.windows(2) {
+        assert_eq!(
+            hash_entrada(&par[0]["cabecera"]).unwrap(),
+            par[1]["cabecera"]["anterior"].as_str().unwrap()
+        );
+    }
+    let exp: Value = serde_json::from_slice(&leer("v1-a1.json")).unwrap();
+    let posicion = &exp["entradas"][0]["contenido"]["acto"]["registro_organo"];
+    assert_eq!(
+        hash_entrada(&entradas[0]["cabecera"]).unwrap(),
+        posicion["cabeza"].as_str().unwrap()
+    );
 }
 
 #[test]

@@ -253,6 +253,8 @@ test("el formulario da la apertura de v1, salvo la herramienta de deliberación"
   const esperada = structuredClone(apertura);
   esperada.deliberacion = { herramienta: "manual", hilo: null };
   esperada.censo[2].credenciales = [PASSKEY_DE_M3];
+  // El servidor todavía no lleva el registro del órgano (#13): el formulario no lo cita.
+  delete esperada.registro_organo;
   assert.deepEqual(armada, esperada);
   // Sin cargo, la fila del censo no lleva «cargo».
   const f = formularioDeV1(apertura);
