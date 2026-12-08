@@ -12,7 +12,8 @@ almacenamiento:
     registro: datos/registro.sqlite
     contenidos: datos/contenidos.sqlite
 # La clave de la instancia firma los recibos (D17, D21): va aparte de las bases
-# de datos (K3).
+# de datos (K3). Es la semilla ML-DSA-87 en hexadecimal, con permisos 600; la
+# crea `votaciones-servidor --clave-nueva secretos/clave-instancia.key` (D33).
 clave_instancia: secretos/clave-instancia.key
 # Las autoridades de certificación en las que confía la instancia. En
 # producción, la Lista de confianza de la UE; aquí, la AC inventada del ejemplo.

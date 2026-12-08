@@ -248,6 +248,14 @@ Cada asunto se verifica solo, así que el servidor podría ocultar uno entero. T
 - **Los avisos.** Cada entrada se avisa a todos los miembros por un canal externo, como el correo. La interfaz enseña al entrar las entradas desde la última visita y, antes de firmar, las credenciales que el censo tiene de quien firma. Así un miembro nota un alta que no hizo.
 - **Con los asuntos.** La apertura de un asunto cita la posición de este registro (`registro_organo`) y su censo tiene que ser el estado del registro en esa posición. La entrada `asunto_abierto` lleva después el hash de esa apertura.
 
+### En el servidor (D33)
+
+- **La constitución, con firmas asíncronas.** Quien la prepara sube el acto como borrador (`POST /v1/organos/{organo}/constitucion`). Cada miembro lo firma cuando quiere y desde donde quiere (`POST …/constitucion/firmas`). El borrador y sus firmas se guardan fuera del registro. Si el acto cambia, las firmas que había se descartan. Con la última, el servidor verifica la constitución, la escribe como la entrada 0 y la sella. `GET …/constitucion` dice cómo va.
+- **La clave de la instancia** sale del fichero de `clave_instancia`, que crea `votaciones-servidor --clave-nueva`. Su clave pública va en el acto de la constitución.
+- **Los asuntos.** En un órgano constituido, la apertura cita la posición del registro (`GET /v1/organos/{organo}` la da, con la composición). El servidor comprueba los pasos 9 y 10 antes de guardarla. La capa escribe y sella `asunto_abierto` y, cuando el asunto termina, `asunto_cerrado`.
+- `GET /v1/organos/{organo}/registro` da la exportación del registro del órgano.
+- **Mientras la página que firma no constituye** (#13), un órgano sin constituir acepta aperturas sin registro del órgano, como antes, y el verificador avisa.
+
 ### Los contenidos
 
 **La constitución** la firman todos los miembros sobre el mismo acto, así que el contenido lleva una lista de firmas:
