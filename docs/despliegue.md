@@ -1,0 +1,74 @@
+# Desplegar una instancia
+
+Cómo se pone en marcha una instancia con la imagen del servidor (D35). Esta guía es genérica: el sitio, el dominio y la configuración de cada organización son de su instancia, no de este repositorio.
+
+## La imagen
+
+`ghcr.io/asociacionmycelium/votaciones-servidor:sha-<7>`, con una etiqueta por cada commit de `main` que cambia el servidor o la interfaz, para `linux/amd64` y `linux/arm64`. Se despliega **por digest**, no por etiqueta. El mismo digest pasa de un entorno al siguiente.
+
+Lleva solo dos cosas, sobre una imagen base distroless, sin shell ni gestor de paquetes, y con el usuario `nonroot` (uid 65532):
+
+- `/usr/local/bin/votaciones-servidor`, el programa;
+- `/usr/share/votaciones/firmar.html`, la página que firma (D31).
+
+La construcción falla si la página no da el hash de `interfaz/SHA256SUMS`, y el servidor tampoco la sirve si no lo da.
+
+Se construye desde la raíz del repositorio:
+
+```bash
+docker buildx build --platform linux/amd64 --load -t votaciones-servidor:prueba -f imagen/Dockerfile .
+imagen/probar.sh votaciones-servidor:prueba   # la prueba de humo, la misma que en el CI
+```
+
+## Lo que se monta
+
+| Ruta | Qué | Cómo |
+|---|---|---|
+| `/config/instancia.yaml` | La configuración (D24). Un ejemplo: `crates/servidor/ejemplos/instancia-en-contenedor.yaml` | Solo lectura |
+| `/config/reglas/` | Las reglas de cada órgano (D9), que cita la configuración | Solo lectura |
+| `/secretos/clave-instancia.key` | La clave de la instancia (D33) | Solo lectura; ver abajo |
+| `/datos/` | Las dos bases de SQLite | Lectura y escritura, persistente |
+| `/tmp` | Los temporales de SQLite | Un `tmpfs`, si el sistema de ficheros es de solo lectura |
+
+Todo lo demás puede ser de solo lectura, sin capacidades (`--cap-drop ALL`) y sin escalar privilegios.
+
+## La clave de la instancia
+
+La clave firma los recibos (D17). Cada entorno tiene la suya: una clave nunca se comparte entre dev y prod. Se crea con la propia imagen:
+
+```bash
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/secretos:/secretos" \
+  ghcr.io/asociacionmycelium/votaciones-servidor@sha256:<digest> \
+  --clave-nueva /secretos/clave-instancia.key
+```
+
+La clave va aparte de las bases de datos y de sus copias (K3). El servidor no arranca si la pueden leer el grupo o los demás: el fichero tiene que ser del usuario que ejecuta el servidor, con permisos 600 o 400.
+
+**En Kubernetes**, `securityContext.fsGroup` añade a los ficheros de un volumen `secret` el permiso de lectura del grupo: con `defaultMode: 0400` quedan en 0440, y el servidor no arranca. Lo dicen el comentario de `FSGroup` en la API («The permission bits are OR'd with rw-rw----») y `pkg/volume/volume_linux.go` (consultado el 08/12/2026). Hay dos salidas:
+
+- un initContainer que copia la clave del secreto a un `emptyDir` en memoria, con dueño 65532 y permisos 600, y el servidor monta solo el `emptyDir`;
+- sin `fsGroup` en el pod, el campo `defaultUser: 65532` del volumen `secret`, con `defaultMode: 0400`. Es beta desde Kubernetes 1.38; en 1.37 es alfa y va apagado.
+
+## Una sola réplica
+
+Escribe un solo proceso por instancia (D26), y las sesiones están en memoria (D34). En Kubernetes, `replicas: 1` y la estrategia `Recreate`, para que dos pods no abran a la vez las mismas bases. Al reiniciar, los miembros vuelven a entrar.
+
+## El proxy de delante
+
+El servidor habla HTTP/1.1 sin TLS (D24). Escucha en `0.0.0.0:8080`, y el TLS lo pone un proxy, que tiene que:
+
+- servir el origen `https` de la configuración (`instancia.origen`), que es el que ata las passkeys (`rp_id`). Si cambia el dominio, cada miembro tiene que crear una passkey nueva;
+- pasar sin cambios las cabeceras `Origin` y `Cookie`: una escritura con otro `Origin` da 403 (D34);
+- **no cambiar el HTML de `/firmar`**. Si lo cambia (un script inyectado, correos ofuscados, enlaces reescritos), la página deja de dar su hash y la CSP la rompe. El servidor envía `Cache-Control: no-transform`, pero no todas las funciones de una CDN lo respetan: hay que apagar las que reescriben el HTML para ese origen.
+
+Quien termina el TLS ve todo el tráfico, también qué acto firma cada seudónimo. La verificación no depende de él (D14), pero la confidencialidad del voto ante quien opera la instancia sí: cada organización elige el proxy sabiéndolo.
+
+## Las copias de seguridad
+
+- Los dos ficheros de SQLite se copian juntos: las cabeceras y los contenidos van en un solo commit (D24). Las copias de los contenidos tienen que caducar con su plazo de conservación (D19), o el borrado no es real.
+- La clave se guarda aparte, como secreto, nunca con las bases de datos (K3).
+
+## Comprobar la instancia
+
+- La página que sirve es la publicada: con `curl -s https://<instancia>/firmar | sha256sum`, desde fuera y por el proxy. Ver «Comprobar que es la publicada» en `interfaz/README.md`.
+- Un asunto con datos inventados, de la constitución al acta, y su exportación, su registro del órgano y los recibos pasan `votaciones-verificar --organo --recibos`.
