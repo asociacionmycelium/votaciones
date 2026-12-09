@@ -7,6 +7,8 @@
 # llaman directamente.
 name: imagen
 
+# Las rutas de push y de pull_request son las mismas, y release-dev busca con
+# ellas el último commit que tiene imagen: si cambian aquí, cambian allí.
 on:
   push:
     branches: [main]

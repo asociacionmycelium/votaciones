@@ -1,0 +1,165 @@
+# Lleva a dev el commit de main que se lanza (D36, #22). NO RECONSTRUYE: pone la etiqueta vX.Y.Z
+# al mismo digest que imagen.yml publicó como sha-<7>, crea una prerelease y escribe en los
+# manifiestos de dev la versión y el digest.
+#
+#   push a main  -> imagen.yml   -> sha-<7>
+#   ESTE         -> vX.Y.Z       -> overlay de dev (newTag + digest)
+#   validar-qa   -> .claude/qa-reports/vX.Y.Z.md (APTO, NO APTO o NO CONCLUYENTE)
+#   release-prod -> mismo digest -> overlay de prod, solo con el informe APTO
+#
+# Los manifiestos viven en un repositorio GitOps aparte. Su nombre y la llave de despliegue van
+# en SECRETOS (GITOPS_REPO, GITOPS_SSH_KEY), no en variables: los logs de este repositorio son
+# públicos y solo los secretos salen enmascarados. Por lo mismo, nada imprime el remoto ni enlaza
+# a ese repositorio. El bump está apagado mientras la variable ENABLE_BUMP no valga 'true'.
+#
+# Sin acciones de terceros: docker, buildx, gh, jq y yq ya vienen en el runner.
+name: release-dev
+run-name: release-dev ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versión semver (vX.Y.Z) para el HEAD de main"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-dev
+  cancel-in-progress: false
+
+env:
+  IMAGEN: ghcr.io/asociacionmycelium/votaciones-servidor
+  # Ruta dentro del repositorio GitOps. El bump busca la imagen por nombre Y por esta ruta: si
+  # alguna deja de casar, se para con error (no sale en verde sin desplegar).
+  DEV: gitops/votaciones/overlays/dev/kustomization.yaml
+
+jobs:
+  promociona:
+    name: promociona a dev
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # la etiqueta y la prerelease
+      packages: write # la etiqueta vX.Y.Z en GHCR
+    steps:
+      - name: Comprueba la petición
+        env:
+          # Por env y no interpolado en el script: es texto libre.
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::release-dev solo se lanza desde main"; exit 1
+          fi
+          if ! printf '%s' "$VERSION" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::versión no válida: '$VERSION' (se espera vX.Y.Z)"; exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          printf '# release-dev %s\n\n- **commit** %s\n' "$VERSION" "\`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # imagen.yml solo publica cuando un commit cambia lo que entra en la imagen, así que el HEAD
+      # de main (un cambio de docs, un informe de QA) puede no tener su sha-<7>. La imagen de HEAD
+      # es la del último commit que tocó esas rutas: las MISMAS que filtra imagen.yml.
+      - name: Commit de la imagen
+        run: |
+          set -euo pipefail
+          sha=$(git log -1 --format=%H "$GITHUB_SHA" -- \
+            Cargo.toml Cargo.lock rust-toolchain.toml .cargo .dockerignore crates interfaz \
+            docs/modelo-de-reglas imagen .github/workflows/imagen.yml)
+          echo "ETIQUETA=sha-${sha::7}" >> "$GITHUB_ENV"
+          printf -- '- **imagen de** %s\n' "\`$sha\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Entra en GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Etiqueta vX.Y.Z en el mismo digest
+        run: |
+          set -euo pipefail
+          if ! raw=$(docker buildx imagetools inspect "$IMAGEN:$ETIQUETA" --raw 2>/dev/null); then
+            echo "::error::no existe $IMAGEN:$ETIQUETA: ¿ha terminado imagen.yml en este commit?"; exit 1
+          fi
+          digest=$(docker buildx imagetools inspect "$IMAGEN:$ETIQUETA" --format '{{json .Manifest}}' | jq -r .digest)
+          arqs=$(printf '%s' "$raw" | jq -r '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort | join(",")')
+          if [ "$arqs" != "amd64,arm64" ]; then
+            echo "::error::$IMAGEN:$ETIQUETA trae '$arqs', se espera amd64,arm64"; exit 1
+          fi
+          # Si la versión ya existe, solo vale si es este mismo digest: así se puede relanzar
+          # tras un fallo del bump sin mover una versión publicada a otra imagen.
+          if docker buildx imagetools inspect "$IMAGEN:$VERSION" --raw >/dev/null 2>&1; then
+            if [ "$(docker buildx imagetools inspect "$IMAGEN:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)" != "$digest" ]; then
+              echo "::error::$IMAGEN:$VERSION ya existe con otro digest"; exit 1
+            fi
+          else
+            docker buildx imagetools create --tag "$IMAGEN:$VERSION" "$IMAGEN@$digest"
+          fi
+          echo "DIGEST=$digest" >> "$GITHUB_ENV"
+          printf -- '- **imagen** %s → %s (%s)\n' "\`$IMAGEN:$ETIQUETA\`" "\`$VERSION\`" "$arqs" >> "$GITHUB_STEP_SUMMARY"
+          printf -- '- **digest** %s\n' "\`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sale de GHCR
+        if: always()
+        run: docker logout ghcr.io
+
+      - name: Prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view "$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$VERSION" --jq .sha)
+            if [ "$sha" != "$GITHUB_SHA" ]; then
+              echo "::error::la release $VERSION ya existe en otro commit ($sha)"; exit 1
+            fi
+            echo "- **release** $VERSION ya existía en este commit" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "$VERSION" \
+            --notes "En dev. Imagen \`$IMAGEN:$VERSION\`, digest \`$DIGEST\`. Pasa a prod con release-prod cuando validar-qa deje su informe APTO en .claude/qa-reports/."
+          echo "- **release** $VERSION (prerelease)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Repositorio GitOps
+        if: vars.ENABLE_BUMP == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ secrets.GITOPS_REPO }}
+          ssh-key: ${{ secrets.GITOPS_SSH_KEY }}
+          path: gitops
+
+      - name: Escribe la versión y el digest en dev
+        if: vars.ENABLE_BUMP == 'true'
+        run: |
+          set -euo pipefail
+          if [ ! -f "$DEV" ] || [ "$(yq '[.images[] | select(.name == strenv(IMAGEN))] | length' "$DEV")" != 1 ]; then
+            echo "::error::no encuentro la imagen en el overlay de dev: ¿ha cambiado la ruta o el nombre?"; exit 1
+          fi
+          yq -i '(.images[] | select(.name == strenv(IMAGEN))) |= (.newTag = strenv(VERSION) | .digest = strenv(DIGEST))' "$DEV"
+          cd gitops
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${DEV#gitops/}"
+          if git diff --cached --quiet; then
+            echo "- **dev** ya estaba en $VERSION" >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          git commit -q -m "votaciones: $VERSION a dev"
+          # Sin salida: git push imprime el remoto, y el nombre del repositorio no se publica.
+          if ! git push -q >/dev/null 2>&1; then
+            echo "::error::no se pudo subir el bump de dev"; exit 1
+          fi
+          echo "- **dev** → $VERSION (\`$(git rev-parse --short HEAD)\` en el repositorio GitOps)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Bump apagado
+        if: vars.ENABLE_BUMP != 'true'
+        run: |
+          echo "::warning::ENABLE_BUMP no vale 'true': la imagen y la release están, pero dev no se ha tocado"
+          echo "- ⚠️ **dev sin tocar**: ENABLE_BUMP no vale 'true'" >> "$GITHUB_STEP_SUMMARY"

@@ -68,6 +68,15 @@ Quien termina el TLS ve todo el tráfico, también qué acto firma cada seudóni
 - Los dos ficheros de SQLite se copian juntos: las cabeceras y los contenidos van en un solo commit (D24). Las copias de los contenidos tienen que caducar con su plazo de conservación (D19), o el borrado no es real.
 - La clave se guarda aparte, como secreto, nunca con las bases de datos (K3).
 
+## Las versiones y los entornos
+
+Así lleva este repositorio sus versiones a dos entornos, dev y prod (D36). Otra instancia puede seguir el mismo esquema:
+- `release-dev` pone la etiqueta `vX.Y.Z` al digest ya publicado, sin reconstruir, y escribe la versión y el digest en los manifiestos de dev;
+- la skill `validar-qa` valida lo desplegado y escribe `.claude/qa-reports/vX.Y.Z.md`;
+- `release-prod` solo copia a prod el mismo digest si ese informe dice `APTO`.
+
+Los manifiestos van en un repositorio aparte, y su nombre y la llave de despliegue van en secretos de Actions.
+
 ## Comprobar la instancia
 
 - La página que sirve es la publicada: con `curl -s https://<instancia>/firmar | sha256sum`, desde fuera y por el proxy. Ver «Comprobar que es la publicada» en `interfaz/README.md`.
