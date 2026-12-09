@@ -239,14 +239,24 @@ pub fn verificar_firma_de_miembro(
             Ok(Some(texto(cred, "alg")?.to_string()))
         }
         "certificado" => {
-            let cred = credenciales
-                .first()
-                .ok_or_else(|| Fallo::new("el miembro no tiene certificado en el censo"))?;
+            if credenciales.is_empty() {
+                return Err(Fallo::new("el miembro no tiene certificado en el censo"));
+            }
             let cuando = fecha_unix(texto(acto, "fecha")?)
                 .ok_or_else(|| Fallo::new("la fecha del acto no es RFC 3339 en UTC"))?;
             let contenido_firmado = jcs(acto).map_err(|x| Fallo::new(x.0))?;
-            verificar_certificado(&contenido_firmado, firma, cred, confianza, cuando)?;
-            Ok(None)
+            // Con varios certificados (un alta, D37), vale el que firma; si
+            // ninguno, el fallo del primero, como en el script de referencia.
+            let mut primero = None;
+            for cred in &credenciales {
+                match verificar_certificado(&contenido_firmado, firma, cred, confianza, cuando) {
+                    Ok(()) => return Ok(None),
+                    Err(f) => {
+                        primero.get_or_insert(f);
+                    }
+                }
+            }
+            Err(primero.unwrap_or_else(|| Fallo::new("el miembro no tiene certificado en el censo")))
         }
         otro => Err(Fallo::new(format!("método de firma desconocido: {otro}"))),
     }

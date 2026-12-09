@@ -36,10 +36,11 @@ function informe(exportacion, acta, conConfianza = true, organo = null, recibos 
   return r;
 }
 
-test("los dos ejemplos verifican", () => {
+test("los tres ejemplos verifican", () => {
   for (const [ejemplo, esperados] of [
     ["v1", ["entrada 7 (voto): firma de M3 con certificado", "cierre 8: nivel 2: el resultado «adoptado» es el que dan las reglas", "acta: coincide con el registro y con el sello del cierre"]],
     ["v2", ["entrada 6 (asistencia): firma de M2 con webauthn", "nivel 2: plazos de la sesión convocada en la entrada 4", "cierre 10: nivel 2: el resultado «adoptado» es el que dan las reglas"]],
+    ["v3", ["entrada 4 (credencial): alta de una credencial de M1, firmada con ella y por M2", "entrada 9 (voto): firma de M3 con webauthn", "cierre 10: nivel 2: el resultado «adoptado» es el que dan las reglas"]],
   ]) {
     const i = informe(`${ejemplo}-a1.json`, `${ejemplo}-a1-acta.txt`);
     assert.equal(i.verifica, true, `${ejemplo}: ${i.fallos.join("; ")}`);
@@ -50,8 +51,10 @@ test("los dos ejemplos verifican", () => {
     // Con su registro del órgano, también los pasos 9 y 10.
     const c = informe(`${ejemplo}-a1.json`, `${ejemplo}-a1-acta.txt`, true, `${ejemplo}-organo.json`);
     assert.equal(c.verifica, true, `${ejemplo} con su órgano: ${c.fallos.join("; ")}`);
-    assert.ok(c.ok.includes("paso 9: el censo es la composición del registro del órgano en su entrada 0"), ejemplo);
-    assert.ok(c.ok.includes("paso 10: asunto número 1 del registro del órgano, en su entrada 1"), ejemplo);
+    // En V3, el asunto se abre después del alta de la passkey de M3 (D37).
+    const [posicion, abierto] = ejemplo === "v3" ? [1, 2] : [0, 1];
+    assert.ok(c.ok.includes(`paso 9: el censo es la composición del registro del órgano en su entrada ${posicion}`), ejemplo);
+    assert.ok(c.ok.includes(`paso 10: asunto número 1 del registro del órgano, en su entrada ${abierto}`), ejemplo);
     // Y con sus recibos, el paso 11 (ML-DSA-87).
     const r = informe(`${ejemplo}-a1.json`, `${ejemplo}-a1-acta.txt`, true, `${ejemplo}-organo.json`, `${ejemplo}-a1-recibos.json`);
     assert.equal(r.verifica, true, `${ejemplo} con sus recibos: ${r.fallos.join("; ")}`);
@@ -67,7 +70,7 @@ test("sin ancla de confianza la firma con certificado no vale", () => {
 
 test("cada manipulación se detecta con su primer fallo", () => {
   const { casos } = JSON.parse(texto("manipulaciones/indice.json"));
-  assert.equal(casos.length, 19);
+  assert.equal(casos.length, 23);
   for (const caso of casos) {
     const i = informe(
       `manipulaciones/${caso.fichero}`,
@@ -83,7 +86,7 @@ test("cada manipulación se detecta con su primer fallo", () => {
 
 test("la huella del acto es el challenge que firmó la passkey (A7)", () => {
   let firmas = 0;
-  for (const ejemplo of ["v1-a1.json", "v2-a1.json"]) {
+  for (const ejemplo of ["v1-a1.json", "v2-a1.json", "v3-a1.json"]) {
     for (const { contenido } of JSON.parse(texto(ejemplo)).entradas) {
       if (contenido?.firma?.metodo !== "webauthn") continue;
       const clientData = JSON.parse(Buffer.from(contenido.firma.client_data_json, "base64url").toString("utf8"));
@@ -99,7 +102,7 @@ test("la huella del acto es el challenge que firmó la passkey (A7)", () => {
 });
 
 test("el hash de cada entrada es el anterior de la siguiente (D31)", () => {
-  for (const ejemplo of ["v1-a1.json", "v2-a1.json"]) {
+  for (const ejemplo of ["v1-a1.json", "v2-a1.json", "v3-a1.json"]) {
     const { entradas } = JSON.parse(texto(ejemplo));
     for (let i = 1; i < entradas.length; i++) {
       assert.equal(hashEntrada(JSON.stringify(entradas[i - 1].cabecera)), entradas[i].cabecera.anterior, ejemplo);
@@ -136,6 +139,8 @@ test("el mismo informe que el programa nativo", { skip: !process.env.VOTACIONES_
     ["v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", null],
     ["v1-a1.json", "v1-a1-acta.txt", "v1-organo.json", "v1-a1-recibos.json"],
     ["v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", "v2-a1-recibos.json"],
+    ["v3-a1.json", "v3-a1-acta.txt", null, null],
+    ["v3-a1.json", "v3-a1-acta.txt", "v3-organo.json", "v3-a1-recibos.json"],
     ["v1-a1.json", null, null, "v1-a1-recibos.json"],
     ...JSON.parse(texto("manipulaciones/indice.json")).casos.map((c) => [
       `manipulaciones/${c.fichero}`,

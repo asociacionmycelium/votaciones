@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` y `v2-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json`, `v2-a1.json` y `v3-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -133,7 +133,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 19);
+    assert_eq!(casos.len(), 23);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
@@ -222,6 +222,68 @@ fn los_ejemplos_verifican_con_su_registro_del_organo() {
 }
 
 #[test]
+fn v3_verifica_con_las_altas_y_bajas_de_credenciales() {
+    let informe = con_sus_recibos("v3", &leer("v3-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        // Sin el registro del órgano: la copia se comprueba con el censo y las reglas del asunto (D37)
+        "entrada 4 (credencial): alta de una credencial de M1, firmada con ella y por M2",
+        "entrada 5 (credencial): baja de una credencial de M1 (sustitucion), firmada por M1",
+        // M1 vota con la passkey nueva, y M3 con la passkey que dio de alta antes de abrir
+        "entrada 7 (voto): firma de M1 con webauthn",
+        "entrada 9 (voto): firma de M3 con webauthn",
+        // Con él: el censo es el estado después del alta de M3, y cada copia está en su posición
+        "paso 9: el censo es la composición del registro del órgano en su entrada 1",
+        "paso 9: la entrada 4 (credencial) copia la entrada 3 del registro del órgano",
+        "paso 9: la entrada 5 (credencial) copia la entrada 4 del registro del órgano",
+        "paso 10: asunto número 1 del registro del órgano, en su entrada 2",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m == esperado),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+    assert!(
+        !informe
+            .avisos
+            .iter()
+            .any(|a| a.contains("copia") || a.contains("da fe")),
+        "{:#?}",
+        informe.avisos
+    );
+}
+
+#[test]
+fn sin_el_cierre_en_el_registro_del_organo_una_copia_que_falta_es_un_aviso() {
+    // El servidor no copia la baja, y el registro del órgano todavía no cierra el asunto.
+    let mut org: Value =
+        serde_json::from_slice(&leer("manipulaciones/23-v3-baja-ocultada-al-asunto-organo.json")).unwrap();
+    let entradas = org["entradas"].as_array_mut().unwrap();
+    assert_eq!(entradas.last().unwrap()["cabecera"]["tipo"], "asunto_cerrado");
+    entradas.pop();
+    org["sellos"].as_array_mut().unwrap().pop();
+    let organo = serde_json::to_vec(&org).unwrap();
+    let aportado = Aportado {
+        organo: Some(&organo),
+        ..Aportado::default()
+    };
+    let informe = verificar_con(
+        &leer("manipulaciones/23-v3-baja-ocultada-al-asunto.json"),
+        &aportado,
+        &confianza(),
+    );
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    assert!(
+        informe.avisos.iter().any(|a| a
+            == "paso 9: el asunto no tiene la copia de la entrada 4 (baja_credencial) del registro del órgano; \
+                su exportación puede ser anterior"),
+        "{:#?}",
+        informe.avisos
+    );
+}
+
+#[test]
 fn sin_registro_del_organo_se_avisa() {
     let informe = verificar(&leer("v1-a1.json"), Some(&leer("v1-a1-acta.txt")), &confianza());
     assert!(informe.verifica());
@@ -256,9 +318,9 @@ fn el_registro_del_organo_de_otra_variante_no_vale() {
 
 #[test]
 fn una_entrada_del_registro_del_organo_que_no_se_verifica_todavia_es_un_fallo() {
-    // Las altas y bajas de credenciales llegan con D25: hasta entonces, no se ignoran.
+    // Los cambios de composición y la rotación de la clave todavía no se verifican: no se ignoran.
     let mut organo: Value = serde_json::from_slice(&leer("v1-organo.json")).unwrap();
-    organo["entradas"][2]["cabecera"]["tipo"] = "alta_credencial".into();
+    organo["entradas"][2]["cabecera"]["tipo"] = "composicion".into();
     let organo = serde_json::to_vec(&organo).unwrap();
     let aportado = Aportado {
         acta: None,
@@ -268,7 +330,7 @@ fn una_entrada_del_registro_del_organo_que_no_se_verifica_todavia_es_un_fallo() 
     let informe = verificar_con(&leer("v1-a1.json"), &aportado, &confianza());
     assert_eq!(
         informe.fallos[0],
-        "registro del órgano, entrada 2 (alta_credencial): este tipo de entrada todavía no se verifica"
+        "registro del órgano, entrada 2 (composicion): este tipo de entrada todavía no se verifica"
     );
 }
 
@@ -307,8 +369,9 @@ fn lo_que_no_es_una_exportacion() {
 
 #[test]
 fn los_ejemplos_verifican_con_sus_recibos() {
-    // Un recibo por cada acto firmado: 6 en V1 y 9 en V2.
-    for (variante, cuantos) in [("v1", 6), ("v2", 9)] {
+    // Un recibo por cada acto firmado: 6 en V1, 9 en V2 y 6 en V3. Las copias de
+    // las altas y bajas (D25) las escribe la capa: no tienen recibo.
+    for (variante, cuantos) in [("v1", 6), ("v2", 9), ("v3", 6)] {
         let informe = con_sus_recibos(variante, &leer(&format!("{variante}-a1-recibos.json")));
         assert!(informe.verifica(), "{variante}: {:#?}", informe.fallos);
         let paso_11: Vec<_> = informe.ok.iter().filter(|m| m.starts_with("paso 11")).collect();
@@ -413,8 +476,12 @@ fn la_constitucion_sin_clave_de_la_instancia_es_un_fallo() {
 
 #[test]
 fn el_registro_del_organo_se_verifica_solo() {
-    for variante in ["v1", "v2"] {
-        let informe = votaciones_registro::verificar_organo(&leer(&format!("{variante}-organo.json")), &confianza());
+    for variante in ["v1", "v2", "v3"] {
+        let informe = votaciones_registro::verificar_organo(
+            &leer(&format!("{variante}-organo.json")),
+            &confianza(),
+            Some("secretaria"),
+        );
         assert!(informe.verifica(), "{variante}: {:#?}", informe.fallos);
         assert!(
             informe
@@ -424,16 +491,49 @@ fn el_registro_del_organo_se_verifica_solo() {
         );
         // Sin asunto no hay pasos 9 a 11.
         assert!(!informe.ok.iter().any(|m| m.starts_with("paso")));
+        assert!(!informe.avisos.iter().any(|m| m.contains("cargo que da fe")));
     }
     // El mismo primer fallo que con un asunto.
     let informe = votaciones_registro::verificar_organo(
         &leer("manipulaciones/17-constitucion-sin-una-firma-organo.json"),
         &confianza(),
+        Some("secretaria"),
     );
     assert_eq!(
         informe.fallos,
         ["registro del órgano, entrada 0 (constitucion): falta la firma de M3"]
     );
-    assert!(!votaciones_registro::verificar_organo(b"no", &confianza()).verifica());
-    assert!(!votaciones_registro::verificar_organo(&leer("v1-a1.json"), &confianza()).verifica());
+    assert!(!votaciones_registro::verificar_organo(b"no", &confianza(), None).verifica());
+    assert!(!votaciones_registro::verificar_organo(&leer("v1-a1.json"), &confianza(), None).verifica());
+}
+
+#[test]
+fn las_altas_y_bajas_del_registro_del_organo_se_comprueban_con_quien_da_fe() {
+    let organo = leer("v3-organo.json");
+    // Con el cargo de las reglas: las tres entradas valen.
+    let informe = votaciones_registro::verificar_organo(&organo, &confianza(), Some("secretaria"));
+    for m in [
+        "registro del órgano, entrada 1 (alta_credencial): alta de una credencial de M3, firmada con ella y por M2",
+        "registro del órgano, entrada 3 (alta_credencial): alta de una credencial de M1, firmada con ella y por M2",
+        "registro del órgano, entrada 4 (baja_credencial): baja de una credencial de M1 (sustitucion), firmada por M1",
+    ] {
+        assert!(informe.ok.iter().any(|o| o == m), "{m}: {:#?}", informe.ok);
+    }
+    // Sin las reglas: las firmas valen, y se avisa de que no se comprueba el cargo.
+    let informe = votaciones_registro::verificar_organo(&organo, &confianza(), None);
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for m in [
+        "registro del órgano, entrada 1 (alta_credencial): sin las reglas no se comprueba que M2 tenga el cargo que da fe",
+        "registro del órgano, entrada 3 (alta_credencial): sin las reglas no se comprueba que M2 tenga el cargo que da fe",
+    ] {
+        assert!(informe.avisos.iter().any(|a| a == m), "{m}: {:#?}", informe.avisos);
+    }
+    // La baja la firma el propio miembro: no hay cargo que comprobar.
+    assert!(!informe.avisos.iter().any(|a| a.contains("entrada 4")));
+    // Con otro cargo, el alta no vale.
+    let informe = votaciones_registro::verificar_organo(&organo, &confianza(), Some("tesoreria"));
+    assert_eq!(
+        informe.fallos[0],
+        "registro del órgano, entrada 1 (alta_credencial): firma de M2: no tiene el cargo que da fe (tesoreria)"
+    );
 }

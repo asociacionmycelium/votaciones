@@ -191,6 +191,46 @@
       "recibos": "19-recibo-alterado-recibos.json",
       "nivel": 1,
       "primer_fallo": "paso 11, recibo 1: la firma no vale"
+    },
+    {
+      "fichero": "20-v3-credencial-colada-sin-alta.json",
+      "descripcion": "quitar del registro del órgano el alta y la baja de M1 con el asunto abierto, para que nadie las vea, y rehacer su cadena y sus sellos: el asunto tiene una passkey de M1 sin alta en el registro del órgano",
+      "original": "v3-a1.json",
+      "acta": "v3-a1-acta.txt",
+      "organo": "20-v3-credencial-colada-sin-alta-organo.json",
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "paso 9: la entrada 4 (credencial) copia un acto que no está en el registro del órgano en la posición que cita"
+    },
+    {
+      "fichero": "21-v3-voto-con-credencial-dada-de-baja.json",
+      "descripcion": "el servidor acepta un voto de M1 firmado con la passkey que M1 dio de baja",
+      "original": "v3-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 7 (voto): credencial dada de baja"
+    },
+    {
+      "fichero": "22-v3-alta-sin-quien-da-fe.json",
+      "descripcion": "el alta de la passkey nueva de M1 la firma M3, que no tiene el cargo que da fe",
+      "original": "v3-a1.json",
+      "acta": null,
+      "organo": "22-v3-alta-sin-quien-da-fe-organo.json",
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 4 (credencial): firma de M3: no tiene el cargo que da fe (secretaria)"
+    },
+    {
+      "fichero": "23-v3-baja-ocultada-al-asunto.json",
+      "descripcion": "el servidor guarda la baja de la passkey de M1 en el registro del órgano pero no la copia al asunto, y la passkey dada de baja sigue votando en él",
+      "original": "v3-a1.json",
+      "acta": null,
+      "organo": "23-v3-baja-ocultada-al-asunto-organo.json",
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "paso 9: al asunto le falta la copia de la entrada 4 (baja_credencial) del registro del órgano"
     }
   ]
 }

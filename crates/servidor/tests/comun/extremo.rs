@@ -282,7 +282,7 @@ pub async fn apertura_con_el_registro_del_organo<A: Almacen + 'static>(almacen: 
     let informe = p.verificar(&p.exportacion().await, None).await;
     sin_fallos(&informe);
     let bytes = serde_json::to_vec(&registro).unwrap();
-    let solo = votaciones_registro::verificar_organo(&bytes, &p.config.confianza);
+    let solo = votaciones_registro::verificar_organo(&bytes, &p.config.confianza, Some("secretaria"));
     assert!(solo.fallos.is_empty(), "{:#?}", solo.fallos);
 }
 
@@ -923,7 +923,8 @@ pub async fn constitucion_asincrona<A: Almacen + 'static>(almacen: A) {
         .collect();
     assert_eq!(firmas, [&json!("M1"), &json!("M2"), &json!("M3")]);
     assert_eq!(registro["sellos"][0]["fase"], "constitucion");
-    let informe = votaciones_registro::verificar_organo(&serde_json::to_vec(&registro).unwrap(), &p.config.confianza);
+    let informe =
+        votaciones_registro::verificar_organo(&serde_json::to_vec(&registro).unwrap(), &p.config.confianza, None);
     assert!(informe.fallos.is_empty(), "{:#?}", informe.fallos);
     tiene(&informe, "constitucion): clave de la instancia ML-DSA-87");
 

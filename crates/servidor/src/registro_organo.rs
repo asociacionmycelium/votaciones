@@ -309,7 +309,7 @@ pub async fn firmar<A: Almacen, S: Sellador>(
         vec![],
     );
     let bytes = serde_json::to_vec(&candidata).map_err(|e| Rechazo::Almacen(crate::almacen::base(e)))?;
-    let informe = verificar_organo(&bytes, &config.confianza);
+    let informe = verificar_organo(&bytes, &config.confianza, config.da_fe(organo));
     if !informe.fallos.is_empty() {
         return Err(Rechazo::Acto(informe.fallos));
     }
@@ -439,7 +439,7 @@ pub async fn poner_al_dia<A: Almacen, S: Sellador>(
     // Solo, y con el asunto: sin fallos nuevos en ninguno de los dos.
     let solo = |r: &Value| -> Result<votaciones_registro::Informe, Rechazo> {
         let bytes = serde_json::to_vec(r).map_err(|e| Rechazo::Almacen(crate::almacen::base(e)))?;
-        Ok(verificar_organo(&bytes, &config.confianza))
+        Ok(verificar_organo(&bytes, &config.confianza, config.da_fe(organo)))
     };
     let mut nuevos = fallos_nuevos(Some(&solo(&registro)?), &solo(&candidata)?);
     nuevos.extend(fallos_nuevos(

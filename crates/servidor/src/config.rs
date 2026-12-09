@@ -388,6 +388,15 @@ pub struct Config {
 }
 
 impl Config {
+    /// El cargo que da fe de las credenciales del órgano, de sus reglas
+    /// (`credenciales.da_fe`, D16, D37). `None` si el órgano no es de la instancia.
+    pub fn da_fe(&self, organo: &str) -> Option<&str> {
+        self.organos
+            .iter()
+            .find(|o| o.id == organo)
+            .map(|o| o.reglas.credenciales.da_fe.cargo.as_str())
+    }
+
     /// Lee y comprueba la configuración. Las rutas relativas son relativas al
     /// directorio del fichero.
     pub fn cargar(ruta: &Path) -> Result<Config, Error> {

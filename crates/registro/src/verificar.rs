@@ -15,6 +15,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
+use crate::credenciales::{self, Contexto, Estado};
 use crate::firmas::{ALGORITMOS_EN_CUESTION, Confianza, Fallo, Instancia, verificar_firma_de_miembro};
 use crate::formato::{ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, de_hex, hash_entrada, hex, sha256_hex};
 use crate::nivel2::{
@@ -335,10 +336,13 @@ fn verificar_en(
             }
         }
     }
-    let censo: BTreeMap<&str, &Value> = lista(a, "censo")?
+    let censo_lista = lista(a, "censo")?;
+    let censo: BTreeMap<&str, &Value> = censo_lista
         .iter()
         .filter_map(|m| Some((m.get("miembro")?.as_str()?, m)))
         .collect();
+    // El cargo que da fe de las credenciales, de las reglas de la apertura (D37)
+    let da_fe = reglas_validas.as_ref().map(|r| r.credenciales.da_fe.cargo.clone());
     let instancia_v = campo(a, "instancia")?;
     let instancia = Instancia {
         origen: texto(instancia_v, "origen")?,
@@ -364,6 +368,14 @@ fn verificar_en(
             .to_string()
     };
     let mut hechos = Hechos::new(a, fecha_de(0));
+    // Las credenciales activas de cada miembro, que cambian con las entradas `credencial` (D25, D37)
+    let mut activas = Estado::desde(censo_lista);
+    let mut dadas_de_baja: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut ultima_copia: i64 = a
+        .get("registro_organo")
+        .and_then(|p| p.get("n"))
+        .and_then(Value::as_i64)
+        .unwrap_or(-1);
     for (i, e) in entradas.iter().enumerate() {
         let tipo = tipos[i];
         let Some(contenido) = e.get("contenido").filter(|c| !c.is_null()) else {
@@ -383,6 +395,64 @@ fn verificar_en(
                 contenido,
                 fecha: fecha_de(i),
             });
+        }
+        if tipo == "credencial" {
+            let resultado = (|| -> Result<credenciales::Comprobada, Fallo> {
+                let k = contenido
+                    .get("registro_organo")
+                    .filter(|p| p.is_object())
+                    .and_then(|p| p.get("n"))
+                    .and_then(Value::as_i64)
+                    .filter(|k| *k > ultima_copia)
+                    .ok_or_else(|| {
+                        Fallo::new(
+                            "la copia no es de una posición del registro del órgano posterior \
+                             a la que cita la apertura y a la copia anterior",
+                        )
+                    })?;
+                ultima_copia = k;
+                credenciales::comprobar(
+                    &mut activas,
+                    contenido.get("acto"),
+                    contenido.get("firmas"),
+                    None,
+                    None,
+                    &Contexto {
+                        organo,
+                        instancia: &instancia,
+                        da_fe: da_fe.as_deref(),
+                        confianza,
+                    },
+                )
+            })();
+            match resultado {
+                Ok(hecho) => {
+                    for aviso in hecho.avisos {
+                        inf.avisos.push(format!("entrada {i} (credencial): {aviso}"));
+                    }
+                    for (m, alg) in hecho.algoritmos {
+                        if ALGORITMOS_EN_CUESTION.contains(&alg.as_str()) {
+                            *en_cuestion.entry((m, alg)).or_default() += 1;
+                        }
+                    }
+                    // Para decir «credencial dada de baja» de una firma con ella
+                    let copiado = campo(contenido, "acto")?;
+                    let cred = campo(copiado, "credencial")?;
+                    if cred.get("metodo").and_then(Value::as_str) == Some("webauthn")
+                        && let Some(id) = cred.get("id").and_then(Value::as_str)
+                    {
+                        let bajas = dadas_de_baja.entry(texto(copiado, "miembro")?.to_string()).or_default();
+                        if texto(copiado, "tipo")? == "baja_credencial" {
+                            bajas.insert(id.to_string());
+                        } else {
+                            bajas.remove(id);
+                        }
+                    }
+                    inf.ok.push(format!("entrada {i} (credencial): {}", hecho.texto));
+                }
+                Err(f) => inf.fallos.push(format!("entrada {i} (credencial): {}", f.0)),
+            }
+            continue;
         }
         let Some(acto) = contenido.get("acto") else { continue };
         let resultado = (|| -> Result<String, Fallo> {
@@ -426,7 +496,15 @@ fn verificar_en(
                 .get(miembro_id)
                 .ok_or_else(|| Fallo::new("quien firma no está en el censo"))?;
             let metodo = texto(firma, "metodo")?;
-            if let Some(alg) = verificar_firma_de_miembro(acto, firma, miembro, &instancia, confianza)?
+            if metodo == "webauthn"
+                && let Some(id) = firma.get("credencial").and_then(Value::as_str)
+                && dadas_de_baja.get(miembro_id).is_some_and(|b| b.contains(id))
+            {
+                return Err(Fallo::new("credencial dada de baja"));
+            }
+            let con_activas = activas.miembro(miembro_id);
+            let firmante = con_activas.as_ref().unwrap_or(miembro);
+            if let Some(alg) = verificar_firma_de_miembro(acto, firma, firmante, &instancia, confianza)?
                 && ALGORITMOS_EN_CUESTION.contains(&alg.as_str())
             {
                 *en_cuestion.entry((miembro_id.to_string(), alg)).or_default() += 1;
@@ -688,6 +766,7 @@ fn verificar_en(
                     apertura: a,
                     h_apertura: &h_apertura,
                     ultimo_sello: sellos.last().and_then(|s| s.get("cabeza")).and_then(Value::as_str),
+                    da_fe: da_fe.as_deref(),
                 };
                 if let Err(f) = organo::comprobar(inf, bytes_organo, &asunto_leido, confianza, aportado.recibos) {
                     inf.fallos.push(format!("registro del órgano: {}", f.0));

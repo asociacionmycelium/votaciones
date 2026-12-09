@@ -513,9 +513,13 @@ pub fn comprobar_sello(config: &Config, actual: &Value, nuevo: &Value) -> Result
     *guardado = nuevo.clone();
     let (antes, despues) = if actual.get("formato").and_then(Value::as_str) == Some("votaciones/v1/exportacion_organo")
     {
+        let da_fe = actual
+            .get("organo")
+            .and_then(Value::as_str)
+            .and_then(|o| config.da_fe(o));
         let organo = |e: &Value| -> Result<Informe, Rechazo> {
             let bytes = serde_json::to_vec(e).map_err(|e| Rechazo::Almacen(almacen::base(e)))?;
-            Ok(verificar_organo(&bytes, &config.confianza))
+            Ok(verificar_organo(&bytes, &config.confianza, da_fe))
         };
         (organo(actual)?, organo(&candidata)?)
     } else {

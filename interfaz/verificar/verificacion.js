@@ -83,8 +83,8 @@ export function informeDe(verificarFn, exportacion, acta, confianza, organo = nu
  */
 
 /**
- * Los avisos que da el núcleo (crates/registro/src/verificar.rs, nivel2.rs y
- * crates/reglas/src/plazos.rs). Un aviso que no está aquí pide atención: es lo
+ * Los avisos que da el núcleo (crates/registro/src/verificar.rs, organo.rs,
+ * nivel2.rs y crates/reglas/src/plazos.rs). Un aviso que no está aquí pide atención: es lo
  * seguro si el núcleo añade uno nuevo.
  * @type {readonly ClaseDeAviso[]}
  */
@@ -137,6 +137,20 @@ export const CLASES_DE_AVISO = [
     patron: /^(registro del órgano, )?sello \S+: sin prueba de /,
     explicacion:
       "Estas fases no tienen una prueba de fecha independiente: la instancia no las selló, y nada de fuera prueba cuándo se escribió el registro. En una prueba con datos inventados es lo esperado; en un acuerdo real, pregunta a quien administra la instancia.",
+  },
+  {
+    clave: "da_fe_sin_comprobar",
+    grupo: "atencion",
+    patron: /: sin las reglas no se comprueba que \S+ tenga el cargo que da fe$/,
+    explicacion:
+      "Las firmas de esta alta o baja de credencial valen, pero sin unas reglas que se puedan leer no se ha comprobado que quien da fe tenga el cargo que piden. Compruébalo con las reglas del órgano.",
+  },
+  {
+    clave: "copia_de_credencial_que_falta",
+    grupo: "atencion",
+    patron: /^paso 9: el asunto no tiene la copia de la entrada \d+ \([^)]*\) del registro del órgano; su exportación puede ser anterior$/,
+    explicacion:
+      "El registro del órgano tiene un alta o una baja de credencial que este asunto, todavía abierto, no tiene. Si descargaste el asunto antes que el registro del órgano, es lo esperado: descarga los dos otra vez y verifícalos juntos. Si sigue saliendo, la instancia no ha llevado el cambio al asunto, y una credencial dada de baja podría seguir firmando en él.",
   },
   {
     clave: "sello_desconocido",

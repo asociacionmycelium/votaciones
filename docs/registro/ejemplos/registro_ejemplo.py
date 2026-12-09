@@ -4,10 +4,14 @@
 Genera y comprueba la exportación del asunto A-1 en dos variantes del
 escenario de referencia (docs/escenarios/acuerdo-de-referencia.md):
 - V1: por escrito, sin oposición;
-- V2: M2 se opone, el asunto pasa a sesión y se vota en ella (D23).
+- V2: M2 se opone, el asunto pasa a sesión y se vota en ella (D23);
+- V3: por escrito, como V1, con altas y bajas de credenciales (D25, D37): M3 da
+  de alta una passkey antes de abrir el asunto, y M1 sustituye la suya con el
+  asunto abierto.
 
 Cada variante tiene también el registro del órgano (D15): la constitución, con
-la clave de la instancia, y el asunto abierto y cerrado. Y los recibos (D17):
+la clave de la instancia, las altas y bajas de credenciales de V3, y el asunto
+abierto y cerrado. Y los recibos (D17):
 uno, firmado por la instancia con ML-DSA-87, por cada acto firmado del asunto.
 
 Todo es inventado. Las claves, los certificados y los valores secretos salen
@@ -15,14 +19,14 @@ de semillas de prueba publicadas aquí, para que el ejemplo se pueda
 reproducir byte a byte. NO SON SECRETOS: nunca se usan fuera de este ejemplo.
 
 Uso:
-  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json, v2-a1.json, sus actas,
-                                                v1-organo.json, v2-organo.json,
-                                                v1-a1-recibos.json, v2-a1-recibos.json
-                                                y confianza-de-prueba.json
+  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json, v2-a1.json, v3-a1.json,
+                                                sus actas, sus registros del órgano
+                                                (vN-organo.json), sus recibos
+                                                (vN-a1-recibos.json) y confianza-de-prueba.json
   registro_ejemplo.py comprobar [EXPORTACION] [--acta FICHERO] [--organo FICHERO]
                                 [--recibos FICHERO]
                                                 verificador de nivel 1; sin argumentos,
-                                                comprueba los dos ejemplos con su acta,
+                                                comprueba los tres ejemplos con su acta,
                                                 su registro del órgano y sus recibos
   registro_ejemplo.py manipular [--salida DIR]  cambia el ejemplo de varias formas
                                                 y comprueba que cada cambio se detecta;
@@ -305,8 +309,10 @@ class Material:
 
     def __init__(self) -> None:
         self.ac_cert, self.ac_clave = ac_de_prueba()
-        self.claves = {m: clave_ec(f"webauthn/{m}") for m in ("M1", "M2")}
-        self.credenciales = {m: b64u(bytes_de(f"credencial/{m}", 16)) for m in ("M1", "M2")}
+        # Las passkeys: la de M1 y la de M2 del censo, y las que se dan de alta en V3 (D37)
+        passkeys = ("M1", "M2", "M1-nueva", "M3-passkey")
+        self.claves = {m: clave_ec(f"webauthn/{m}") for m in passkeys}
+        self.credenciales = {m: b64u(bytes_de(f"credencial/{m}", 16)) for m in passkeys}
         self.clave_m3 = clave_rsa("certificado/M3")
         self.cert_m3 = certificado("M3 (miembro inventado)", self.clave_m3, NOMBRE_AC, self.ac_clave, 1001, ca=False)
         self.reglas_yaml = REGLAS.read_text(encoding="utf-8")
@@ -327,12 +333,21 @@ class Material:
                 {"metodo": "certificado", "certificado": b64u(self.cert_m3.public_bytes(serialization.Encoding.DER))}]},
         ]
 
-    def firmar(self, acto: dict, m: str, contadores: dict[str, int]) -> dict:
-        """La firma de `m` sobre el acto: passkey (M1 y M2) o certificado (M3)."""
-        if m == "M3":
+    def firmar(self, acto: dict, m: str, contadores: dict[str, int], con: str | None = None) -> dict:
+        """La firma de `m` sobre el acto: passkey (M1 y M2) o certificado (M3).
+
+        `con` es otra passkey de `m`, de las que se dan de alta en V3.
+        """
+        if con is None and m == "M3":
             return firmar_certificado(acto, self.cert_m3, self.clave_m3)
-        contadores[m] += 1
-        return firmar_webauthn(acto, self.claves[m], self.credenciales[m], contadores[m])
+        k = con or m
+        contadores[k] = contadores.get(k, 0) + 1
+        return firmar_webauthn(acto, self.claves[k], self.credenciales[k], contadores[k])
+
+    def passkey(self, nombre: str) -> dict:
+        """La credencial pública de una passkey, como va en la composición y en un alta."""
+        return {"metodo": "webauthn", "id": self.credenciales[nombre], "alg": "ES256",
+                "clave_publica": spki(self.claves[nombre])}
 
     def firmar_recibo(self, recibo: dict) -> dict:
         """El recibo firmado por la instancia: ML-DSA-87 puro, contexto vacío, sobre JCS(recibo)."""
@@ -360,9 +375,9 @@ class Organo:
     """El registro del órgano (D15) mientras se construye.
 
     Tiene la constitución, firmada por todos los miembros y con la clave de la
-    instancia, y una entrada por cada asunto que se abre y que se cierra. Se
-    sella cada entrada. Las altas y bajas de credenciales y la rotación de la
-    clave de la instancia todavía no están.
+    instancia, las altas y bajas de credenciales (D37) y una entrada por cada
+    asunto que se abre y que se cierra. Se sella cada entrada. Los cambios de
+    composición y la rotación de la clave de la instancia todavía no están.
     """
 
     def __init__(self, mat: Material, prefijo: str = "") -> None:
@@ -371,6 +386,8 @@ class Organo:
         self.contadores = {"M1": 0, "M2": 0}
         self.entradas: list[dict] = []
         self.sellos: list[dict] = []
+        # Las credenciales activas de cada miembro (D37)
+        self.activas = {m["miembro"]: list(m["credenciales"]) for m in mat.censo}
 
     def anadir(self, tipo: str, cuando: str, contenido: dict) -> None:
         n = len(self.entradas)
@@ -402,6 +419,35 @@ class Organo:
         firmas = [{"miembro": m["miembro"], "firma": self.mat.firmar(acto, m["miembro"], self.contadores)}
                   for m in self.mat.censo]
         self.anadir("constitucion", cuando, {"acto": acto, "firmas": firmas})
+
+    def composicion(self) -> list[dict]:
+        """El estado del registro: la composición con las credenciales activas (D37)."""
+        return [{**m, "credenciales": list(self.activas[m["miembro"]])} for m in self.mat.censo]
+
+    def alta(self, miembro: str, passkey: str, da_fe: str, cuando: str) -> dict:
+        """El alta de una passkey de `miembro`: la firman ella y `da_fe` (D16, D37). Devuelve el contenido."""
+        credencial = self.mat.passkey(passkey)
+        acto = {"formato": ETIQUETA_ACTO, "organo": "junta_de_prueba", "asunto": None, "tipo": "alta_credencial",
+                "cabeza": hash_entrada(self.entradas[-1]["cabecera"]), "miembro": miembro,
+                "credencial": credencial, "fecha": cuando}
+        firmas = [{"miembro": miembro, "firma": self.mat.firmar(acto, miembro, self.contadores, con=passkey)},
+                  {"miembro": da_fe, "firma": self.mat.firmar(acto, da_fe, self.contadores)}]
+        contenido = {"acto": acto, "firmas": firmas}
+        self.anadir("alta_credencial", cuando, contenido)
+        self.activas[miembro].append(credencial)
+        return contenido
+
+    def baja(self, miembro: str, passkey: str, motivo: str, firmante: str, con: str | None, cuando: str) -> dict:
+        """La baja de una passkey de `miembro`, firmada por `firmante` (D37). Devuelve el contenido."""
+        credencial = self.mat.passkey(passkey)
+        acto = {"formato": ETIQUETA_ACTO, "organo": "junta_de_prueba", "asunto": None, "tipo": "baja_credencial",
+                "cabeza": hash_entrada(self.entradas[-1]["cabecera"]), "miembro": miembro,
+                "credencial": credencial, "motivo": motivo, "fecha": cuando}
+        contenido = {"acto": acto, "firmas": [
+            {"miembro": firmante, "firma": self.mat.firmar(acto, firmante, self.contadores, con=con)}]}
+        self.anadir("baja_credencial", cuando, contenido)
+        self.activas[miembro] = [c for c in self.activas[miembro] if c != credencial]
+        return contenido
 
     def asunto_abierto(self, asunto: str, h_apertura: str, cuando: str) -> None:
         numero = 1 + sum(1 for e in self.entradas if e["cabecera"]["tipo"] == "asunto_abierto")
@@ -435,9 +481,15 @@ class Asunto:
         self.base = {"formato": ETIQUETA_ACTO, "organo": "junta_de_prueba", "asunto": "A-1"}
         self.h_apertura = ""
         self.recibos: list[dict] = []
+        # La passkey con la que firma cada miembro, si no es la del censo (V3)
+        self.con: dict[str, str] = {}
 
     def firmar(self, acto: dict) -> dict:
-        return self.mat.firmar(acto, acto["miembro"], self.contadores)
+        return self.mat.firmar(acto, acto["miembro"], self.contadores, con=self.con.get(acto["miembro"]))
+
+    def credencial(self, contenido_organo: dict, posicion: dict, cuando: str) -> None:
+        """La copia de un alta o una baja del registro del órgano, con su posición (D25, D37)."""
+        self.anadir("credencial", cuando, {"registro_organo": posicion, **copy.deepcopy(contenido_organo)})
 
     def anadir(self, tipo: str, cuando: str, contenido: dict) -> str:
         n = len(self.entradas)
@@ -646,9 +698,73 @@ def variante_v2(mat: Material) -> tuple[dict, str, dict, dict]:
     return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
 
 
+def variante_v3(mat: Material, da_fe_del_alta: str = "M2", copiar_baja: bool = True,
+                voto_m1_con_la_original: bool = False) -> tuple[dict, str, dict, dict]:
+    """V3: como V1, con altas y bajas de credenciales (D25, D37).
+
+    M3, que firma con certificado, da de alta una passkey antes de abrir el
+    asunto, y el censo ya la lleva. Con el asunto abierto, M1 da de alta una
+    passkey nueva y da de baja la suya, firmando la baja con la nueva: cada una
+    se copia al asunto. M1 vota y visa el acta con la nueva, y M3 vota con su
+    passkey. Los parámetros cambian lo que hace el servidor, para las
+    manipulaciones.
+    """
+    o = constituido(mat, prefijo="v3/")
+    # La Secretaría (M2, el cargo de credenciales.da_fe en las reglas) da fe del alta
+    o.alta("M3", "M3-passkey", "M2", fecha(-1, horas=2))
+    a = Asunto(mat, prefijo="v3/")
+    a.con["M3"] = "M3-passkey"
+    # 0. Apertura: el censo es el estado del registro del órgano, con la passkey de M3
+    a.abrir(fecha(0), o.posicion(), o.composicion(), modalidad="procedimiento_escrito",
+            calendario={"deliberacion_hasta": fecha(3), "votacion_hasta": fecha(5)})
+    a.sellar("apertura", fecha(0, minutos=1))
+    o.asunto_abierto("A-1", a.h_apertura, fecha(0, minutos=2))
+
+    # 1-3. Lo que la capa lee de la deliberación (D10)
+    a.version("v1", TEXTO_V1, fecha(0, minutos=5))
+    a.anadir("lectura_deliberacion", fecha(1, horas=1), {
+        "origen": {"herramienta": "loomio", "recurso": "threads/41/items", "leido": fecha(1, horas=1)},
+        "elementos": [{"id": "comments/5", "tipo": "comentario", "autor": "M2", "fecha": fecha(1, minutos=30),
+                       "texto": COMENTARIO_M2, "sha256_texto": sha256_hex(COMENTARIO_M2.encode())}]})
+    h_v2 = a.version("v2", TEXTO_V2, fecha(2, horas=1))
+
+    # 4-5. M1 sustituye su passkey con el asunto abierto: el alta y la baja se copian al asunto
+    alta = o.alta("M1", "M1-nueva", da_fe_del_alta, fecha(2, horas=3))
+    a.credencial(alta, o.posicion(), fecha(2, horas=3, minutos=1))
+    baja = o.baja("M1", "M1", "sustitucion", "M1", "M1-nueva", fecha(2, horas=4))
+    if copiar_baja:
+        a.credencial(baja, o.posicion(), fecha(2, horas=4, minutos=1))
+
+    # 6. Apertura de la votación: fija el texto
+    a.anadir("apertura_votacion", fecha(3), {
+        "ronda": 1, "version": "v2", "entrada_version": h_v2, "sha256_texto": sha256_hex(TEXTO_V2.encode()),
+        "hasta": fecha(5), "oposiciones_en_plazo": 0})
+    a.sellar("apertura_votacion", fecha(3, minutos=1))
+
+    # 7-9. Votos firmados: M1 con su passkey nueva y M3 con la suya
+    a.con["M1"] = "M1" if voto_m1_con_la_original else "M1-nueva"
+    votos = [a.acto("voto", cuando, {"ronda": 1, "sha256_texto": sha256_hex(TEXTO_V2.encode()),
+                                     "miembro": m, "opcion": opcion})
+             for m, opcion, cuando in (("M1", "a_favor", fecha(3, horas=2)),
+                                       ("M2", "a_favor", fecha(4, horas=1)),
+                                       ("M3", "en_contra", fecha(4, horas=5)))]
+    a.con["M1"] = "M1-nueva"
+
+    # 10-13. Cierre, acta y sus firmas
+    acta = a.cerrar_con_acta({
+        "ronda": 1, "votos": votos,
+        "recuento": {"a_favor": 2, "en_contra": 1, "abstencion": 0},
+        "quorum": {"base": 3, "asistentes": 3, "cumple": True},
+        "mayoria": {"cumple": True},
+        "resultado": "adoptado"}, fecha(5), ACTA_PLANTILLA, ultimo_voto=fecha(4, horas=5))
+    o.asunto_cerrado("A-1", a.sellos[-1]["cabeza"], desplazar(a.sellos[-1]["fecha"], minutos=1))
+    return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
+
+
 VARIANTES = {
     "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json", "v1-a1-recibos.json"),
     "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", "v2-a1-recibos.json"),
+    "v3": (variante_v3, "v3-a1.json", "v3-a1-acta.txt", "v3-organo.json", "v3-a1-recibos.json"),
 }
 
 
@@ -780,9 +896,101 @@ def verificar_firma(acto: dict, firma: dict, miembro: dict, instancia: dict, ac_
     elif firma["metodo"] == "certificado":
         if not creds:
             raise Fallo("el miembro no tiene certificado en el censo")
-        verificar_certificado(acto, firma, creds[0], ac_pem)
+        # Con varios certificados (un alta, D37), vale el que firma; si no, el fallo del primero.
+        primero = None
+        for cred in creds:
+            try:
+                verificar_certificado(acto, firma, cred, ac_pem)
+                return
+            except Fallo as ex:
+                primero = primero or ex
+        raise primero
     else:
         raise Fallo(f"método de firma desconocido: {firma['metodo']}")
+
+
+TIPOS_CREDENCIAL = ("alta_credencial", "baja_credencial")
+MOTIVOS_BAJA = ("perdida", "robo", "sustitucion")
+
+
+def leer_da_fe(yaml: str) -> str | None:
+    """El cargo de `credenciales.da_fe` de las reglas (D16, D37).
+
+    El script no tiene un lector de YAML: solo entiende la forma
+    `da_fe: { cargo: … }`, que es la de las reglas de ejemplo. El verificador en
+    Rust lee las reglas con el motor.
+    """
+    m = re.search(r"^\s*da_fe:\s*\{\s*cargo:\s*([A-Za-z0-9_]+)\s*\}\s*$", yaml, re.M)
+    return m[1] if m else None
+
+
+def comprobar_credencial(acto, firmas, tipo: str | None, organo: str, miembros: dict[str, dict],
+                         activas: dict[str, list[dict]], instancia: dict, da_fe: str | None, ac_pem: bytes,
+                         avisar, cabezas: list[str] | None = None) -> str:
+    """Un alta o una baja de credencial (D37) con las credenciales activas; si vale, la aplica a `activas`.
+
+    `tipo` es el de la entrada del registro del órgano, o None en la copia de un
+    asunto. `cabezas` son las de las entradas anteriores del registro del
+    órgano, si se tienen. Sin `da_fe`, avisa de que no comprueba el cargo.
+    """
+    if (not isinstance(acto, dict) or acto.get("formato") != ETIQUETA_ACTO
+            or acto.get("tipo") not in TIPOS_CREDENCIAL or (tipo is not None and acto["tipo"] != tipo)
+            or acto.get("organo") != organo or "asunto" not in acto or acto["asunto"] is not None):
+        raise Fallo("el acto no es un alta ni una baja de este órgano")
+    if cabezas is not None and acto.get("cabeza") not in cabezas:
+        raise Fallo("la cabeza que vio quien firma no es la de una entrada anterior del registro")
+    m = acto.get("miembro")
+    if m not in miembros:
+        raise Fallo("el miembro no está en la composición")
+    cred = acto.get("credencial")
+    if not isinstance(cred, dict):
+        raise Fallo("la credencial no se puede leer")
+    activa = any(jcs(c) == jcs(cred) for c in activas[m])
+    if not isinstance(firmas, list):
+        raise Fallo("«firmas» no es una lista")
+
+    def firmante(f) -> str:
+        s = f.get("miembro") if isinstance(f, dict) else None
+        if s not in miembros:
+            raise Fallo(f"firma de {s}: no está en la composición")
+        return s
+
+    def firma_de(s: str, f: dict, credenciales: list[dict], que: str = "") -> None:
+        try:
+            verificar_firma(acto, f["firma"], {**miembros[s], "credenciales": credenciales}, instancia, ac_pem)
+        except Fallo as ex:
+            raise Fallo(f"firma de {s}{que}: {ex}") from None
+
+    if acto["tipo"] == "alta_credencial":
+        if activa:
+            raise Fallo("la credencial ya está activa")
+        if len(firmas) != 2:
+            raise Fallo("un alta lleva dos firmas: la de la credencial nueva y la de quien da fe")
+        if not isinstance(firmas[0], dict) or firmas[0].get("miembro") != m:
+            raise Fallo("la primera firma no es la del miembro con la credencial nueva")
+        firma_de(m, firmas[0], [cred], " con la credencial nueva")
+        s = firmante(firmas[1])
+        if da_fe is not None and miembros[s]["cargo"] != da_fe:
+            raise Fallo(f"firma de {s}: no tiene el cargo que da fe ({da_fe})")
+        firma_de(s, firmas[1], activas[s])
+        if da_fe is None:
+            avisar(f"sin las reglas no se comprueba que {s} tenga el cargo que da fe")
+        activas[m].append(cred)
+        return f"alta de una credencial de {m}, firmada con ella y por {s}"
+    if not activa:
+        raise Fallo("la credencial no está activa")
+    if acto.get("motivo") not in MOTIVOS_BAJA:
+        raise Fallo("el motivo no es perdida, robo ni sustitucion")
+    if len(firmas) != 1:
+        raise Fallo("una baja lleva una firma")
+    s = firmante(firmas[0])
+    if s != m and da_fe is not None and miembros[s]["cargo"] != da_fe:
+        raise Fallo(f"firma de {s}: no es el miembro ni tiene el cargo que da fe ({da_fe})")
+    firma_de(s, firmas[0], [c for c in activas[s] if jcs(c) != jcs(cred)])
+    if s != m and da_fe is None:
+        avisar(f"sin las reglas no se comprueba que {s} tenga el cargo que da fe")
+    activas[m] = [c for c in activas[m] if jcs(c) != jcs(cred)]
+    return f"baja de una credencial de {m} ({acto['motivo']}), firmada por {s}"
 
 
 def comprobar(ruta: Path, acta: Path | None, organo: Path | None = None, recibos: Path | None = None,
@@ -832,9 +1040,11 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
         falla("la primera entrada no es una apertura legible")
         return fallos
     a = apertura["contenido"]["acto"]
+    da_fe = None
     if sha256_hex(exp["reglas"]["yaml"].encode()) != a["reglas"]["sha256"]:
         falla("las reglas de la exportación no son las de la apertura")
     else:
+        da_fe = leer_da_fe(exp["reglas"]["yaml"])
         ok(f"reglas: {a['reglas']['fichero']}, versión de esquema {a['reglas']['version_esquema']}"
            " (la validación contra el esquema la hace el workflow modelo-de-reglas)")
     censo = {m["miembro"]: m for m in a["censo"]}
@@ -847,6 +1057,11 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
     votos_validos: dict[str, dict] = {}
     oposiciones_validas: dict[str, int] = {}  # hash de la entrada -> número
     convocatorias: dict[str, int] = {}  # hash de la entrada -> número (D23)
+    # Las credenciales activas de cada miembro, que cambian con las entradas `credencial` (D25, D37)
+    activas = {m: list(v["credenciales"]) for m, v in censo.items()}
+    dadas_de_baja: dict[str, set[str]] = {m: set() for m in censo}
+    posicion = a.get("registro_organo")
+    ultima_copia = posicion["n"] if isinstance(posicion, dict) and isinstance(posicion.get("n"), int) else -1
     for i, e in enumerate(entradas):
         tipo = e["cabecera"]["tipo"]
         if e["contenido"] is None:
@@ -856,6 +1071,28 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
             rondas_desde[e["contenido"]["ronda"]] = i
         if tipo == "acta":
             ultima_acta = i
+        if tipo == "credencial":
+            try:
+                c = e["contenido"]
+                p = c.get("registro_organo")
+                k = p.get("n") if isinstance(p, dict) else None
+                if not isinstance(k, int) or isinstance(k, bool) or k <= ultima_copia:
+                    raise Fallo("la copia no es de una posición del registro del órgano posterior "
+                                "a la que cita la apertura y a la copia anterior")
+                ultima_copia = k
+                hecho = comprobar_credencial(
+                    c.get("acto"), c.get("firmas"), None, exp["organo"], censo, activas, a["instancia"], da_fe,
+                    ac_pem, lambda m, i=i: avisos.append(f"entrada {i} (credencial): {m}"))
+                cred, m = c["acto"]["credencial"], c["acto"]["miembro"]
+                if cred.get("metodo") == "webauthn":
+                    if c["acto"]["tipo"] == "baja_credencial":
+                        dadas_de_baja[m].add(cred.get("id"))
+                    else:
+                        dadas_de_baja[m].discard(cred.get("id"))
+                ok(f"entrada {i} (credencial): {hecho}")
+            except Fallo as ex:
+                falla(f"entrada {i} (credencial): {ex}")
+            continue
         if "acto" not in e["contenido"]:
             continue
         acto, firma = e["contenido"]["acto"], e["contenido"]["firma"]
@@ -883,7 +1120,9 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
             miembro = censo.get(acto["miembro"])
             if miembro is None:
                 raise Fallo("quien firma no está en el censo")
-            verificar_firma(acto, firma, miembro, a["instancia"], ac_pem)
+            if firma.get("metodo") == "webauthn" and firma.get("credencial") in dadas_de_baja[acto["miembro"]]:
+                raise Fallo("credencial dada de baja")
+            verificar_firma(acto, firma, {**miembro, "credenciales": activas[acto["miembro"]]}, a["instancia"], ac_pem)
             if tipo == "voto":
                 if not miembro["voto"]:
                     raise Fallo("vota quien no tiene voto")
@@ -974,7 +1213,7 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
         if recibos is not None:
             avisos.append("sin el registro del órgano no se comprueban los recibos (paso 11)")
     else:
-        comprobar_con_organo(exp, organo, a, cabezas, ac_pem, falla, ok, avisos, recibos)
+        comprobar_con_organo(exp, organo, a, cabezas, ac_pem, falla, ok, avisos, recibos, da_fe)
 
     if not silencioso:
         for av in avisos:
@@ -1053,8 +1292,12 @@ def comprobar_recibos(exp: dict, cabezas: list[str], recibos: dict, acto_constit
 
 
 def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str], ac_pem: bytes,
-                         falla, ok, avisos: list[str], recibos: dict | None = None) -> None:
-    """El registro del órgano (D15) y los pasos 9 a 11 con el asunto."""
+                         falla, ok, avisos: list[str], recibos: dict | None = None,
+                         da_fe: str | None = None) -> None:
+    """El registro del órgano (D15) y los pasos 9 a 11 con el asunto.
+
+    `da_fe` es el cargo que da fe de las credenciales, de las reglas del asunto (D37).
+    """
     h_apertura = cabezas_asunto[0]
     if org.get("formato") != "votaciones/v1/exportacion_organo":
         falla("registro del órgano: formato desconocido")
@@ -1114,18 +1357,38 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
         except Fallo as ex:
             falla(f"registro del órgano, entrada 0 (constitucion): {ex}")
 
-    # Los asuntos, con número correlativo. Lo demás todavía no se verifica.
+    # Las altas y bajas de credenciales (D37) y los asuntos, con número correlativo.
+    # Lo demás todavía no se verifica. `estados[i]` es el estado del registro en la
+    # entrada i: la composición con las credenciales activas, en JCS.
+    activas = {m["miembro"]: list(m["credenciales"]) for m in acto["composicion"]}
+
+    def estado() -> bytes:
+        return jcs([{**m, "credenciales": activas[m["miembro"]]} for m in acto["composicion"]])
+
+    estados = [estado()]
     abiertos = 0
     for i, e in enumerate(entradas[1:], start=1):
         tipo = e["cabecera"]["tipo"]
         if e["contenido"] is None:
+            estados.append(estados[-1])
             continue
         if tipo == "asunto_abierto":
             abiertos += 1
             if e["contenido"]["numero"] != abiertos:
                 falla(f"registro del órgano, entrada {i} (asunto_abierto): el número no es el siguiente")
+        elif tipo in TIPOS_CREDENCIAL:
+            prefijo = f"registro del órgano, entrada {i} ({tipo})"
+            try:
+                hecho = comprobar_credencial(
+                    e["contenido"].get("acto"), e["contenido"].get("firmas"), tipo, org["organo"], composicion,
+                    activas, acto["instancia"], da_fe, ac_pem, lambda m, p=prefijo: avisos.append(f"{p}: {m}"),
+                    cabezas[:i])
+                ok(f"{prefijo}: {hecho}")
+            except Fallo as ex:
+                falla(f"{prefijo}: {ex}")
         elif tipo != "asunto_cerrado":
             falla(f"registro del órgano, entrada {i} ({tipo}): este tipo de entrada todavía no se verifica")
+        estados.append(estado())
 
     # Sellos del registro del órgano
     for s in org["sellos"]:
@@ -1152,18 +1415,48 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
         falla("paso 9: la cabeza que cita la apertura no es la de esa posición del registro del órgano")
     else:
         n = posicion["n"]
-        # Hasta que haya altas, bajas y cambios de composición, es la de la constitución.
-        if jcs(a["censo"]) != jcs(acto["composicion"]):
+        # El estado del registro en esa posición: la composición con sus altas y bajas (D37)
+        if jcs(a["censo"]) != estados[n]:
             falla("paso 9: el censo de la apertura no es la composición del registro del órgano en esa posición")
         else:
             ok(f"paso 9: el censo es la composición del registro del órgano en su entrada {n}")
 
-    # 10. El asunto está en el registro del órgano, con el hash de su apertura (D15)
     def del_asunto(tipo):
         return [(i, e["contenido"]) for i, e in enumerate(entradas)
                 if e["cabecera"]["tipo"] == tipo and e["contenido"] is not None
                 and e["contenido"]["asunto"] == exp["asunto"]]
 
+    # 9. Cada entrada `credencial` copia el acto y las firmas de su posición (D25), y no falta ninguna (D37)
+    copiadas = set()
+    for i, e in enumerate(exp["entradas"]):
+        if e["cabecera"]["tipo"] != "credencial" or e["contenido"] is None:
+            continue
+        c = e["contenido"]
+        p = c.get("registro_organo")
+        k = p.get("n") if isinstance(p, dict) else None
+        if (isinstance(k, int) and not isinstance(k, bool) and 0 <= k < len(entradas)
+                and p.get("cabeza") == cabezas[k] and entradas[k]["contenido"] is not None
+                and entradas[k]["cabecera"]["tipo"] in TIPOS_CREDENCIAL
+                and jcs({"acto": c.get("acto"), "firmas": c.get("firmas")}) == jcs(entradas[k]["contenido"])):
+            copiadas.add(k)
+            ok(f"paso 9: la entrada {i} (credencial) copia la entrada {k} del registro del órgano")
+        else:
+            falla(f"paso 9: la entrada {i} (credencial) copia un acto que no está en el registro del órgano "
+                  "en la posición que cita")
+    cerrado = del_asunto("asunto_cerrado")
+    if n is not None:
+        hasta = cerrado[0][0] if len(cerrado) == 1 else len(entradas)
+        for j in range(n + 1, hasta):
+            tipo = entradas[j]["cabecera"]["tipo"]
+            if tipo not in TIPOS_CREDENCIAL or j in copiadas:
+                continue
+            if len(cerrado) == 1:
+                falla(f"paso 9: al asunto le falta la copia de la entrada {j} ({tipo}) del registro del órgano")
+            else:
+                avisos.append(f"paso 9: el asunto no tiene la copia de la entrada {j} ({tipo}) del registro "
+                              "del órgano; su exportación puede ser anterior")
+
+    # 10. El asunto está en el registro del órgano, con el hash de su apertura (D15)
     abierto = del_asunto("asunto_abierto")
     if not abierto:
         falla("paso 10: el asunto no está en el registro del órgano")
@@ -1175,7 +1468,6 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
         falla("paso 10: el registro del órgano abre el asunto antes de la posición que cita su apertura")
     else:
         ok(f"paso 10: asunto número {abierto[0][1]['numero']} del registro del órgano, en su entrada {abierto[0][0]}")
-    cerrado = del_asunto("asunto_cerrado")
     if len(cerrado) > 1:
         falla("paso 10: el registro del órgano cierra el asunto más de una vez")
     elif cerrado:
@@ -1419,6 +1711,45 @@ def manipular(salida: Path | None = None) -> int:
         rec = copy.deepcopy(recibos["v2"])
         rec["recibos"][recibo_de("v2", exp, "oposicion")]["recibo"]["n"] += 1
         return {"organo": organos["v2"], "recibos": rec}
+
+    @caso("v3-credencial-colada-sin-alta", "quitar del registro del órgano el alta y la baja de M1 con el asunto "
+          "abierto, para que nadie las vea, y rehacer su cadena y sus sellos: el asunto tiene una passkey de M1 "
+          "sin alta en el registro del órgano", "v3")
+    def _(exp):
+        org = copy.deepcopy(organos["v3"])
+        abierto = idx(org, "asunto_abierto")
+        quedan = [j for j, e in enumerate(org["entradas"])
+                  if not (j > abierto and e["cabecera"]["tipo"] in TIPOS_CREDENCIAL)]
+        org["entradas"] = [org["entradas"][j] for j in quedan]
+        org["sellos"] = [dict(s, hasta_n=quedan.index(s["hasta_n"])) for s in org["sellos"] if s["hasta_n"] in quedan]
+        renumerar(org)
+        reencadenar(org, 1)
+        resellar(org)
+        return {"organo": org}
+
+    @caso("v3-voto-con-credencial-dada-de-baja", "el servidor acepta un voto de M1 firmado con la passkey que "
+          "M1 dio de baja", "v3")
+    def _(exp):
+        nuevo, _, _, _ = variante_v3(mat(), voto_m1_con_la_original=True)
+        exp.clear()
+        exp.update(nuevo)
+        return {"sin_acta": True}
+
+    @caso("v3-alta-sin-quien-da-fe", "el alta de la passkey nueva de M1 la firma M3, que no tiene el cargo que da fe",
+          "v3")
+    def _(exp):
+        nuevo, _, org, _ = variante_v3(mat(), da_fe_del_alta="M3")
+        exp.clear()
+        exp.update(nuevo)
+        return {"sin_acta": True, "organo": org}
+
+    @caso("v3-baja-ocultada-al-asunto", "el servidor guarda la baja de la passkey de M1 en el registro del órgano "
+          "pero no la copia al asunto, y la passkey dada de baja sigue votando en él", "v3")
+    def _(exp):
+        nuevo, _, org, _ = variante_v3(mat(), copiar_baja=False, voto_m1_con_la_original=True)
+        exp.clear()
+        exp.update(nuevo)
+        return {"sin_acta": True, "organo": org}
 
     errores = 0
     print("Comprobación de los originales:")
