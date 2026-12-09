@@ -92,13 +92,13 @@ Cada entrada tiene una **cabecera** y un **contenido**:
 | `cierre` | Termina la ronda o el procedimiento | — (la capa) | Ronda, votos que se cuentan (hashes de sus entradas), recuento, quórum (`base`, `asistentes`, `cumple`), mayoría (`cumple`) y resultado: `adoptado`, `rechazado`, `sin_quorum`, `repetir` o `elevado` ([modelo de reglas](../modelo-de-reglas/README.md#cómo-se-aplican)) |
 | `acta` | Se genera el acta | — (la capa) | SHA-256 del acta y cabeza del registro en el cierre |
 | `firma_acta` | Se levanta o se visa el acta | El cargo que la levanta o la visa (R9) | El acto firmado |
-| `credencial` | El registro del órgano recibe un alta o una baja de credencial con el asunto abierto (D25) | — (la capa copia un acto ya firmado) | La copia del acto `alta_credencial` o `baja_credencial` con sus firmas, y la posición del registro del órgano en la que está (número y cabeza). **Previsto**: todavía no está en el ejemplo ni en el verificador |
+| `credencial` | El registro del órgano recibe un alta o una baja de credencial con el asunto abierto (D25) | — (la capa copia un acto ya firmado) | La copia del acto `alta_credencial` o `baja_credencial` con sus firmas, y la posición del registro del órgano en la que está: `{"registro_organo": {"n", "cabeza"}, "acto", "firmas"}` (D37) |
 
 - **El censo** es la lista de miembros del órgano en ese asunto. Las credenciales pueden cambiar con el asunto abierto, con entradas `credencial` (D25); los miembros, su cargo y su voto, no:
   - el seudónimo de cada uno en la instancia (`M1`), su cargo y si vota;
   - sus credenciales públicas: una o varias, cada una con su método (ver «Actos firmados»).
 
-  Va en la apertura, firmado por quien abre. Es la base para verificar todas las firmas del asunto. Tiene que ser el estado del registro del órgano en la posición que cita la apertura: quien abre no puede poner otro (D16). El nombre que corresponde a cada seudónimo es un dato de la instancia, fuera del registro.
+  Va en la apertura, firmado por quien abre. Es la base para verificar todas las firmas del asunto. Tiene que ser el estado del registro del órgano en la posición que cita la apertura: quien abre no puede poner otro (D16). Desde cada entrada `credencial`, el asunto acepta la credencial que da de alta y deja de aceptar la que da de baja (D37). El nombre que corresponde a cada seudónimo es un dato de la instancia, fuera del registro.
 - **Las entradas sin firma** (las de la capa) se pueden comprobar de otra forma:
   - las lecturas de la deliberación se contrastan con la herramienta;
   - el recuento del cierre se recalcula con los votos firmados, y su resultado con las reglas (nivel 2).
@@ -279,6 +279,34 @@ Cada asunto se verifica solo, así que el servidor podría ocultar uno entero. T
 - Cada firma es la de su miembro con una credencial suya de la composición, sobre la huella del acto.
 - `clave_instancia` es la clave pública con la que la instancia firma los recibos (ver «Recibos»). Va en el acto, así que la firman todos los miembros. `clave_publica` es la clave codificada según FIPS 204 (2592 bytes en ML-DSA-87), e `id` es el SHA-256 de esos bytes, en hexadecimal. La clave vale desde la fecha de la constitución.
 
+**El alta y la baja de una credencial** (D16, D37) son actos firmados de este registro, con `"asunto": null` y la `cabeza` que vio quien firma. Como en la constitución, el contenido lleva una lista de firmas:
+
+```json
+{
+  "acto": {
+    "formato": "votaciones/v1/acto", "organo": "junta_de_prueba", "asunto": null,
+    "tipo": "alta_credencial", "cabeza": "<cabeza del registro del órgano>",
+    "miembro": "M1", "credencial": { "metodo": "webauthn", "id": "…", "alg": "ES256", "clave_publica": "…" },
+    "fecha": "2026-03-02T09:00:00Z"
+  },
+  "firmas": [ { "miembro": "M1", "firma": { … } }, { "miembro": "M2", "firma": { … } } ]
+}
+```
+
+- `credencial` tiene la misma forma que en la composición. La baja (`baja_credencial`) lleva la credencial que se quita, tal como está, y `motivo`: `perdida`, `robo` o `sustitucion`. Es una lista cerrada: no admite texto libre.
+- **El alta lleva dos firmas, en este orden:** la del miembro con la credencial nueva, y la de un miembro con el cargo de `credenciales.da_fe` con una credencial suya activa.
+- **La baja lleva una firma:** la de un miembro con el cargo de `credenciales.da_fe`, o la del propio miembro con otra credencial suya activa. Nunca con la credencial que se quita.
+- **Las credenciales activas** en una posición son las de la composición de la constitución con las altas y bajas aplicadas en orden: el alta añade la credencial al final de las del miembro y la baja la quita. Es un fallo dar de alta una credencial que ya está activa, dar de baja una que no lo está, o un miembro que no está en la composición. **El estado del registro en una posición** es la composición con esas credenciales, y es lo que tiene que ser el censo de un asunto que la cita.
+- **El cargo que da fe** sale de las reglas, la única fuente: al verificar un asunto, de las reglas fijadas en su apertura. Sin reglas, el verificador comprueba las firmas y avisa de que no comprueba el cargo.
+
+**La copia en un asunto** (D25). Si hay asuntos abiertos, la capa añade a cada uno una entrada `credencial` con el acto, sus firmas y la posición del registro del órgano en la que está:
+
+```json
+{ "registro_organo": { "n": 3, "cabeza": "<hash de la cabecera n>" }, "acto": { … }, "firmas": [ … ] }
+```
+
+Sus `n` van después de la posición que cita la apertura, y crecen de una copia a la siguiente. Desde esa entrada, el asunto acepta la credencial nueva o deja de aceptar la que se quitó. Los miembros, su cargo y su voto no cambian.
+
 **Los asuntos:**
 - `asunto_abierto`: `{"asunto": "A-1", "numero": 1, "apertura": "<hash de la entrada de apertura>"}`. Los números van seguidos desde 1.
 - `asunto_cerrado`: `{"asunto": "A-1", "cabeza": "<cabeza del último sello del asunto>"}`.
@@ -342,7 +370,8 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
 4. Cada acto firmado:
    - es del tipo de su entrada, de este asunto y apunta a esta apertura;
    - su `cabeza` es la de una entrada anterior de la cadena. La de un voto es, como pronto, la de la apertura de su ronda; la de una firma del acta, como pronto, la de la entrada `acta`; la de una asistencia, una retirada o una delegación, como pronto, la de su convocatoria;
-   - quien firma está en el censo, y su firma es válida con una credencial suya del censo o de un alta en una entrada `credencial` anterior, y no dada de baja en otra anterior (D25, previsto);
+   - quien firma está en el censo, y su firma es válida con una credencial suya del censo o de un alta en una entrada `credencial` anterior, y no dada de baja en otra anterior (D25, D37);
+   - cada entrada `credencial` copia un alta o una baja de este órgano, de una posición del registro del órgano posterior a la que cita la apertura y a la copia anterior, con sus firmas válidas con las credenciales activas del asunto y el cargo que da fe de las reglas de la apertura;
    - si el algoritmo de la firma está en cuestión, se avisa (D21).
 5. Cada voto lo emite alguien con voto y es sobre el texto fijado en su ronda. Cada delegación la hace alguien con voto. La asistencia, la retirada y la delegación apuntan a una convocatoria del registro.
 6. El recuento de cada cierre sale de los votos firmados de la ronda (el último de cada miembro), sin votos de más ni de menos.
@@ -358,12 +387,13 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
 - cada contenido coincide con su compromiso, y la cadena va seguida, con `"asunto": null`;
 - la primera entrada es la `constitucion`, firmada una vez por cada miembro de su composición, y por nadie más;
 - la constitución lleva una clave de la instancia ML-DSA-87 que se puede leer, y su `id` es el SHA-256 de la clave;
+- cada alta y cada baja de credencial vale con las credenciales activas en su posición, y quien da fe tiene el cargo que dicen las reglas del asunto (D37);
 - los `asunto_abierto` van numerados desde 1, sin huecos;
 - cada sello corresponde a la cabeza de su entrada, como en el paso 8.
 
 Los pasos:
 
-9. La apertura cita una posición que existe en el registro del órgano, con su cabeza, y su censo es, en JCS, el estado del registro en esa posición. Cada entrada `credencial` copia un acto que está en el registro del órgano, en la posición que dice (D25).
+9. La apertura cita una posición que existe en el registro del órgano, con su cabeza, y su censo es, en JCS, el estado del registro en esa posición. Cada entrada `credencial` copia el acto y las firmas que están en el registro del órgano, en la posición que dice (D25). Y no falta ninguna copia (D37): cada alta o baja del registro del órgano posterior a la posición que cita la apertura y anterior al cierre del asunto en el registro del órgano tiene su entrada `credencial`. Si el registro del órgano no cierra el asunto, la que falta se avisa, porque la exportación del asunto puede ser anterior.
 10. El asunto está en el registro del órgano una sola vez, después de la posición que cita su apertura, y su entrada `asunto_abierto` lleva el hash de su apertura. Si el registro del órgano lo da por cerrado, la cabeza de `asunto_cerrado` es la del último sello de la exportación del asunto: si no lo es, la exportación no llega hasta el cierre.
 11. Cada recibo que se aporte está firmado con una clave de la instancia válida en su fecha, y su `n`, su `cabeza` y su `huella_acto` coinciden con el registro. En este orden, y el primero que falla es el fallo del recibo:
     - es un recibo de este órgano y de este asunto;
@@ -372,7 +402,7 @@ Los pasos:
     - el registro llega a la entrada `n`, y su cabeza es la del recibo. Si no, el servidor quitó la entrada o enseñó otra historia a quien firmó;
     - la huella del acto de esa entrada es `huella_acto`. Si su contenido está borrado (R17), se avisa y solo se comprueban `n` y `cabeza`.
 
-Hoy los dos verificadores hacen el registro del órgano con la constitución, su clave de la instancia y los asuntos, y los pasos 9 a 11. No hacen todavía las altas y bajas de credenciales con su entrada `credencial` (D25), los cambios de composición ni la rotación de la clave de la instancia (`clave_instancia`), que van con #13. Una entrada de un tipo que todavía no se verifica es un fallo, no se ignora. Sin la exportación del registro del órgano, el verificador avisa de que no comprueba los pasos 9 y 10 y, si se le dan recibos, de que no los comprueba. Sin recibos no avisa: el paso 11 es para los que se aporten.
+Hoy los dos verificadores hacen el registro del órgano con la constitución, su clave de la instancia, las altas y bajas de credenciales y los asuntos, la entrada `credencial` y los pasos 9 a 11. No hacen todavía los cambios de composición ni la rotación de la clave de la instancia (`clave_instancia`), que van con #13. Una entrada de un tipo que todavía no se verifica es un fallo, no se ignora. Sin la exportación del registro del órgano, el verificador avisa de que no comprueba los pasos 9 y 10 y, si se le dan recibos, de que no los comprueba. Sin recibos no avisa: el paso 11 es para los que se aporten.
 
 **Nivel 2: resultado y plazos.** Con el motor de reglas y el YAML de la apertura se recalcula cada cierre. Los datos son el censo de la apertura, las exclusiones de los actos `conflicto` firmados antes del cierre y el último voto válido de cada miembro (paso 6). En sesión, también quién asiste a la ronda y las delegaciones (ver «La sesión»).
 
@@ -389,16 +419,17 @@ Hoy los dos verificadores hacen el registro del órgano con la constitución, su
 
 ## El ejemplo
 
-Hay dos exportaciones del asunto A-1, una por variante del escenario, cada una con su registro del órgano. En las dos, M1 y M2 firman con passkey (ES256), M3 firma con certificado, y M2 levanta el acta y M1 la visa.
+Hay tres exportaciones del asunto A-1, una por variante del escenario, cada una con su registro del órgano. En las tres, M1 y M2 firman con passkey (ES256), M3 firma con certificado, y M2 levanta el acta y M1 la visa.
 - `ejemplos/v1-a1.json`, la variante V1: por escrito y sin oposición. Tiene 12 entradas y 4 sellos.
 - `ejemplos/v2-a1.json`, la variante V2 (D23): M2 se opone, el procedimiento escrito termina y el asunto pasa a sesión. M1, que tiene el cargo que convoca, convoca una sesión telemática. Asisten M1 y M2, y M3 no: el quórum es de 2 de 3. Tiene 14 entradas y 5 sellos; el fin del procedimiento escrito también se sella.
-- `ejemplos/v1-organo.json` y `ejemplos/v2-organo.json`, el registro del órgano de cada variante: la constitución el día antes, firmada por los tres y con la clave de la instancia, y el asunto A-1 abierto después de su apertura y cerrado después de su último sello. Tiene 3 entradas y 3 sellos. Cada variante tiene el suyo porque las dos son el mismo asunto A-1 con aperturas distintas.
-- `ejemplos/v1-a1-recibos.json` y `ejemplos/v2-a1-recibos.json`, los recibos ML-DSA-87 de cada variante: uno por cada acto firmado del asunto (6 en V1 y 9 en V2), con la fecha de su entrada más un segundo. Van juntos en un fichero; en uso real, cada miembro guarda los suyos.
+- `ejemplos/v3-a1.json`, la variante V3 (D25, D37): por escrito, como V1, con altas y bajas de credenciales. Antes de abrir el asunto, M3 da de alta una passkey, con la firma de M2, que tiene el cargo que da fe (`secretaria`): el censo de la apertura ya la lleva, y M3 vota con ella. Con el asunto abierto, M1 da de alta una passkey nueva, con la firma de M2, y da de baja la suya, por `sustitucion`, firmando con la nueva. Las dos van copiadas al asunto en entradas `credencial`, y M1 vota y visa el acta con la nueva. Tiene 14 entradas y 4 sellos.
+- `ejemplos/v1-organo.json`, `ejemplos/v2-organo.json` y `ejemplos/v3-organo.json`, el registro del órgano de cada variante: la constitución el día antes, firmada por los tres y con la clave de la instancia, y el asunto A-1 abierto después de su apertura y cerrado después de su último sello. En V1 y V2 tiene 3 entradas y 3 sellos. En V3 tiene además las dos altas y la baja: 6 entradas y 6 sellos. Cada variante tiene el suyo porque las tres son el mismo asunto A-1 con aperturas distintas.
+- `ejemplos/v1-a1-recibos.json`, `ejemplos/v2-a1-recibos.json` y `ejemplos/v3-a1-recibos.json`, los recibos ML-DSA-87 de cada variante: uno por cada acto firmado del asunto (6 en V1, 9 en V2 y 6 en V3), con la fecha de su entrada más un segundo. Las entradas `credencial` las escribe la capa y no tienen recibo. Van juntos en un fichero; en uso real, cada miembro guarda los suyos.
 
 ```bash
 pip install cryptography==50.0.2 dilithium-py==1.5.1   # y el programa openssl
-python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los dos ejemplos con su registro del órgano y sus recibos
-python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 19 manipulaciones; todas se detectan
+python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los tres ejemplos con su registro del órgano y sus recibos
+python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 23 manipulaciones; todas se detectan
 python3 docs/registro/ejemplos/registro_ejemplo.py generar     # los regenera, igual byte a byte
 ```
 
@@ -413,6 +444,12 @@ python3 docs/registro/ejemplos/registro_ejemplo.py generar     # los regenera, i
 Dos casos son de los recibos y van con su registro del órgano y sus recibos:
 - un recibo de otra historia: el servidor da a M3 un recibo de su voto, bien firmado, con una cabeza que no es la del registro que exporta;
 - un recibo alterado: M2 cambia el número de entrada del recibo de su oposición para acusar al servidor, y la firma deja de valer.
+
+Cuatro casos salen de V3, las altas y bajas de credenciales (D37):
+- una credencial colada sin alta: el servidor quita del registro del órgano el alta y la baja de M1 para que nadie las vea, y rehace su cadena y sus sellos. El asunto tiene una passkey de M1 que el registro del órgano no da de alta (paso 9);
+- un voto con una credencial dada de baja: el servidor acepta un voto de M1 firmado con la passkey que M1 ya dio de baja (paso 4);
+- un alta sin quien da fe: la firma M3, que no tiene el cargo de `credenciales.da_fe` (paso 4, en la copia del asunto);
+- una baja ocultada al asunto: el servidor guarda la baja en el registro del órgano pero no la copia al asunto, y la passkey dada de baja sigue votando en él (paso 9). Va con el registro del órgano, que cierra el asunto: sin el cierre, sería un aviso.
 
 Los demás van sin registro del órgano. Cada vector dice también su nivel:
 - **nivel 1**: lo detecta la integridad. El script y el verificador en Rust dan el mismo primer fallo;
@@ -439,7 +476,7 @@ node --test crates/wasm/tests/node.mjs
 ```
 
 La prueba de Node carga el mismo pegamento que el navegador (`wasm-bindgen --target web`). Comprueba tres cosas:
-- los dos ejemplos, sin y con su registro del órgano y sus recibos, y las 19 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
+- los tres ejemplos, sin y con su registro del órgano y sus recibos, y las 23 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
 - la huella de cada acto firmado con passkey es el `challenge` que escribió el script de Python;
 - una entrada que no vale da un error de JavaScript, no un pánico.
 
@@ -452,26 +489,27 @@ La aleatoriedad que piden las dependencias del esquema la da `crypto.getRandomVa
 - Los sellos no tienen prueba: el ejemplo no envía nada a servicios públicos. El verificador lo avisa.
 - La firma con certificado es CMS sin atributos firmados (para que sea reproducible), no CAdES-B. La AC de prueba hace de lista de confianza.
 - Las aserciones WebAuthn están construidas por el script, no por un navegador. Siguen el formato de la especificación.
-- El registro del órgano solo tiene la constitución, con la clave de la instancia, y el asunto. No tiene altas ni bajas de credenciales, cambios de composición ni rotación de la clave: ningún verificador hace todavía la entrada `credencial` (D25).
+- El registro del órgano tiene la constitución, con la clave de la instancia, las altas y bajas de credenciales de V3 y el asunto. No tiene cambios de composición ni rotación de la clave: ningún verificador los hace todavía.
+- El script no tiene un lector de YAML. El cargo que da fe lo saca de las reglas con una expresión que solo entiende la forma `da_fe: { cargo: … }`; el verificador en Rust las lee con el motor de reglas.
 - La clave de la instancia sale de una semilla publicada, y los recibos se firman sin aleatoriedad (rnd = 0 en FIPS 204) para que salgan igual byte a byte. En producción, la instancia firma con aleatoriedad (D32).
 - No usa la retirada ni la delegación: la Junta del escenario no admite la delegación. Las prueban los tests del verificador y los casos del motor.
 - El script no valida el YAML contra el esquema (paso 3); el verificador en Rust sí. Ninguno de los dos comprueba que quien levanta y quien visa el acta tengan el cargo que piden las reglas (R9). El script no lee las pruebas de sello (paso 8); el verificador en Rust las comprueba sin conexión, sin la cabecera del bloque. El script no tiene nivel 2; para él están los casos de [`casos/resultado.json`](../modelo-de-reglas/casos/resultado.json) y [`casos/plazos.json`](../modelo-de-reglas/casos/plazos.json).
 
-Son los **vectores de test** de cualquier implementación: tiene que verificar los dos ficheros y detectar las mismas manipulaciones.
+Son los **vectores de test** de cualquier implementación: tiene que verificar los tres ficheros y detectar las mismas manipulaciones.
 
 ## Lo que queda del stack (#6)
 
 Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y valida la configuración, calcula el resultado (D22) y comprueba los plazos, la sesión en el registro (D23), el verificador de niveles 1 y 2 en Rust, y el verificador y la huella del acto en WebAssembly. Queda:
 - el servidor (D24): el adaptador de deliberación, los avisos y la autenticación. Empezado en `crates/servidor`:
-  - el almacenamiento con SQLite y con PostgreSQL, que carga los dos ejemplos y los exporta iguales, y borra un contenido sin romper la cadena;
+  - el almacenamiento con SQLite y con PostgreSQL, que carga los ejemplos V1 y V2 y los exporta iguales, y borra un contenido sin romper la cadena;
   - la configuración de la instancia, con los plazos de conservación (D19) y los algoritmos que acepta (D21);
-  - la API (D26): recibe un acto firmado, lo comprueba con el verificador antes de guardarlo, devuelve su recibo firmado con la clave de la instancia (D17) y sirve la exportación. Los actos firmados de los dos ejemplos entran todos por ella;
+  - la API (D26): recibe un acto firmado, lo comprueba con el verificador antes de guardarlo, devuelve su recibo firmado con la clave de la instancia (D17) y sirve la exportación. Los actos firmados de los ejemplos V1 y V2 entran todos por ella;
   - la capa (D27): por escrito, abre la votación, la cierra con el resultado del motor, escribe el acta y sella cada fase según el calendario, y cada entrada pasa antes por el verificador. La versión de la propuesta llega por una ruta local. Un asunto de prueba con passkeys recorre todo el procedimiento escrito en los tests, y su exportación y su acta pasan el verificador;
   - el sellado (D29): con `sellado: opentimestamps`, una tarea fuera del cerrojo de escritura envía `c` a los calendarios, guarda la prueba pendiente y pregunta por su confirmación. Cada prueba pasa por el verificador antes de guardarse. Los tests usan un calendario falso y no salen a la red. Una prueba real, confirmada en Bitcoin, está entre los vectores del paso 8;
   - la sesión (D23, D28): el fin del procedimiento escrito por oposición, y la votación en sesión que abre y cierra quien preside;
   - una instancia local con el reloj real (`crates/servidor/tests/instancia_local.rs`): el programa `votaciones-servidor`, con reglas de plazos de un minuto, lleva un asunto por escrito de principio a fin por HTTP sin que nadie mueva el reloj, y su exportación pasa `votaciones-verificar`. El CI la ejecuta;
 - lo que pide el [modelo de amenazas](../modelo-de-amenazas.md), §5: una interfaz que se pueda verificar y los avisos. La credencial nueva en un asunto ya abierto está decidida (D25), y se implementa con el registro del órgano; dónde se guardan los nonces y la clave, también (D24);
-- en el ejemplo y en el verificador, del registro del órgano: las altas y bajas de credenciales con su entrada `credencial` (D25) y la rotación de la clave de la instancia. La constitución con la clave de la instancia, los asuntos, los recibos ML-DSA-87 y los pasos 9 a 11 ya están. El servidor lleva el registro del órgano (D33) y firma los recibos con `aws-lc-rs` (D32); la página que firma constituye el órgano, abre desde su registro y guarda los recibos, y la de verificación los comprueba;
+- en el ejemplo y en el verificador, del registro del órgano: los cambios de composición y la rotación de la clave de la instancia. La constitución con la clave de la instancia, las altas y bajas de credenciales con su entrada `credencial` (D25, D37), los asuntos, los recibos ML-DSA-87 y los pasos 9 a 11 ya están. En el servidor y en la página que firma faltan las altas y bajas: escribirlas y copiarlas a cada asunto abierto; El servidor lleva el registro del órgano (D33) y firma los recibos con `aws-lc-rs` (D32); la página que firma constituye el órgano, abre desde su registro y guarda los recibos, y la de verificación los comprueba;
 - en el verificador:
   - la firma CAdES-B, con atributos firmados, que es la de producción;
   - EdDSA y ML-DSA en las passkeys;
