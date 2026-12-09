@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use votaciones_registro::formato::sha256_hex;
-use votaciones_servidor::api::{Estado, avanzar_todos, completar_sellos, rutas};
+use votaciones_servidor::api::{Estado, avanzar_todos, borrar_vencidos, completar_sellos, rutas};
 use votaciones_servidor::config::{Almacenamiento, Sellado};
 use votaciones_servidor::interfaz::{self, Pagina};
 use votaciones_servidor::sellador::{Http, OpenTimestamps};
@@ -165,6 +165,18 @@ async fn servir<A: Almacen + 'static, S: Sellador + 'static>(
             cada.tick().await;
             avanzar_todos(&del_reloj).await;
             completar_sellos(&del_reloj).await;
+        }
+    });
+    // El borrado por plazos (D19, D39), al arrancar y después cada hora.
+    let del_borrado = Arc::clone(&estado);
+    tokio::spawn(async move {
+        let mut cada = tokio::time::interval(std::time::Duration::from_secs(3600));
+        loop {
+            cada.tick().await;
+            let borradas = borrar_vencidos(&del_borrado).await;
+            if borradas > 0 {
+                eprintln!("votaciones-servidor: conservación: {borradas} contenidos borrados por su plazo");
+            }
         }
     });
     let mut app = rutas(estado);

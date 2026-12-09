@@ -42,6 +42,7 @@
 //! Los errores son `{"error": "…"}`, y un acto que el verificador rechazaría
 //! lleva además `"fallos"`.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use axum::Router;
@@ -693,6 +694,34 @@ pub(crate) fn error(estado: StatusCode, mensaje: &str) -> Response {
 pub(crate) fn interno(detalle: &str) -> Response {
     eprintln!("votaciones-servidor: {detalle}");
     error(StatusCode::INTERNAL_SERVER_ERROR, "error interno del servidor")
+}
+
+/// Borra el contenido de lo que ha vencido su plazo de conservación (D19, R17)
+/// en los asuntos cerrados de cada órgano (D39). Lo llama una tarea cada hora.
+/// Devuelve cuántas entradas ha borrado.
+pub async fn borrar_vencidos<A: Almacen, S: Sellador>(estado: &Estado<A, S>) -> usize {
+    let mut cerrados = BTreeSet::new();
+    for organo in estado.config.organos.iter().map(|o| o.id.clone()) {
+        match registro_organo::cerrados(&estado.almacen, &organo).await {
+            Ok(asuntos) => cerrados.extend(asuntos.into_iter().map(|a| (organo.clone(), a))),
+            Err(e) => eprintln!("votaciones-servidor: {organo}: {e}"),
+        }
+    }
+    let _turno = estado.escritura.lock().await;
+    let ahora = match (estado.reloj)() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("votaciones-servidor: {e}");
+            return 0;
+        }
+    };
+    match almacen::borrar_vencidos(&estado.almacen, ahora, &estado.config.conservacion, &cerrados).await {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("votaciones-servidor: conservación: {e}");
+            0
+        }
+    }
 }
 
 /// Completa las pruebas de los sellos de todos los asuntos (D29): las envía a

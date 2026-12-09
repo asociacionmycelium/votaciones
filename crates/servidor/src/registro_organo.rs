@@ -696,6 +696,17 @@ fn siguiente_copia(registro: &Value, asunto: &str, exportacion: &Value) -> Optio
     })
 }
 
+/// Los asuntos que el registro del órgano da por cerrados: los de sus
+/// entradas `asunto_cerrado` (D15). Sin registro, ninguno.
+pub async fn cerrados<A: Almacen>(almacen: &A, organo: &str) -> Result<Vec<String>, Rechazo> {
+    let Some(registro) = registro(almacen, organo).await? else {
+        return Ok(vec![]);
+    };
+    Ok(entradas_del_tipo(&registro, "asunto_cerrado")
+        .filter_map(|c| c.get("asunto").and_then(Value::as_str).map(str::to_string))
+        .collect())
+}
+
 /// Los asuntos del órgano que han terminado y no tienen todavía su
 /// `asunto_cerrado` en el registro del órgano. Un alta o una baja no se
 /// escribe mientras haya alguno: les faltaría la copia, y ya no se puede

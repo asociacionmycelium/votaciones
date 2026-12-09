@@ -12,6 +12,7 @@
 //! que no corresponde a su contenido o una fecha anterior a la de la entrada
 //! previa.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 
 use serde_json::{Map, Value, json};
@@ -319,9 +320,27 @@ pub async fn importar<A: Almacen>(almacen: &A, exportacion: &Value) -> Resultado
 
 /// Borra el contenido de las entradas cuyo plazo de conservación ha vencido
 /// en `ahora` (segundos desde 1970). Devuelve cuántas ha borrado.
-pub async fn borrar_vencidos<A: Almacen>(almacen: &A, ahora: i64, conservacion: &Conservacion) -> Resultado<usize> {
+///
+/// Solo toca los asuntos de `cerrados`, cada uno con su órgano (D39): el
+/// contenido de un asunto abierto lo necesita la capa, y el del registro del
+/// órgano, la composición vigente. Nunca borra en el registro del órgano ni
+/// la apertura de un asunto, sin la que el asunto no se puede verificar.
+pub async fn borrar_vencidos<A: Almacen>(
+    almacen: &A,
+    ahora: i64,
+    conservacion: &Conservacion,
+    cerrados: &BTreeSet<(String, String)>,
+) -> Resultado<usize> {
     let mut borradas = 0;
     for e in almacen.con_contenido().await? {
+        let Some(asunto) = &e.asunto else {
+            continue;
+        };
+        // La apertura da el censo y las reglas con las que se verifica todo el
+        // asunto: sin ella, el asunto no se puede verificar (D39).
+        if e.tipo == "apertura" || !cerrados.contains(&(e.organo.clone(), asunto.clone())) {
+            continue;
+        }
         let categoria = Categoria::de_tipo(&e.tipo)
             .ok_or_else(|| Error::Cadena(format!("tipo de entrada desconocido: {}", e.tipo)))?;
         let Plazo::Segundos(plazo) = conservacion.plazo(categoria) else {

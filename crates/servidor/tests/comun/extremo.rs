@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 use votaciones_registro::Informe;
 use votaciones_registro::formato::{hash_entrada, sha256_hex};
 use votaciones_reglas::{fecha_rfc3339, fecha_unix};
-use votaciones_servidor::api::{Estado, avanzar_todos, rutas};
+use votaciones_servidor::api::{Estado, avanzar_todos, borrar_vencidos, rutas};
+use votaciones_servidor::config::Conservacion;
 use votaciones_servidor::{Almacen, Config, Sellador, SinPrueba, avanzar};
 
 use super::cliente::{ASUNTO, Cliente, OPERADOR, ORGANO, Transporte, fases};
@@ -206,6 +207,66 @@ pub async fn extremo_a_extremo<A: Almacen + 'static>(almacen: A) {
     // La capa no vuelve a escribir en él.
     p.a_las(30 * DIA);
     assert_eq!(p.avanzar().await, 0);
+}
+
+/// El borrado por plazos (D19, D39): con todos los plazos vencidos, un asunto
+/// abierto no se toca.
+pub async fn borrado_por_plazos<A: Almacen + 'static>(almacen: A) {
+    let mut config = config();
+    let plazos = [("deliberacion", "P1D"), ("actos", "P1D"), ("capa", "P1D")]
+        .into_iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+    config.conservacion = Conservacion::desde(&plazos).unwrap();
+    let p = Prueba::con_config(almacen, config);
+    let (codigo, cuerpo) = p.abrir().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    // Dos días después de la apertura: vencida, pero el asunto sigue abierto.
+    p.a_las(2 * DIA);
+    assert_eq!(borrar_vencidos(&p.estado).await, 0);
+    assert!(!p.exportacion().await["entradas"][0]["contenido"].is_null());
+}
+
+/// Cerrado el asunto, se borran sus contenidos salvo la apertura, el registro
+/// del órgano se queda entero, y la cadena sigue verificando con el aviso de
+/// lo borrado.
+pub async fn borrado_por_plazos_cerrado<A: Almacen + 'static>(almacen: A) {
+    let mut config = config();
+    let plazos = [("deliberacion", "P1D"), ("actos", "P1D"), ("capa", "P1D")]
+        .into_iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+    config.conservacion = Conservacion::desde(&plazos).unwrap();
+    let p = Prueba::con_config(almacen, config);
+    let (_, acta) = procedimiento_escrito(&p).await;
+    let organo_antes = p.registro_del_organo().await.unwrap();
+    p.a_las(60 * DIA);
+    let entradas = p.exportacion().await["entradas"].as_array().unwrap().len();
+    assert_eq!(borrar_vencidos(&p.estado).await, entradas - 1);
+    // Queda solo la apertura, sin la que el asunto no se verifica.
+    let exp = p.exportacion().await;
+    let lista = exp["entradas"].as_array().unwrap();
+    assert!(!lista[0]["contenido"].is_null());
+    assert!(
+        lista[1..]
+            .iter()
+            .all(|e| e["contenido"].is_null() && e["nonce"].is_null())
+    );
+    // El registro del órgano se queda entero: lo necesita la composición.
+    assert_eq!(p.registro_del_organo().await.unwrap(), organo_antes);
+    // La segunda vez no queda nada que borrar.
+    assert_eq!(borrar_vencidos(&p.estado).await, 0);
+    let informe = p.verificar(&exp, None).await;
+    assert!(informe.fallos.is_empty(), "fallos: {:#?}", informe.fallos);
+    // Con el contenido de la entrada del acta borrado, el acta ya no se puede
+    // cotejar con el registro.
+    let con_acta = p.verificar(&exp, Some(&acta)).await;
+    assert_eq!(con_acta.fallos, ["el acta no es la del registro"]);
+    assert!(
+        informe.avisos.iter().any(|a| a.contains("borrad")),
+        "avisos: {:#?}",
+        informe.avisos
+    );
 }
 
 /// Un órgano sin constituir (D33): no se abre ningún asunto, cite o no un

@@ -165,6 +165,18 @@ async fn extremo_a_extremo() {
 }
 
 #[tokio::test]
+async fn borrado_por_plazos() {
+    let dir = Directorio::nuevo();
+    comun::extremo::borrado_por_plazos(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn borrado_por_plazos_cerrado() {
+    let dir = Directorio::nuevo();
+    comun::extremo::borrado_por_plazos_cerrado(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn empate_repite_la_votacion() {
     let dir = Directorio::nuevo();
     comun::extremo::empate_repite_la_votacion(dir.sqlite()).await;

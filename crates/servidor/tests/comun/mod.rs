@@ -9,7 +9,7 @@ pub mod passkey;
 pub mod sellado;
 pub mod sesiones;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -212,8 +212,18 @@ pub async fn borrar_vencidos_por_categoria<A: Almacen>(almacen: &A) {
         .collect();
     let conservacion = Conservacion::desde(&plazos).unwrap();
     let ahora = votaciones_reglas::fecha_unix("2026-03-04T10:00:00Z").unwrap();
+    // Un asunto que no está entre los cerrados no se toca (D39).
+    let ninguno = BTreeSet::new();
+    assert_eq!(
+        borrar_vencidos(almacen, ahora, &conservacion, &ninguno).await.unwrap(),
+        0
+    );
+    let cerrados = BTreeSet::from([("junta_de_prueba".to_string(), "A-1".to_string())]);
     // Vencen las entradas 1 y 2 (deliberación de hace un día o más); la 3 no.
-    assert_eq!(borrar_vencidos(almacen, ahora, &conservacion).await.unwrap(), 2);
+    assert_eq!(
+        borrar_vencidos(almacen, ahora, &conservacion, &cerrados).await.unwrap(),
+        2
+    );
     let quedan = |v: &Value| -> Vec<i64> {
         entradas(v)
             .iter()
@@ -225,10 +235,16 @@ pub async fn borrar_vencidos_por_categoria<A: Almacen>(almacen: &A) {
     assert_eq!(quedan(&v), vec![0, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     // Mucho después: la deliberación y la capa; los actos, nunca.
     let lejos = votaciones_reglas::fecha_unix("2030-01-01T00:00:00Z").unwrap();
-    assert_eq!(borrar_vencidos(almacen, lejos, &conservacion).await.unwrap(), 4);
+    assert_eq!(
+        borrar_vencidos(almacen, lejos, &conservacion, &cerrados).await.unwrap(),
+        4
+    );
     let v = almacen.exportar("junta_de_prueba", Some("A-1")).await.unwrap();
     assert_eq!(quedan(&v), vec![0, 5, 6, 7, 10, 11]);
-    assert_eq!(borrar_vencidos(almacen, lejos, &conservacion).await.unwrap(), 0);
+    assert_eq!(
+        borrar_vencidos(almacen, lejos, &conservacion, &cerrados).await.unwrap(),
+        0
+    );
 }
 
 /// 5. Lo que rompería la cadena se rechaza.
