@@ -6,7 +6,9 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 use votaciones_registro::formato::de_b64u;
-use votaciones_wasm::{hash_de_entrada, huella_del_acto, reto_de_sesion_b64u, verificar_exportacion};
+use votaciones_wasm::{
+    hash_de_entrada, huella_del_acto, reto_de_sesion_b64u, verificar_exportacion, verificar_registro_organo,
+};
 
 fn ejemplos() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/registro/ejemplos")
@@ -94,4 +96,23 @@ fn el_reto_de_sesion_tiene_su_propia_etiqueta() {
     );
     assert!(reto_de_sesion_b64u("no es base64url!").is_err());
     assert!(reto_de_sesion_b64u("AAEC").is_err());
+}
+
+#[test]
+fn verifica_el_registro_del_organo_solo() {
+    // V3: el alta de M3 y la sustitución de M1, con la Secretaría dando fe (D37).
+    let confianza = String::from_utf8(leer("confianza-de-prueba.json")).unwrap();
+    let informe = verificar_registro_organo(&leer("v3-organo.json"), Some(&confianza), Some("secretaria")).unwrap();
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    let sin_cargo = |i: &votaciones_registro::Informe| i.avisos.iter().any(|a| a.contains("cargo que da fe"));
+    assert!(!sin_cargo(&informe), "{:#?}", informe.avisos);
+    // Sin el cargo, se comprueban las firmas y se avisa.
+    let informe = verificar_registro_organo(&leer("v3-organo.json"), Some(&confianza), None).unwrap();
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    assert!(sin_cargo(&informe), "{:#?}", informe.avisos);
+    // Un alta que no firma quien da fe no vale.
+    let manipulado = leer("manipulaciones/22-v3-alta-sin-quien-da-fe-organo.json");
+    let informe = verificar_registro_organo(&manipulado, Some(&confianza), Some("secretaria")).unwrap();
+    assert!(!informe.verifica());
+    assert!(verificar_registro_organo(&leer("v3-organo.json"), Some("{}"), None).is_err());
 }

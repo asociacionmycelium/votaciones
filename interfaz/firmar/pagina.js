@@ -16,15 +16,25 @@
 // no está abierto, arma la apertura con un formulario: cita el registro del
 // órgano, y el censo es su composición.
 //
+// Con el órgano constituido, prepara el alta y la baja de una passkey (D37,
+// D38). Viajan como un paquete `{acto, firmas}` que se copia y se pega entre
+// quienes firman, y lo envía un miembro que ha entrado. Quien ha perdido su
+// única passkey firma su alta con la nueva sin entrar: solo firma, no envía.
+//
 // interfaz/ensamblar.py quita las líneas de import y junta este fichero con el
 // pegamento de wasm-bindgen, verificar/verificacion.js y firma.js en un solo
 // módulo.
-import { initSync, verificar, huellaActo, hashEntrada, retoDeSesion } from "votaciones-wasm";
+import { initSync, verificar, verificarOrgano, huellaActo, hashEntrada, retoDeSesion } from "votaciones-wasm";
 import { bytesDeBase64, informeDe, sha256Hex } from "../verificar/verificacion.js";
 import {
   ACTOS_DE_MIEMBRO,
+  MOTIVOS_DE_BAJA,
+  NOMBRES_DE_MOTIVO,
   NOMBRES_DE_OPCION,
+  NOMBRES_DE_PAPEL,
   OPCIONES_DE_VOTO,
+  actoDeAlta,
+  actoDeBaja,
   anadirRecibo,
   aperturaDe,
   aperturaDesdeFormulario,
@@ -39,17 +49,24 @@ import {
   fechaDeActo,
   ficheroDeRecibos,
   firmaDe,
+  firmanteDe,
   huellaDe,
   instanciaDe,
   leerEnvioDeAlta,
+  leerPaquete,
   mensajeDePasskey,
   mensajeDeRechazo,
+  nombreDePasskey,
   novedadesDelRegistro,
+  papelesPosibles,
+  papelesQueFaltan,
   passkeysDe,
+  passkeysEnElAsunto,
   peticionDeAlta,
   peticionDeEntrada,
   peticionDeFirma,
   plazosMinimosDe,
+  ponerFirma,
   recordarPasskey,
   resumenDeActo,
   textoDeVersion,
@@ -62,6 +79,8 @@ import {
  * @typedef {import("./firma.js").ActoDeMiembro} ActoDeMiembro
  * @typedef {import("./firma.js").InfoOrgano} InfoOrgano
  * @typedef {import("./firma.js").PasskeyRecordada} PasskeyRecordada
+ * @typedef {import("./firma.js").Paquete} Paquete
+ * @typedef {import("./firma.js").Papel} Papel
  * @typedef {{ credencial: string, operador: boolean, organos: { organo: string, miembro: string, constituido: boolean }[] }} Sesion
  */
 
@@ -99,11 +118,14 @@ let organoActual = null;
 let constitucionActual = null;
 /**
  * Lo que se va a firmar: un acto del asunto, la firma de un miembro sobre el
- * borrador de la constitución, o el borrador mismo, que se sube sin firma.
- * @typedef {"acto" | "constitucion" | "borrador"} Accion
- * @type {{ accion: Accion, acto: Json, miembro: string, huella: HuellaDeActo, rpId: string, origen: string, passkeys: string[] } | null}
+ * borrador de la constitución, el borrador mismo, que se sube sin firma, o
+ * una firma del alta o la baja de una passkey (`papel`).
+ * @typedef {"acto" | "constitucion" | "borrador" | "credencial"} Accion
+ * @type {{ accion: Accion, acto: Json, miembro: string, huella: HuellaDeActo, rpId: string, origen: string, passkeys: string[], papel?: Papel | undefined } | null}
  */
 let preparado = null;
+/** El alta o la baja de una passkey que se está firmando (D37, D38). @type {Paquete | null} */
+let paqueteActual = null;
 /** Los recibos, si el navegador no deja guardarlos. @type {Json[]} */
 let recibosEnMemoria = [];
 
@@ -228,6 +250,7 @@ async function recargar() {
   pintarConstitucion();
   pintarAsunto();
   pintarTipos();
+  pintarPasskeys();
 }
 
 // ---------------------------------------------------------------------------
@@ -282,7 +305,7 @@ function pintarPasskeysParaEntrar() {
 
 /** Esconde lo que no se puede ver sin sesión. */
 function esconderSinSesion() {
-  for (const id of ["asunto", "constituir", "ir", "abrir", "propuesta", "preparar", "revisar", "descargas", "novedades"]) {
+  for (const id of ["asunto", "constituir", "ir", "abrir", "propuesta", "preparar", "revisar", "descargas", "novedades", "passkeys"]) {
     elementoFirma(id, HTMLElement).hidden = true;
   }
 }
@@ -636,17 +659,25 @@ async function pintarDetalle() {
  * @param {Json} referencia la apertura del asunto, o la constitución
  * @param {Accion} [accion]
  * @param {string} [miembro] quien firma; en un acto del asunto, el del acto
+ * @param {{ passkeys: string[], papel: Papel }} [credencial] en un alta o una baja, con qué passkeys y en qué papel
  */
-function mostrarParaFirmar(acto, referencia, accion = "acto", miembro = acto.miembro) {
+function mostrarParaFirmar(acto, referencia, accion = "acto", miembro = acto.miembro, credencial = undefined) {
   const { origen, rpId } = instanciaDe(referencia);
   if (origen !== location.origin) {
     throw new Error(`el acto es para la instancia ${origen} y esta página está en ${location.origin}: la firma no valdría`);
   }
   const huella = huellaDe(nucleoFirma, acto);
-  const passkeys = accion === "borrador" ? [] : passkeysDe(referencia, miembro);
-  preparado = { accion, acto, miembro, huella, rpId, origen, passkeys };
+  // En un asunto abierto, valen las passkeys del censo con las altas y bajas
+  // copiadas después (D25); al abrirlo, las del censo de la apertura.
+  const enElAsunto = accion === "acto" && exportacionActual && referencia !== acto;
+  const passkeys =
+    accion === "borrador"
+      ? []
+      : (credencial?.passkeys ?? (enElAsunto ? passkeysEnElAsunto(exportacionActual, miembro) : passkeysDe(referencia, miembro)));
+  preparado = { accion, acto, miembro, huella, rpId, origen, passkeys, papel: credencial?.papel };
   elementoFirma("resumen-acto", HTMLElement).replaceChildren(
     ...(accion === "constitucion" ? [crear("p", `Firmas como ${miembro}.`)] : []),
+    ...(credencial ? [crear("p", `Firmas ${NOMBRES_DE_PAPEL[credencial.papel]} (${miembro}).`)] : []),
     ...resumenDeActo(acto).map((l) => crear("p", l)),
   );
   elementoFirma("acto-json", HTMLElement).textContent = JSON.stringify(acto, null, 2);
@@ -1008,6 +1039,10 @@ async function firmar() {
   }
   if (!(credencial instanceof PublicKeyCredential)) throw new Error("la passkey no ha respondido");
   const firma = firmaDe(/** @type {any} */ (credencial), huella, origen);
+  if (accion === "credencial") {
+    firmaDelPaquete(firma);
+    return;
+  }
   avisar("Enviando la firma…");
   const constitucion = accion === "constitucion";
   const respuesta = await api(constitucion ? rutaOrgano("constitucion/firmas") : rutaApi("actos"), {
@@ -1078,6 +1113,294 @@ async function comprobarRegistro(huella, recibo, guardado, errorRecibo) {
   pintarTipos();
   // Ningún acto queda elegido: se esconden sus detalles y la revisión.
   await pintarDetalle();
+}
+
+// ---------------------------------------------------------------------------
+// El alta y la baja de una passkey (D37, D38).
+
+/**
+ * La instancia a la que queda atada la firma de un alta o una baja: la que
+ * dice la instancia o, sin sesión, la de esta página. El verificador la
+ * comprueba con la de la constitución.
+ */
+function instanciaDeLaPagina() {
+  return organoActual
+    ? { instancia: organoActual.info.instancia }
+    : { instancia: { origen: location.origin, rp_id: location.hostname } };
+}
+
+/** Las passkeys de quien ha entrado y lo que puede hacer con las del órgano. */
+function pintarPasskeys() {
+  const info = organoActual?.info ?? null;
+  const pos = info?.registro_organo ?? null;
+  const yo = miMiembro();
+  const seccion = elementoFirma("passkeys", HTMLElement);
+  seccion.hidden = !pos || !yo;
+  if (!info || !pos || !yo) return;
+  const cargo = info.reglas.credenciales.da_fe;
+  const daFe = pos.composicion.find((m) => m.miembro === yo)?.cargo === cargo;
+  elementoFirma("passkeys-da-fe", HTMLElement).textContent = `el cargo «${cargo}»`;
+  const mias = pos.composicion.find((m) => m.miembro === yo)?.credenciales ?? [];
+  elementoFirma("passkeys-mias", HTMLElement).textContent = `Tus passkeys activas en el órgano: ${mias
+    .map((c) => `${nombreDePasskey(c)}${c.id === sesionActual?.credencial ? " (con la que has entrado)" : ""}`)
+    .join(", ")}.${daFe ? ` Tienes el cargo «${cargo}»: das fe de las altas y bajas.` : ""}`;
+  elementoFirma("passkeys-otro", HTMLElement).hidden = !daFe;
+  // Quien da fe da de baja la de cualquiera; los demás, solo las suyas.
+  const quien = elementoFirma("baja-miembro", HTMLSelectElement);
+  const elegido = quien.value || yo;
+  const miembros = daFe ? pos.composicion.map((m) => m.miembro) : [yo];
+  quien.replaceChildren(
+    ...miembros.map((m) => {
+      const o = /** @type {HTMLOptionElement} */ (crear("option", m));
+      o.value = m;
+      return o;
+    }),
+  );
+  quien.value = miembros.includes(elegido) ? elegido : yo;
+  pintarPasskeysDeBaja();
+  const motivos = elementoFirma("baja-motivos", HTMLElement);
+  if (motivos.childElementCount === 0) {
+    motivos.replaceChildren(
+      ...MOTIVOS_DE_BAJA.map((m) => {
+        const etiqueta = crear("label");
+        const radio = /** @type {HTMLInputElement} */ (crear("input"));
+        radio.type = "radio";
+        radio.name = "motivo";
+        radio.value = m;
+        etiqueta.append(radio, ` ${NOMBRES_DE_MOTIVO[m]}`);
+        return etiqueta;
+      }),
+    );
+  }
+}
+
+/** Las passkeys activas del miembro elegido para la baja. */
+function pintarPasskeysDeBaja() {
+  const pos = organoActual?.info.registro_organo;
+  const miembro = elementoFirma("baja-miembro", HTMLSelectElement).value;
+  const suyas = pos?.composicion.find((m) => m.miembro === miembro)?.credenciales ?? [];
+  elementoFirma("baja-passkey", HTMLSelectElement).replaceChildren(
+    ...suyas.map((c) => {
+      const o = /** @type {HTMLOptionElement} */ (
+        crear("option", `${nombreDePasskey(c)}${c.id === sesionActual?.credencial ? " (con la que has entrado)" : ""}`)
+      );
+      o.value = String(c.id);
+      return o;
+    }),
+  );
+}
+
+/**
+ * Enseña el paquete: qué es, quién lo ha firmado, qué falta, en qué papel
+ * puede firmar quien está ante la página y si ya se puede enviar.
+ */
+function pintarPaquete() {
+  const seccion = elementoFirma("paquete", HTMLElement);
+  const paquete = paqueteActual;
+  seccion.hidden = !paquete;
+  if (!paquete) return;
+  const alta = paquete.acto.tipo === "alta_credencial";
+  elementoFirma("paquete-titulo", HTMLElement).textContent = alta ? "El alta de una passkey" : "La baja de una passkey";
+  elementoFirma("paquete-resumen", HTMLElement).replaceChildren(...resumenDeActo(paquete.acto).map((l) => crear("p", l)));
+  const faltan = papelesQueFaltan(paquete);
+  const firmado = paquete.firmas.map((f) => f.miembro);
+  const cargo = organoActual?.info.reglas.credenciales.da_fe;
+  const queFalta = (/** @type {Papel} */ p) =>
+    p === "titular_nueva"
+      ? `${paquete.acto.miembro}, con la passkey nueva`
+      : p === "da_fe"
+        ? `quien da fe${cargo ? ` (el cargo «${cargo}»)` : ""}`
+        : `${paquete.acto.miembro}, con otra passkey suya`;
+  elementoFirma("paquete-firmas", HTMLElement).textContent =
+    `Han firmado: ${firmado.length ? firmado.join(", ") : "nadie todavía"}. ` +
+    (faltan.length === 0
+      ? "Ya tiene todas las firmas."
+      : alta
+        ? `Falta: ${faltan.map(queFalta).join(" y ")}.`
+        : `Falta una firma: la de ${faltan.map(queFalta).join(" o la de ")}.`);
+  const posibles = papelesPosibles(paquete, organoActual?.info ?? null, miMiembro());
+  elementoFirma("paquete-firmar", HTMLElement).hidden = posibles.length === 0;
+  elementoFirma("paquete-papel", HTMLSelectElement).replaceChildren(
+    ...posibles.map((p) => {
+      const o = /** @type {HTMLOptionElement} */ (crear("option", NOMBRES_DE_PAPEL[p]));
+      o.value = p;
+      return o;
+    }),
+  );
+  const completo = faltan.length === 0;
+  const puedeEnviar = completo && Boolean(miMiembro());
+  elementoFirma("boton-paquete-enviar", HTMLButtonElement).hidden = !puedeEnviar;
+  elementoFirma("paquete-siguiente", HTMLElement).textContent = puedeEnviar
+    ? "Pulsa «Enviar a la instancia». Si prefieres que lo envíe otro miembro, cópialo y mándaselo."
+    : completo
+      ? "Cópialo y mándaselo a quien da fe, o a otro miembro que pueda entrar: lo envía un miembro que haya entrado con su passkey."
+      : posibles.length
+        ? "Firma tú, o cópialo y mándaselo a quien tiene que firmar."
+        : "Cópialo y mándaselo a quien tiene que firmar, por el canal que uséis.";
+  elementoFirma("paquete-json", HTMLElement).textContent = JSON.stringify(paquete, null, 2);
+}
+
+/**
+ * Empieza a firmar un paquete nuevo, en el papel que toca.
+ * @param {Paquete} paquete
+ * @param {Papel} [papel]
+ */
+function empezarPaquete(paquete, papel) {
+  paqueteActual = paquete;
+  elementoFirma("resultado", HTMLElement).hidden = true;
+  pintarPaquete();
+  if (papel) prepararFirmaDelPaquete(papel);
+  else elementoFirma("paquete", HTMLElement).scrollIntoView({ block: "start" });
+}
+
+/** Crea una passkey en este dispositivo y prepara su alta, firmada con ella. */
+async function anadirPasskey() {
+  const info = organoActual?.info;
+  const yo = miMiembro();
+  if (!info?.registro_organo || !yo) throw new Error("entra antes con tu passkey en un órgano constituido");
+  const aleatorio = globalThis.crypto.getRandomValues(new Uint8Array(64));
+  let alta;
+  try {
+    alta = await navigator.credentials.create({ publicKey: peticionDeAlta(info.instancia.rp_id, yo, aleatorio) });
+  } catch (e) {
+    throw new Error(mensajeDePasskey(e));
+  }
+  if (!(alta instanceof PublicKeyCredential)) throw new Error("no se ha creado la passkey");
+  const credencial = credencialDe(/** @type {any} */ (alta));
+  recordar({ id: alta.id, miembro: yo });
+  empezarPaquete({ acto: actoDeAlta(info, yo, credencial, new Date()), firmas: [] }, "titular_nueva");
+}
+
+/** Quien da fe prepara el alta de la passkey que le ha mandado un miembro. */
+function prepararAltaDeOtro() {
+  const info = organoActual?.info;
+  if (!info) throw new Error("entra antes con tu passkey");
+  const envio = leerEnvioDeAlta(elementoFirma("passkeys-envio", HTMLTextAreaElement).value);
+  if (!envio.miembro) throw new Error("falta el seudónimo: pega entero lo que da «Crear mi passkey»");
+  empezarPaquete({ acto: actoDeAlta(info, envio.miembro, envio.credencial, new Date()), firmas: [] });
+  avisar(`Alta preparada. Cópiala y mándasela a ${envio.miembro} para que la firme con su passkey nueva.`);
+}
+
+/** La baja de una passkey activa, que firma quien la prepara si puede. */
+function prepararBaja() {
+  const info = organoActual?.info;
+  if (!info) throw new Error("entra antes con tu passkey");
+  const miembro = elementoFirma("baja-miembro", HTMLSelectElement).value;
+  const id = elementoFirma("baja-passkey", HTMLSelectElement).value;
+  const motivo = radioElegido("motivo");
+  if (!motivo) throw new Error("elige por qué das de baja la passkey");
+  const paquete = { acto: actoDeBaja(info, miembro, id, motivo, new Date()), firmas: [] };
+  const [papel] = papelesPosibles(paquete, info, miMiembro());
+  if (!papel) throw new Error("no te queda otra passkey activa: la baja la firma quien da fe");
+  empezarPaquete(paquete, papel);
+}
+
+/** Lee lo que han mandado y enseña qué falta. */
+function leerPaquetePegado() {
+  const paquete = leerPaquete(elementoFirma("paquete-pegado", HTMLTextAreaElement).value, organo);
+  empezarPaquete(paquete);
+  const posibles = papelesPosibles(paquete, organoActual?.info ?? null, miMiembro());
+  avisar(
+    posibles.length
+      ? "Revisa el alta o la baja y, si está bien, prepara tu firma."
+      : papelesQueFaltan(paquete).length === 0
+        ? "Ya tiene todas las firmas."
+        : sesionActual
+          ? "Te faltan permisos para firmarlo: mira abajo quién tiene que firmar."
+          : "Sin entrar solo se firma un alta con la passkey nueva. Para lo demás, entra con tu passkey.",
+  );
+}
+
+/**
+ * Enseña el acto del paquete y su huella para firmarlo en un papel.
+ * @param {Papel} papel
+ */
+function prepararFirmaDelPaquete(papel) {
+  if (!paqueteActual) throw new Error("no hay ningún alta ni ninguna baja que firmar");
+  const { miembro, passkeys } = firmanteDe(paqueteActual, papel, organoActual?.info ?? null, miMiembro());
+  mostrarParaFirmar(paqueteActual.acto, instanciaDeLaPagina(), "credencial", miembro, { passkeys, papel });
+}
+
+/**
+ * La firma de la passkey va al paquete, en su sitio.
+ * @param {Json} firma
+ */
+function firmaDelPaquete(firma) {
+  if (!paqueteActual || !preparado?.papel) throw new Error("no hay ningún alta ni ninguna baja que firmar");
+  paqueteActual = ponerFirma(paqueteActual, preparado.papel, preparado.miembro, firma);
+  preparado = null;
+  elementoFirma("revisar", HTMLElement).hidden = true;
+  pintarPaquete();
+  const completo = papelesQueFaltan(paqueteActual).length === 0;
+  pintarResultado(true, "Firmado", [
+    completo
+      ? miMiembro()
+        ? "Tu firma está en el paquete y ya tiene todas. Pulsa «Enviar a la instancia»."
+        : "Tu firma está en el paquete y ya tiene todas. Cópialo y devuélveselo a quien da fe: lo envía un miembro que haya entrado."
+      : "Tu firma está en el paquete. Cópialo y mándaselo a quien tiene que firmar después.",
+  ]);
+  avisar(completo ? "Firmado: ya tiene todas las firmas." : "Firmado: falta otra firma.");
+  elementoFirma("paquete", HTMLElement).scrollIntoView({ block: "start" });
+}
+
+async function copiarPaquete() {
+  if (!paqueteActual) throw new Error("no hay nada que copiar");
+  await navigator.clipboard.writeText(JSON.stringify(paqueteActual, null, 2));
+  avisar("Copiado. Pégalo en el mensaje para quien tiene que firmar o enviar.");
+}
+
+/**
+ * Envía el paquete completo. Después lee otra vez el registro del órgano, lo
+ * verifica aquí con el cargo que da fe y busca el acto por su huella.
+ */
+async function enviarPaquete() {
+  if (!paqueteActual) throw new Error("no hay nada que enviar");
+  avisar("Enviando…");
+  const respuesta = await api(rutaOrgano("credenciales"), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(paqueteActual),
+  });
+  const cuerpo = await respuesta.json().catch(() => null);
+  if (!respuesta.ok) {
+    pintarRechazo(respuesta, cuerpo, "No registrado");
+    avisar("La instancia no ha registrado el alta ni la baja.");
+    return;
+  }
+  const { acto } = paqueteActual;
+  const huella = huellaDe(nucleoFirma, acto);
+  const cargo = organoActual?.info.reglas.credenciales.da_fe ?? null;
+  paqueteActual = null;
+  pintarPaquete();
+  avisar("Comprobando el registro del órgano…");
+  const registro = await leerRegistroOrgano();
+  if (!registro) throw new Error("la instancia ya no da el registro del órgano");
+  const i = verificarOrgano(registro.bytes, null, cargo);
+  const informe = { verifica: i.verifica, ok: [...i.ok], fallos: [...i.fallos] };
+  i.free();
+  const entrada = entradaConHuella(registro.json, nucleoFirma, huella.hex);
+  const alta = acto.tipo === "alta_credencial";
+  const bien = Boolean(entrada) && informe.verifica;
+  pintarResultado(bien, bien ? "Registrado" : "Revísalo", [
+    entrada
+      ? `El registro del órgano tiene ${alta ? "el alta" : "la baja"} en la entrada ${entrada.cabecera.n}, con la huella ${huella.hex}.`
+      : `El registro del órgano NO tiene ningún acto con la huella ${huella.hex}.`,
+    informe.verifica
+      ? `El verificador, aquí, da el registro del órgano por bueno: ${informe.ok.length} comprobaciones sin fallos.`
+      : `El verificador, aquí, encuentra fallos. El primero: ${informe.fallos[0]}`,
+    alta
+      ? `Desde ahora, la passkey ${nombreDePasskey(acto.credencial)} de ${acto.miembro} entra y firma. La instancia copia el alta a cada asunto abierto.`
+      : `Desde ahora, la passkey ${nombreDePasskey(acto.credencial)} de ${acto.miembro} ya no entra ni firma. La instancia copia la baja a cada asunto abierto.`,
+  ]);
+  avisar(bien ? `${alta ? "El alta" : "La baja"} está registrada y el registro del órgano verifica.` : "Algo no cuadra: descarga el registro del órgano y verifícalo.");
+  // Si se ha dado de baja la passkey con la que se entró, la sesión ya no vale.
+  try {
+    await recargar();
+  } catch {
+    sesionActual = await leerSesion();
+    pintarSesion();
+    if (!sesionActual) avisar("La passkey con la que habías entrado está dada de baja: entra con otra.");
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1210,6 +1533,14 @@ async function empezar() {
   alPulsar("boton-entrar", entrar);
   alPulsar("boton-salir", salir);
   alPulsar("boton-propuesta", enviarPropuesta);
+  alPulsar("boton-anadir-passkey", anadirPasskey);
+  alPulsar("boton-alta-otro", prepararAltaDeOtro);
+  alPulsar("boton-baja", prepararBaja);
+  alPulsar("boton-paquete-leer", leerPaquetePegado);
+  alPulsar("boton-paquete-firmar", () => prepararFirmaDelPaquete(/** @type {Papel} */ (elementoFirma("paquete-papel", HTMLSelectElement).value)));
+  alPulsar("boton-paquete-copiar", copiarPaquete);
+  alPulsar("boton-paquete-enviar", enviarPaquete);
+  elementoFirma("baja-miembro", HTMLSelectElement).addEventListener("change", pintarPasskeysDeBaja);
   alPulsar("boton-anadir-miembro", () => {
     if (!organoActual) return;
     elementoFirma("constituir-composicion", HTMLElement).append(filaDeMiembro(organoActual.info));

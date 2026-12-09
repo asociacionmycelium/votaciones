@@ -1,8 +1,11 @@
 //! El núcleo en WebAssembly para el navegador (D20).
 //!
-//! Exporta tres cosas:
+//! Exporta estas funciones:
 //! - `verificar`: el verificador de niveles 1 y 2, el mismo que el programa
 //!   `votaciones-verificar`, para una página de verificación sin conexión (R14);
+//! - `verificarOrgano`: el registro del órgano solo, sin un asunto, con el que
+//!   la página que firma comprueba un alta o una baja de credencial después de
+//!   enviarla (D37, D38);
 //! - `huellaActo`: la huella del acto que se va a firmar, que la interfaz
 //!   enseña y pasa como `challenge` a la passkey (A7);
 //! - `hashEntrada`: el hash de la cabecera de una entrada, con el que la
@@ -10,15 +13,15 @@
 //! - `retoDeSesion`: el `challenge` del inicio de sesión, con su propia
 //!   etiqueta para que nunca sea la huella de un acto (D34).
 //!
-//! Las funciones de Rust (`verificar_exportacion`, `huella_del_acto`,
-//! `hash_de_entrada`, `reto_de_sesion_b64u`) no
+//! Las funciones de Rust (`verificar_exportacion`, `verificar_registro_organo`,
+//! `huella_del_acto`, `hash_de_entrada`, `reto_de_sesion_b64u`) no
 //! dependen de JavaScript y se prueban en nativo. Los envoltorios de
 //! `#[wasm_bindgen]` solo convierten los tipos. Se construye con
 //! `crates/wasm/construir.sh` y se prueba en Node con `crates/wasm/tests/node.mjs`.
 
 use serde_json::Value;
 use votaciones_registro::formato::{b64u, de_b64u, hash_entrada, hex, huella_acto, reto_de_sesion};
-use votaciones_registro::{Aportado, Confianza, Informe, verificar_con};
+use votaciones_registro::{Aportado, Confianza, Informe, verificar_con, verificar_organo};
 use wasm_bindgen::prelude::*;
 
 /// La huella de un acto: en hexadecimal y como `challenge` de WebAuthn (base64url).
@@ -85,6 +88,26 @@ pub fn verificar_exportacion(
         &Aportado { acta, organo, recibos },
         &confianza,
     ))
+}
+
+/// Verifica solo la exportación del registro del órgano
+/// (`votaciones/v1/exportacion_organo`), sin un asunto: su cadena, sus sellos,
+/// la constitución y las altas y bajas de credenciales (D37).
+///
+/// `da_fe` es el cargo de `credenciales.da_fe` de las reglas del órgano; sin
+/// él, se comprueban las firmas y se avisa de que no se comprueba el cargo. Sin
+/// fichero de confianza no vale ninguna firma con certificado. Solo da error si
+/// el fichero de confianza no vale.
+pub fn verificar_registro_organo(
+    organo: &[u8],
+    confianza_json: Option<&str>,
+    da_fe: Option<&str>,
+) -> Result<Informe, String> {
+    let confianza = match confianza_json {
+        None => Confianza::vacia(),
+        Some(t) => Confianza::desde_json(t).map_err(|e| format!("confianza: {e}"))?,
+    };
+    Ok(verificar_organo(organo, &confianza, da_fe))
 }
 
 /// El informe del verificador, para JavaScript.
@@ -158,6 +181,19 @@ pub fn verificar_js(
     )
     .map(InformeJs)
     .map_err(|e| JsError::new(&e))
+}
+
+/// Verifica la exportación del registro del órgano sola, con el fichero de
+/// confianza y el cargo que da fe, si se dan.
+#[wasm_bindgen(js_name = verificarOrgano)]
+pub fn verificar_organo_js(
+    organo: &[u8],
+    confianza: Option<String>,
+    da_fe: Option<String>,
+) -> Result<InformeJs, JsError> {
+    verificar_registro_organo(organo, confianza.as_deref(), da_fe.as_deref())
+        .map(InformeJs)
+        .map_err(|e| JsError::new(&e))
 }
 
 /// La huella del acto que se va a firmar, dado en JSON.

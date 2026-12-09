@@ -11,6 +11,13 @@ import { dirname, join } from "node:path";
 
 import {
   ACTOS_DE_MIEMBRO,
+  actoDeAlta,
+  actoDeBaja,
+  firmanteDe,
+  leerPaquete,
+  papelesPosibles,
+  papelesQueFaltan,
+  ponerFirma,
   anadirRecibo,
   aperturaDe,
   aperturaDesdeFormulario,
@@ -36,6 +43,7 @@ import {
   huellaDe,
   instanciaDe,
   passkeysDe,
+  passkeysEnElAsunto,
   novedadesDelRegistro,
   peticionDeAlta,
   peticionDeEntrada,
@@ -451,10 +459,10 @@ test("lo nuevo en el registro del órgano desde la última visita (A8)", () => {
   // Un contenido borrado por su plazo, o un tipo que la página no conoce.
   const borrado = structuredClone(registro);
   borrado.entradas[1].contenido = null;
-  borrado.entradas[2].cabecera.tipo = "alta_credencial";
+  borrado.entradas[2].cabecera.tipo = "composicion";
   const [, abierto, otro] = novedadesDelRegistro(borrado, null).lineas;
   assert.match(abierto, /contenido borrado/);
-  assert.match(otro, /«alta_credencial»/);
+  assert.match(otro, /«composicion»/);
   assert.deepEqual(novedadesDelRegistro({}, null), { lineas: [], ultima: -1 });
 });
 
@@ -473,4 +481,147 @@ test("sin sesión o sin permiso, en palabras sencillas (D34)", () => {
   );
   assert.match(mensajeDeRechazo(403, { error: "sin permiso: la petición viene de otro sitio" }), /otro sitio/);
   assert.match(mensajeDeRechazo(403, { error: "sin permiso: solo los miembros del órgano junta" }), /no es de un miembro/);
+});
+
+/**
+ * Lo que daría `GET /v1/organos/junta_de_prueba` en V3 con el registro del
+ * órgano hasta su entrada `k`: la cabeza de esa entrada y la composición
+ * vigente, la de la constitución con las altas y bajas aplicadas (D37).
+ */
+function infoDeV3(k) {
+  const registro = exportacion("v3-organo.json");
+  const composicion = structuredClone(registro.entradas[0].contenido.acto.composicion);
+  for (const e of registro.entradas.slice(1, k + 1)) {
+    const a = e.contenido?.acto;
+    if (!a) continue;
+    const m = composicion.find((x) => x.miembro === a.miembro);
+    if (e.cabecera.tipo === "alta_credencial") m.credenciales.push(a.credencial);
+    if (e.cabecera.tipo === "baja_credencial") m.credenciales = m.credenciales.filter((c) => c.id !== a.credencial.id);
+  }
+  const { info } = infoDeV1();
+  info.registro_organo = { n: k, cabeza: hashEntrada(JSON.stringify(registro.entradas[k].cabecera)), composicion };
+  info.reglas.credenciales = { da_fe: "secretaria" };
+  return { registro, info };
+}
+
+test("arma el alta y la baja de V3 igual que el script de referencia, y sus firmas van en el orden de D37", () => {
+  const { registro } = infoDeV3(0);
+  let comprobados = 0;
+  registro.entradas.forEach((e, n) => {
+    if (!["alta_credencial", "baja_credencial"].includes(e.cabecera.tipo)) return;
+    const { acto, firmas } = e.contenido;
+    // El acto se prepara con el registro tal como estaba en la entrada anterior.
+    const { info } = infoDeV3(n - 1);
+    const armado =
+      acto.tipo === "alta_credencial"
+        ? actoDeAlta(info, acto.miembro, acto.credencial, new Date(acto.fecha))
+        : actoDeBaja(info, acto.miembro, acto.credencial.id, acto.motivo, new Date(acto.fecha));
+    assert.deepEqual(armado, acto, `entrada ${n}`);
+    // Su huella es el challenge que firmaron las passkeys del ejemplo.
+    for (const f of firmas) {
+      const clientData = JSON.parse(Buffer.from(f.firma.client_data_json, "base64url").toString("utf8"));
+      assert.equal(huellaDe(nucleo, armado).challenge, clientData.challenge, `entrada ${n}, firma de ${f.miembro}`);
+    }
+    // Se firme en el orden que se firme, el paquete queda como en el registro.
+    let paquete = leerPaquete(JSON.stringify(armado), "junta_de_prueba");
+    assert.deepEqual(paquete.firmas, []);
+    for (const f of [...firmas].reverse()) {
+      const [papel] = papelesQueFaltan(paquete).filter((p) =>
+        acto.tipo === "alta_credencial" ? (p === "titular_nueva") === (f.firma.credencial === acto.credencial.id) : (p === "titular") === (f.miembro === acto.miembro),
+      );
+      paquete = ponerFirma(paquete, papel, f.miembro, f.firma);
+    }
+    assert.deepEqual(paquete, { acto, firmas }, `entrada ${n}`);
+    assert.deepEqual(papelesQueFaltan(paquete), []);
+    assert.deepEqual(leerPaquete(JSON.stringify(paquete), "junta_de_prueba"), paquete);
+    comprobados++;
+  });
+  assert.equal(comprobados, 3);
+});
+
+test("quién firma un alta o una baja, y con qué passkeys", () => {
+  const { registro, info } = infoDeV3(2);
+  const alta = registro.entradas[3].contenido.acto;
+  const baja = registro.entradas[4].contenido.acto;
+  const viejaDeM1 = baja.credencial.id;
+  const paqueteAlta = { acto: alta, firmas: [] };
+  assert.deepEqual(papelesQueFaltan(paqueteAlta), ["titular_nueva", "da_fe"]);
+  // El titular firma con la passkey nueva, también sin sesión.
+  assert.deepEqual(firmanteDe(paqueteAlta, "titular_nueva", null, ""), { miembro: "M1", passkeys: [alta.credencial.id] });
+  assert.deepEqual(papelesPosibles(paqueteAlta, null, ""), ["titular_nueva"]);
+  // Quien da fe es M2, la Secretaría, con sus passkeys activas.
+  assert.deepEqual(papelesPosibles(paqueteAlta, info, "M2"), ["titular_nueva", "da_fe"]);
+  assert.equal(firmanteDe(paqueteAlta, "da_fe", info, "M2").miembro, "M2");
+  assert.throws(() => firmanteDe(paqueteAlta, "da_fe", info, "M3"), /cargo «secretaria», y tú \(M3\) no lo tienes/);
+  assert.throws(() => firmanteDe(paqueteAlta, "da_fe", null, ""), /entra antes/);
+  // La baja: M1 con otra passkey suya, nunca con la que se quita, o quien da fe.
+  const { info: conLaNueva } = infoDeV3(3);
+  const paqueteBaja = { acto: baja, firmas: [] };
+  assert.deepEqual(papelesPosibles(paqueteBaja, conLaNueva, "M1"), ["titular"]);
+  assert.deepEqual(firmanteDe(paqueteBaja, "titular", conLaNueva, "M1").passkeys, [alta.credencial.id]);
+  assert.ok(!firmanteDe(paqueteBaja, "titular", conLaNueva, "M1").passkeys.includes(viejaDeM1));
+  assert.deepEqual(papelesPosibles(paqueteBaja, conLaNueva, "M2"), ["da_fe"]);
+  assert.deepEqual(papelesPosibles(paqueteBaja, conLaNueva, "M3"), []);
+  // Sin otra passkey activa, la baja de la única la firma quien da fe.
+  assert.throws(() => firmanteDe(paqueteBaja, "titular", info, "M1"), /no tiene otra passkey activa/);
+  // Una baja lleva una sola firma.
+  const firmada = ponerFirma(paqueteBaja, "titular", "M1", { metodo: "webauthn" });
+  assert.deepEqual(papelesQueFaltan(firmada), []);
+  assert.throws(() => ponerFirma(firmada, "da_fe", "M2", { metodo: "webauthn" }), /ya está en el paquete/);
+});
+
+test("no prepara un alta ni una baja que el registro del órgano no admite", () => {
+  const { registro, info } = infoDeV3(2);
+  const alta = registro.entradas[3].contenido.acto;
+  const ahora = new Date(alta.fecha);
+  const deM3 = registro.entradas[1].contenido.acto.credencial;
+  assert.throws(() => actoDeAlta(info, "M9", alta.credencial, ahora), /M9 no está en la composición/);
+  assert.throws(() => actoDeAlta(info, "M3", deM3, ahora), /ya está dada de alta para M3/);
+  assert.throws(() => actoDeAlta(info, "M1", deM3, ahora), /ya es de M3/);
+  assert.throws(() => actoDeAlta(info, "M1", { ...alta.credencial, alg: "EdDSA" }, ahora), /EdDSA, que esta instancia no acepta/);
+  assert.throws(() => actoDeAlta({ ...info, registro_organo: null }, "M1", alta.credencial, ahora), /no está constituido/);
+  assert.throws(() => actoDeBaja(info, "M1", alta.credencial.id, "sustitucion", ahora), /no está activa para M1/);
+  assert.throws(() => actoDeBaja(info, "M1", deM3.id, "sustitucion", ahora), /no está activa para M1/);
+  assert.throws(() => actoDeBaja(info, "M3", deM3.id, "me apetece", ahora), /elige el motivo/);
+  // Lo pegado tiene que ser un alta o una baja de este órgano.
+  assert.throws(() => leerPaquete("no es json", "junta_de_prueba"), /pégalo entero/);
+  assert.throws(() => leerPaquete(JSON.stringify({ tipo: "voto" }), "junta_de_prueba"), /no es un alta ni una baja/);
+  assert.throws(() => leerPaquete(JSON.stringify(alta), "otro_organo"), /no es del órgano otro_organo/);
+  const tres = { acto: alta, firmas: [1, 2, 3].map(() => ({ miembro: "M2", firma: {} })) };
+  assert.throws(() => leerPaquete(JSON.stringify(tres), "junta_de_prueba"), /lleva 3 firmas/);
+  assert.throws(() => leerPaquete(JSON.stringify({ acto: alta, firmas: [{ miembro: "M2" }] }), "junta_de_prueba"), /no se pueden leer/);
+});
+
+test("el alta y la baja, en una frase y en lo nuevo del registro del órgano (A8)", () => {
+  const { registro } = infoDeV3(0);
+  const alta = registro.entradas[1].contenido.acto;
+  const baja = registro.entradas[4].contenido.acto;
+  assert.match(resumenDeActo(alta)[0], /^M3 da de alta una passkey nueva \(ES256, .+\) en el órgano «junta_de_prueba»\.$/);
+  assert.match(resumenDeActo(baja)[0], /^Se da de baja la passkey .+ de M1 en el órgano «junta_de_prueba»: se sustituye por otra\.$/);
+  const lineas = novedadesDelRegistro(registro, 0).lineas;
+  assert.match(lineas[0], /^Entrada 1, .*: M3 dio de alta la passkey .+, y M2 dio fe\. Si no la diste tú, avisa a quien da fe\.$/);
+  assert.match(lineas[3], /^Entrada 4, .*: se dio de baja la passkey .+ de M1 \(se sustituye por otra\), con la firma de M1\.$/);
+  // Los rechazos de la ruta de credenciales.
+  assert.match(
+    mensajeDeRechazo(422, { fallos: ["registro del órgano, entrada 3 (alta_credencial): firma de M3: no tiene el cargo que da fe (secretaria)"] }),
+    /M3 no tiene el cargo «secretaria»/,
+  );
+  assert.match(mensajeDeRechazo(422, { fallos: ["x: la credencial no está activa"] }), /ya no está activa/);
+  assert.match(mensajeDeRechazo(409, { error: "hay asuntos terminados que todavía no están cerrados en el registro del órgano (A-1); vuelve a intentarlo" }), /Espera un par de minutos/);
+});
+
+test("en un asunto abierto, firman las passkeys del censo con las altas y bajas copiadas (D25)", () => {
+  const exp = exportacion("v3-a1.json");
+  const vieja = aperturaDe(exp).censo.find((m) => m.miembro === "M1").credenciales[0].id;
+  const nueva = exp.entradas[4].contenido.acto.credencial.id;
+  // Antes de la copia del alta, solo la vieja; entre el alta y la baja, las dos;
+  // después de la baja, solo la nueva, que es con la que M1 vota en V3.
+  const hasta = (n) => ({ ...exp, entradas: exp.entradas.slice(0, n) });
+  assert.deepEqual(passkeysEnElAsunto(hasta(4), "M1"), [vieja]);
+  assert.deepEqual(passkeysEnElAsunto(hasta(5), "M1"), [vieja, nueva]);
+  assert.deepEqual(passkeysEnElAsunto(exp, "M1"), [nueva]);
+  assert.equal(exp.entradas[7].contenido.firma.credencial, nueva);
+  // Los demás no cambian.
+  assert.deepEqual(passkeysEnElAsunto(exp, "M2"), passkeysDe(aperturaDe(exp), "M2"));
+  assert.throws(() => passkeysEnElAsunto(exp, "M9"), /M9 no está en el censo/);
 });

@@ -16,7 +16,7 @@ const raiz = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const web = join(raiz, "target/wasm/web");
 const ejemplos = join(raiz, "docs/registro/ejemplos");
 
-const { initSync, verificar, huellaActo, hashEntrada, retoDeSesion } = await import(join(web, "votaciones_wasm.js"));
+const { initSync, verificar, verificarOrgano, huellaActo, hashEntrada, retoDeSesion } = await import(join(web, "votaciones_wasm.js"));
 initSync({ module: readFileSync(join(web, "votaciones_wasm_bg.wasm")) });
 
 const leer = (nombre) => readFileSync(join(ejemplos, nombre));
@@ -167,4 +167,20 @@ test("el mismo informe que el programa nativo", { skip: !process.env.VOTACIONES_
     assert.deepEqual(i.fallos, con("  MAL "), `${exportacion}: fallos`);
     assert.deepEqual(i.avisos, con("  --  "), `${exportacion}: avisos`);
   }
+});
+
+test("verificarOrgano: el registro del órgano solo, con el cargo que da fe (D37)", () => {
+  const solo = (organo, daFe) => {
+    const i = verificarOrgano(leer(organo), confianza, daFe);
+    const r = { verifica: i.verifica, ok: i.ok, fallos: i.fallos, avisos: i.avisos };
+    i.free();
+    return r;
+  };
+  const bien = solo("v3-organo.json", "secretaria");
+  assert.equal(bien.verifica, true, bien.fallos.join("; "));
+  assert.ok(bien.ok.some((m) => m.includes("alta de una credencial de M3, firmada con ella y por M2")));
+  assert.ok(!bien.avisos.some((a) => a.includes("cargo que da fe")));
+  assert.ok(solo("v3-organo.json", null).avisos.some((a) => a.includes("cargo que da fe")));
+  assert.equal(solo("manipulaciones/22-v3-alta-sin-quien-da-fe-organo.json", "secretaria").verifica, false);
+  assert.throws(() => verificarOrgano(leer("v3-organo.json"), "{}", null), /confianza/);
 });

@@ -284,6 +284,47 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 <p><button type="button" id="boton-descargar-exportacion" hidden>Descargar la exportación</button> <button type="button" id="boton-descargar-acta" hidden>Descargar el acta</button> <button type="button" id="boton-descargar-recibos" hidden>Descargar mis recibos</button> <button type="button" id="boton-descargar-organo" hidden>Descargar el registro del órgano</button></p>
 </section>
 
+<section id="passkeys" hidden>
+<h2>Las passkeys del órgano</h2>
+<p class="entrada">Cada alta y cada baja de una passkey queda en el registro del órgano, y la instancia la copia a cada asunto abierto. Un alta la firman dos personas: el titular, con la passkey nueva, y quien tiene el cargo que da fe (<span id="passkeys-da-fe"></span>). Una baja la firma quien da fe, o el propio titular con otra passkey suya. La página prepara el alta o la baja y la firma. Lo que da se copia y se manda a quien firma después, por el canal que uséis.</p>
+<p class="dato" id="passkeys-mias"></p>
+<details class="plegado">
+<summary>Añadir una passkey mía</summary>
+<p class="dato">Crea una passkey en este dispositivo y firma el alta con ella. Después, manda lo que te da a quien da fe. Para sustituir una passkey, añade primero la nueva. Cuando esté registrada, entra con ella y da de baja la vieja.</p>
+<p><button type="button" id="boton-anadir-passkey">Crear la passkey y preparar el alta</button></p>
+</details>
+<details class="plegado" id="passkeys-otro">
+<summary>Alta de la passkey de otro miembro</summary>
+<p class="dato">Es para quien da fe, cuando un miembro ha perdido su única passkey. El miembro crea una en «Crear mi passkey» y te manda lo que le da. Comprueba con él que es suya por otra vía, no solo por ese mensaje. Después, la página prepara el alta: se la mandas para que la firme con la passkey nueva, y te la devuelve.</p>
+<p><label for="passkeys-envio">Lo que te ha mandado</label><br><textarea id="passkeys-envio" spellcheck="false"></textarea></p>
+<p><button type="button" id="boton-alta-otro">Preparar el alta</button></p>
+</details>
+<details class="plegado">
+<summary>Dar de baja una passkey</summary>
+<p class="dato">Si la has perdido, te la han robado o la sustituyes por otra. Desde que se registra la baja, esa passkey ya no entra ni firma.</p>
+<p><label for="baja-miembro">De quién</label><br><select id="baja-miembro"></select></p>
+<p><label for="baja-passkey">Qué passkey</label><br><select id="baja-passkey"></select></p>
+<fieldset>
+  <legend>Por qué</legend>
+  <div class="opciones" id="baja-motivos"></div>
+</fieldset>
+<p><button type="button" id="boton-baja">Preparar la baja</button></p>
+</details>
+</section>
+
+<section id="paquete" hidden>
+<h2 id="paquete-titulo">El alta o la baja</h2>
+<div class="resumen-acto" id="paquete-resumen"></div>
+<p class="dato" id="paquete-firmas"></p>
+<div id="paquete-firmar">
+<p><label for="paquete-papel">Firmas</label><br><select id="paquete-papel"></select></p>
+<p><button type="button" id="boton-paquete-firmar">Preparar mi firma</button></p>
+</div>
+<p class="dato" id="paquete-siguiente"></p>
+<pre class="acto" id="paquete-json"></pre>
+<p><button type="button" id="boton-paquete-copiar">Copiar</button> <button type="button" class="principal" id="boton-paquete-enviar" hidden>Enviar a la instancia</button></p>
+</section>
+
 <details id="alta">
 <summary>Crear mi passkey</summary>
 <p class="entrada">Crea una passkey para esta instancia y manda lo que te da a quien prepara la constitución del órgano, por correo o por mensaje. Es tu seudónimo con tu clave pública: no da acceso a nada. La passkey se queda en tu dispositivo. Cuando estés en el borrador o en el órgano, entras con ella.</p>
@@ -291,6 +332,13 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 <p><button type="button" id="boton-alta">Crear la passkey</button></p>
 <pre class="acto" id="credencial" hidden></pre>
 <p><button type="button" id="boton-copiar" hidden>Copiar</button></p>
+</details>
+
+<details id="paquete-pegar">
+<summary>Firmar o enviar un alta o una baja que te han mandado</summary>
+<p class="entrada">Pega lo que te han mandado. La página te enseña qué es, quién lo ha firmado ya y qué firma falta. Si has perdido tu única passkey, aquí firmas tu alta con la passkey nueva sin entrar: lo que te da se lo devuelves a quien da fe, que lo envía.</p>
+<p><label for="paquete-pegado">Lo que te han mandado</label><br><textarea id="paquete-pegado" spellcheck="false"></textarea></p>
+<p><button type="button" id="boton-paquete-leer">Leerlo</button></p>
 </details>
 
 <details class="guia" id="guia-hash">

@@ -6,7 +6,10 @@
 // configuración y se añade al autenticador, prepara la constitución del
 // órgano y envía la propuesta; la firma cada miembro (D33), y se firman la
 // apertura, que cita el registro del órgano, los votos y las firmas del acta.
-// Cada acto trae su recibo, que la página comprueba y guarda. Al final, la
+// Cada acto trae su recibo, que la página comprueba y guarda. Con el acta
+// escrita, M1 sustituye su passkey (el alta con M2, que da fe, y la baja de la
+// vieja) y M3 da de alta otra sin entrar (D37, D38); M1 visa el acta con la
+// nueva. Esto último solo en local, no en el modo remoto. Al final, la
 // página de verificación sin conexión, abierta como fichero, da el registro
 // por bueno.
 //
@@ -557,6 +560,45 @@ async function prepararYFirmar(pestana, quien, { boton = "#boton-preparar", espe
 }
 
 /**
+ * Envía el alta o la baja que enseña la página y espera a que diga que el
+ * registro del órgano la tiene y verifica (D38).
+ *
+ * @param {Pestana} pestana
+ * @param {string} que
+ */
+async function enviarPaquete(pestana, que) {
+  assert.equal(await pestana.evaluar(`document.getElementById("boton-paquete-enviar").hidden`), false, `${que}: no se puede enviar`);
+  await pestana.clic("#boton-paquete-enviar");
+  const sello = await esperar(`el envío de ${que}`, ESPERA_PAGINA, async () => {
+    const e = await pestana.estado();
+    if (e.startsWith("No se ha podido") || e.startsWith("La instancia no ha")) throw new Error(`la página dice: ${e}`);
+    if (!/registrada y el registro del órgano verifica|Algo no cuadra/.test(e)) return false;
+    return pestana.evaluar(`document.querySelector("#resultado .sello")?.textContent ?? ""`);
+  });
+  const resultado = await pestana.texto("resultado");
+  if (sello !== "Registrado") throw new Error(`${que}: «${sello}»: ${resultado}`);
+  assert.match(resultado, /da el registro del órgano por bueno/, resultado);
+  paso(`${que}: registrado en el registro del órgano`);
+}
+
+/**
+ * Pega un alta o una baja en la página y la lee.
+ *
+ * @param {Pestana} pestana
+ * @param {object} paquete
+ */
+async function pegarPaquete(pestana, paquete) {
+  await pestana.evaluar(`document.getElementById("paquete-pegado").value = ${JSON.stringify(JSON.stringify(paquete, null, 2))}`);
+  await pestana.clic("#boton-paquete-leer");
+  await esperar("el paquete en la página", ESPERA_PAGINA, () => pestana.evaluar(`!document.getElementById("paquete").hidden`));
+}
+
+/** El alta o la baja que enseña la página. @param {Pestana} pestana */
+async function paqueteDe(pestana) {
+  return JSON.parse(await pestana.texto("paquete-json"));
+}
+
+/**
  * Carga la página que firma, espera a que lea el asunto y elige el miembro y
  * el acto.
  *
@@ -861,6 +903,102 @@ async function principal() {
     // Y la cierra al terminar la votación, con el acta.
     await esperar("acta", ESPERA_CAPA, async () => tipos(await asunto.exportacion()).includes("acta"), 2000);
     paso("acta escrita");
+
+    if (!remoto) {
+      // Las passkeys del órgano (D37, D38), con el asunto abierto: la capa
+      // copia cada alta y cada baja al asunto, y M1 visa el acta con la nueva.
+      // En el modo remoto no: gastaría passkeys del órgano de la validación.
+      //
+      // 1. M1 sustituye su passkey. Crea la nueva y firma el alta con ella.
+      await entrarComo(pestana, urlFirmar, "M1", idDe("M1"), (e) => e.startsWith("Listo. Elige quién firma"));
+      assert.equal(await pestana.texto("passkeys-da-fe"), "el cargo «secretaria»");
+      const { acto: altaM1 } = await prepararYFirmar(pestana, "alta de la passkey nueva de M1 (M1)", {
+        boton: "#boton-anadir-passkey",
+        esperado: "Firmado",
+      });
+      const nuevaM1 = altaM1.credencial;
+      assert.equal(altaM1.tipo, "alta_credencial");
+      assert.equal(altaM1.miembro, "M1");
+      let paquete = await paqueteDe(pestana);
+      assert.deepEqual(paquete.firmas.map((f) => [f.miembro, f.firma.credencial]), [["M1", nuevaM1.id]]);
+      assert.equal(await pestana.evaluar(`document.getElementById("boton-paquete-enviar").hidden`), true);
+      // 2. M2, que da fe, lo recibe, lo firma y lo envía.
+      await entrarComo(pestana, urlFirmar, "M2", idDe("M2"), (e) => e.startsWith("Listo. Elige quién firma"));
+      await pegarPaquete(pestana, paquete);
+      assert.match(await pestana.texto("paquete-firmas"), /^Han firmado: M1\. Falta: quien da fe \(el cargo «secretaria»\)\.$/);
+      await prepararYFirmar(pestana, "alta de la passkey nueva de M1 (M2 da fe)", { boton: "#boton-paquete-firmar", esperado: "Firmado" });
+      paquete = await paqueteDe(pestana);
+      assert.deepEqual(paquete.firmas.map((f) => f.miembro), ["M1", "M2"]);
+      await enviarPaquete(pestana, "el alta de la passkey nueva de M1");
+      // 3. M1 entra con la nueva y da de baja la vieja, firmada con la nueva.
+      const viejaM1 = idDe("M1");
+      credenciales.M1 = { miembro: "M1", credencial: nuevaM1 };
+      await entrarComo(pestana, urlFirmar, "M1", idDe("M1"), (e) => e.startsWith("Listo. Elige quién firma"));
+      assert.match(await pestana.texto("novedades-lista"), /M1 dio de alta la passkey .+, y M2 dio fe\. Si no la diste tú, avisa a quien da fe\./);
+      await pestana.evaluar(`(() => {
+        document.getElementById("baja-passkey").value = ${JSON.stringify(viejaM1)};
+        if (document.getElementById("baja-passkey").value !== ${JSON.stringify(viejaM1)}) throw new Error("la página no ofrece la passkey vieja de M1");
+        document.querySelector('input[name="motivo"][value="sustitucion"]').click();
+        return true;
+      })()`);
+      const { acto: bajaM1, resumen: resumenBaja } = await prepararYFirmar(pestana, "baja de la passkey vieja de M1", {
+        boton: "#boton-baja",
+        esperado: "Firmado",
+      });
+      assert.equal(bajaM1.credencial.id, viejaM1);
+      assert.match(resumenBaja[0], /^Firmas como titular, con otra passkey tuya \(M1\)\.$/);
+      assert.match(resumenBaja[1], /de M1 en el órgano «.+»: se sustituye por otra\.$/);
+      paquete = await paqueteDe(pestana);
+      assert.deepEqual(paquete.firmas.map((f) => [f.miembro, f.firma.credencial]), [["M1", nuevaM1.id]]);
+      await enviarPaquete(pestana, "la baja de la passkey vieja de M1");
+      // La passkey vieja ya no entra.
+      await pestana.clic("#boton-salir");
+      await pestana.esperarEstado("la salida", (e) => e.startsWith("Has salido"));
+      await pestana.evaluar(`document.getElementById("entrar-con").value = ${JSON.stringify(viejaM1)}`);
+      await pestana.clic("#boton-entrar");
+      const rechazada = await esperar("el rechazo de la passkey vieja", ESPERA_PAGINA, async () => {
+        const e = await pestana.estado();
+        return e.startsWith("No se ha podido") ? e : false;
+      });
+      assert.match(rechazada, /no conoce esta passkey/, rechazada);
+      paso("la passkey dada de baja ya no entra");
+      // 4. M3 ha perdido su única passkey: crea otra sin entrar y la manda a
+      // M2, que prepara el alta. M3 la firma sin entrar, y M2 la firma y la envía.
+      await pestana.navegar(urlFirmar);
+      await pestana.esperarEstado("la página sin sesión", (e) => e.startsWith("Entra con tu passkey"));
+      await pestana.evaluar(`document.getElementById("seudonimo").value = "M3"`);
+      await pestana.clic("#boton-alta");
+      await pestana.esperarEstado("la passkey nueva de M3", (e) => e.startsWith("Passkey creada para M3"));
+      const envioM3 = await pestana.texto("credencial");
+      await entrarComo(pestana, urlFirmar, "M2", idDe("M2"), (e) => e.startsWith("Listo. Elige quién firma"));
+      assert.equal(await pestana.evaluar(`document.getElementById("passkeys-otro").hidden`), false);
+      await pestana.evaluar(`document.getElementById("passkeys-envio").value = ${JSON.stringify(envioM3)}`);
+      await pestana.clic("#boton-alta-otro");
+      await pestana.esperarEstado("el alta preparada por M2", (e) => e.startsWith("Alta preparada"));
+      paquete = await paqueteDe(pestana);
+      assert.deepEqual(paquete.firmas, []);
+      assert.equal(paquete.acto.credencial.id, JSON.parse(envioM3).credencial.id);
+      await pestana.clic("#boton-salir");
+      await pestana.esperarEstado("la salida", (e) => e.startsWith("Has salido"));
+      await pestana.navegar(urlFirmar);
+      await pestana.esperarEstado("la página sin sesión", (e) => e.startsWith("Entra con tu passkey"));
+      await pegarPaquete(pestana, paquete);
+      assert.deepEqual(await pestana.evaluar(`[...document.getElementById("paquete-papel").options].map((o) => o.value)`), ["titular_nueva"]);
+      await prepararYFirmar(pestana, "alta de la passkey nueva de M3 (M3, sin entrar)", { boton: "#boton-paquete-firmar", esperado: "Firmado" });
+      paquete = await paqueteDe(pestana);
+      assert.deepEqual(paquete.firmas.map((f) => f.miembro), ["M3"]);
+      await entrarComo(pestana, urlFirmar, "M2", idDe("M2"), (e) => e.startsWith("Listo. Elige quién firma"));
+      await pegarPaquete(pestana, paquete);
+      await prepararYFirmar(pestana, "alta de la passkey nueva de M3 (M2 da fe)", { boton: "#boton-paquete-firmar", esperado: "Firmado" });
+      await enviarPaquete(pestana, "el alta de la passkey nueva de M3");
+      const organoAhora = await leerRegistro();
+      assert.deepEqual(organoAhora.entradas.slice(-3).map((e) => e.cabecera.tipo), ["alta_credencial", "baja_credencial", "alta_credencial"]);
+      assert.deepEqual(
+        organoAhora.entradas.slice(-3).map((e) => e.contenido.firmas.map((f) => f.miembro)),
+        [["M1", "M2"], ["M1"], ["M3", "M2"]],
+      );
+      paso("M1 sustituye su passkey y M3 da de alta otra sin entrar, con M2 dando fe");
+    }
     for (const [miembro, papel] of [
       ["M2", "levanta"],
       ["M1", "visa"],
@@ -891,6 +1029,8 @@ async function principal() {
       "voto",
       "cierre",
       "acta",
+      // La capa copia al asunto cada alta y cada baja (D25).
+      ...(remoto ? [] : ["credencial", "credencial", "credencial"]),
       "firma_acta",
       "firma_acta",
     ]);
@@ -929,7 +1069,8 @@ async function principal() {
     // dos firmas del acta. El voto tardío no entró y no tiene recibo.
     const recibos = JSON.parse(descargado.recibos.toString("utf8"));
     assert.equal(recibos.formato, "votaciones/v1/recibos");
-    const conActo = exp.entradas.flatMap((e, i) => (e.contenido?.acto ? [i] : []));
+    // Las copias de las altas y bajas no tienen recibo: las escribe la capa.
+    const conActo = exp.entradas.flatMap((e, i) => (e.contenido?.acto && e.cabecera.tipo !== "credencial" ? [i] : []));
     assert.deepEqual(recibos.recibos.map((r) => r.recibo.n), conActo);
     assert.equal(conActo.length, 6);
     paso("la exportación, el acta, el registro del órgano y los recibos, descargados desde la página");
@@ -966,7 +1107,11 @@ async function principal() {
     assert.match(informe, /acta: coincide con el registro y con el sello del cierre/);
     assert.match(informe, /acta firmada: levanta, visa/);
     assert.match(informe, /paso 9: el censo es la composición del registro del órgano/);
-    assert.match(informe, /paso 11, recibo 5: entrada 9 \(firma_acta\), firmado con la clave de la instancia/);
+    assert.match(informe, /paso 11, recibo 5: entrada \d+ \(firma_acta\), firmado con la clave de la instancia/);
+    if (!remoto) {
+      assert.match(informe, /\(credencial\): alta de una credencial de M1, firmada con ella y por M2/);
+      assert.match(informe, /\(credencial\): baja de una credencial de M1 \(sustitucion\), firmada por M1/);
+    }
     assert.match(informe, /Los 6 recibos coinciden con el registro/);
     paso("la página de verificación da el registro por bueno, con el registro del órgano y los recibos");
 
