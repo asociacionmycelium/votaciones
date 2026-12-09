@@ -184,6 +184,7 @@ async fn el_organo_da_la_instancia_y_las_reglas_de_la_apertura() {
     );
     assert_eq!(cuerpo["reglas"]["procedimiento_escrito"]["permitido"], true);
     assert!(cuerpo["reglas"]["procedimiento_escrito"]["plazos_minimos"]["deliberacion"].is_string());
+    assert_eq!(cuerpo["reglas"]["credenciales"], json!({ "da_fe": "secretaria" }));
     assert!(cuerpo["algoritmos"].as_array().unwrap().iter().any(|a| a == "ES256"));
 }
 
