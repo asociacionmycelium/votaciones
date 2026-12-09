@@ -65,15 +65,28 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # imagen.yml solo publica cuando un commit cambia lo que entra en la imagen, así que el HEAD
-      # de main (un cambio de docs, un informe de QA) puede no tener su sha-<7>. La imagen de HEAD
-      # es la del último commit que tocó esas rutas: las MISMAS que filtra imagen.yml.
+      # imagen.yml solo publica el HEAD de cada push que cambia lo que entra en la imagen. Así que
+      # el HEAD de main (un cambio de docs, un informe de QA) puede no tener su sha-<7>, y un push
+      # de varios commits solo deja la imagen del último. La imagen de HEAD es la del commit más
+      # reciente que tiene sha-<7> en GHCR y desde el que no ha cambiado nada de lo que entra en la
+      # imagen: las MISMAS rutas que filtra imagen.yml.
       - name: Commit de la imagen
         run: |
           set -euo pipefail
-          sha=$(git log -1 --format=%H "$GITHUB_SHA" -- \
-            Cargo.toml Cargo.lock rust-toolchain.toml .cargo .dockerignore crates interfaz \
-            docs/modelo-de-reglas imagen .github/workflows/imagen.yml)
+          rutas=(Cargo.toml Cargo.lock rust-toolchain.toml .cargo .dockerignore crates interfaz
+                 docs/modelo-de-reglas imagen .github/workflows/imagen.yml)
+          sha=""
+          for c in $(git rev-list --max-count=200 "$GITHUB_SHA"); do
+            if ! git diff --quiet "$c" "$GITHUB_SHA" -- "${rutas[@]}"; then
+              break
+            fi
+            if docker buildx imagetools inspect "$IMAGEN:sha-${c::7}" --raw >/dev/null 2>&1; then
+              sha=$c; break
+            fi
+          done
+          if [ -z "$sha" ]; then
+            echo "::error::ningún commit con la imagen de HEAD tiene sha-<7> en GHCR: ¿ha terminado imagen.yml?"; exit 1
+          fi
           echo "ETIQUETA=sha-${sha::7}" >> "$GITHUB_ENV"
           printf -- '- **imagen de** %s\n' "\`$sha\`" >> "$GITHUB_STEP_SUMMARY"
 

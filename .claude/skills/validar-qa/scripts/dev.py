@@ -153,10 +153,21 @@ def main() -> int:
         if not caso("F0d", len(apps) == 1 and estados == ["Synced/Healthy"], f"Application de ArgoCD: {', '.join(estados) or 'ninguna'}"):
             return 2
 
+        # Como release-dev: el commit más reciente con sha-<7> en GHCR desde el que no ha
+        # cambiado nada de lo que entra en la imagen.
         commit_tag = orden("git", "-C", str(RAIZ), "rev-list", "-n1", version).strip()
-        commit_img = orden("git", "-C", str(RAIZ), "log", "-1", "--format=%H", commit_tag, "--", *RUTAS_IMAGEN).strip()
-        de_commit = digest_de(f"sha-{commit_img[:7]}")
-        if not caso("F0e", de_commit == digest, f"la etiqueta git `{version}` ({commit_tag[:7]}) tiene la imagen `sha-{commit_img[:7]}`, con ese digest"):
+        commit_img, de_commit = "", ""
+        for c in orden("git", "-C", str(RAIZ), "rev-list", "--max-count=200", commit_tag).split():
+            if subprocess.run(["git", "-C", str(RAIZ), "diff", "--quiet", c, commit_tag, "--", *RUTAS_IMAGEN], check=False).returncode != 0:
+                break
+            try:
+                de_commit = digest_de(f"sha-{c[:7]}")
+            except RuntimeError:
+                continue
+            commit_img = c
+            break
+        if not caso("F0e", bool(commit_img) and de_commit == digest,
+                    f"la etiqueta git `{version}` ({commit_tag[:7]}) tiene la imagen `sha-{commit_img[:7] or '?'}`, con ese digest"):
             return 2
     except (RuntimeError, KeyError, StopIteration, json.JSONDecodeError) as e:
         print(f"Fase 0: {e!r}", file=sys.stderr)
