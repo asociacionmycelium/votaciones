@@ -123,6 +123,8 @@ Qué se conserva (D19):
 - las cabeceras no se borran nunca: no llevan datos personales;
 - el nonce de cada sello va en la exportación y se guarda mientras se guarde el registro.
 
+Cuándo se borra (D39): una tarea del servidor, al arrancar y cada hora, borra lo vencido, pero solo en los asuntos que el registro del órgano da por cerrados. No borra nunca la apertura de un asunto, sin la que no se puede verificar, ni nada del registro del órgano, que da la composición vigente. Si se borra el contenido de la entrada del acta, el acta ya no se puede cotejar con el registro.
+
 Los plazos de cada tipo de contenido (lecturas de la deliberación, actos, actas) son configuración de la instancia, sin valor por defecto: cada organización los fija según su base jurídica ([marco legal UE](../marco-legal/ue.md), §4).
 
 ## Actos firmados

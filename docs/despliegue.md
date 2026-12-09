@@ -67,6 +67,7 @@ Quien termina el TLS ve todo el tráfico, también qué acto firma cada seudóni
 
 ## Las copias de seguridad
 
+- Los plazos de `conservacion` se aplican una vez por hora, solo en los asuntos cerrados (D39). El de `capa` tiene que cubrir lo que la organización conserve su libro de actas: con el contenido de la entrada del acta borrado, el acta ya no se puede cotejar con el registro.
 - Los dos ficheros de SQLite se copian juntos: las cabeceras y los contenidos van en un solo commit (D24). Las copias de los contenidos tienen que caducar con su plazo de conservación (D19), o el borrado no es real.
 - La clave se guarda aparte, como secreto, nunca con las bases de datos (K3).
 
