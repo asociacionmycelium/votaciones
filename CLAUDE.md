@@ -12,8 +12,8 @@ Plataforma libre de deliberación, votación y acuerdos verificables para cualqu
 7. **Contexto de la primera organización usuaria:** usa la skill `instancia-mycelium`. Lee esas fuentes; no las copies aquí.
 8. **Backlog (D8):** issues con una sola `prioridad-1..4` y épicas con sub-issues. Al empezar sin tarea, skill `revisar-backlog`; al terminar, skill `cerrar-sesion`.
 
-## Estado a 08/12/2026
-Decisiones D1–D35 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo»; hechas #2–#6, #11, #12, #15, #16 y #19. Lo hecho en código:
+## Estado a 09/12/2026
+Decisiones D1–D36 y requisitos R1–R20. Backlog: épica #1 «Primera prueba de un acuerdo de extremo a extremo»; hechas #2–#6, #11, #12, #15, #16 y #19. Lo hecho en código:
 - el núcleo en Rust (D20), en `crates/`:
   - el motor de reglas: el esquema, la semántica, el resultado con datos abstractos (D22) y los plazos;
   - el verificador `votaciones-verificar`, con los niveles 1 y 2. Pasa `v1-a1.json` y `v2-a1.json` y detecta las 17 manipulaciones con el mismo primer fallo que el script de Python;
@@ -57,6 +57,11 @@ Decisiones D1–D35 y requisitos R1–R20. Backlog: épica #1 «Primera prueba d
   - `.github/workflows/imagen.yml`: prueba amd64 y compila arm64 en cada cambio, y en `main` publica `ghcr.io/asociacionmycelium/votaciones-servidor:sha-<7>` (pública), sin atestaciones. La primera es `sha-c1f2988`. El binario arm64 no se ha ejecutado aún: esta máquina no emula arm64;
   - `/firmar` sale con `Cache-Control: no-cache, no-transform`. Una CDN lo respeta solo en parte: la guía dice qué apagar aparte;
   - `docs/despliegue.md`, la guía genérica, y el ejemplo `crates/servidor/ejemplos/instancia-en-contenedor.yaml`. Con `fsGroup`, Kubernetes deja el secreto de la clave en 0440 y el servidor no arranca: initContainer a un `emptyDir` en memoria, o `defaultUser` desde 1.38;
+- **dev y prod, la promoción y la validación (D36, segundo trozo de #22)**:
+  - `release-dev` pone `vX.Y.Z` al digest de la imagen de HEAD sin reconstruir, crea la prerelease y escribe versión y digest en el overlay de dev del repositorio GitOps (secretos `GITOPS_REPO`, `GITOPS_SSH_KEY`; variable `ENABLE_BUMP`). La imagen de HEAD es la del commit más reciente con `sha-<7>` en GHCR desde el que no cambian las rutas de `imagen.yml`: un push de varios commits solo publica el último;
+  - `release-prod` es una puerta: release, informe `.claude/qa-reports/vX.Y.Z.md` con `**Veredicto: APTO**` exacto, dev con ese digest, amd64+arm64 y versión hacia delante;
+  - **la skill `validar-qa`** escribe ese informe. `scripts/dev.py` (Fase 0 por kubectl y GHCR; el despliegue por el origen: hash de `/firmar`, cabeceras iguales por el proxy y por port-forward, 401, 403 por `Origin`, el pod, los logs) y `navegador.mjs` en **modo remoto** (`VOTACIONES_VALIDACION_CLAVES`, `ASUNTO`, `VOTACIONES_SUMAS`, `VERIFICAR`): un asunto de la apertura al acta con passkeys virtuales, y espera a que cada sello salga a los calendarios. El órgano de validación es `junta_de_prueba` (reglas rápidas, con `asamblea_de_prueba`), constituido una vez; sus passkeys y la de quien opera van en `~/.config/votaciones/validacion-dev.json` (600, `scripts/claves.mjs`). Si se pierde, hace falta otro órgano de validación;
+  - **v0.1.0 está en dev y es APTO** (09/12/2026, imagen de `eabd543`). Dev lo despliega la sesión de la infraestructura (ver la memoria del repositorio); prod está preparado, sin Application;
 - **la página de verificación sin conexión (D30, #12)**, en `interfaz/`:
   - es un solo `verificar.html` con el verificador en WebAssembly dentro. Su CSP no la deja conectarse a nada, y da el mismo informe que `votaciones-verificar`;
   - **(#20)** explica el resultado en palabras sencillas, con «Qué hacer ahora», y separa los avisos que piden atención (a la vista) de los normales (plegados), cada tipo con su explicación (`CLASES_DE_AVISO` en `verificar/verificacion.js`). Un aviso que no conoce pide atención. «Sin prueba de sello» pide atención: con `sellado: ninguno` sale siempre;
@@ -74,19 +79,16 @@ Decisiones D1–D35 y requisitos R1–R20. Backlog: épica #1 «Primera prueba d
   - `firmar.html` va en `SHA256SUMS`, con `connect-src 'self'`. El servidor lleva `SHA256SUMS` dentro (`include_str!`) y no arranca con `interfaz.firmar` si la página no da su hash: **tras cambiar la página, hay que recompilar el servidor**. Sirve la CSP en la cabecera y el hash en `Repr-Digest`;
   - **la prueba en navegador** (`interfaz/tests/navegador.mjs`, job `navegador` del CI, unos 3 min): el programa del servidor y un Chrome sin ventana con un autenticador virtual de WebAuthn, por CDP con el WebSocket de Node y sin dependencias. Crea las passkeys, constituye el órgano (borrador y tres firmas por separado), abre el asunto citando el registro, vota, firma el acta, intenta un voto con la votación cerrada, descarga los cuatro ficheros, y la página de verificación da el registro por bueno con el registro del órgano y los recibos; el CI pasa lo descargado por `votaciones-verificar --organo --recibos`. En local, `CHROME=` apunta a un Chrome o Chromium (`interfaz/README.md`). Los tests de Node usan una passkey falsa de `node:crypto`.
 
-Hijas abiertas de #1: #13 (hechos el registro del órgano y los recibos de punta a punta: verificadores, servidor, las dos páginas y la exigencia de D33; quedan las altas y bajas de D25 y la rotación de la clave de la instancia), #14 (las passkeys ML-DSA esperan a los autenticadores), #20 (la experiencia de uso: queda probarlas con alguien que no las conozca) y #22 (desplegar la instancia de prueba: hecha la imagen; quedan el sitio, el origen HTTPS, la configuración de dev y prod y la promoción por digest).
+Hijas abiertas de #1: #13 (hechos el registro del órgano y los recibos de punta a punta: verificadores, servidor, las dos páginas y la exigencia de D33; quedan las altas y bajas de D25 y la rotación de la clave de la instancia), #14 (las passkeys ML-DSA esperan a los autenticadores), #20 (la experiencia de uso: queda probarlas con alguien que no las conozca) y #22 (desplegar la instancia de prueba: dev desplegado y validado, con sus dos criterios cumplidos; queda prod, que espera las reglas del órgano real).
 
 Sueltas: #7 (contrato con transparencia, espera al primer acuerdo real), #8 (lo NO VERIFICADO), #9 (R19, votos fuera de la plataforma), #10 (R20, votantes que no son del órgano), #17 (adaptador de deliberación, D10), #18 (el acta en el libro de actas, R15), #21 (reducir el `.wasm`, que hace pesar cada página unos 5,4 MB), #23 (entrar por OIDC con el proveedor de identidad de la organización, R10) y #24 (el canal externo de los avisos, A8).
 
-**Siguiente paso:** el segundo trozo de #22, con dos entornos (dev y prod):
-- los workflows `release-dev` y `release-prod`, copiados de los de transparencia (promoción por digest al repositorio GitOps, con los secretos `GITOPS_REPO` y `GITOPS_SSH_KEY`, que pone la persona);
-- lo que despliega la sesión que lleva la infraestructura (ver la memoria del repositorio): con el texto aprobado por la persona antes de enviarlo;
-- la aceptación en dev: un asunto inventado de la constitución al acta, verificado con `--organo --recibos`;
-- para P-014, en `documentos`: quien termina el TLS delante de la instancia ve qué acto firma cada seudónimo, y la Junta tiene que saberlo.
+**Siguiente paso:** prod para la prueba de P-014 (#22):
+- en una sesión de `documentos`, las reglas YAML del órgano real de la primera organización, sacadas de sus Estatutos (son configuración de su instancia, no del producto);
+- con ellas, la sesión de la infraestructura crea la Application de prod, y `release-prod v0.1.0` pasa la puerta con el informe APTO;
+- la Junta conoce, en P-014, que quien termina el TLS delante de la instancia ve qué acto firma cada seudónimo.
 
-Es lo que falta para la prueba de P-014 con los cargos de la primera organización.
-
-En paralelo: probar las dos páginas con alguien que no las conozca (#20), ahora con la constitución, y apuntar en #20 lo que salga. Después, las altas y bajas (D25) y la rotación de la clave en #13, #14 y OIDC (#23), con el proveedor de identidad de la primera organización.
+En paralelo: probar las dos páginas en dev con passkeys reales y con alguien que no las conozca (#20). Hace falta otro órgano en dev, con una copia de las reglas rápidas y otro id, porque `junta_de_prueba` es de la validación. Apuntar en #20 lo que salga. Después, las altas y bajas (D25) y la rotación de la clave en #13, #14 y OIDC (#23), con el proveedor de identidad de la primera organización.
 
 ## Código
 El núcleo está en `crates/` (D20), con la versión de Rust fijada en `rust-toolchain.toml`; el servidor, en `crates/servidor` (D24). Antes de cada commit de código: `cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`. Los vectores del registro los genera `docs/registro/ejemplos/registro_ejemplo.py` (`generar` y `manipular --salida`). No se editan a mano. La interfaz está en `interfaz/` (D30): si un commit cambia `crates/` o `interfaz/`, ejecuta antes `interfaz/construir.sh` y `node --test interfaz/tests/*.test.mjs`, y haz commit de `interfaz/SHA256SUMS`.
