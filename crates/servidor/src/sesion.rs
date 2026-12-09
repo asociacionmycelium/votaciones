@@ -283,15 +283,6 @@ pub async fn exigir_lector_del_organo<A: Almacen, S>(
     }
 }
 
-/// El censo de la apertura del asunto, si existe.
-async fn censo<A: Almacen>(almacen: &A, organo: &str, asunto: &str) -> Result<Option<Value>, Response> {
-    match almacen.exportar(organo, Some(asunto)).await {
-        Ok(e) => Ok(e.pointer("/entradas/0/contenido/acto/censo").cloned()),
-        Err(Error::NoExiste(_)) => Ok(None),
-        Err(e) => Err(rechazo(&Rechazo::from(e))),
-    }
-}
-
 /// Un miembro del órgano o del censo del asunto: envía un acto.
 pub async fn exigir_miembro_del_asunto<A: Almacen, S>(
     estado: &Estado<A, S>,
@@ -337,8 +328,19 @@ async fn del_organo_o_del_asunto<A: Almacen, S>(
         Ok(None) => {}
         Err(r) => return Err(rechazo(&r)),
     }
-    let censo = censo(&estado.almacen, organo, asunto).await?;
-    Ok(censo.is_some_and(|c| miembro_con(&c, id.credencial()).is_some()))
+    // El censo del asunto vale solo si el asunto no cita el registro del
+    // órgano. Si lo cita, las credenciales son las de la composición vigente:
+    // una dada de baja sigue en el censo, pero ya no entra (D37).
+    let exportacion = match estado.almacen.exportar(organo, Some(asunto)).await {
+        Ok(e) => e,
+        Err(Error::NoExiste(_)) => return Ok(false),
+        Err(e) => return Err(rechazo(&Rechazo::from(e))),
+    };
+    if registro_organo::cita_el_registro(&exportacion) {
+        return Ok(false);
+    }
+    let censo = exportacion.pointer("/entradas/0/contenido/acto/censo");
+    Ok(censo.is_some_and(|c| miembro_con(c, id.credencial()).is_some()))
 }
 
 /// Quien firmó la última convocatoria del asunto: abre y cierra la votación en

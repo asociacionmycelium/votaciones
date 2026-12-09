@@ -82,6 +82,9 @@ con_postgres!(las_cabeceras_no_se_cambian, |a| async move {
 });
 con_postgres!(extremo_a_extremo, |a| comun::extremo::extremo_a_extremo(a));
 con_postgres!(constitucion_asincrona, |a| comun::extremo::constitucion_asincrona(a));
+con_postgres!(altas_y_bajas_de_credenciales, |a| {
+    comun::extremo::altas_y_bajas_de_credenciales(a)
+});
 con_postgres!(
     empate_repite_la_votacion,
     |a| comun::extremo::empate_repite_la_votacion(a)

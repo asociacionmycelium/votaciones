@@ -49,9 +49,12 @@ pub struct Cliente {
     pub config: Config,
     transporte: Transporte,
     reloj: Reloj,
-    miembros: Vec<(&'static str, &'static str, Passkey)>,
+    miembros: Vec<(&'static str, &'static str, Arc<Passkey>)>,
+    /// La passkey con la que firma y entra ahora un miembro, si ya no es la de
+    /// la composición (D37): la de un alta.
+    actuales: Mutex<HashMap<String, Arc<Passkey>>>,
     /// La passkey de quien opera, en `operadores` de la configuración.
-    operador: Passkey,
+    operador: Arc<Passkey>,
     /// La cookie de la sesión de cada actor.
     cookies: Mutex<HashMap<String, String>>,
     /// Los recibos que ha devuelto la API por cada acto aceptado (D17).
@@ -65,11 +68,12 @@ impl Cliente {
             transporte,
             reloj,
             miembros: vec![
-                ("M1", "presidencia", Passkey::nueva()),
-                ("M2", "secretaria", Passkey::nueva()),
-                ("M3", "tesoreria", Passkey::nueva()),
+                ("M1", "presidencia", Arc::new(Passkey::nueva())),
+                ("M2", "secretaria", Arc::new(Passkey::nueva())),
+                ("M3", "tesoreria", Arc::new(Passkey::nueva())),
             ],
-            operador: Passkey::operador(),
+            actuales: Mutex::new(HashMap::new()),
+            operador: Arc::new(Passkey::operador()),
             cookies: Mutex::new(HashMap::new()),
             recibos: Mutex::new(Vec::new()),
         }
@@ -108,9 +112,9 @@ impl Cliente {
     }
 
     /// La passkey de un actor: un miembro o quien opera.
-    pub fn passkey_de(&self, actor: &str) -> &Passkey {
+    pub fn passkey_de(&self, actor: &str) -> Arc<Passkey> {
         if actor == OPERADOR {
-            &self.operador
+            Arc::clone(&self.operador)
         } else {
             self.passkey(actor)
         }
@@ -274,8 +278,73 @@ impl Cliente {
         tipos(&self.exportacion().await)
     }
 
-    pub fn passkey(&self, miembro: &str) -> &Passkey {
-        &self.miembros.iter().find(|(m, _, _)| *m == miembro).unwrap().2
+    /// La passkey con la que firma y entra ahora un miembro.
+    pub fn passkey(&self, miembro: &str) -> Arc<Passkey> {
+        if let Some(p) = self.actuales.lock().unwrap().get(miembro) {
+            return Arc::clone(p);
+        }
+        Arc::clone(&self.miembros.iter().find(|(m, _, _)| *m == miembro).unwrap().2)
+    }
+
+    /// Desde ahora, el miembro firma y entra con esta passkey, y su sesión de
+    /// antes se olvida (D37).
+    pub fn usar_passkey(&self, miembro: &str, passkey: Arc<Passkey>) {
+        self.actuales.lock().unwrap().insert(miembro.to_string(), passkey);
+        self.cookies.lock().unwrap().remove(miembro);
+    }
+
+    /// El acto de un alta o una baja de credencial del miembro, con la cabeza
+    /// del registro del órgano que se ve ahora. La baja lleva su motivo.
+    pub async fn acto_de_credencial(
+        &self,
+        tipo: &str,
+        miembro: &str,
+        credencial: Value,
+        motivo: Option<&str>,
+    ) -> Value {
+        let registro = self.registro_del_organo().await.expect("el órgano está constituido");
+        let ultima = registro["entradas"].as_array().unwrap().last().unwrap();
+        let mut acto = json!({
+            "formato": "votaciones/v1/acto",
+            "organo": ORGANO, "asunto": null, "tipo": tipo,
+            "cabeza": hash_entrada(&ultima["cabecera"]).unwrap(),
+            "miembro": miembro, "credencial": credencial,
+            "fecha": self.fecha(),
+        });
+        if let Some(m) = motivo {
+            acto["motivo"] = json!(m);
+        }
+        acto
+    }
+
+    /// La firma de un miembro sobre un acto, con esta passkey: `{miembro, firma}`.
+    pub fn firma_con(&self, miembro: &str, passkey: &Passkey, acto: &Value) -> Value {
+        let instancia = &self.config.instancia;
+        json!({ "miembro": miembro, "firma": passkey.firmar(acto, &instancia.origen, &instancia.rp_id) })
+    }
+
+    /// Envía un alta o una baja de credencial (`{acto, firmas}`) como este actor.
+    pub async fn enviar_credencial(&self, actor: &str, acto: &Value, firmas: &[Value]) -> (StatusCode, Value) {
+        self.al_organo_como(
+            actor,
+            "POST",
+            "credenciales",
+            Some(&json!({ "acto": acto, "firmas": firmas })),
+        )
+        .await
+    }
+
+    /// El código con el que responde `POST /v1/sesion` a esta passkey.
+    pub async fn entrar_con(&self, passkey: &Passkey) -> StatusCode {
+        let (codigo, reto) = self.enviar(None, "POST", "/v1/sesion/reto", None).await;
+        assert_eq!(codigo, StatusCode::OK, "{reto}");
+        let instancia = &self.config.instancia;
+        let cuerpo = passkey.entrar(reto["nonce"].as_str().unwrap(), &instancia.origen, &instancia.rp_id);
+        let peticion = Request::post("/v1/sesion")
+            .header("content-type", "application/json")
+            .body(Body::from(cuerpo.to_string()))
+            .unwrap();
+        self.pedir(peticion).await.0
     }
 
     fn firmado(&self, acto: Value) -> Value {
@@ -426,6 +495,19 @@ impl Cliente {
 
     /// Un acto de un miembro sobre el asunto, con la cabeza que ve ahora.
     pub async fn acto(&self, tipo: &str, miembro: &str, campos: Value) -> (StatusCode, Value) {
+        let passkey = self.passkey(miembro);
+        self.acto_con_passkey(tipo, miembro, campos, &passkey).await
+    }
+
+    /// Como [`Cliente::acto`], firmado con esta passkey, y enviado con la
+    /// sesión del miembro.
+    pub async fn acto_con_passkey(
+        &self,
+        tipo: &str,
+        miembro: &str,
+        campos: Value,
+        passkey: &Passkey,
+    ) -> (StatusCode, Value) {
         let exp = self.exportacion().await;
         let entradas = exp["entradas"].as_array().unwrap();
         let apertura = hash_entrada(&entradas[0]["cabecera"]).unwrap();
@@ -439,11 +521,19 @@ impl Cliente {
         for (k, v) in campos.as_object().unwrap() {
             acto[k] = v.clone();
         }
-        self.post("actos", &self.firmado(acto)).await
+        let instancia = &self.config.instancia;
+        let firma = passkey.firmar(&acto, &instancia.origen, &instancia.rp_id);
+        self.post("actos", &json!({ "acto": acto, "firma": firma })).await
     }
 
     /// El voto de un miembro en la última ronda abierta.
     pub async fn votar(&self, miembro: &str, opcion: &str) -> (StatusCode, Value) {
+        let passkey = self.passkey(miembro);
+        self.votar_con_passkey(miembro, opcion, &passkey).await
+    }
+
+    /// Como [`Cliente::votar`], firmado con esta passkey.
+    pub async fn votar_con_passkey(&self, miembro: &str, opcion: &str, passkey: &Passkey) -> (StatusCode, Value) {
         let exp = self.exportacion().await;
         let votacion = exp["entradas"]
             .as_array()
@@ -452,10 +542,11 @@ impl Cliente {
             .rfind(|e| e["cabecera"]["tipo"] == "apertura_votacion")
             .unwrap()["contenido"]
             .clone();
-        self.acto(
+        self.acto_con_passkey(
             "voto",
             miembro,
             json!({ "ronda": votacion["ronda"], "sha256_texto": votacion["sha256_texto"], "opcion": opcion }),
+            passkey,
         )
         .await
     }

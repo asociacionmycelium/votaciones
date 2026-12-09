@@ -162,6 +162,16 @@ async fn paso<A: Almacen, S: Sellador>(
         return Ok(true);
     }
 
+    // Las altas y bajas de credenciales del registro del órgano, copiadas al
+    // asunto mientras no ha terminado (D25, D37, D38): una por vuelta.
+    if !leidas.terminado()?
+        && let Some(contenido) = registro_organo::copia_pendiente(almacen, organo, asunto, &exportacion).await?
+    {
+        let cabecera = escribir(almacen, config, organo, asunto, "credencial", &contenido, None, &fecha).await?;
+        avance.hecho.push(descripcion(&cabecera));
+        return Ok(true);
+    }
+
     match leidas.fase()? {
         Fase::Escrito => {
             // 2. El fin del procedimiento escrito por oposición (D23)
@@ -755,6 +765,7 @@ fn nombre_efecto(e: EfectoOposicion) -> &'static str {
 }
 
 /// La fase de un asunto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fase {
     /// Por procedimiento escrito, sin fin.
     Escrito,
@@ -867,4 +878,16 @@ impl<'a> Leidas<'a> {
     fn sellado(&self, fase: &str) -> bool {
         self.fases.contains(fase)
     }
+
+    /// Si el asunto ha terminado: con el acta visada, o porque decae.
+    fn terminado(&self) -> Result<bool, Rechazo> {
+        Ok(self.sellado("acta_visada") || self.fase()? == Fase::Decae)
+    }
+}
+
+/// Si el asunto de esta exportación ha terminado: con el acta visada, o porque
+/// decae. Ya no se le añade nada; solo falta su `asunto_cerrado` en el
+/// registro del órgano.
+pub(crate) fn terminado(exportacion: &Value) -> Result<bool, Rechazo> {
+    Leidas::de(exportacion)?.terminado()
 }

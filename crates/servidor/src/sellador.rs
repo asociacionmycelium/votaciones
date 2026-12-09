@@ -421,7 +421,13 @@ pub const FASES: &[&str] = &[
 
 /// Las fases que se sellan en el registro de un órgano (D15): cada entrada,
 /// con su tipo como fase.
-pub const FASES_DEL_ORGANO: &[&str] = &["constitucion", "asunto_abierto", "asunto_cerrado"];
+pub const FASES_DEL_ORGANO: &[&str] = &[
+    "constitucion",
+    "alta_credencial",
+    "baja_credencial",
+    "asunto_abierto",
+    "asunto_cerrado",
+];
 
 /// Sella la cabeza actual de la cadena de un asunto, o del registro del órgano
 /// si `asunto` es `None`, en la fase `fase`, con la fecha `fecha`, y guarda el

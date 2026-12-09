@@ -252,6 +252,12 @@ async fn constitucion_asincrona() {
 }
 
 #[tokio::test]
+async fn altas_y_bajas_de_credenciales() {
+    let dir = Directorio::nuevo();
+    comun::extremo::altas_y_bajas_de_credenciales(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn organo_sin_constituir() {
     let dir = Directorio::nuevo();
     comun::extremo::organo_sin_constituir(dir.sqlite()).await;

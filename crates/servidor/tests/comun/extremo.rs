@@ -20,6 +20,7 @@ use votaciones_servidor::{Almacen, Config, Sellador, SinPrueba, avanzar};
 
 use super::cliente::{ASUNTO, Cliente, OPERADOR, ORGANO, Transporte, fases};
 use super::config;
+use super::passkey::Passkey;
 
 const DIA: i64 = 86_400;
 const HORA: i64 = 3_600;
@@ -943,4 +944,264 @@ pub async fn constitucion_asincrona<A: Almacen + 'static>(almacen: A) {
         .await;
     assert_eq!(codigo, StatusCode::CONFLICT);
     assert_eq!(p.firmar_constitucion_sin_borrador().await.0, StatusCode::CONFLICT);
+}
+
+/// Las altas y bajas de credenciales (D37, D38). Antes de abrir el asunto, M3
+/// da de alta una passkey, con la firma de M2, que da fe; la apertura la lleva
+/// en el censo y M3 vota con ella. Con el asunto abierto, M1 sustituye la suya:
+/// la capa copia el alta y la baja al asunto, la passkey vieja ya no entra ni
+/// firma, y M1 vota y visa el acta con la nueva. Todo pasa el verificador.
+pub async fn altas_y_bajas_de_credenciales<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    let ruta = format!("/v1/organos/{ORGANO}/credenciales");
+
+    // Sin constituir, no hay registro en el que escribirla.
+    p.a_las(-4 * DIA);
+    let acto = p.acto_de_constitucion().await;
+    let (codigo, cuerpo) = p
+        .al_organo("POST", "constitucion", Some(&json!({ "acto": acto })))
+        .await;
+    assert_eq!(codigo, StatusCode::OK, "{cuerpo}");
+    let nueva_m3 = Arc::new(Passkey::nueva());
+    let mut sin_registro = json!({
+        "formato": "votaciones/v1/acto", "organo": ORGANO, "asunto": null, "tipo": "alta_credencial",
+        "cabeza": "00", "miembro": "M3", "credencial": nueva_m3.credencial(), "fecha": p.fecha(),
+    });
+    let firmas = [p.firma_con("M3", &nueva_m3, &sin_registro)];
+    let (codigo, cuerpo) = p.enviar_credencial("M2", &sin_registro, &firmas).await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "{cuerpo}");
+    sin_registro["tipo"] = json!("cambio_de_nombre");
+    assert_eq!(
+        p.enviar_credencial("M2", &sin_registro, &firmas).await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    p.constituir_antes_de_t0().await;
+    p.a_las(-HORA);
+    let acto = p
+        .acto_de_credencial("alta_credencial", "M3", nueva_m3.credencial(), None)
+        .await;
+    let firmas = [
+        p.firma_con("M3", &nueva_m3, &acto),
+        p.firma_con("M2", &p.passkey("M2"), &acto),
+    ];
+    let cuerpo = json!({ "acto": acto, "firmas": firmas });
+
+    // Sin sesión, 401; quien opera no es miembro, 403.
+    let (codigo, _, r) = p.pedir_con(None, None, "POST", &ruta, Some(&cuerpo)).await;
+    assert_eq!(codigo, StatusCode::UNAUTHORIZED, "{r}");
+    assert_eq!(
+        p.enviar_credencial(OPERADOR, &acto, &firmas).await.0,
+        StatusCode::FORBIDDEN
+    );
+    // Lo que no tiene la forma de un alta o una baja: 400.
+    let mut de_mas = acto.clone();
+    de_mas["nota"] = json!("traída en mano");
+    assert_eq!(
+        p.enviar_credencial("M2", &de_mas, &firmas).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let mut motivo = p
+        .acto_de_credencial(
+            "baja_credencial",
+            "M3",
+            p.passkey("M3").credencial(),
+            Some("aburrimiento"),
+        )
+        .await;
+    let firma = [p.firma_con("M2", &p.passkey("M2"), &motivo)];
+    assert_eq!(
+        p.enviar_credencial("M2", &motivo, &firma).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    motivo["fecha"] = json!(fecha_rfc3339(p.t0).unwrap());
+    assert_eq!(
+        p.enviar_credencial("M2", &motivo, &firma).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    // Lo que el verificador no da por bueno: 422, sin escribir nada.
+    let sin_fe = [
+        p.firma_con("M3", &nueva_m3, &acto),
+        p.firma_con("M3", &p.passkey("M3"), &acto),
+    ];
+    let (codigo, cuerpo_r) = p.enviar_credencial("M3", &acto, &sin_fe).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo_r}");
+    assert!(
+        cuerpo_r.to_string().contains("no tiene el cargo que da fe"),
+        "{cuerpo_r}"
+    );
+    let activa = p
+        .acto_de_credencial("alta_credencial", "M1", p.passkey("M1").credencial(), None)
+        .await;
+    let firmas_activa = [
+        p.firma_con("M1", &p.passkey("M1"), &activa),
+        p.firma_con("M2", &p.passkey("M2"), &activa),
+    ];
+    let (codigo, cuerpo_r) = p.enviar_credencial("M2", &activa, &firmas_activa).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo_r}");
+    assert_eq!(
+        p.registro_del_organo().await.unwrap()["entradas"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // El alta de M3, enviada por quien da fe. No hay asuntos a los que copiarla.
+    let (codigo, r) = p.enviar_credencial("M2", &acto, &firmas).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    assert_eq!(r["copias"], json!([]));
+    assert_eq!(r["cabecera"]["tipo"], "alta_credencial");
+    let (_, info) = p.al_organo("GET", "", None).await;
+    assert_eq!(info["registro_organo"]["n"], 1);
+    assert_eq!(
+        info["registro_organo"]["composicion"][2]["credenciales"],
+        json!([p.passkey("M3").credencial(), nueva_m3.credencial()])
+    );
+    // La passkey nueva de M3 ya entra.
+    assert_eq!(p.entrar_con(&nueva_m3).await, StatusCode::OK);
+    p.usar_passkey("M3", Arc::clone(&nueva_m3));
+
+    // El asunto se abre citando el registro con el alta: el censo la lleva.
+    p.a_las(0);
+    let (codigo, cuerpo) = p.abrir().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(5 * 60);
+    let texto = "Se acuerda comprar seis sillas para la sala de reuniones, por un máximo de 600 euros.";
+    let (codigo, cuerpo) = p.post("propuesta", &json!({ "texto": texto })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    // Con el asunto abierto, M1 sustituye su passkey: el alta la firman la
+    // nueva y M2; la baja de la vieja, M1 con la nueva, y la envía M1 con la
+    // sesión que tenía. La capa copia las dos al asunto.
+    p.a_las(DIA);
+    let vieja_m1 = p.passkey("M1");
+    let nueva_m1 = Arc::new(Passkey::nueva());
+    let alta = p
+        .acto_de_credencial("alta_credencial", "M1", nueva_m1.credencial(), None)
+        .await;
+    let firmas = [
+        p.firma_con("M1", &nueva_m1, &alta),
+        p.firma_con("M2", &p.passkey("M2"), &alta),
+    ];
+    let (codigo, r) = p.enviar_credencial("M2", &alta, &firmas).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    assert_eq!(r["copias"], json!([ASUNTO]));
+    p.a_las(DIA + HORA);
+    let baja = p
+        .acto_de_credencial("baja_credencial", "M1", vieja_m1.credencial(), Some("sustitucion"))
+        .await;
+    let (codigo, r) = p
+        .enviar_credencial("M1", &baja, &[p.firma_con("M1", &nueva_m1, &baja)])
+        .await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    assert_eq!(r["copias"], json!([ASUNTO]));
+    assert_eq!(
+        p.tipos().await,
+        ["apertura", "version_propuesta", "credencial", "credencial"]
+    );
+    let exp = p.exportacion().await;
+    assert_eq!(exp["entradas"][2]["contenido"]["registro_organo"]["n"], 3);
+    assert_eq!(exp["entradas"][3]["contenido"]["registro_organo"]["n"], 4);
+    assert_eq!(p.avanzar().await, 0, "las copias no se repiten");
+
+    // La sesión de la passkey vieja ya no vale, y la passkey vieja no entra.
+    let (codigo, _) = p.al_organo_como("M1", "GET", "registro", None).await;
+    assert_eq!(codigo, StatusCode::FORBIDDEN);
+    let (codigo, _) = p
+        .enviar(
+            Some("M1"),
+            "GET",
+            &format!("/v1/organos/{ORGANO}/asuntos/{ASUNTO}/exportacion"),
+            None,
+        )
+        .await;
+    assert_eq!(codigo, StatusCode::FORBIDDEN);
+    assert_eq!(p.entrar_con(&vieja_m1).await, StatusCode::UNAUTHORIZED);
+    p.usar_passkey("M1", Arc::clone(&nueva_m1));
+
+    // La votación: un voto con la passkey vieja no entra; con la nueva, sí.
+    p.a_las(3 * DIA);
+    assert_eq!(p.avanzar().await, 2);
+    p.a_las(3 * DIA + HORA);
+    let (codigo, cuerpo) = p.votar_con_passkey("M1", "a_favor", &vieja_m1).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
+    for (miembro, opcion, cuando) in [
+        ("M1", "a_favor", 3 * DIA + 2 * HORA),
+        ("M2", "a_favor", 4 * DIA),
+        ("M3", "en_contra", 4 * DIA + 5 * HORA),
+    ] {
+        p.a_las(cuando);
+        let (codigo, cuerpo) = p.votar(miembro, opcion).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{miembro}: {cuerpo}");
+    }
+    p.a_las(5 * DIA);
+    assert_eq!(p.avanzar().await, 3);
+    let (codigo, acta) = p.acta().await;
+    assert_eq!(codigo, StatusCode::OK);
+    p.a_las(5 * DIA + 2 * HORA);
+    p.firmar_acta_como("M2", "levanta", &acta).await;
+    p.a_las(5 * DIA + 3 * HORA);
+    p.firmar_acta_como("M1", "visa", &acta).await;
+
+    // El verificador lo da todo por bueno: las copias están, en su posición.
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    sin_fallos(&informe);
+    tiene(
+        &informe,
+        "paso 9: la entrada 2 (credencial) copia la entrada 3 del registro del órgano",
+    );
+    tiene(
+        &informe,
+        "paso 9: la entrada 3 (credencial) copia la entrada 4 del registro del órgano",
+    );
+    tiene(
+        &informe,
+        "paso 10: el registro del órgano cierra el asunto en su último sello",
+    );
+    let registro = p.registro_del_organo().await.unwrap();
+    let tipos: Vec<&Value> = registro["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| &e["cabecera"]["tipo"])
+        .collect();
+    assert_eq!(
+        tipos,
+        [
+            &json!("constitucion"),
+            &json!("alta_credencial"),
+            &json!("asunto_abierto"),
+            &json!("alta_credencial"),
+            &json!("baja_credencial"),
+            &json!("asunto_cerrado")
+        ]
+    );
+    let fases: Vec<&Value> = registro["sellos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["fase"])
+        .collect();
+    assert_eq!(fases, tipos);
+    let solo = votaciones_registro::verificar_organo(
+        &serde_json::to_vec(&registro).unwrap(),
+        &p.config.confianza,
+        p.config.da_fe(ORGANO),
+    );
+    assert!(solo.fallos.is_empty(), "{:#?}", solo.fallos);
+
+    // Con el asunto cerrado, una baja por robo que firma quien da fe no se
+    // copia a ningún sitio.
+    p.a_las(6 * DIA);
+    let robo = p
+        .acto_de_credencial("baja_credencial", "M3", nueva_m3.credencial(), Some("robo"))
+        .await;
+    let (codigo, r) = p
+        .enviar_credencial("M2", &robo, &[p.firma_con("M2", &p.passkey("M2"), &robo)])
+        .await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    assert_eq!(r["copias"], json!([]));
+    assert_eq!(p.entrar_con(&nueva_m3).await, StatusCode::UNAUTHORIZED);
 }

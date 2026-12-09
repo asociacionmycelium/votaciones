@@ -172,7 +172,9 @@ pub async fn aceptar_acto<A: Almacen>(
     Ok(cabecera)
 }
 
-/// Los tipos de entrada que escribe la capa, sin firma (D27).
+/// Los tipos de entrada que escribe la capa, sin firma propia (D27). La
+/// entrada `credencial` copia un alta o una baja firmada del registro del
+/// órgano (D25).
 pub const TIPOS_DE_LA_CAPA: &[&str] = &[
     "version_propuesta",
     "lectura_deliberacion",
@@ -180,6 +182,7 @@ pub const TIPOS_DE_LA_CAPA: &[&str] = &[
     "apertura_votacion",
     "cierre",
     "acta",
+    "credencial",
 ];
 
 /// Comprueba una entrada de la capa con el verificador y, si no le añade

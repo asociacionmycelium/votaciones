@@ -7,12 +7,17 @@
 //! pasa por el verificador, la escribe como la entrada 0 del registro del
 //! órgano y la sella. Si se cambia el acto, las firmas que había dejan de
 //! valer y se descartan.
+//!
+//! **El alta y la baja de una credencial** (D37, D38) llegan con todas sus
+//! firmas, en un solo envío: el servidor no guarda borradores de ellas. Se
+//! verifican con el registro del órgano, se escriben y se sellan, y la capa
+//! las copia a cada asunto abierto en una entrada `credencial`.
 
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
 use votaciones_registro::firmas::{Instancia, verificar_firma_de_miembro};
-use votaciones_registro::formato::{ETIQUETA_ACTO, hash_entrada};
+use votaciones_registro::formato::{ETIQUETA_ACTO, hash_entrada, jcs};
 use votaciones_registro::verificar_organo;
 use votaciones_reglas::fecha_unix;
 
@@ -44,18 +49,84 @@ pub async fn registro<A: Almacen>(almacen: &A, organo: &str) -> Result<Option<Va
 }
 
 /// La posición actual del registro del órgano (`{n, cabeza}`), la que cita la
-/// apertura de un asunto, con la composición en esa posición. Hasta que haya
-/// altas, bajas y cambios de composición (D25), es la de la constitución.
+/// apertura de un asunto, con la composición en esa posición: la vigente,
+/// con las altas y bajas de credenciales (D37).
 pub fn posicion(registro: &Value) -> Option<Value> {
     let entradas = registro.get("entradas")?.as_array()?;
     let ultima = entradas.last()?.get("cabecera")?;
-    let composicion = entradas.first()?.get("contenido")?.get("acto")?.get("composicion")?;
     Some(json!({
         "n": ultima.get("n")?,
         "cabeza": hash_entrada(ultima).ok()?,
-        "composicion": composicion,
+        "composicion": composicion_vigente(registro)?,
     }))
 }
+
+/// La composición del órgano al final de su registro: la de la constitución
+/// con las altas y bajas de credenciales aplicadas en orden (D37). El alta
+/// añade la credencial al final de las del miembro, y la baja quita la que es
+/// igual en JCS. No comprueba las firmas: cada entrada pasó por el verificador
+/// antes de escribirse. `None` si no se puede leer.
+pub fn composicion_vigente(registro: &Value) -> Option<Value> {
+    let entradas = registro.get("entradas")?.as_array()?;
+    let mut composicion = entradas
+        .first()?
+        .pointer("/contenido/acto/composicion")?
+        .as_array()?
+        .clone();
+    for e in entradas.iter().skip(1) {
+        let tipo = e.pointer("/cabecera/tipo").and_then(Value::as_str);
+        if !tipo.is_some_and(|t| TIPOS_DE_CREDENCIAL.contains(&t)) {
+            continue;
+        }
+        let acto = e.pointer("/contenido/acto")?;
+        let miembro = acto.get("miembro")?.as_str()?;
+        let credencial = acto.get("credencial")?;
+        let suyas = composicion
+            .iter_mut()
+            .find(|m| m.get("miembro").and_then(Value::as_str) == Some(miembro))?
+            .get_mut("credenciales")?
+            .as_array_mut()?;
+        if tipo == Some("alta_credencial") {
+            suyas.push(credencial.clone());
+        } else {
+            let quitar = jcs(credencial).ok()?;
+            suyas.retain(|c| jcs(c).ok().as_ref() != Some(&quitar));
+        }
+    }
+    Some(Value::Array(composicion))
+}
+
+/// Los tipos de entrada del registro del órgano que cambian las credenciales
+/// y se copian a cada asunto abierto (D25, D37).
+pub const TIPOS_DE_CREDENCIAL: [&str; 2] = ["alta_credencial", "baja_credencial"];
+
+/// Los campos del acto de un alta de credencial (D37).
+const CAMPOS_DEL_ALTA: &[&str] = &[
+    "asunto",
+    "cabeza",
+    "credencial",
+    "fecha",
+    "formato",
+    "miembro",
+    "organo",
+    "tipo",
+];
+
+/// Los campos del acto de una baja de credencial: los del alta y el motivo.
+const CAMPOS_DE_LA_BAJA: &[&str] = &[
+    "asunto",
+    "cabeza",
+    "credencial",
+    "fecha",
+    "formato",
+    "miembro",
+    "motivo",
+    "organo",
+    "tipo",
+];
+
+/// Los motivos de una baja: una lista cerrada, sin texto libre (D37).
+const MOTIVOS: [&str; 3] = ["perdida", "robo", "sustitucion"];
 
 /// Cómo va la constitución del órgano: constituido, con un borrador y quién lo
 /// ha firmado, o sin nada.
@@ -457,4 +528,194 @@ pub async fn poner_al_dia<A: Almacen, S: Sellador>(
     }
     sellar(almacen, sellador, organo, None, tipo, fecha).await?;
     Ok(Some(format!("registro del órgano: {tipo} de {asunto}")))
+}
+
+/// Lee un alta o una baja de credencial (`{"acto", "firmas"}`, D37, D38) y
+/// comprueba lo que el verificador no puede saber: que es de este órgano, con
+/// los campos de su tipo, una fecha que no está en el futuro, un motivo de la
+/// lista y, en el alta, un algoritmo que la instancia acepta. Devuelve el tipo
+/// de la entrada y su contenido.
+pub fn leer_credencial(config: &Config, organo: &str, cuerpo: &Value, ahora: i64) -> Result<(String, Value), Rechazo> {
+    organo_de(config, organo)?;
+    let peticion = |m: &str| Rechazo::Peticion(format!("credencial: {m}"));
+    let (acto, firmas) = match cuerpo.as_object() {
+        Some(o) if o.len() == 2 => (
+            o.get("acto").ok_or_else(|| peticion("falta «acto»"))?,
+            o.get("firmas").ok_or_else(|| peticion("falta «firmas»"))?,
+        ),
+        _ => return Err(peticion("el cuerpo es {\"acto\": …, \"firmas\": […]}")),
+    };
+    let tipo = acto
+        .get("tipo")
+        .and_then(Value::as_str)
+        .filter(|t| TIPOS_DE_CREDENCIAL.contains(t))
+        .ok_or_else(|| peticion("el acto no es un alta_credencial ni una baja_credencial"))?;
+    let alta = tipo == "alta_credencial";
+    let campos = if alta { CAMPOS_DEL_ALTA } else { CAMPOS_DE_LA_BAJA };
+    let claves: Vec<&str> = acto
+        .as_object()
+        .map(|o| o.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    if claves != campos {
+        return Err(peticion(&format!(
+            "el acto de {tipo} lleva exactamente estos campos: {}",
+            campos.join(", ")
+        )));
+    }
+    if acto.get("formato").and_then(Value::as_str) != Some(ETIQUETA_ACTO)
+        || acto.get("organo").and_then(Value::as_str) != Some(organo)
+        || !acto.get("asunto").is_some_and(Value::is_null)
+    {
+        return Err(peticion(&format!(
+            "el acto no es del registro del órgano {organo} (formato, órgano y \"asunto\": null)"
+        )));
+    }
+    match acto.get("fecha").and_then(Value::as_str).and_then(fecha_unix) {
+        Some(f) if f <= ahora => {}
+        Some(_) => return Err(peticion("la fecha del acto está en el futuro")),
+        None => return Err(peticion("la fecha del acto no es RFC 3339 en UTC")),
+    }
+    if !alta
+        && !acto
+            .get("motivo")
+            .and_then(Value::as_str)
+            .is_some_and(|m| MOTIVOS.contains(&m))
+    {
+        return Err(peticion(&format!("el motivo es uno de estos: {}", MOTIVOS.join(", "))));
+    }
+    if !firmas.as_array().is_some_and(|f| !f.is_empty()) {
+        return Err(peticion("«firmas» es una lista con alguna firma"));
+    }
+    let credencial = acto.get("credencial").filter(|c| c.is_object());
+    if alta && credencial.and_then(|c| c.get("metodo")).and_then(Value::as_str) == Some("webauthn") {
+        let alg = credencial
+            .and_then(|c| c.get("alg"))
+            .and_then(Value::as_str)
+            .unwrap_or("?");
+        if !config.algoritmos.iter().any(|a| a == alg) {
+            return Err(Rechazo::Acto(vec![format!(
+                "la credencial nueva usa {alg}, que esta instancia no acepta ({})",
+                config.algoritmos.join(", ")
+            )]));
+        }
+    }
+    Ok((tipo.to_string(), json!({ "acto": acto, "firmas": firmas })))
+}
+
+/// Escribe un alta o una baja de credencial, leída con [`leer_credencial`], al
+/// final del registro del órgano, si el verificador no le encuentra ningún
+/// fallo nuevo (el cargo que da fe, de la configuración), y la sella. La copia
+/// a cada asunto abierto la hace la capa. Devuelve la cabecera.
+#[allow(clippy::too_many_arguments)]
+pub async fn escribir_credencial<A: Almacen, S: Sellador>(
+    almacen: &A,
+    config: &Config,
+    sellador: &S,
+    organo: &str,
+    tipo: &str,
+    contenido: &Value,
+    fecha: &str,
+    nonce: &[u8; 32],
+) -> Result<Value, Rechazo> {
+    let registro = registro(almacen, organo).await?.ok_or_else(|| no_constituido(organo))?;
+    let (cabecera, candidata) = con_entrada(&registro, organo, tipo, contenido, fecha, nonce)?;
+    let solo = |r: &Value| -> Result<votaciones_registro::Informe, Rechazo> {
+        let bytes = serde_json::to_vec(r).map_err(|e| Rechazo::Almacen(crate::almacen::base(e)))?;
+        Ok(verificar_organo(&bytes, &config.confianza, config.da_fe(organo)))
+    };
+    let nuevos = fallos_nuevos(Some(&solo(&registro)?), &solo(&candidata)?);
+    if !nuevos.is_empty() {
+        return Err(Rechazo::Acto(nuevos));
+    }
+    let guardada = almacen.anadir(organo, None, tipo, fecha, contenido, nonce).await?;
+    if guardada != cabecera {
+        return Err(Rechazo::Almacen(Error::Base(format!(
+            "el registro del órgano {organo} cambió durante la comprobación"
+        ))));
+    }
+    sellar(almacen, sellador, organo, None, tipo, fecha).await?;
+    Ok(guardada)
+}
+
+/// El rechazo de lo que pide un órgano constituido.
+pub fn no_constituido(organo: &str) -> Rechazo {
+    Rechazo::Conflicto(format!(
+        "el órgano {organo} no está constituido: antes, sus miembros firman la constitución"
+    ))
+}
+
+/// La siguiente entrada `credencial` que le falta a un asunto abierto (D25,
+/// D37): la copia de la primera alta o baja del registro del órgano posterior
+/// a la posición que cita la apertura y a la última copia. `None` si no le
+/// falta ninguna, si el asunto no cita el registro del órgano o si ya está
+/// cerrado en él. Quien llama comprueba que el asunto no ha terminado.
+pub async fn copia_pendiente<A: Almacen>(
+    almacen: &A,
+    organo: &str,
+    asunto: &str,
+    exportacion: &Value,
+) -> Result<Option<Value>, Rechazo> {
+    if !cita_el_registro(exportacion) {
+        return Ok(None);
+    }
+    let Some(registro) = registro(almacen, organo).await? else {
+        return Ok(None);
+    };
+    Ok(siguiente_copia(&registro, asunto, exportacion))
+}
+
+fn siguiente_copia(registro: &Value, asunto: &str, exportacion: &Value) -> Option<Value> {
+    let del_asunto =
+        |tipo| entradas_del_tipo(registro, tipo).any(|c| c.get("asunto").and_then(Value::as_str) == Some(asunto));
+    if !del_asunto("asunto_abierto") || del_asunto("asunto_cerrado") {
+        return None;
+    }
+    let entradas = exportacion.get("entradas")?.as_array()?;
+    let citada = entradas
+        .first()?
+        .pointer("/contenido/acto/registro_organo/n")?
+        .as_u64()?;
+    let desde = entradas
+        .iter()
+        .filter(|e| e.pointer("/cabecera/tipo").and_then(Value::as_str) == Some("credencial"))
+        .filter_map(|e| e.pointer("/contenido/registro_organo/n").and_then(Value::as_u64))
+        .fold(citada, u64::max);
+    registro.get("entradas")?.as_array()?.iter().find_map(|e| {
+        let cabecera = e.get("cabecera")?;
+        let n = cabecera.get("n")?.as_u64()?;
+        let tipo = cabecera.get("tipo")?.as_str()?;
+        if n <= desde || !TIPOS_DE_CREDENCIAL.contains(&tipo) {
+            return None;
+        }
+        let contenido = e.get("contenido").filter(|c| !c.is_null())?;
+        Some(json!({
+            "registro_organo": { "n": n, "cabeza": hash_entrada(cabecera).ok()? },
+            "acto": contenido.get("acto")?,
+            "firmas": contenido.get("firmas")?,
+        }))
+    })
+}
+
+/// Los asuntos del órgano que han terminado y no tienen todavía su
+/// `asunto_cerrado` en el registro del órgano. Un alta o una baja no se
+/// escribe mientras haya alguno: les faltaría la copia, y ya no se puede
+/// añadir después del acta (D38).
+pub async fn terminados_sin_cerrar<A: Almacen>(
+    almacen: &A,
+    organo: &str,
+    asuntos: &[String],
+) -> Result<Vec<String>, Rechazo> {
+    let Some(registro) = registro(almacen, organo).await? else {
+        return Ok(vec![]);
+    };
+    let mut sin_cerrar = Vec::new();
+    for asunto in asuntos {
+        let exportacion = almacen.exportar(organo, Some(asunto)).await?;
+        let cerrado = entradas_del_tipo(&registro, "asunto_cerrado")
+            .any(|c| c.get("asunto").and_then(Value::as_str) == Some(asunto.as_str()));
+        if cita_el_registro(&exportacion) && !cerrado && crate::capa::terminado(&exportacion)? {
+            sin_cerrar.push(asunto.clone());
+        }
+    }
+    Ok(sin_cerrar)
 }

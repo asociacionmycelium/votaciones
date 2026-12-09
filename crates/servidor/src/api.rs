@@ -146,6 +146,7 @@ pub fn rutas<A: Almacen + 'static, S: Sellador + 'static>(estado: Arc<Estado<A, 
             post(firmar_constitucion::<A, S>),
         )
         .route("/v1/organos/{organo}/registro", get(registro_del_organo::<A, S>))
+        .route("/v1/organos/{organo}/credenciales", post(credenciales::<A, S>))
         .route("/v1/organos/{organo}/asuntos/{asunto}/actos", post(actos::<A, S>))
         .route(
             "/v1/organos/{organo}/asuntos/{asunto}/exportacion",
@@ -318,6 +319,99 @@ async fn registro_del_organo<A: Almacen + 'static, S: Sellador + 'static>(
         ),
         Err(r) => rechazo(&r),
     }
+}
+
+/// Un alta o una baja de credencial, con todas sus firmas (D37, D38). La
+/// envía un miembro: quien da fe o el propio miembro con otra credencial. Antes
+/// de escribirla, la capa pone al día los asuntos del órgano; después, la
+/// copia a cada asunto abierto. 201 con la cabecera y los asuntos con copia.
+async fn credenciales<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    Path(organo): Path<String>,
+    quien: Quien,
+    Cuerpo(cuerpo): Cuerpo,
+) -> Response {
+    if let Err(r) = exigir_miembro(&estado, quien, &organo).await {
+        return r;
+    }
+    let _turno = estado.escritura.lock().await;
+    let ahora_y_nonce = (estado.reloj)().and_then(|s| Ok((s, fecha_de(s)?, nonce_nuevo()?)));
+    let (ahora, fecha, nonce) = match ahora_y_nonce {
+        Ok(x) => x,
+        Err(e) => return interno(&e.to_string()),
+    };
+    let (tipo, contenido) = match registro_organo::leer_credencial(&estado.config, &organo, &cuerpo, ahora) {
+        Ok(x) => x,
+        Err(r) => return rechazo(&r),
+    };
+    match registro_organo::registro(&estado.almacen, &organo).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return rechazo(&registro_organo::no_constituido(&organo)),
+        Err(r) => return rechazo(&r),
+    }
+    let asuntos = match estado.almacen.asuntos(&organo).await {
+        Ok(a) => a,
+        Err(e) => return rechazo(&Rechazo::from(e)),
+    };
+    // Los asuntos terminados se cierran antes en el registro del órgano: a uno
+    // terminado ya no se le puede copiar el alta ni la baja.
+    for asunto in &asuntos {
+        avanzar_y_anotar(&estado, &organo, asunto, ahora).await;
+    }
+    match registro_organo::terminados_sin_cerrar(&estado.almacen, &organo, &asuntos).await {
+        Ok(v) if v.is_empty() => {}
+        Ok(v) => {
+            return rechazo(&Rechazo::Conflicto(format!(
+                "hay asuntos terminados que todavía no están cerrados en el registro del órgano ({}); \
+                 vuelve a intentarlo dentro de un rato",
+                v.join(", ")
+            )));
+        }
+        Err(r) => return rechazo(&r),
+    }
+    let cabecera = match registro_organo::escribir_credencial(
+        &estado.almacen,
+        &estado.config,
+        &estado.sellador,
+        &organo,
+        &tipo,
+        &contenido,
+        &fecha,
+        &nonce,
+    )
+    .await
+    {
+        Ok(c) => c,
+        Err(r) => return rechazo(&r),
+    };
+    let mut copias = Vec::new();
+    for asunto in &asuntos {
+        match avanzar(
+            &estado.almacen,
+            &estado.config,
+            &estado.sellador,
+            &organo,
+            asunto,
+            ahora,
+        )
+        .await
+        {
+            Ok(avance) => {
+                if avance.hecho.iter().any(|h| h.ends_with("(credencial)")) {
+                    copias.push(asunto.clone());
+                }
+                for a in avance.avisos {
+                    eprintln!("votaciones-servidor: {organo}/{asunto}: {a}");
+                }
+            }
+            Err(r) => eprintln!("votaciones-servidor: {organo}/{asunto}: la capa no avanza: {r}"),
+        }
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({ "cabecera": cabecera, "copias": copias })),
+    )
+        .into_response()
 }
 
 async fn propuesta<A: Almacen + 'static, S: Sellador + 'static>(
