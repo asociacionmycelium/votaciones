@@ -200,9 +200,7 @@ pub async fn permisos_de_cada_ruta<A: Almacen + 'static>(almacen: A) {
     assert_eq!(p.post("propuesta", &texto).await.0, StatusCode::CREATED);
 
     // Ni da de alta o de baja una credencial: es de los miembros (D38).
-    let (codigo, r) = p
-        .al_organo_como(OPERADOR, "POST", "credenciales", Some(&cuerpo))
-        .await;
+    let (codigo, r) = p.al_organo_como(OPERADOR, "POST", "credenciales", Some(&cuerpo)).await;
     assert_eq!(codigo, StatusCode::FORBIDDEN, "{r}");
 
     // Quien opera lee, pero no envía actos: no es miembro.
