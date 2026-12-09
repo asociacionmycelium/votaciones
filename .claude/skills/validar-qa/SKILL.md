@@ -24,6 +24,7 @@ La validación usa un autenticador virtual, no la passkey de nadie. Por eso se p
   - este repositorio con la etiqueta `vX.Y.Z` (`git fetch --tags`).
 
   Si falta algo, el frente que lo necesita queda sin ejercer: NO CONCLUYENTE.
+- **Lo que no prueba.** Puede que el proxy trate las peticiones de forma distinta según el país o la IP (reglas de acceso, protección contra bots). Entonces lo que se mide desde el equipo de quien valida no prueba lo que recibe un miembro desde otra red. Anótalo en «Qué no se validó» del informe.
 - **Construido en este checkout:**
   ```bash
   interfaz/construir.sh                                     # el wasm y verificar.html del recorrido
