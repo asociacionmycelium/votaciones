@@ -5,11 +5,17 @@
 //!
 //! `votaciones-servidor --clave-nueva RUTA` crea el fichero de la clave de la
 //! instancia (D24, D32), que la configuración cita en `clave_instancia`.
+//!
+//! `votaciones-servidor --comprobar <config.yaml>` comprueba la configuración
+//! sin arrancar: las reglas de cada órgano, la clave de la instancia y la
+//! página que firma. No abre el almacenamiento ni sale a la red. Escribe cada
+//! órgano con el SHA-256 de su fichero de reglas, el que cita la apertura.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use votaciones_registro::formato::sha256_hex;
 use votaciones_servidor::api::{Estado, avanzar_todos, completar_sellos, rutas};
 use votaciones_servidor::config::{Almacenamiento, Sellado};
 use votaciones_servidor::interfaz::{self, Pagina};
@@ -33,8 +39,21 @@ async fn main() -> ExitCode {
             }
         };
     }
+    if let [opcion, ruta] = args.as_slice()
+        && opcion == "--comprobar"
+    {
+        return match comprobar(&PathBuf::from(ruta)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("votaciones-servidor: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let [ruta] = args.as_slice() else {
-        eprintln!("uso: votaciones-servidor <config.yaml>\n     votaciones-servidor --clave-nueva <fichero>");
+        eprintln!(
+            "uso: votaciones-servidor <config.yaml>\n     votaciones-servidor --comprobar <config.yaml>\n     votaciones-servidor --clave-nueva <fichero>"
+        );
         return ExitCode::from(2);
     };
     match arrancar(PathBuf::from(ruta)).await {
@@ -44,6 +63,29 @@ async fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Lo que comprueba el arranque antes de abrir nada, sin abrirlo: la
+/// configuración con las reglas de cada órgano, la clave de la instancia y, si
+/// se sirve, el hash de la página que firma (D31).
+fn comprobar(ruta: &Path) -> Result<(), String> {
+    let config = Config::cargar(ruta).map_err(|e| e.to_string())?;
+    let clave = ClaveInstancia::leer(&config.clave_instancia)?;
+    println!("clave de la instancia: ML-DSA-87, id {}", clave.id());
+    if let Some(ruta) = &config.interfaz_firmar {
+        let pagina = Pagina::cargar_firmar(ruta)?;
+        println!("página que firma: SHA-256 {}", pagina.sha256_hex());
+    }
+    for organo in &config.organos {
+        println!(
+            "órgano {}: reglas {}, SHA-256 {}",
+            organo.id,
+            organo.fichero_reglas,
+            sha256_hex(organo.yaml.as_bytes())
+        );
+    }
+    println!("configuración correcta: {}", ruta.display());
+    Ok(())
 }
 
 async fn arrancar(ruta: PathBuf) -> Result<(), String> {
