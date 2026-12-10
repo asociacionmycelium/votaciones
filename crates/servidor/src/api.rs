@@ -554,10 +554,19 @@ async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
             "version_esquema": reglas.version,
             "cargos": reglas.cargos,
             "tipos_de_asunto": tipos,
-            "procedimiento_escrito": { "permitido": escrito.permitido, "plazos_minimos": plazos },
+            // Hasta cuándo se puede oponer (R1): la página que firma deja la
+            // oposición a la vista mientras se puede.
+            "procedimiento_escrito": {
+                "permitido": escrito.permitido,
+                "plazos_minimos": plazos,
+                "oposicion_hasta": escrito.oposicion.as_ref().map(|o| o.plazo),
+            },
             // Quién da fe de las altas y bajas de credenciales (D37): la página
             // que firma lo necesita para saber qué firma falta.
             "credenciales": { "da_fe": reglas.credenciales.da_fe.cargo },
+            // Las opciones de voto que acepta la instancia (R7): la página que
+            // firma ofrece solo estas.
+            "voto": { "opciones": crate::aceptar::opciones_admitidas(reglas) },
             // Quién levanta y quién visa el acta (R9): la página que firma
             // ofrece la firma del acta a esos cargos.
             "acta": {

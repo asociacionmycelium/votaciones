@@ -51,6 +51,7 @@ export const ACTOS_DE_MIEMBRO = /** @type {const} */ ([
 
 /** Las opciones de un voto (`docs/registro/README.md`, «Campos de cada acto»). */
 export const OPCIONES_DE_VOTO = /** @type {const} */ (["a_favor", "en_contra", "abstencion", "bloqueo"]);
+/** @typedef {(typeof OPCIONES_DE_VOTO)[number]} OpcionDeVoto */
 
 /** El algoritmo COSE de ES256: el único que acepta hoy el verificador (D21, #14). */
 const COSE_ES256 = -7;
@@ -540,7 +541,9 @@ export function entradaConHuella(exportacion, nucleo, huellaHex) {
  * @property {PosicionDelOrgano | null} registro_organo
  * @property {{ fichero: string, yaml: string, version_esquema: number, cargos: string[],
  *   tipos_de_asunto: Record<string, { se_vota: boolean, admite_procedimiento_escrito: boolean }>,
- *   procedimiento_escrito: { permitido: boolean, plazos_minimos: { deliberacion: string, votacion: string } | null },
+ *   procedimiento_escrito: { permitido: boolean, plazos_minimos: { deliberacion: string, votacion: string } | null,
+ *     oposicion_hasta?: "hasta_abrir_votacion" | "hasta_cerrar_votacion" | null },
+ *   voto?: { opciones: OpcionDeVoto[] },
  *   credenciales: { da_fe: string },
  *   acta?: { levanta: string, visa: string | null } }} reglas
  */
@@ -1181,11 +1184,13 @@ export function papelEnElActa(cargo, reglas) {
  * Los actos que la página ofrece a la vista y los que deja plegados, en
  * «Otros actos». Ninguno desaparece: solo cambia dónde está.
  *
- * - El voto, siempre a la vista.
- * - La oposición, a la vista mientras el asunto va por escrito.
+ * - El voto, a la vista mientras hay una votación abierta.
+ * - La oposición, a la vista mientras el asunto va por escrito y está en su
+ *   plazo: hasta que se abre la votación o hasta que se cierra, según las
+ *   reglas (hasta el cierre si no lo dicen).
  * - La asistencia y la retirada, a la vista cuando hay una convocatoria.
- * - La firma del acta, a la vista para el cargo que la levanta o la visa
- *   (para todos si las reglas no lo dicen).
+ * - La firma del acta, a la vista cuando hay acta, para el cargo que la
+ *   levanta o la visa (para todos si las reglas no lo dicen).
  * - El conflicto de intereses, plegado.
  *
  * @param {Json} exportacion
@@ -1197,11 +1202,15 @@ export function actosQueTocan(exportacion, cargo, reglas) {
   const apertura = aperturaDe(exportacion);
   const porEscrito = apertura?.modalidad === "procedimiento_escrito" && !ultimaDeTipo(exportacion, "fin_procedimiento_escrito");
   const enSesion = Boolean(ultimaDeTipo(exportacion, "convocatoria"));
-  const acta = !reglas?.acta || papelEnElActa(cargo, reglas) !== null;
+  const acta = Boolean(ultimaDeTipo(exportacion, "acta")) && (!reglas?.acta || papelEnElActa(cargo, reglas) !== null);
+  const hayVotacion = Boolean(ultimaDeTipo(exportacion, "apertura_votacion"));
+  const hayCierre = Boolean(ultimaDeTipo(exportacion, "cierre"));
+  const hasta = reglas?.procedimiento_escrito?.oposicion_hasta;
+  const enPlazoDeOposicion = hasta === "hasta_abrir_votacion" ? !hayVotacion : hasta === null ? false : !hayCierre;
   /** @type {Record<ActoDeMiembro, boolean>} */
   const aLaVista = {
-    voto: true,
-    oposicion: porEscrito,
+    voto: votacionAbierta(exportacion),
+    oposicion: porEscrito && enPlazoDeOposicion,
     conflicto: false,
     asistencia: enSesion,
     retirada: enSesion,
@@ -1211,6 +1220,25 @@ export function actosQueTocan(exportacion, cargo, reglas) {
     principales: ACTOS_DE_MIEMBRO.filter((t) => aLaVista[t]),
     otros: ACTOS_DE_MIEMBRO.filter((t) => !aLaVista[t]),
   };
+}
+
+/**
+ * Si hay una votación abierta: la última apertura de votación no tiene su
+ * cierre, ni la sigue un fin del procedimiento escrito, que la deja sin
+ * cierre (D28).
+ *
+ * @param {Json} exportacion
+ * @returns {boolean}
+ */
+export function votacionAbierta(exportacion) {
+  const entradas = entradasDe(exportacion);
+  let i = entradas.length - 1;
+  while (i >= 0 && entradas[i]?.cabecera?.tipo !== "apertura_votacion") i--;
+  if (i < 0) return false;
+  const ronda = entradas[i]?.contenido?.ronda;
+  return !entradas
+    .slice(i + 1)
+    .some((e) => e?.cabecera?.tipo === "fin_procedimiento_escrito" || (e?.cabecera?.tipo === "cierre" && e?.contenido?.ronda === ronda));
 }
 
 /**
@@ -1373,6 +1401,9 @@ export function mensajeDeRechazo(estado, cuerpo) {
   if (estado === 422) {
     if (/la ronda \d+ ya está cerrada/.test(primero)) return "La votación ya se cerró: tu voto no entra.";
     if (/fuera de plazo/.test(primero)) return "La votación terminó antes de que llegara tu voto: no entra.";
+    if (/la opción de voto .* no es una de las que acepta/.test(primero)) {
+      return "Esa opción de voto no está entre las que admite este órgano: elige otra.";
+    }
     if (/para otra instancia|no cita las reglas del órgano/.test(primero)) {
       return "La apertura no es para esta instancia o no cita las reglas de este órgano: revísala antes de firmar otra vez.";
     }

@@ -537,6 +537,20 @@ pub async fn rechazar_actos<A: Almacen>(almacen: &A) {
         "{f:?}"
     );
 
+    // Una opción que las reglas no tienen, o que el cierre no sabe contar
+    // (el bloqueo): no entra, porque dejaría el asunto sin un cierre válido.
+    for opcion in ["bloqueo", "quizas"] {
+        let mut cambiado = voto["contenido"].clone();
+        cambiado["acto"]["opcion"] = json!(opcion);
+        let f = fallos(aceptar(cambiado, organo.clone(), asunto.clone(), config.clone()).await);
+        assert_eq!(
+            f,
+            [format!(
+                "la opción de voto \"{opcion}\" no es una de las que acepta esta instancia para este órgano (a_favor, en_contra, abstencion)"
+            )]
+        );
+    }
+
     // Un acto de otro asunto.
     let mut otro = voto["contenido"].clone();
     otro["acto"]["asunto"] = json!("A-9");

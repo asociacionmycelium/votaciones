@@ -183,8 +183,16 @@ async fn el_organo_da_la_instancia_y_las_reglas_de_la_apertura() {
         json!({ "se_vota": true, "admite_procedimiento_escrito": true })
     );
     assert_eq!(cuerpo["reglas"]["procedimiento_escrito"]["permitido"], true);
+    assert_eq!(
+        cuerpo["reglas"]["procedimiento_escrito"]["oposicion_hasta"],
+        "hasta_abrir_votacion"
+    );
     assert!(cuerpo["reglas"]["procedimiento_escrito"]["plazos_minimos"]["deliberacion"].is_string());
     assert_eq!(cuerpo["reglas"]["credenciales"], json!({ "da_fe": "secretaria" }));
+    assert_eq!(
+        cuerpo["reglas"]["voto"],
+        json!({ "opciones": ["a_favor", "en_contra", "abstencion"] })
+    );
     assert_eq!(
         cuerpo["reglas"]["acta"],
         json!({ "levanta": "secretaria", "visa": "presidencia" })

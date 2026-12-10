@@ -30,6 +30,9 @@ body {
   max-width: 44rem;
   padding: 3rem 1.25rem 4rem;
   font: 1.0625rem/1.6 var(--texto);
+  /* Las huellas, las claves y los enlaces son una sola palabra muy larga: en
+     el móvil, sin esto, la página se sale de la pantalla. */
+  overflow-wrap: break-word;
 }
 h1 { font-size: 2.1rem; line-height: 1.15; font-weight: 700; margin: 0 0 .75rem; letter-spacing: -.01em; }
 h2 { font-size: 1.3rem; margin: 2.5rem 0 .75rem; font-weight: 700; }
@@ -96,6 +99,9 @@ select, textarea, input[type="text"] { font: inherit; font-size: .9375rem; color
 textarea { width: 100%; min-height: 9rem; font-family: var(--mono); font-size: .8125rem; }
 .pasos { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--regla); }
 .pasos > li { padding: 1rem 0; border-bottom: 1px solid var(--regla); display: grid; gap: .5rem; }
+/* Llevan huellas de 64 caracteres: dentro de la rejilla de .pasos, break-word
+   no basta, porque no cambia el ancho mínimo. */
+.dato, .texto-propuesta { overflow-wrap: anywhere; }
 .dato { color: var(--tinta-suave); font-size: .9375rem; }
 .dato strong { color: var(--tinta); }
 .texto-propuesta { white-space: pre-wrap; border-left: 3px solid var(--regla); padding: .25rem 0 .25rem .9rem; margin: 0; }

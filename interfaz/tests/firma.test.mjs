@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import {
   ACTOS_DE_MIEMBRO,
   actosQueTocan,
+  votacionAbierta,
   loQueTeToca,
   papelEnElActa,
   actoDeAlta,
@@ -415,6 +416,10 @@ test("los rechazos de la instancia y los errores de la passkey, en palabras senc
   const fallo = (f) => ({ error: "el verificador rechazaría el registro con este acto", fallos: [f] });
   assert.equal(mensajeDeRechazo(422, fallo("la ronda 1 ya está cerrada")), "La votación ya se cerró: tu voto no entra.");
   assert.match(mensajeDeRechazo(422, fallo("la votación de la ronda 1 terminó el 2026-03-07T09:00:00Z: el voto llega fuera de plazo")), /terminó antes/);
+  assert.equal(
+    mensajeDeRechazo(422, fallo('la opción de voto "bloqueo" no es una de las que acepta esta instancia para este órgano (a_favor, en_contra, abstencion)')),
+    "Esa opción de voto no está entre las que admite este órgano: elige otra.",
+  );
   assert.match(mensajeDeRechazo(422, fallo("la apertura es para otra instancia; la de esta es https://x (x)")), /no es para esta instancia/);
   assert.match(mensajeDeRechazo(422, fallo("una credencial de M2 usa RS256, que esta instancia no acepta (ES256)")), /^La passkey de M2 usa RS256/);
   assert.equal(
@@ -682,19 +687,66 @@ test("el papel en el acta sale de las reglas", () => {
   assert.equal(papelEnElActa("secretaria", infoDeV1().info.reglas), null);
 });
 
+/** Las primeras `n` entradas de un ejemplo: el asunto en ese momento. */
+function hasta(ejemplo, n) {
+  const exp = exportacion(ejemplo);
+  exp.entradas = exp.entradas.slice(0, n);
+  return exp;
+}
+
 test("por escrito, la oposición está a la vista y la sesión plegada", () => {
-  const exp = exportacion("v1-a1.json");
-  exp.entradas = exp.entradas.slice(0, 5);
-  const { principales, otros } = actosQueTocan(exp, "tesoreria", REGLAS_CON_ACTA);
+  // Con la votación abierta (v1: la entrada 4 la abre).
+  const { principales, otros } = actosQueTocan(hasta("v1-a1.json", 5), "tesoreria", REGLAS_CON_ACTA);
   assert.deepEqual(principales, ["voto", "oposicion"]);
   assert.deepEqual(otros, ["conflicto", "asistencia", "retirada", "firma_acta"]);
-  assert.ok(actosQueTocan(exp, "secretaria", REGLAS_CON_ACTA).principales.includes("firma_acta"));
+});
+
+test("el voto está a la vista solo con la votación abierta", () => {
+  // En la deliberación, antes de abrir la votación.
+  assert.deepEqual(actosQueTocan(hasta("v1-a1.json", 4), "tesoreria", REGLAS_CON_ACTA).principales, ["oposicion"]);
+  // Con la votación cerrada (v1: la entrada 8 la cierra).
+  assert.ok(!actosQueTocan(hasta("v1-a1.json", 9), "tesoreria", REGLAS_CON_ACTA).principales.includes("voto"));
+  assert.equal(votacionAbierta(hasta("v1-a1.json", 4)), false);
+  assert.equal(votacionAbierta(hasta("v1-a1.json", 5)), true);
+  assert.equal(votacionAbierta(hasta("v1-a1.json", 9)), false);
+  // En sesión (v2): la votación se abre en la entrada 7 y se cierra en la 10.
+  assert.equal(votacionAbierta(hasta("v2-a1.json", 8)), true);
+  assert.equal(votacionAbierta(hasta("v2-a1.json", 11)), false);
+  // Un fin del procedimiento escrito deja sin cierre la ronda abierta (D28).
+  const fin = hasta("v1-a1.json", 5);
+  fin.entradas.push({ cabecera: { tipo: "fin_procedimiento_escrito" }, contenido: {} });
+  assert.equal(votacionAbierta(fin), false);
+});
+
+test("la oposición está a la vista mientras dura su plazo, según las reglas", () => {
+  const conPlazo = (plazo) => ({
+    ...REGLAS_CON_ACTA,
+    procedimiento_escrito: { ...REGLAS_CON_ACTA.procedimiento_escrito, oposicion_hasta: plazo },
+  });
+  const oposicion = (n, reglas) => actosQueTocan(hasta("v1-a1.json", n), "tesoreria", reglas).principales.includes("oposicion");
+  // Hasta que se abre la votación.
+  assert.equal(oposicion(4, conPlazo("hasta_abrir_votacion")), true);
+  assert.equal(oposicion(5, conPlazo("hasta_abrir_votacion")), false);
+  // Hasta que se cierra.
+  assert.equal(oposicion(5, conPlazo("hasta_cerrar_votacion")), true);
+  assert.equal(oposicion(9, conPlazo("hasta_cerrar_votacion")), false);
+  // Unas reglas sin oposición.
+  assert.equal(oposicion(4, conPlazo(null)), false);
+});
+
+test("la firma del acta está a la vista cuando hay acta, para quien la levanta o la visa", () => {
+  // v1: el acta es la entrada 9.
+  assert.ok(!actosQueTocan(hasta("v1-a1.json", 9), "secretaria", REGLAS_CON_ACTA).principales.includes("firma_acta"));
+  assert.ok(actosQueTocan(hasta("v1-a1.json", 10), "secretaria", REGLAS_CON_ACTA).principales.includes("firma_acta"));
+  assert.ok(!actosQueTocan(hasta("v1-a1.json", 10), "tesoreria", REGLAS_CON_ACTA).principales.includes("firma_acta"));
 });
 
 test("en sesión, la asistencia y la retirada están a la vista y la oposición plegada", () => {
+  // Con el acta escrita, la votación ya está cerrada.
   const { principales, otros } = actosQueTocan(exportacion("v2-a1.json"), "presidencia", REGLAS_CON_ACTA);
-  assert.deepEqual(principales, ["voto", "asistencia", "retirada", "firma_acta"]);
-  assert.deepEqual(otros, ["oposicion", "conflicto"]);
+  assert.deepEqual(principales, ["asistencia", "retirada", "firma_acta"]);
+  assert.deepEqual(otros, ["voto", "oposicion", "conflicto"]);
+  assert.ok(actosQueTocan(hasta("v2-a1.json", 8), "presidencia", REGLAS_CON_ACTA).principales.includes("voto"));
 });
 
 test("ningún acto desaparece: los que no están a la vista están plegados", () => {

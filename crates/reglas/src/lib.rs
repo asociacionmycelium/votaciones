@@ -249,7 +249,7 @@ pub enum QuienSeOpone {
 }
 
 /// Hasta cuándo se puede oponer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlazoOposicion {
     /// Hasta que se abre la votación.
@@ -468,7 +468,7 @@ pub enum TipoDeVoto {
 }
 
 /// Una opción de voto.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OpcionDeVoto {
     /// A favor.

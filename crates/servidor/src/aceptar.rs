@@ -8,11 +8,13 @@
 //! aparece ningún fallo que no estuviera ya. No hay una segunda implementación
 //! de las comprobaciones que se pueda separar de la del verificador.
 //!
-//! Solo hay una comprobación más, porque el verificador la hace en el cierre:
-//! un voto entra si su ronda está abierta. El nivel 2 mira la fecha de los
-//! votos que cuenta el cierre, y el cierre tiene que contar todos los votos
-//! válidos de la ronda que lo preceden. Un voto fuera de plazo guardado antes
-//! del cierre dejaría el asunto sin un cierre válido.
+//! Hay dos comprobaciones más de un voto, porque el verificador las hace en el
+//! cierre, y un voto que no las pasa dejaría el asunto sin un cierre válido:
+//! - entra si su ronda está abierta. El nivel 2 mira la fecha de los votos que
+//!   cuenta el cierre, y el cierre tiene que contar todos los votos válidos de
+//!   la ronda que lo preceden;
+//! - su opción es una de las que la instancia sabe contar en el cierre
+//!   ([`opciones_admitidas`]).
 //!
 //! Entre la comprobación y la escritura no puede entrar otra entrada en la
 //! misma cadena: quien llama lo garantiza (la API, con un cerrojo de escritura).
@@ -22,7 +24,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use votaciones_registro::formato::hash_entrada;
 use votaciones_registro::{Aportado, Informe, verificar_con, verificar_organo};
-use votaciones_reglas::fecha_unix;
+use votaciones_reglas::{OpcionDeVoto, Reglas, fecha_unix};
 
 use crate::almacen::{self, Almacen, Error, ReglasExportadas, montar_exportacion, nonce_hex, nueva_cabecera};
 use crate::config::{Config, Organo};
@@ -126,6 +128,7 @@ pub async fn aceptar_acto<A: Almacen>(
         return Err(Rechazo::NoExiste(format!("el asunto {organo}/{asunto}")));
     }
     if tipo == "voto" {
+        opcion_admitida(&org.reglas, contenido)?;
         ronda_abierta(&entradas_actuales, contenido, fecha)?;
     }
 
@@ -484,6 +487,41 @@ fn ronda_abierta(entradas: &[Value], contenido: &Value, fecha: &str) -> Result<(
     Ok(())
 }
 
+/// Las opciones de voto que acepta la instancia: las de las reglas que el
+/// cierre sabe contar. El recuento del cierre (nivel 1) lleva `a_favor`,
+/// `en_contra` y `abstencion`; el bloqueo todavía no tiene sitio en él, y un
+/// voto de bloqueo dejaría el asunto sin un cierre válido. La página que firma
+/// ofrece estas (`GET /v1/organos/{organo}`).
+pub fn opciones_admitidas(reglas: &Reglas) -> Vec<OpcionDeVoto> {
+    reglas
+        .voto
+        .opciones
+        .iter()
+        .copied()
+        .filter(|o| *o != OpcionDeVoto::Bloqueo)
+        .collect()
+}
+
+/// Un voto entra si su opción es una de [`opciones_admitidas`].
+fn opcion_admitida(reglas: &Reglas, contenido: &Value) -> Result<(), Rechazo> {
+    let Some(opcion) = contenido.get("acto").and_then(|a| a.get("opcion")) else {
+        return Ok(());
+    };
+    let admitidas = opciones_admitidas(reglas);
+    if serde_json::from_value::<OpcionDeVoto>(opcion.clone()).is_ok_and(|o| admitidas.contains(&o)) {
+        return Ok(());
+    }
+    let nombres: Vec<String> = admitidas
+        .iter()
+        .filter_map(|o| serde_json::to_value(o).ok())
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    Err(Rechazo::Acto(vec![format!(
+        "la opción de voto {opcion} no es una de las que acepta esta instancia para este órgano ({})",
+        nombres.join(", ")
+    )]))
+}
+
 /// Los contenidos de las entradas de un tipo que son de una ronda.
 fn de_la_ronda<'a>(entradas: &'a [Value], tipo: &'a str, ronda: i64) -> impl Iterator<Item = &'a Value> + 'a {
     entradas
@@ -574,4 +612,36 @@ pub(crate) fn fallos_nuevos(antes: Option<&Informe>, despues: &Informe) -> Vec<S
         }
     }
     nuevos
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn reglas(fichero: &str) -> Reglas {
+        let ruta = format!(
+            "{}/../../docs/modelo-de-reglas/ejemplos/{fichero}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        votaciones_reglas::cargar(&std::fs::read_to_string(ruta).unwrap()).unwrap()
+    }
+
+    /// Unas reglas con bloqueo: la instancia no lo acepta mientras el cierre
+    /// no sepa contarlo, y las demás opciones sí.
+    #[test]
+    fn el_bloqueo_no_se_admite_aunque_las_reglas_lo_tengan() {
+        let asamblea = reglas("asamblea-de-prueba.yaml");
+        assert!(asamblea.voto.opciones.contains(&OpcionDeVoto::Bloqueo));
+        assert_eq!(
+            opciones_admitidas(&asamblea),
+            [OpcionDeVoto::AFavor, OpcionDeVoto::EnContra, OpcionDeVoto::Abstencion]
+        );
+        let voto = |o: &str| serde_json::json!({ "acto": { "tipo": "voto", "opcion": o }, "firma": {} });
+        assert!(opcion_admitida(&asamblea, &voto("abstencion")).is_ok());
+        assert!(matches!(
+            opcion_admitida(&asamblea, &voto("bloqueo")),
+            Err(Rechazo::Acto(_))
+        ));
+    }
 }
