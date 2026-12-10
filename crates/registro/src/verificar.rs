@@ -430,6 +430,15 @@ fn verificar_en(
                     for aviso in hecho.avisos {
                         inf.avisos.push(format!("entrada {i} (credencial): {aviso}"));
                     }
+                    // Con el registro del órgano lo comprueba el paso 9, con el original (D42)
+                    if let Some(s) = &hecho.fuera_del_censo
+                        && aportado.organo.is_none()
+                    {
+                        inf.avisos.push(format!(
+                            "entrada {i} (credencial): firma de {s}: no está en el censo del asunto; \
+                             sin el registro del órgano no se comprueba"
+                        ));
+                    }
                     for (m, alg) in hecho.algoritmos {
                         if ALGORITMOS_EN_CUESTION.contains(&alg.as_str()) {
                             *en_cuestion.entry((m, alg)).or_default() += 1;

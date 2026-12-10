@@ -21,20 +21,22 @@ pub(crate) const TIPOS: [&str; 2] = ["alta_credencial", "baja_credencial"];
 /// Los motivos de una baja: una lista cerrada, sin texto libre (D37).
 const MOTIVOS: [&str; 3] = ["perdida", "robo", "sustitucion"];
 
-/// Las credenciales activas de cada miembro de una composición o un censo.
-/// Los miembros, su cargo y su voto no cambian; sus credenciales, sí.
+/// Los miembros de una composición o un censo, con sus credenciales activas.
+/// En un asunto, los miembros, su cargo y su voto no cambian; sus
+/// credenciales, sí. En el registro del órgano cambian también los miembros
+/// (D42, `cambios.rs`).
 #[derive(Debug, Clone)]
-pub(crate) struct Estado<'a> {
-    /// Cada miembro, en el orden de la composición, con lo que no cambia.
-    miembros: Vec<(&'a str, &'a Value)>,
+pub(crate) struct Estado {
+    /// Cada miembro, en el orden de la composición: los que entran van al final.
+    pub(crate) miembros: Vec<(String, Value)>,
     /// Las credenciales activas de cada miembro, en orden.
-    activas: BTreeMap<&'a str, Vec<Value>>,
+    pub(crate) activas: BTreeMap<String, Vec<Value>>,
 }
 
-impl<'a> Estado<'a> {
+impl Estado {
     /// El estado de partida: la composición de la constitución o el censo de la
     /// apertura. Un miembro sin seudónimo o sin lista de credenciales no entra.
-    pub(crate) fn desde(lista: &'a [Value]) -> Self {
+    pub(crate) fn desde(lista: &[Value]) -> Self {
         let mut miembros = Vec::new();
         let mut activas = BTreeMap::new();
         for m in lista {
@@ -44,15 +46,15 @@ impl<'a> Estado<'a> {
             ) else {
                 continue;
             };
-            miembros.push((id, m));
-            activas.insert(id, creds.clone());
+            miembros.push((id.to_string(), m.clone()));
+            activas.insert(id.to_string(), creds.clone());
         }
         Estado { miembros, activas }
     }
 
     /// El miembro, con sus credenciales activas, como va en el censo.
     pub(crate) fn miembro(&self, id: &str) -> Option<Value> {
-        let (_, m) = self.miembros.iter().find(|(i, _)| *i == id)?;
+        let (_, m) = self.miembros.iter().find(|(i, _)| i == id)?;
         Some(con_credenciales(m, self.activas.get(id).cloned().unwrap_or_default()))
     }
 
@@ -67,13 +69,13 @@ impl<'a> Estado<'a> {
         jcs(&Value::Array(lista)).map_err(|x| Fallo::new(x.0))
     }
 
-    fn cargo(&self, id: &str) -> Option<&str> {
-        let (_, m) = self.miembros.iter().find(|(i, _)| *i == id)?;
+    pub(crate) fn cargo(&self, id: &str) -> Option<&str> {
+        let (_, m) = self.miembros.iter().find(|(i, _)| i == id)?;
         m.get("cargo").and_then(Value::as_str)
     }
 }
 
-fn con_credenciales(miembro: &Value, credenciales: Vec<Value>) -> Value {
+pub(crate) fn con_credenciales(miembro: &Value, credenciales: Vec<Value>) -> Value {
     let mut v = miembro.clone();
     if let Some(o) = v.as_object_mut() {
         o.insert("credenciales".into(), Value::Array(credenciales));
@@ -90,6 +92,9 @@ pub(crate) struct Comprobada {
     pub algoritmos: Vec<(String, String)>,
     /// Lo que no se ha podido comprobar, sin prefijo.
     pub avisos: Vec<String>,
+    /// En la copia de un asunto, quien da fe si no está en su censo (D42): su
+    /// firma no se ha comprobado, y solo la comprueba el registro del órgano.
+    pub fuera_del_censo: Option<String>,
 }
 
 /// Lo que hay que saber para comprobar un alta o una baja.
@@ -110,8 +115,13 @@ pub(crate) struct Contexto<'c> {
 /// `tipo` es el de la entrada del registro del órgano, o `None` en la copia de
 /// un asunto. `cabezas` son las de las entradas anteriores del registro del
 /// órgano, si se tienen.
+///
+/// En la copia de un asunto, quien da fe puede no estar en su censo, porque
+/// entró en el órgano después de la apertura (D42). Su firma no se comprueba
+/// aquí: lo dice `fuera_del_censo`, y la comprueba el registro del órgano
+/// (paso 9).
 pub(crate) fn comprobar(
-    estado: &mut Estado<'_>,
+    estado: &mut Estado,
     acto: Option<&Value>,
     firmas: Option<&Value>,
     tipo: Option<&str>,
@@ -141,7 +151,7 @@ pub(crate) fn comprobar(
     let m = acto
         .get("miembro")
         .and_then(Value::as_str)
-        .filter(|m| estado.activas.contains_key(m))
+        .filter(|m| estado.activas.contains_key(*m))
         .ok_or_else(|| Fallo::new("el miembro no está en la composición"))?;
     let cred = acto
         .get("credencial")
@@ -159,9 +169,14 @@ pub(crate) fn comprobar(
 
     let mut algoritmos = Vec::new();
     let mut avisos = Vec::new();
+    // Quien da fe en la copia de un asunto, si no está en su censo (D42)
+    let fuera = |f: &Value| -> Option<String> {
+        let s = f.get("miembro").and_then(Value::as_str)?;
+        (tipo.is_none() && !estado.activas.contains_key(s)).then(|| s.to_string())
+    };
     let firmante = |f: &Value| -> Result<String, Fallo> {
         let s = f.get("miembro").and_then(Value::as_str);
-        match s.filter(|s| estado.activas.contains_key(s)) {
+        match s.filter(|s| estado.activas.contains_key(*s)) {
             Some(s) => Ok(s.to_string()),
             None => Err(Fallo::new(format!(
                 "firma de {}: no está en la composición",
@@ -175,7 +190,7 @@ pub(crate) fn comprobar(
             let miembro = estado
                 .miembros
                 .iter()
-                .find(|(i, _)| *i == s)
+                .find(|(i, _)| i == s)
                 .map(|(_, v)| con_credenciales(v, credenciales))
                 .ok_or_else(|| Fallo::new("no está en la composición"))?;
             verificar_firma_de_miembro(acto, firma, &miembro, ctx.instancia, ctx.confianza)
@@ -204,6 +219,18 @@ pub(crate) fn comprobar(
             ));
         }
         firma_de(m, nueva, vec![cred.clone()], " con la credencial nueva")?;
+        if let Some(s) = fuera(fe) {
+            let texto = format!("alta de una credencial de {m}, firmada con ella y por {s}, que no está en el censo");
+            if let Some(suyas) = estado.activas.get_mut(m) {
+                suyas.push(cred.clone());
+            }
+            return Ok(Comprobada {
+                texto,
+                algoritmos,
+                avisos,
+                fuera_del_censo: Some(s),
+            });
+        }
         let s = firmante(fe)?;
         if let Some(da_fe) = ctx.da_fe
             && estado.cargo(&s) != Some(da_fe)
@@ -226,6 +253,7 @@ pub(crate) fn comprobar(
             texto,
             algoritmos,
             avisos,
+            fuera_del_censo: None,
         });
     }
 
@@ -240,6 +268,19 @@ pub(crate) fn comprobar(
     let [f] = firmas.as_slice() else {
         return Err(Fallo::new("una baja lleva una firma"));
     };
+    if let Some(s) = fuera(f) {
+        let texto = format!("baja de una credencial de {m} ({motivo}), firmada por {s}, que no está en el censo");
+        let quedan = sin(&estado.activas[m], &cred_jcs)?;
+        if let Some(suyas) = estado.activas.get_mut(m) {
+            *suyas = quedan;
+        }
+        return Ok(Comprobada {
+            texto,
+            algoritmos,
+            avisos,
+            fuera_del_censo: Some(s),
+        });
+    }
     let s = firmante(f)?;
     if s != m
         && let Some(da_fe) = ctx.da_fe
@@ -265,6 +306,7 @@ pub(crate) fn comprobar(
         texto,
         algoritmos,
         avisos,
+        fuera_del_censo: None,
     })
 }
 

@@ -4,6 +4,7 @@
 //! WebAssembly (D20). El diseño está en `docs/registro/README.md`, y el vector
 //! de test es `docs/registro/ejemplos/v1-a1.json` con sus manipulaciones.
 
+mod cambios;
 mod credenciales;
 pub mod firmas;
 pub mod formato;

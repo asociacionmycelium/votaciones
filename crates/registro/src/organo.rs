@@ -11,22 +11,24 @@
 //!   registro del órgano que cita;
 //! - el paso 10: el asunto está en el registro del órgano una vez, con el hash
 //!   de su apertura, y, si está cerrado, en la cabeza de su último sello;
-//! - el paso 11, con los recibos que se aporten y la clave de la instancia de
-//!   la constitución (`recibos.rs`).
+//! - el paso 11, con los recibos que se aporten y las claves de la instancia
+//!   del registro del órgano, cada una con su vigencia (`recibos.rs`).
 //!
 //! Las altas y bajas de credenciales (D37) se comprueban con
 //! `credenciales.rs`, en el registro del órgano y en sus copias del asunto. Los
-//! cambios de composición y la rotación de la clave de la instancia todavía no
-//! se verifican: una entrada de esos tipos da un fallo, no se ignora.
+//! cambios de composición (D42) y la rotación de la clave de la instancia (D43),
+//! con `cambios.rs`. Una entrada de un tipo desconocido da un fallo, no se
+//! ignora.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
+use crate::cambios;
 use crate::credenciales::{self, Contexto, Estado};
 use crate::firmas::{ALGORITMOS_EN_CUESTION, Confianza, Fallo, Instancia, verificar_firma_de_miembro};
 use crate::formato::{ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, hash_entrada, jcs};
-use crate::recibos::{self, AsuntoConRecibos, ClaveInstancia};
+use crate::recibos::{self, AsuntoConRecibos, ClaveVigente};
 use crate::verificar::{Informe, campo, entero, hex_bytes, lista, prueba_ots, texto};
 
 /// Lo que los pasos 9 a 11 necesitan del asunto, ya verificado hasta el paso 8.
@@ -71,8 +73,7 @@ pub(crate) fn comprobar(
         entradas,
         cabezas,
         tipos,
-        acto,
-        clave,
+        claves,
         estados,
     }) = comprobar_propio(inf, &org, confianza, asunto.da_fe)?
     else {
@@ -172,8 +173,29 @@ pub(crate) fn comprobar(
             [(j, _)] => *j,
             _ => entradas.len(),
         };
+        // Solo se copian las altas y bajas de un miembro del censo del asunto (D42)
+        let del_censo: BTreeSet<&str> = asunto
+            .apertura
+            .get("censo")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get("miembro").and_then(Value::as_str))
+            .collect();
         for (j, &tipo) in tipos.iter().enumerate().take(hasta).skip(n + 1) {
             if !credenciales::TIPOS.contains(&tipo) || copiadas.contains(&j) {
+                continue;
+            }
+            let acto_j = entradas[j]
+                .get("contenido")
+                .and_then(|c| c.get("acto"))
+                .filter(|a| a.is_object());
+            if let Some(acto_j) = acto_j
+                && !acto_j
+                    .get("miembro")
+                    .and_then(Value::as_str)
+                    .is_some_and(|m| del_censo.contains(m))
+            {
                 continue;
             }
             if cerrado.len() == 1 {
@@ -239,8 +261,7 @@ pub(crate) fn comprobar(
             entradas: asunto.entradas,
             cabezas: asunto.cabezas,
         };
-        let desde = acto.get("fecha").and_then(Value::as_str);
-        if let Err(f) = recibos::comprobar(inf, bytes_recibos, &con_recibos, clave.as_ref(), desde) {
+        if let Err(f) = recibos::comprobar(inf, bytes_recibos, &con_recibos, &claves) {
             inf.fallos.push(format!("recibos: {}", f.0));
         }
     }
@@ -253,10 +274,9 @@ struct Leido<'a> {
     entradas: &'a [Value],
     cabezas: Vec<String>,
     tipos: Vec<&'a str>,
-    /// El acto de la constitución.
-    acto: &'a Value,
-    /// La clave de la instancia de la constitución, si se puede leer.
-    clave: Option<ClaveInstancia>,
+    /// Las claves de la instancia, con su vigencia: la de la constitución, si se
+    /// puede leer, y la de cada rotación (D43).
+    claves: Vec<ClaveVigente>,
     /// El estado del registro en cada entrada: la composición con las
     /// credenciales activas, en JCS (D37).
     estados: Vec<Vec<u8>>,
@@ -335,7 +355,7 @@ fn comprobar_propio<'a>(
         .iter()
         .filter_map(|m| Some((m.get("miembro")?.as_str()?, m)))
         .collect();
-    let mut clave: Option<ClaveInstancia> = None;
+    let mut claves: Vec<ClaveVigente> = Vec::new();
     // Las firmas con un algoritmo en cuestión (D21), por miembro y algoritmo
     let mut en_cuestion: BTreeMap<(String, String), usize> = BTreeMap::new();
     let es_constitucion = acto.get("formato").and_then(Value::as_str) == Some(ETIQUETA_ACTO)
@@ -395,7 +415,12 @@ fn comprobar_propio<'a>(
         }
         match recibos::leer_clave_instancia(acto) {
             Ok(c) => {
-                clave = Some(c);
+                claves.push(ClaveVigente {
+                    clave: c,
+                    desde: acto.get("fecha").and_then(Value::as_str).map(String::from),
+                    hasta: None,
+                    retirada: None,
+                });
                 inf.ok
                     .push("registro del órgano, entrada 0 (constitucion): clave de la instancia ML-DSA-87".into());
             }
@@ -405,9 +430,10 @@ fn comprobar_propio<'a>(
         }
     }
 
-    // Las altas y bajas de credenciales (D37) y los asuntos, con número
-    // correlativo. Lo demás todavía no se verifica. `estados[i]` es el estado
-    // del registro en la entrada i: la composición con las credenciales activas.
+    // Las altas y bajas de credenciales (D37), los cambios de composición (D42),
+    // la rotación de la clave (D43) y los asuntos, con número correlativo. Un
+    // tipo desconocido es un fallo. `estados[i]` es el estado del registro en la
+    // entrada i: la composición con las credenciales activas.
     let instancia = acto.get("instancia").and_then(|v| {
         Some(Instancia {
             origen: v.get("origen")?.as_str()?,
@@ -415,6 +441,7 @@ fn comprobar_propio<'a>(
         })
     });
     let mut estado = Estado::desde(composicion_lista);
+    let mut estuvieron: BTreeSet<String> = composicion.keys().map(|m| m.to_string()).collect();
     let mut estados: Vec<Vec<u8>> = vec![estado.jcs()?];
     let mut abiertos: i64 = 0;
     for (i, e) in entradas.iter().enumerate().skip(1) {
@@ -450,23 +477,70 @@ fn comprobar_propio<'a>(
                         },
                     ),
                 };
-                match resultado {
-                    Ok(hecho) => {
-                        for aviso in hecho.avisos {
-                            inf.avisos.push(format!("{prefijo}: {aviso}"));
-                        }
-                        for (m, alg) in hecho.algoritmos {
-                            if ALGORITMOS_EN_CUESTION.contains(&alg.as_str()) {
-                                *en_cuestion.entry((m, alg)).or_default() += 1;
-                            }
-                        }
-                        inf.ok.push(format!("{prefijo}: {}", hecho.texto));
+                anotar(inf, &mut en_cuestion, &prefijo, resultado);
+            }
+            "composicion" => {
+                let prefijo = format!("registro del órgano, entrada {i} (composicion)");
+                let resultado = match &instancia {
+                    None => Err(Fallo::new("la constitución no tiene una instancia que se pueda leer")),
+                    Some(instancia) => cambios::composicion(
+                        &mut estado,
+                        &mut estuvieron,
+                        contenido.get("acto"),
+                        contenido.get("firmas"),
+                        &cabezas[..i],
+                        &Contexto {
+                            organo: id_organo,
+                            instancia,
+                            da_fe,
+                            confianza,
+                        },
+                    ),
+                };
+                anotar(inf, &mut en_cuestion, &prefijo, resultado);
+            }
+            "clave_instancia" => {
+                let prefijo = format!("registro del órgano, entrada {i} (clave_instancia)");
+                let ids: Vec<&str> = claves.iter().map(|c| c.clave.id.as_str()).collect();
+                let resultado = match &instancia {
+                    None => Err(Fallo::new("la constitución no tiene una instancia que se pueda leer")),
+                    Some(instancia) => cambios::rotacion(
+                        &estado,
+                        &ids,
+                        contenido.get("acto"),
+                        contenido.get("firmas"),
+                        &cabezas[..i],
+                        &Contexto {
+                            organo: id_organo,
+                            instancia,
+                            da_fe,
+                            confianza,
+                        },
+                    ),
+                };
+                let resultado = resultado.map(|(clave, motivo, hecho)| {
+                    // La clave nueva vale desde la fecha de su entrada, y la anterior hasta ella
+                    let desde = e
+                        .get("cabecera")
+                        .and_then(|c| c.get("fecha"))
+                        .and_then(Value::as_str)
+                        .map(String::from);
+                    if let Some(anterior) = claves.last_mut() {
+                        anterior.hasta.clone_from(&desde);
+                        anterior.retirada = Some(motivo);
                     }
-                    Err(x) => inf.fallos.push(format!("{prefijo}: {}", x.0)),
-                }
+                    claves.push(ClaveVigente {
+                        clave,
+                        desde,
+                        hasta: None,
+                        retirada: None,
+                    });
+                    hecho
+                });
+                anotar(inf, &mut en_cuestion, &prefijo, resultado);
             }
             otro => inf.fallos.push(format!(
-                "registro del órgano, entrada {i} ({otro}): este tipo de entrada todavía no se verifica"
+                "registro del órgano, entrada {i} ({otro}): este tipo de entrada no se conoce"
             )),
         }
         estados.push(estado.jcs()?);
@@ -523,10 +597,33 @@ fn comprobar_propio<'a>(
         entradas,
         cabezas,
         tipos,
-        acto,
-        clave,
+        claves,
         estados,
     }))
+}
+
+/// Lo que da una entrada del registro del órgano que cambia su estado: lo que
+/// está bien, los avisos, las firmas con un algoritmo en cuestión, o el fallo.
+fn anotar(
+    inf: &mut Informe,
+    en_cuestion: &mut BTreeMap<(String, String), usize>,
+    prefijo: &str,
+    resultado: Result<credenciales::Comprobada, Fallo>,
+) {
+    match resultado {
+        Ok(hecho) => {
+            for aviso in hecho.avisos {
+                inf.avisos.push(format!("{prefijo}: {aviso}"));
+            }
+            for (m, alg) in hecho.algoritmos {
+                if ALGORITMOS_EN_CUESTION.contains(&alg.as_str()) {
+                    *en_cuestion.entry((m, alg)).or_default() += 1;
+                }
+            }
+            inf.ok.push(format!("{prefijo}: {}", hecho.texto));
+        }
+        Err(x) => inf.fallos.push(format!("{prefijo}: {}", x.0)),
+    }
 }
 
 /// Verifica solo la exportación de un registro del órgano

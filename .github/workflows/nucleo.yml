@@ -75,7 +75,7 @@ jobs:
       - name: verificador sobre los ejemplos
         run: |
           E=docs/registro/ejemplos
-          for v in v1 v2; do
+          for v in v1 v2 v3 v4; do
             cargo run -q --locked -p votaciones-verificador -- $E/$v-a1.json --acta $E/$v-a1-acta.txt \
               --confianza $E/confianza-de-prueba.json --organo $E/$v-organo.json --recibos $E/$v-a1-recibos.json
           done
