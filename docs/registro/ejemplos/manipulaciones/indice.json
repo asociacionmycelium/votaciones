@@ -231,6 +231,56 @@
       "recibos": null,
       "nivel": 1,
       "primer_fallo": "paso 9: al asunto le falta la copia de la entrada 4 (baja_credencial) del registro del órgano"
+    },
+    {
+      "fichero": "24-v4-composicion-sin-quien-da-fe.json",
+      "descripcion": "la entrada de M4 la firma M1, que no tiene el cargo que da fe",
+      "original": "v4-a1.json",
+      "acta": null,
+      "organo": "24-v4-composicion-sin-quien-da-fe-organo.json",
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 1 (composicion): firma de M1: no tiene el cargo que da fe (secretaria)"
+    },
+    {
+      "fichero": "25-v4-entra-sin-firmar.json",
+      "descripcion": "M4 entra en el órgano sin firmar con su passkey: solo firma quien da fe",
+      "original": "v4-a1.json",
+      "acta": null,
+      "organo": "25-v4-entra-sin-firmar-organo.json",
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 1 (composicion): un cambio de composición lleva la firma de cada miembro que entra y la de quien da fe"
+    },
+    {
+      "fichero": "26-v4-queda-sin-quien-da-fe.json",
+      "descripcion": "M2 deja la Secretaría y nadie entra a cubrirla: el órgano se queda sin el cargo que da fe",
+      "original": "v4-a1.json",
+      "acta": null,
+      "organo": "26-v4-queda-sin-quien-da-fe-organo.json",
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 3 (composicion): después del cambio no queda ningún miembro con el cargo que da fe (secretaria)"
+    },
+    {
+      "fichero": "27-v4-recibo-con-la-clave-rotada.json",
+      "descripcion": "quien tiene la clave anterior de la instancia firma, con ella, un recibo del voto de M4, que es posterior a la rotación",
+      "original": "v4-a1.json",
+      "acta": "v4-a1-acta.txt",
+      "organo": "27-v4-recibo-con-la-clave-rotada-organo.json",
+      "recibos": "27-v4-recibo-con-la-clave-rotada-recibos.json",
+      "nivel": 1,
+      "primer_fallo": "paso 11, recibo 3: su fecha es posterior a la rotación de su clave"
+    },
+    {
+      "fichero": "28-v4-rotacion-sin-quien-da-fe.json",
+      "descripcion": "la rotación de la clave de la instancia la firma M1, que no tiene el cargo que da fe",
+      "original": "v4-a1.json",
+      "acta": null,
+      "organo": "28-v4-rotacion-sin-quien-da-fe-organo.json",
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 6 (clave_instancia): firma de M1: no tiene el cargo que da fe (secretaria)"
     }
   ]
 }

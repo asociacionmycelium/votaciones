@@ -27,7 +27,7 @@ jobs:
       - name: los ejemplos son los que genera el script
         run: |
           /tmp/venv/bin/python docs/registro/ejemplos/registro_ejemplo.py generar --salida /tmp/regenerado
-          for f in v1-a1.json v1-a1-acta.txt v1-organo.json v1-a1-recibos.json v2-a1.json v2-a1-acta.txt v2-organo.json v2-a1-recibos.json v3-a1.json v3-a1-acta.txt v3-organo.json v3-a1-recibos.json confianza-de-prueba.json; do
+          for f in v1-a1.json v1-a1-acta.txt v1-organo.json v1-a1-recibos.json v2-a1.json v2-a1-acta.txt v2-organo.json v2-a1-recibos.json v3-a1.json v3-a1-acta.txt v3-organo.json v3-a1-recibos.json v4-a1.json v4-a1-acta.txt v4-organo.json v4-a1-recibos.json confianza-de-prueba.json; do
             diff docs/registro/ejemplos/$f /tmp/regenerado/$f
           done
       - name: los vectores de manipulación son los que genera el script
