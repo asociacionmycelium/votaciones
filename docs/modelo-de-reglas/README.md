@@ -38,7 +38,7 @@ Todos los ejemplos son inventados.
 | `voto` | R7 | Nominal o secreto, opciones, bloqueo y cambio de voto |
 | `delegacion` | R8 | Si se permite, en quién, cuántas por persona, con qué constancia y para qué |
 | `acta` | R9 | Quién la levanta, quién la visa, con qué firma y qué contiene como mínimo |
-| `credenciales` | R10 | Qué cargo da fe del alta y la baja de las credenciales de los miembros ([registro del órgano](../registro/README.md#el-registro-del-órgano)) |
+| `credenciales` | R10 | Qué cargo da fe del alta y la baja de las credenciales de los miembros, de los cambios de composición y de la rotación de la clave de la instancia ([registro del órgano](../registro/README.md#el-registro-del-órgano)) |
 
 ## Cómo se aplican
 
@@ -156,8 +156,8 @@ El CI valida los ejemplos en cada cambio (workflow `modelo-de-reglas`).
 
 ## Lo que el modelo deja fuera a propósito
 
-- **Quién es miembro, quién tiene voto y quién ocupa cada cargo.** Son datos de la instancia, con datos personales, y cambian sin que cambien las reglas.
-- **Sustituciones y vacantes** de cargos.
+- **Quién es miembro, quién tiene voto y quién ocupa cada cargo.** Son datos de la instancia, con datos personales, y cambian sin que cambien las reglas: van en el registro del órgano (D15, D42).
+- **Sustituciones y vacantes** de cargos: cuándo y cómo se cubre un puesto. El registro del órgano solo recoge el cambio (D42).
 - **Obligaciones de calendario**, como reunirse un número de veces al año. La plataforma convoca, pero no vigila el calendario del órgano.
 - **Competencias**: qué asuntos corresponden a cada órgano y qué asuntos necesitan la aprobación previa de otro.
 - **El contenido detallado de la convocatoria** más allá del orden del día: lugar, enlace de conexión y documentación a disposición.
