@@ -75,9 +75,11 @@ panic = "warn"
 
 # El .wasm del navegador (crates/wasm/construir.sh): pequeño, sin información de depuración y
 # con una sola unidad de código, que ayuda a que la construcción sea reproducible (A7).
+# `opt-level = "z"` da un .wasm un 13 % menor que "s" (3,6 MB frente a 4,1 MB), a cambio de
+# verificar algo más despacio: los tests de Node con el .wasm pasan de 0,35 s a 0,41 s (#21).
 [profile.wasm]
 inherits = "release"
-opt-level = "s"
+opt-level = "z"
 lto = true
 codegen-units = 1
 strip = "debuginfo"
