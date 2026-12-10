@@ -87,6 +87,12 @@ jobs:
           if [ -z "$sha" ]; then
             echo "::error::ningún commit con la imagen de HEAD tiene sha-<7> en GHCR: ¿ha terminado imagen.yml?"; exit 1
           fi
+          # La versión que dicen las páginas y los programas sale de Cargo.toml: tiene que ser la
+          # que se pide, o la página que firma diría otra versión que la de la release.
+          cargo=$(git show "$sha:Cargo.toml" | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)
+          if [ "v$cargo" != "$VERSION" ]; then
+            echo "::error::Cargo.toml de la imagen dice $cargo, y se pide $VERSION: sube antes la versión en Cargo.toml"; exit 1
+          fi
           echo "ETIQUETA=sha-${sha::7}" >> "$GITHUB_ENV"
           printf -- '- **imagen de** %s\n' "\`$sha\`" >> "$GITHUB_STEP_SUMMARY"
 

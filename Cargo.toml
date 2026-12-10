@@ -5,7 +5,9 @@ resolver = "3"
 members = ["crates/reglas", "crates/registro", "crates/servidor", "crates/verificador", "crates/wasm"]
 
 [workspace.package]
-version = "0.1.0"
+# La versión de la release (D36): la dicen las páginas y los programas, y
+# release-dev comprueba que es la de la etiqueta vX.Y.Z.
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.100"
 license = "AGPL-3.0-or-later"

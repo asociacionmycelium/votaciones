@@ -74,7 +74,8 @@ Quien termina el TLS ve todo el tráfico, también qué acto firma cada seudóni
 ## Las versiones y los entornos
 
 Así lleva este repositorio sus versiones a dos entornos, dev y prod (D36). Otra instancia puede seguir el mismo esquema:
-- `release-dev` pone la etiqueta `vX.Y.Z` al digest ya publicado, sin reconstruir, y escribe la versión y el digest en los manifiestos de dev;
+- antes, un commit sube la versión de `Cargo.toml` a `X.Y.Z`: es la que dicen las páginas y los programas;
+- `release-dev` pone la etiqueta `vX.Y.Z` al digest ya publicado, sin reconstruir, y escribe la versión y el digest en los manifiestos de dev. Si la versión de `Cargo.toml` en ese commit no es `X.Y.Z`, no sigue;
 - la skill `validar-qa` valida lo desplegado y escribe `.claude/qa-reports/vX.Y.Z.md`;
 - `release-prod` solo copia a prod el mismo digest si ese informe dice `APTO`.
 
