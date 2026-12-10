@@ -148,9 +148,23 @@ export const CLASES_DE_AVISO = [
   {
     clave: "da_fe_sin_comprobar",
     grupo: "atencion",
-    patron: /: sin las reglas no se comprueba que \S+ tenga el cargo que da fe$/,
+    patron: /: sin las reglas no se comprueba que \S+ tenga el cargo que da fe(, ni que quede alguien con él)?$/,
     explicacion:
-      "Las firmas de esta alta o baja de credencial valen, pero sin unas reglas que se puedan leer no se ha comprobado que quien da fe tenga el cargo que piden. Compruébalo con las reglas del órgano.",
+      "Las firmas de esta alta o baja de credencial, de este cambio de miembros o de esta clave nueva de la instancia valen, pero sin unas reglas que se puedan leer no se ha comprobado que quien da fe tenga el cargo que piden. Compruébalo con las reglas del órgano.",
+  },
+  {
+    clave: "da_fe_fuera_del_censo",
+    grupo: "atencion",
+    patron: /^entrada \d+ \(credencial\): firma de \S+: no está en el censo del asunto; sin el registro del órgano no se comprueba$/,
+    explicacion:
+      "Quien da fe de esta alta o baja de credencial entró en el órgano después de que se abriera el asunto, así que no está en su lista de miembros y su firma solo se comprueba con el registro del órgano. Da también el registro del órgano.",
+  },
+  {
+    clave: "clave_rotada_por_compromiso",
+    grupo: "atencion",
+    patron: /^paso 11, recibo \d+: su clave se rotó por compromiso; quien la tenía pudo firmarlo$/,
+    explicacion:
+      "Este recibo está firmado con una clave de la instancia que se cambió porque pudo caer en otras manos. La firma vale, pero no prueba que lo firmara la instancia: otra persona con la clave pudo hacerlo. Cuenta con lo que dicen el registro y el acta.",
   },
   {
     clave: "copia_de_credencial_que_falta",

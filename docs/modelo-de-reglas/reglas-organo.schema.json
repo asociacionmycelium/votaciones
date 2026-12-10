@@ -302,12 +302,12 @@
       }
     },
     "credenciales": {
-      "description": "R10. Quién da fe de que una credencial es de un miembro. Ese cargo firma el alta y la baja de cada credencial en el registro del órgano, junto con la propia credencial nueva. Ver docs/registro/README.md.",
+      "description": "R10. Quién da fe de que una credencial es de un miembro. Ese cargo firma el alta y la baja de cada credencial en el registro del órgano, junto con la propia credencial nueva, los cambios de composición, junto con cada miembro que entra, y la rotación de la clave de la instancia (D42, D43). Ver docs/registro/README.md.",
       "type": "object",
       "additionalProperties": false,
       "required": ["da_fe"],
       "properties": {
-        "da_fe": { "$ref": "#/$defs/referencia_cargo", "description": "Cargo que da fe del alta y la baja de las credenciales." }
+        "da_fe": { "$ref": "#/$defs/referencia_cargo", "description": "Cargo que da fe del alta y la baja de las credenciales, de los cambios de composición y de la rotación de la clave de la instancia." }
       }
     }
   },

@@ -40,7 +40,7 @@ test("los dos ejemplos verifican con su acta y la confianza de prueba", () => {
 
 test("cada manipulación da el primer fallo del índice", () => {
   const { casos } = JSON.parse(readFileSync(join(ejemplos, "manipulaciones/indice.json"), "utf8"));
-  assert.equal(casos.length, 23);
+  assert.equal(casos.length, 28);
   for (const caso of casos) {
     // Los del registro del órgano y los de los recibos se verifican con los
     // suyos: la página todavía no los pide, así que se llama al núcleo directamente.
@@ -114,6 +114,9 @@ const AVISOS_DEL_NUCLEO = {
     "registro del órgano, entrada 3 (alta_credencial): sin las reglas no se comprueba que M2 tenga el cargo que da fe",
   copia_de_credencial_que_falta:
     "paso 9: el asunto no tiene la copia de la entrada 4 (baja_credencial) del registro del órgano; su exportación puede ser anterior",
+  da_fe_fuera_del_censo:
+    "entrada 4 (credencial): firma de M5: no está en el censo del asunto; sin el registro del órgano no se comprueba",
+  clave_rotada_por_compromiso: "paso 11, recibo 0: su clave se rotó por compromiso; quien la tenía pudo firmarlo",
 };
 
 test("cada tipo de aviso del núcleo tiene su clase, y lo que no se conoce pide atención", () => {
@@ -176,9 +179,26 @@ test("con altas y bajas de credenciales (V3), el registro verifica y sus avisos 
   for (const g of gruposDeAvisos(r.avisos)) assert.ok(!g.clave.startsWith("otro:"), g.avisos[0]);
 });
 
+test("con cambios de composición y la clave rotada (V4), el registro verifica y sus avisos son conocidos", () => {
+  const r = informeDe(
+    verificar,
+    leer("v4-a1.json"),
+    leer("v4-a1-acta.txt"),
+    confianza,
+    leer("v4-organo.json"),
+    leer("v4-a1-recibos.json"),
+  );
+  assert.equal(r.verifica, true, r.fallos.join("\n"));
+  assert.ok(r.ok.some((o) => o.includes("(composicion): sale M2, entra M5 (secretaria)")), r.ok.join("\n"));
+  for (const g of gruposDeAvisos(r.avisos)) assert.ok(!g.clave.startsWith("otro:"), g.avisos[0]);
+  // Sin el registro del órgano, la firma de quien da fe fuera del censo pide atención.
+  const sin = informeDe(verificar, leer("v4-a1.json"), leer("v4-a1-acta.txt"), confianza);
+  assert.equal(gruposDeAvisos(sin.avisos).find((g) => g.clave === "da_fe_fuera_del_censo")?.grupo, "atencion");
+});
+
 test("los avisos de los ejemplos y de las manipulaciones son todos de un tipo conocido", () => {
   const { casos } = JSON.parse(readFileSync(join(ejemplos, "manipulaciones/indice.json"), "utf8"));
-  const ficheros = ["v1-a1.json", "v2-a1.json", "v3-a1.json", ...casos.map((c) => `manipulaciones/${c.fichero}`)];
+  const ficheros = ["v1-a1.json", "v2-a1.json", "v3-a1.json", "v4-a1.json", ...casos.map((c) => `manipulaciones/${c.fichero}`)];
   for (const f of ficheros) {
     const r = informeDe(verificar, leer(f), null, confianza);
     for (const g of gruposDeAvisos(r.avisos)) assert.ok(!g.clave.startsWith("otro:"), `${f}: ${g.avisos[0]}`);
