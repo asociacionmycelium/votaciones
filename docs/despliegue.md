@@ -51,6 +51,24 @@ La clave va aparte de las bases de datos y de sus copias (K3). El servidor no ar
 - un initContainer que copia la clave del secreto a un `emptyDir` en memoria, con dueño 65532 y permisos 600, y el servidor monta solo el `emptyDir`;
 - sin `fsGroup` en el pod, el campo `defaultUser: 65532` del volumen `secret`, con `defaultMode: 0400`. Es beta desde Kubernetes 1.38; en 1.37 es alfa y va apagado.
 
+### Rotar la clave (D43, D44)
+
+La clave se rota cuando toca cambiarla o cuando se teme que se haya filtrado (K3). La clave es de la instancia, pero cada órgano autoriza la nueva en su propio registro, con la firma de quien tiene el cargo que da fe. Mientras un órgano no la autoriza, la instancia sigue firmando sus recibos con la anterior.
+
+1. Se crea la clave nueva con `--clave-nueva`, en otro fichero.
+2. En la configuración, `clave_instancia` pasa a ser la nueva, y la anterior va a `claves_anteriores`:
+
+   ```yaml
+   clave_instancia: /secretos/clave-instancia-2.key
+   claves_anteriores: [/secretos/clave-instancia.key]
+   ```
+
+   `--comprobar` dice el `id` de cada una. No puede haber dos iguales. Se reinicia el servidor.
+3. En cada órgano, quien da fe firma la rotación: un acto `clave_instancia` con la clave nueva (`GET /v1/organos/{organo}` la da en `clave_instancia`) y el motivo, `rotacion` o `compromiso`. Lo envía por `POST /v1/organos/{organo}/registro`. Hasta entonces, `clave_vigente` es la anterior.
+4. Cuando todos los órganos han rotado, la anterior sale de `claves_anteriores`, y su fichero se borra. Un órgano que todavía la tenga vigente no acepta actos: la respuesta es 409.
+
+Si la clave se ha filtrado, el motivo es `compromiso`, y conviene que cada órgano rote cuanto antes: los recibos que alguien firme con ella después de la rotación no valen, y el verificador avisa de los que tienen fecha anterior. La página que firma todavía no prepara la rotación (#26).
+
 ## Una sola réplica
 
 Escribe un solo proceso por instancia (D26), y las sesiones están en memoria (D34). En Kubernetes, `replicas: 1` y la estrategia `Recreate`, para que dos pods no abran a la vez las mismas bases. Al reiniciar, los miembros vuelven a entrar.
