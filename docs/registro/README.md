@@ -155,7 +155,7 @@ Lo que firma quien actúa es un **acto**: un objeto JSON con todo lo que hace fa
 | `asistencia` | `convocatoria`: hash de la entrada `convocatoria` |
 | `retirada` | `convocatoria` |
 | `delegacion` | `convocatoria` y `en`: el miembro que asiste y representa a quien delega |
-| `voto` | `ronda`, `sha256_texto`, `opcion` (`a_favor`, `en_contra`, `abstencion` o `bloqueo`, según R7) |
+| `voto` | `ronda`, `sha256_texto`, `opcion` (`a_favor`, `en_contra`, `abstencion` o `bloqueo`, según R7). El recuento del cierre todavía no lleva el bloqueo: un voto de bloqueo no se puede contar, y el servidor no lo acepta (`opciones_admitidas`) |
 | `firma_acta` | `sha256_acta` y `papel` (`levanta` o `visa`) |
 
 - `apertura` ata el acto a un asunto concreto: una firma de un asunto no vale en otro.

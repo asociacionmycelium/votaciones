@@ -1,6 +1,6 @@
 # Guía de los miembros: firmar en el órgano
 
-Esta guía es para quien forma parte de un órgano que usa una instancia de votaciones. Dice qué hace cada papel, paso a paso, con los nombres de los botones tal como salen en la página. Es genérica: las reglas de tu órgano dicen qué cargo tiene cada papel. Tu organización te manda con ella el enlace a su instancia.
+Esta guía es para quien forma parte de un órgano que usa una instancia de votaciones. Dice qué hace cada papel, paso a paso, con los nombres de los botones tal como salen en la página. Es genérica: las reglas de tu órgano dicen qué cargo tiene cada papel. Tu organización te manda con ella el enlace a su instancia. Para probar las páginas con alguien que no las conoce, está el [guion de la prueba de uso](prueba-de-uso.md).
 
 La página que firma está en la instancia, en una dirección como `https://<instancia>/firmar?organo=<órgano>`. Cuando entras, «Lo que te toca» te dice qué te toca hacer a ti.
 
