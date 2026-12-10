@@ -259,9 +259,17 @@ pub async fn borrado_por_plazos_cerrado<A: Almacen + 'static>(almacen: A) {
     let informe = p.verificar(&exp, None).await;
     assert!(informe.fallos.is_empty(), "fallos: {:#?}", informe.fallos);
     // Con el contenido de la entrada del acta borrado, el acta ya no se puede
-    // cotejar con el registro.
+    // cotejar con el registro: el verificador lo avisa y no falla (#28).
     let con_acta = p.verificar(&exp, Some(&acta)).await;
-    assert_eq!(con_acta.fallos, ["el acta no es la del registro"]);
+    assert!(con_acta.fallos.is_empty(), "fallos: {:#?}", con_acta.fallos);
+    assert!(
+        con_acta
+            .avisos
+            .iter()
+            .any(|a| a == votaciones_registro::AVISO_ACTA_BORRADA),
+        "avisos: {:#?}",
+        con_acta.avisos
+    );
     assert!(
         informe.avisos.iter().any(|a| a.contains("borrad")),
         "avisos: {:#?}",

@@ -1001,10 +1001,15 @@ def comprobar(ruta: Path, acta: Path | None, organo: Path | None = None, recibos
     return comprobar_exportacion(exp, acta.read_bytes() if acta else None, org, rec, silencioso)
 
 
+AVISO_ACTA_BORRADA = "el acta no se puede cotejar: el contenido de su entrada está borrado"
+
+
 def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = None,
-                          recibos: dict | None = None, silencioso: bool = False) -> list[str]:
+                          recibos: dict | None = None, silencioso: bool = False,
+                          avisos: list[str] | None = None) -> list[str]:
+    """Devuelve los fallos. Si se da `avisos`, deja en ella los avisos."""
     fallos: list[str] = []
-    avisos: list[str] = []
+    avisos = [] if avisos is None else avisos
     ok = (lambda m: None) if silencioso else (lambda m: print(f"  ok  {m}"))
 
     def falla(m):
@@ -1190,9 +1195,12 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
             if p["prueba"] is None:
                 avisos.append(f"sello {s['fase']}: sin prueba de {p['servicio']} ({p.get('nota', '')})")
 
-    # 7. Acta
-    if acta is not None:
-        actas = [e for e in entradas if e["cabecera"]["tipo"] == "acta" and e["contenido"]]
+    # 7. Acta. Si el contenido de su entrada está borrado por su plazo (D19, D39),
+    # no se puede cotejar: se avisa y no se comprueba (#28).
+    actas = [e for e in entradas if e["cabecera"]["tipo"] == "acta"]
+    if acta is not None and actas and not actas[-1].get("contenido"):
+        avisos.append(AVISO_ACTA_BORRADA)
+    elif acta is not None:
         if not actas or actas[-1]["contenido"]["sha256_acta"] != sha256_hex(acta):
             falla("el acta no es la del registro")
         else:
@@ -1220,6 +1228,22 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
             print(f"  --  {av}")
         print("RESULTADO:", "MAL" if fallos else "OK (nivel 1; sin comprobar en red las pruebas de sello)")
     return fallos
+
+
+def acta_borrada_solo_avisa() -> bool:
+    """V1 con el contenido de la entrada del acta borrado por su plazo (#28): con
+    el acta, el verificador avisa y no falla. El de Rust da el mismo aviso
+    (crates/registro/tests/vectores.rs)."""
+    _, fichero, fichero_acta, _, _ = VARIANTES["v1"]
+    exp = json.loads((AQUI / fichero).read_text(encoding="utf-8"))
+    i = [e["cabecera"]["tipo"] for e in exp["entradas"]].index("acta")
+    exp["entradas"][i]["contenido"] = None
+    exp["entradas"][i]["nonce"] = None
+    avisos: list[str] = []
+    fallos = comprobar_exportacion(exp, (AQUI / fichero_acta).read_bytes(), silencioso=True, avisos=avisos)
+    bien = not fallos and AVISO_ACTA_BORRADA in avisos
+    print(f"{fichero} con el contenido del acta borrado: {'avisa y no falla' if bien else f'MAL: {fallos}'}")
+    return bien
 
 
 def leer_clave_instancia(acto: dict) -> MLDSA87PublicKey:
@@ -1840,6 +1864,7 @@ def main() -> int:
             print(f"{fichero} con {fichero_organo} y {fichero_recibos}:")
             mal |= bool(comprobar(AQUI / fichero, AQUI / fichero_acta, AQUI / fichero_organo,
                                   AQUI / fichero_recibos))
+        mal |= not acta_borrada_solo_avisa()
         return 1 if mal else 0
     return manipular(a.salida)
 

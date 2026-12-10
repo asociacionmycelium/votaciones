@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 use votaciones_registro::formato::hash_entrada;
-use votaciones_registro::{Aportado, Confianza, verificar, verificar_con};
+use votaciones_registro::{AVISO_ACTA_BORRADA, Aportado, Confianza, verificar, verificar_con};
 
 fn ejemplos() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/registro/ejemplos")
@@ -536,4 +536,32 @@ fn las_altas_y_bajas_del_registro_del_organo_se_comprueban_con_quien_da_fe() {
         informe.fallos[0],
         "registro del órgano, entrada 1 (alta_credencial): firma de M2: no tiene el cargo que da fe (tesoreria)"
     );
+}
+
+#[test]
+fn con_el_contenido_del_acta_borrado_el_acta_no_se_coteja_y_se_avisa() {
+    // #28: el contenido de la entrada del acta se borra por su plazo (D19, D39).
+    // Con el acta, el verificador avisa y no falla, como el script de Python
+    // (`registro_ejemplo.py comprobar`, `acta_borrada_solo_avisa`).
+    let mut exp: Value = serde_json::from_slice(&leer("v1-a1.json")).unwrap();
+    let entradas = exp["entradas"].as_array_mut().unwrap();
+    let i = entradas.iter().position(|e| e["cabecera"]["tipo"] == "acta").unwrap();
+    entradas[i]["contenido"] = Value::Null;
+    entradas[i]["nonce"] = Value::Null;
+    let exp = serde_json::to_vec(&exp).unwrap();
+    let acta = leer("v1-a1-acta.txt");
+    let informe = verificar(&exp, Some(&acta), &confianza());
+    assert!(informe.fallos.is_empty(), "{:#?}", informe.fallos);
+    assert!(
+        informe.avisos.iter().any(|a| a == AVISO_ACTA_BORRADA),
+        "{:#?}",
+        informe.avisos
+    );
+    assert!(!informe.ok.iter().any(|o| o.starts_with("acta")), "{:#?}", informe.ok);
+    // Otra acta tampoco falla: no hay con qué cotejarla.
+    let informe = verificar(&exp, Some(b"otra acta"), &confianza());
+    assert!(informe.fallos.is_empty(), "{:#?}", informe.fallos);
+    // Sin el acta no se avisa del paso 7.
+    let informe = verificar(&exp, None, &confianza());
+    assert!(!informe.avisos.iter().any(|a| a == AVISO_ACTA_BORRADA));
 }

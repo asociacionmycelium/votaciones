@@ -101,6 +101,7 @@ const AVISOS_DEL_NUCLEO = {
   algoritmo_en_cuestion: "3 firma(s) de M1 con ES256: algoritmo en cuestión (D21); su prueba de fecha es el sello",
   sello_pendiente: "sello cierre: OpenTimestamps pendiente en https://a.pool.opentimestamps.org",
   contenido_borrado: "entrada 3 (version_propuesta): contenido borrado; solo se comprueba la cadena",
+  acta_borrada: "el acta no se puede cotejar: el contenido de su entrada está borrado",
   sin_sello: "sello apertura: sin prueba de opentimestamps (sin sellar: esta instancia no envía nada a servicios públicos)",
   sello_desconocido: "sello cierre: atestación de OpenTimestamps desconocida (0102030405060708), sin comprobar",
   reglas_no_valen: "nivel 2: las reglas de la apertura no valen; no se comprueban los plazos ni se recalcula el resultado",

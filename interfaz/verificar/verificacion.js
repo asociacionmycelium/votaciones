@@ -111,6 +111,13 @@ export const CLASES_DE_AVISO = [
       "El contenido de estas entradas se borró al acabar su plazo de conservación. La cadena que las une se sigue comprobando entera.",
   },
   {
+    clave: "acta_borrada",
+    grupo: "atencion",
+    patron: /^el acta no se puede cotejar: el contenido de su entrada está borrado$/,
+    explicacion:
+      "El contenido de la entrada del acta se borró al acabar su plazo de conservación, así que el acta que has dado no se ha comparado con el registro: no se confirma ni se descarta. El resto del registro se ha comprobado. Para comprobar el acta hace falta una copia del registro descargada antes del borrado.",
+  },
+  {
     clave: "sin_registro_del_organo",
     grupo: "normal",
     patron: /^sin el registro del órgano no se comprueban los pasos 9 y 10$/,

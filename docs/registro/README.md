@@ -378,7 +378,7 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
    - si el algoritmo de la firma está en cuestión, se avisa (D21).
 5. Cada voto lo emite alguien con voto y es sobre el texto fijado en su ronda. Cada delegación la hace alguien con voto. La asistencia, la retirada y la delegación apuntan a una convocatoria del registro.
 6. El recuento de cada cierre sale de los votos firmados de la ronda (el último de cada miembro), sin votos de más ni de menos.
-7. El acta tiene el SHA-256 de su entrada `acta`, su línea «Integridad» corresponde a un sello del registro y está firmada por quien levanta y quien visa.
+7. El acta tiene el SHA-256 de su entrada `acta`, su línea «Integridad» corresponde a un sello del registro y está firmada por quien levanta y quien visa. Si el contenido de la última entrada `acta` está borrado por su plazo de conservación (D19, D39), el acta no se puede cotejar: se avisa («el acta no se puede cotejar: el contenido de su entrada está borrado») y no se comprueba (#28).
 8. Cada sello:
    - su cabeza es la de la entrada que dice;
    - `c` es el compromiso de esa cabeza con su nonce;
@@ -431,7 +431,7 @@ Hay tres exportaciones del asunto A-1, una por variante del escenario, cada una 
 
 ```bash
 pip install cryptography==50.0.2 dilithium-py==1.5.1   # y el programa openssl
-python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los tres ejemplos con su registro del órgano y sus recibos
+python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los tres ejemplos con su registro del órgano y sus recibos, y V1 con el acta borrada (avisa, #28)
 python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 23 manipulaciones; todas se detectan
 python3 docs/registro/ejemplos/registro_ejemplo.py generar     # los regenera, igual byte a byte
 ```

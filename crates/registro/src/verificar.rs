@@ -700,13 +700,14 @@ fn verificar_en(
         }
     }
 
-    // 7. Acta
-    if let Some(acta) = acta {
+    // 7. Acta. Si el contenido de su entrada está borrado por su plazo (D19,
+    // D39), no se puede cotejar: se avisa y no se comprueba (#28).
+    let ultima = entradas.iter().zip(&tipos).rfind(|(_, t)| **t == "acta");
+    let acta_borrada = ultima.is_some_and(|(e, _)| e.get("contenido").is_none_or(Value::is_null));
+    if acta.is_some() && acta_borrada {
+        inf.avisos.push(AVISO_ACTA_BORRADA.into());
+    } else if let Some(acta) = acta {
         let sha_acta = sha256_hex(acta);
-        let ultima = entradas
-            .iter()
-            .zip(&tipos)
-            .rfind(|(e, t)| **t == "acta" && e.get("contenido").is_some_and(|c| !c.is_null()));
         let coincide = ultima
             .and_then(|(e, _)| e.get("contenido")?.get("sha256_acta")?.as_str())
             .is_some_and(|s| s == sha_acta);
@@ -839,6 +840,10 @@ pub(crate) fn prueba_ots(inf: &mut Informe, sello: &str, compromiso: &str, prueb
         }
     }
 }
+
+/// El aviso del paso 7 cuando el contenido de la entrada del acta está borrado
+/// por su plazo de conservación: el acta no se puede cotejar (#28).
+pub const AVISO_ACTA_BORRADA: &str = "el acta no se puede cotejar: el contenido de su entrada está borrado";
 
 /// La línea «Integridad: registro <64 hex> · sello <64 hex>» del acta.
 fn linea_integridad(acta: &[u8]) -> Option<(String, String)> {
