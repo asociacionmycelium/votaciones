@@ -16,6 +16,9 @@ almacenamiento:
 # de datos (K3). Es la semilla ML-DSA-87 en hexadecimal, con permisos 600; la
 # crea `votaciones-servidor --clave-nueva secretos/clave-instancia.key` (D33).
 clave_instancia: secretos/clave-instancia.key
+# Al rotar la clave (D43), la anterior queda aquí hasta que cada órgano firma
+# la rotación: sus recibos se siguen firmando con ella.
+# claves_anteriores: [secretos/clave-instancia-anterior.key]
 # Las autoridades de certificación en las que confía la instancia. En
 # producción, la Lista de confianza de la UE; aquí, la AC inventada del ejemplo.
 confianza: ../../../docs/registro/ejemplos/confianza-de-prueba.json

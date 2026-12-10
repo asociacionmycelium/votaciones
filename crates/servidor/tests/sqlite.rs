@@ -270,6 +270,18 @@ async fn altas_y_bajas_de_credenciales() {
 }
 
 #[tokio::test]
+async fn cambios_de_composicion() {
+    let dir = Directorio::nuevo();
+    comun::extremo::cambios_de_composicion(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn rotacion_de_la_clave() {
+    let dir = Directorio::nuevo();
+    comun::extremo::rotacion_de_la_clave(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn organo_sin_constituir() {
     let dir = Directorio::nuevo();
     comun::extremo::organo_sin_constituir(dir.sqlite()).await;

@@ -79,6 +79,22 @@ impl Cliente {
         }
     }
 
+    /// El mismo cliente hacia otra instancia (la misma, reiniciada): los
+    /// mismos miembros con sus passkeys y los recibos que ya tienen, sin
+    /// sesiones.
+    pub fn hacia(&self, config: Config, transporte: Transporte, reloj: Reloj) -> Cliente {
+        Cliente {
+            config,
+            transporte,
+            reloj,
+            miembros: self.miembros.clone(),
+            actuales: Mutex::new(self.actuales.lock().unwrap().clone()),
+            operador: Arc::clone(&self.operador),
+            cookies: Mutex::new(HashMap::new()),
+            recibos: Mutex::new(self.recibos.lock().unwrap().clone()),
+        }
+    }
+
     pub fn ahora(&self) -> i64 {
         (self.reloj)()
     }
@@ -315,6 +331,35 @@ impl Cliente {
             acto["motivo"] = json!(m);
         }
         acto
+    }
+
+    /// Un acto del registro del órgano de este tipo, con estos campos, la
+    /// cabeza que se ve ahora y la fecha (D42, D43).
+    pub async fn acto_del_registro(&self, tipo: &str, campos: Value) -> Value {
+        let registro = self.registro_del_organo().await.expect("el órgano está constituido");
+        let ultima = registro["entradas"].as_array().unwrap().last().unwrap();
+        let mut acto = json!({
+            "formato": "votaciones/v1/acto",
+            "organo": ORGANO, "asunto": null, "tipo": tipo,
+            "cabeza": hash_entrada(&ultima["cabecera"]).unwrap(),
+        });
+        for (k, v) in campos.as_object().unwrap() {
+            acto[k] = v.clone();
+        }
+        acto["fecha"] = json!(self.fecha());
+        acto
+    }
+
+    /// Envía un acto firmado del registro del órgano (`{acto, firmas}`) por
+    /// `POST …/registro`, como este actor.
+    pub async fn enviar_al_registro(&self, actor: &str, acto: &Value, firmas: &[Value]) -> (StatusCode, Value) {
+        self.al_organo_como(
+            actor,
+            "POST",
+            "registro",
+            Some(&json!({ "acto": acto, "firmas": firmas })),
+        )
+        .await
     }
 
     /// La firma de un miembro sobre un acto, con esta passkey: `{miembro, firma}`.

@@ -63,7 +63,7 @@ use tokio::sync::Mutex;
 use crate::aceptar::{Rechazo, aceptar_acto, comprobar_sello};
 use crate::almacen::{self, Almacen, Error, fecha_de, nonce_nuevo};
 use crate::capa::{abrir_votacion_en_sesion, acta_del_registro, avanzar, cerrar_votacion_en_sesion, proponer_version};
-use crate::clave::ClaveInstancia;
+use crate::clave::{ClaveInstancia, Claves};
 use crate::config::Config;
 use crate::registro_organo;
 use crate::sellador::{Sellador, SinPrueba};
@@ -81,8 +81,10 @@ pub struct Estado<A, S = SinPrueba> {
     pub config: Config,
     /// El servicio de sellado de cada fase (D13).
     pub sellador: S,
-    /// La clave de la instancia (D17): va en la constitución de cada órgano.
-    pub clave: ClaveInstancia,
+    /// Las claves de la instancia (D17, D43): la actual va en la constitución
+    /// de cada órgano nuevo; los recibos de cada órgano se firman con la
+    /// vigente en su registro.
+    pub claves: Claves,
     /// Las escrituras van de una en una: entre la comprobación de un acto y su
     /// escritura no entra otra entrada. Por eso escribe un solo proceso (D26).
     pub escritura: Mutex<()>,
@@ -99,11 +101,17 @@ pub type Reloj = Arc<dyn Fn() -> almacen::Resultado<i64> + Send + Sync>;
 impl<A, S: Sellador> Estado<A, S> {
     /// El estado con el reloj del sistema y este sellador.
     pub fn con_sellador(almacen: A, config: Config, clave: ClaveInstancia, sellador: S) -> Self {
+        Self::con_claves(almacen, config, Claves::solo(clave), sellador)
+    }
+
+    /// Con la clave actual y las anteriores que algún órgano todavía no ha
+    /// rotado (D43).
+    pub fn con_claves(almacen: A, config: Config, claves: Claves, sellador: S) -> Self {
         Estado {
             almacen,
             config,
             sellador,
-            clave,
+            claves,
             escritura: Mutex::new(()),
             reloj: Arc::new(almacen::segundos_ahora),
             sesiones: Sesiones::default(),
@@ -115,15 +123,7 @@ impl<A> Estado<A> {
     /// El estado con el reloj del sistema y sin enviar nada a servicios de
     /// sellado.
     pub fn new(almacen: A, config: Config, clave: ClaveInstancia) -> Self {
-        Estado {
-            almacen,
-            config,
-            sellador: SinPrueba,
-            clave,
-            escritura: Mutex::new(()),
-            reloj: Arc::new(almacen::segundos_ahora),
-            sesiones: Sesiones::default(),
-        }
+        Estado::con_claves(almacen, config, Claves::solo(clave), SinPrueba)
     }
 }
 
@@ -146,7 +146,10 @@ pub fn rutas<A: Almacen + 'static, S: Sellador + 'static>(estado: Arc<Estado<A, 
             "/v1/organos/{organo}/constitucion/firmas",
             post(firmar_constitucion::<A, S>),
         )
-        .route("/v1/organos/{organo}/registro", get(registro_del_organo::<A, S>))
+        .route(
+            "/v1/organos/{organo}/registro",
+            get(registro_del_organo::<A, S>).post(al_registro::<A, S>),
+        )
         .route("/v1/organos/{organo}/credenciales", post(credenciales::<A, S>))
         .route("/v1/organos/{organo}/asuntos/{asunto}/actos", post(actos::<A, S>))
         .route(
@@ -203,6 +206,12 @@ async fn actos<A: Almacen + 'static, S: Sellador + 'static>(
         Ok(x) => x,
         Err(e) => return interno(&e.to_string()),
     };
+    // La clave del recibo: la vigente en el registro del órgano (D43). Sin
+    // ella, el acto no se escribe: no tendría recibo.
+    let clave = match clave_del_organo(&estado, &organo).await {
+        Ok(c) => c,
+        Err(r) => return rechazo(&r),
+    };
     match aceptar_acto(
         &estado.almacen,
         &estado.config,
@@ -219,7 +228,7 @@ async fn actos<A: Almacen + 'static, S: Sellador + 'static>(
             // la capa escriba otras (D17). El acto ya está escrito; si no se
             // pudiera firmar, no se deshace.
             let acto = contenido.get("acto").unwrap_or(&Value::Null);
-            let cuerpo = match estado.clave.recibo(&organo, &asunto, &cabecera, acto, &fecha) {
+            let cuerpo = match clave.recibo(&organo, &asunto, &cabecera, acto, &fecha) {
                 Ok(recibo) => json!({ "cabecera": cabecera, "recibo": recibo }),
                 Err(e) => {
                     eprintln!("votaciones-servidor: recibo de {organo}/{asunto}: {e}");
@@ -263,7 +272,16 @@ async fn proponer_constitucion<A: Almacen + 'static, S: Sellador + 'static>(
         Ok(s) => s,
         Err(e) => return interno(&e.to_string()),
     };
-    match registro_organo::proponer(&estado.almacen, &estado.config, &estado.clave, &organo, &cuerpo, ahora).await {
+    match registro_organo::proponer(
+        &estado.almacen,
+        &estado.config,
+        estado.claves.actual(),
+        &organo,
+        &cuerpo,
+        ahora,
+    )
+    .await
+    {
         Ok(v) => Json(v).into_response(),
         Err(r) => rechazo(&r),
     }
@@ -322,15 +340,61 @@ async fn registro_del_organo<A: Almacen + 'static, S: Sellador + 'static>(
     }
 }
 
-/// Un alta o una baja de credencial, con todas sus firmas (D37, D38). La
-/// envía un miembro: quien da fe o el propio miembro con otra credencial. Antes
-/// de escribirla, la capa pone al día los asuntos del órgano; después, la
-/// copia a cada asunto abierto. 201 con la cabecera y los asuntos con copia.
+/// La clave con la que se firman los recibos de un órgano: la vigente en su
+/// registro (D43) o, sin registro, la actual. Un conflicto si la instancia no
+/// la tiene.
+async fn clave_del_organo<'e, A: Almacen, S>(
+    estado: &'e Estado<A, S>,
+    organo: &str,
+) -> Result<&'e ClaveInstancia, Rechazo> {
+    let vigente = registro_organo::registro(&estado.almacen, organo)
+        .await?
+        .as_ref()
+        .and_then(registro_organo::clave_vigente);
+    match vigente {
+        None => Ok(estado.claves.actual()),
+        Some(id) => estado.claves.por_id(&id).ok_or_else(|| {
+            Rechazo::Conflicto(format!(
+                "la clave de la instancia vigente en el registro del órgano {organo} (id {id}) no está en la \
+                 configuración: quien opera la instancia tiene que añadirla a claves_anteriores"
+            ))
+        }),
+    }
+}
+
+/// Un alta o una baja de credencial, con todas sus firmas (D37, D38). Es
+/// [`al_registro`] con solo esos dos tipos: la ruta de la página publicada.
 async fn credenciales<A: Almacen + 'static, S: Sellador + 'static>(
+    estado: State<Arc<Estado<A, S>>>,
+    organo: Path<String>,
+    quien: Quien,
+    cuerpo: Cuerpo,
+) -> Response {
+    con_firmas(estado, organo, quien, cuerpo, &registro_organo::TIPOS_DE_CREDENCIAL).await
+}
+
+/// Un acto firmado del registro del órgano, con todas sus firmas: un alta o
+/// una baja de credencial (D37, D38), un cambio de composición (D42) o la
+/// rotación de la clave de la instancia (D43).
+async fn al_registro<A: Almacen + 'static, S: Sellador + 'static>(
+    estado: State<Arc<Estado<A, S>>>,
+    organo: Path<String>,
+    quien: Quien,
+    cuerpo: Cuerpo,
+) -> Response {
+    con_firmas(estado, organo, quien, cuerpo, &registro_organo::TIPOS_FIRMADOS).await
+}
+
+/// Lo envía un miembro: quien da fe, o el propio miembro con otra credencial.
+/// Antes de escribirlo, la capa pone al día los asuntos del órgano; después,
+/// copia un alta o una baja a cada asunto abierto en cuyo censo está el
+/// miembro. 201 con la cabecera y los asuntos con copia.
+async fn con_firmas<A: Almacen + 'static, S: Sellador + 'static>(
     State(estado): State<Arc<Estado<A, S>>>,
     Path(organo): Path<String>,
     quien: Quien,
     Cuerpo(cuerpo): Cuerpo,
+    tipos: &[&str],
 ) -> Response {
     if let Err(r) = exigir_miembro(&estado, quien, &organo).await {
         return r;
@@ -341,7 +405,8 @@ async fn credenciales<A: Almacen + 'static, S: Sellador + 'static>(
         Ok(x) => x,
         Err(e) => return interno(&e.to_string()),
     };
-    let (tipo, contenido) = match registro_organo::leer_credencial(&estado.config, &organo, &cuerpo, ahora) {
+    let leido = registro_organo::leer_acto_del_registro(&estado.config, &estado.claves, &organo, &cuerpo, ahora, tipos);
+    let (tipo, contenido) = match leido {
         Ok(x) => x,
         Err(r) => return rechazo(&r),
     };
@@ -370,7 +435,7 @@ async fn credenciales<A: Almacen + 'static, S: Sellador + 'static>(
         }
         Err(r) => return rechazo(&r),
     }
-    let cabecera = match registro_organo::escribir_credencial(
+    let cabecera = match registro_organo::escribir_en_el_registro(
         &estado.almacen,
         &estado.config,
         &estado.sellador,
@@ -538,15 +603,21 @@ async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
         .as_ref()
         .map(|p| json!({ "deliberacion": p.deliberacion, "votacion": p.votacion }));
     // La posición que cita la apertura de un asunto, con la composición (D15).
-    let posicion = match registro_organo::registro(&estado.almacen, &organo).await {
-        Ok(r) => r.as_ref().and_then(registro_organo::posicion),
+    let (posicion, clave_vigente) = match registro_organo::registro(&estado.almacen, &organo).await {
+        Ok(r) => (
+            r.as_ref().and_then(registro_organo::posicion),
+            r.as_ref().and_then(registro_organo::clave_vigente),
+        ),
         Err(r) => return rechazo(&r),
     };
     Json(json!({
         "organo": o.id,
         "instancia": { "origen": estado.config.instancia.origen, "rp_id": estado.config.instancia.rp_id },
         "algoritmos": estado.config.algoritmos,
-        "clave_instancia": estado.clave.json(),
+        "clave_instancia": estado.claves.actual().json(),
+        // La clave con la que se firman hoy los recibos del órgano (D43): si no
+        // es la actual, quien da fe tiene que firmar la rotación.
+        "clave_vigente": clave_vigente,
         "registro_organo": posicion,
         "reglas": {
             "fichero": o.fichero_reglas,

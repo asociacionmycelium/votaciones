@@ -28,6 +28,6 @@ pub use almacen::postgres::Postgres;
 pub use almacen::sqlite::Sqlite;
 pub use almacen::{Almacen, anadir_ahora, borrar_vencidos, importar};
 pub use capa::{Avance, abrir_votacion_en_sesion, avanzar, cerrar_votacion_en_sesion, proponer_version};
-pub use clave::ClaveInstancia;
+pub use clave::{ClaveInstancia, Claves};
 pub use config::Config;
 pub use sellador::{Sellador, SinPrueba};

@@ -18,6 +18,8 @@ almacenamiento:
 # usuario de la imagen: con permisos de grupo o de otros, el servidor no arranca.
 # Cada entorno tiene la suya.
 clave_instancia: /secretos/clave-instancia.key
+# Al rotar la clave, la anterior, hasta que cada órgano firma la rotación (D43).
+# claves_anteriores: [/secretos/clave-instancia-anterior.key]
 algoritmos: [ES256, EdDSA, ML-DSA-65, RSA]
 # Los plazos de conservación no tienen valor por defecto (D19): cada
 # organización los fija según su base jurídica. Los de aquí son de ejemplo.

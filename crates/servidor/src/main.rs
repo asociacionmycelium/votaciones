@@ -20,7 +20,7 @@ use votaciones_servidor::api::{Estado, avanzar_todos, borrar_vencidos, completar
 use votaciones_servidor::config::{Almacenamiento, Sellado};
 use votaciones_servidor::interfaz::{self, Pagina};
 use votaciones_servidor::sellador::{Http, OpenTimestamps};
-use votaciones_servidor::{Almacen, ClaveInstancia, Config, Postgres, Sellador, SinPrueba, Sqlite};
+use votaciones_servidor::{Almacen, ClaveInstancia, Claves, Config, Postgres, Sellador, SinPrueba, Sqlite};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -70,8 +70,11 @@ async fn main() -> ExitCode {
 /// se sirve, el hash de la página que firma (D31).
 fn comprobar(ruta: &Path) -> Result<(), String> {
     let config = Config::cargar(ruta).map_err(|e| e.to_string())?;
-    let clave = ClaveInstancia::leer(&config.clave_instancia)?;
-    println!("clave de la instancia: ML-DSA-87, id {}", clave.id());
+    let claves = cargar_claves(&config)?;
+    println!("clave de la instancia: ML-DSA-87, id {}", claves.actual().id());
+    for c in claves.anteriores() {
+        println!("clave anterior de la instancia: ML-DSA-87, id {}", c.id());
+    }
     if let Some(ruta) = &config.interfaz_firmar {
         let pagina = Pagina::cargar_firmar(ruta)?;
         println!("página que firma: SHA-256 {}", pagina.sha256_hex());
@@ -88,13 +91,27 @@ fn comprobar(ruta: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// La clave actual y las anteriores (D43), cada una de su fichero.
+fn cargar_claves(config: &Config) -> Result<Claves, String> {
+    let actual = ClaveInstancia::leer(&config.clave_instancia)?;
+    let anteriores = config
+        .claves_anteriores
+        .iter()
+        .map(|r| ClaveInstancia::leer(r))
+        .collect::<Result<Vec<_>, _>>()?;
+    Claves::nuevas(actual, anteriores)
+}
+
 async fn arrancar(ruta: PathBuf) -> Result<(), String> {
     let config = Config::cargar(&ruta).map_err(|e| e.to_string())?;
-    let clave = ClaveInstancia::leer(&config.clave_instancia)?;
+    let clave = cargar_claves(&config)?;
     eprintln!(
         "votaciones-servidor: clave de la instancia ML-DSA-87, id {}",
-        clave.id()
+        clave.actual().id()
     );
+    for c in clave.anteriores() {
+        eprintln!("votaciones-servidor: clave anterior de la instancia, id {}", c.id());
+    }
     // La página que firma se comprueba antes de abrir nada: si su hash no es el
     // publicado de esta versión, la instancia no arranca (D31).
     let pagina = match &config.interfaz_firmar {
@@ -122,7 +139,7 @@ async fn arrancar(ruta: PathBuf) -> Result<(), String> {
 async fn con_sellador<A: Almacen + 'static>(
     almacen: A,
     config: Config,
-    clave: ClaveInstancia,
+    clave: Claves,
     pagina: Option<Pagina>,
 ) -> Result<(), String> {
     match config.sellado.clone() {
@@ -145,7 +162,7 @@ async fn con_sellador<A: Almacen + 'static>(
 async fn servir<A: Almacen + 'static, S: Sellador + 'static>(
     almacen: A,
     config: Config,
-    clave: ClaveInstancia,
+    clave: Claves,
     sellador: S,
     pagina: Option<Pagina>,
 ) -> Result<(), String> {
@@ -157,7 +174,7 @@ async fn servir<A: Almacen + 'static, S: Sellador + 'static>(
         "votaciones-servidor: escucha en http://{escucha}, con {} operadores",
         config.operadores.len()
     );
-    let estado = Arc::new(Estado::con_sellador(almacen, config, clave, sellador));
+    let estado = Arc::new(Estado::con_claves(almacen, config, clave, sellador));
     let del_reloj = Arc::clone(&estado);
     tokio::spawn(async move {
         let mut cada = tokio::time::interval(std::time::Duration::from_secs(30));

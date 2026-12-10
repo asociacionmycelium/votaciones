@@ -5,7 +5,9 @@
 //! reto `H("votaciones/v1/sesion", nonce)`, que no es nunca la huella de un
 //! acto (A14), y lo envía a `POST /v1/sesion` con la aserción. Entra una
 //! credencial que está en `operadores`, en la composición de un órgano o en el
-//! borrador de la constitución de un órgano sin constituir.
+//! borrador de la constitución de un órgano sin constituir. También la de quien
+//! salió del órgano y sigue en el censo de un asunto abierto (D42), solo para
+//! ese asunto.
 //!
 //! **La sesión** es un token aleatorio de 32 bytes en una cookie `HttpOnly`,
 //! `Secure` y `SameSite=Strict`. El servidor guarda en memoria su SHA-256, la
@@ -218,6 +220,72 @@ async fn composicion<A: Almacen>(almacen: &A, organo: &str) -> Result<Option<(Va
         .map(|c| (c, false)))
 }
 
+/// Quien salió del órgano (D42) y sigue en el censo de algún asunto abierto.
+struct Salido {
+    /// La credencial con la que entra, como va en el censo.
+    credencial: Value,
+    /// Los asuntos abiertos en cuyo censo sigue.
+    asuntos: Vec<String>,
+}
+
+/// Si esta credencial es de alguien que salió del órgano y sigue en el censo
+/// de algún asunto abierto que cita el registro del órgano: ya no está en la
+/// composición vigente, y su credencial no tiene ninguna baja.
+async fn de_quien_salio<A: Almacen>(almacen: &A, organo: &str, credencial: &str) -> Result<Option<Salido>, Rechazo> {
+    let Some(registro) = registro_organo::registro(almacen, organo).await? else {
+        return Ok(None);
+    };
+    let vigente = registro_organo::composicion_vigente(&registro).unwrap_or(Value::Null);
+    if miembro_con(&vigente, credencial).is_some() || registro_organo::dada_de_baja(&registro, credencial) {
+        return Ok(None);
+    }
+    let sigue: Vec<&str> = vigente
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.get("miembro").and_then(Value::as_str))
+        .collect();
+    let mut salido: Option<Salido> = None;
+    for asunto in registro_organo::asuntos_abiertos(&registro) {
+        let exportacion = match almacen.exportar(organo, Some(&asunto)).await {
+            Ok(e) => e,
+            Err(Error::NoExiste(_)) => continue,
+            Err(e) => return Err(e.into()),
+        };
+        if !registro_organo::cita_el_registro(&exportacion) {
+            continue;
+        }
+        let Some(censo) = registro_organo::censo_del_asunto(&exportacion) else {
+            continue;
+        };
+        let Some(miembro) = miembro_con(&censo, credencial) else {
+            continue;
+        };
+        if sigue.contains(&miembro.as_str()) {
+            continue;
+        }
+        let cred = censo
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get("credenciales").and_then(Value::as_array))
+            .flatten()
+            .find(|c| c.get("id").and_then(Value::as_str) == Some(credencial))
+            .cloned()
+            .unwrap_or(Value::Null);
+        match &mut salido {
+            Some(s) => s.asuntos.push(asunto),
+            None => {
+                salido = Some(Salido {
+                    credencial: cred,
+                    asuntos: vec![asunto],
+                })
+            }
+        }
+    }
+    Ok(salido)
+}
+
 /// El miembro del órgano que entró con esta identidad, si lo es.
 pub async fn miembro_del_organo<A: Almacen>(
     almacen: &A,
@@ -276,9 +344,14 @@ pub async fn exigir_lector_del_organo<A: Almacen, S>(
     }
     match miembro_del_organo(&estado.almacen, organo, &id).await {
         Ok(Some(_)) => Ok(()),
-        Ok(None) => Err(prohibido(&format!(
-            "solo los miembros del órgano {organo} y quien opera la instancia"
-        ))),
+        // Quien salió y sigue en un asunto abierto lee el órgano, para sus reglas (D42).
+        Ok(None) => match de_quien_salio(&estado.almacen, organo, id.credencial()).await {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(prohibido(&format!(
+                "solo los miembros del órgano {organo} y quien opera la instancia"
+            ))),
+            Err(r) => Err(rechazo(&r)),
+        },
         Err(r) => Err(rechazo(&r)),
     }
 }
@@ -330,14 +403,18 @@ async fn del_organo_o_del_asunto<A: Almacen, S>(
     }
     // El censo del asunto vale solo si el asunto no cita el registro del
     // órgano. Si lo cita, las credenciales son las de la composición vigente:
-    // una dada de baja sigue en el censo, pero ya no entra (D37).
+    // una dada de baja sigue en el censo, pero ya no entra (D37). Quien salió
+    // del órgano sigue en los asuntos abiertos en cuyo censo está (D42).
     let exportacion = match estado.almacen.exportar(organo, Some(asunto)).await {
         Ok(e) => e,
         Err(Error::NoExiste(_)) => return Ok(false),
         Err(e) => return Err(rechazo(&Rechazo::from(e))),
     };
     if registro_organo::cita_el_registro(&exportacion) {
-        return Ok(false);
+        return match de_quien_salio(&estado.almacen, organo, id.credencial()).await {
+            Ok(s) => Ok(s.is_some_and(|s| s.asuntos.iter().any(|a| a == asunto))),
+            Err(r) => Err(rechazo(&r)),
+        };
     }
     let censo = exportacion.pointer("/entradas/0/contenido/acto/censo");
     Ok(censo.is_some_and(|c| miembro_con(c, id.credencial()).is_some()))
@@ -407,7 +484,8 @@ pub async fn reto<A: Almacen + 'static, S: Sellador + 'static>(
 }
 
 /// La credencial con este `id`: de `operadores`, de la composición de un
-/// órgano o del borrador de su constitución.
+/// órgano o del borrador de su constitución, o de quien salió de un órgano y
+/// sigue en el censo de un asunto abierto (D42).
 async fn credencial<A: Almacen, S>(estado: &Estado<A, S>, id: &str) -> Result<Option<Value>, Rechazo> {
     if let Some(o) = estado.config.operador(id) {
         return Ok(Some(o.credencial.clone()));
@@ -425,6 +503,11 @@ async fn credencial<A: Almacen, S>(estado: &Estado<A, S>, id: &str) -> Result<Op
             .find(|c| c.get("id").and_then(Value::as_str) == Some(id));
         if let Some(c) = encontrada {
             return Ok(Some(c.clone()));
+        }
+    }
+    for organo in &estado.config.organos {
+        if let Some(s) = de_quien_salio(&estado.almacen, &organo.id, id).await? {
+            return Ok(Some(s.credencial));
         }
     }
     Ok(None)

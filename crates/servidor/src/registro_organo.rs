@@ -8,10 +8,13 @@
 //! órgano y la sella. Si se cambia el acto, las firmas que había dejan de
 //! valer y se descartan.
 //!
-//! **El alta y la baja de una credencial** (D37, D38) llegan con todas sus
-//! firmas, en un solo envío: el servidor no guarda borradores de ellas. Se
-//! verifican con el registro del órgano, se escriben y se sellan, y la capa
-//! las copia a cada asunto abierto en una entrada `credencial`.
+//! **El alta y la baja de una credencial** (D37, D38), **los cambios de
+//! composición** (D42) y **la rotación de la clave de la instancia** (D43)
+//! llegan con todas sus firmas, en un solo envío: el servidor no guarda
+//! borradores de ellos. Se verifican con el registro del órgano, se escriben y
+//! se sellan. La capa copia las altas y bajas de los miembros del censo a cada
+//! asunto abierto en una entrada `credencial`; los cambios de composición no
+//! se copian: cada asunto sigue con su censo.
 
 use std::collections::BTreeSet;
 
@@ -23,7 +26,7 @@ use votaciones_reglas::fecha_unix;
 
 use crate::aceptar::{Rechazo, fallos_nuevos, informe, organo_de};
 use crate::almacen::{Almacen, Error, montar_exportacion, nonce_hex, nueva_cabecera};
-use crate::clave::ClaveInstancia;
+use crate::clave::{ClaveInstancia, Claves};
 use crate::config::{Config, Organo};
 use crate::sellador::{Sellador, sellar};
 
@@ -62,10 +65,12 @@ pub fn posicion(registro: &Value) -> Option<Value> {
 }
 
 /// La composición del órgano al final de su registro: la de la constitución
-/// con las altas y bajas de credenciales aplicadas en orden (D37). El alta
-/// añade la credencial al final de las del miembro, y la baja quita la que es
-/// igual en JCS. No comprueba las firmas: cada entrada pasó por el verificador
-/// antes de escribirse. `None` si no se puede leer.
+/// con las altas y bajas de credenciales (D37) y los cambios de composición
+/// (D42) aplicados en orden. El alta añade la credencial al final de las del
+/// miembro, y la baja quita la que es igual en JCS. Quien entra va al final, y
+/// quien sale se quita con sus credenciales. No comprueba las firmas: cada
+/// entrada pasó por el verificador antes de escribirse. `None` si no se puede
+/// leer.
 pub fn composicion_vigente(registro: &Value) -> Option<Value> {
     let entradas = registro.get("entradas")?.as_array()?;
     let mut composicion = entradas
@@ -75,6 +80,12 @@ pub fn composicion_vigente(registro: &Value) -> Option<Value> {
         .clone();
     for e in entradas.iter().skip(1) {
         let tipo = e.pointer("/cabecera/tipo").and_then(Value::as_str);
+        if tipo == Some("composicion") {
+            for cambio in e.pointer("/contenido/acto/cambios")?.as_array()? {
+                aplicar_cambio(&mut composicion, cambio)?;
+            }
+            continue;
+        }
         if !tipo.is_some_and(|t| TIPOS_DE_CREDENCIAL.contains(&t)) {
             continue;
         }
@@ -96,9 +107,104 @@ pub fn composicion_vigente(registro: &Value) -> Option<Value> {
     Some(Value::Array(composicion))
 }
 
+/// Un cambio de composición (D42), aplicado a la lista de miembros.
+fn aplicar_cambio(composicion: &mut Vec<Value>, cambio: &Value) -> Option<()> {
+    let es = |m: &Value, id: &str| m.get("miembro").and_then(Value::as_str) == Some(id);
+    if let Some(m) = cambio.get("entra").and_then(Value::as_str) {
+        composicion.push(json!({
+            "miembro": m,
+            "cargo": cambio.get("cargo")?,
+            "voto": cambio.get("voto")?,
+            "credenciales": [cambio.get("credencial")?],
+        }));
+    } else if let Some(m) = cambio.get("sale").and_then(Value::as_str) {
+        composicion.retain(|x| !es(x, m));
+    } else {
+        let m = cambio.get("cambia")?.as_str()?;
+        let miembro = composicion.iter_mut().find(|x| es(x, m))?.as_object_mut()?;
+        miembro.insert("cargo".into(), cambio.get("cargo")?.clone());
+        miembro.insert("voto".into(), cambio.get("voto")?.clone());
+    }
+    Some(())
+}
+
+/// El `id` de la clave de la instancia vigente en el registro del órgano: la
+/// de la última rotación (D43) o, si no hay ninguna, la de la constitución.
+pub fn clave_vigente(registro: &Value) -> Option<String> {
+    registro
+        .get("entradas")?
+        .as_array()?
+        .iter()
+        .rev()
+        .filter(|e| {
+            matches!(
+                e.pointer("/cabecera/tipo").and_then(Value::as_str),
+                Some("constitucion" | "clave_instancia")
+            )
+        })
+        .find_map(|e| e.pointer("/contenido/acto/clave_instancia/id").and_then(Value::as_str))
+        .map(str::to_string)
+}
+
+/// El censo de un asunto con las copias de las altas y bajas aplicadas (D25):
+/// con quién se firma en él. `None` si no se puede leer.
+pub fn censo_del_asunto(exportacion: &Value) -> Option<Value> {
+    let entradas = exportacion.get("entradas")?.as_array()?;
+    let mut censo = entradas.first()?.pointer("/contenido/acto/censo")?.as_array()?.clone();
+    for e in entradas.iter().skip(1) {
+        if e.pointer("/cabecera/tipo").and_then(Value::as_str) != Some("credencial") {
+            continue;
+        }
+        let Some(acto) = e.pointer("/contenido/acto") else {
+            continue;
+        };
+        let (Some(miembro), Some(credencial)) = (acto.get("miembro").and_then(Value::as_str), acto.get("credencial"))
+        else {
+            continue;
+        };
+        let Some(suyas) = censo
+            .iter_mut()
+            .find(|m| m.get("miembro").and_then(Value::as_str) == Some(miembro))
+            .and_then(|m| m.get_mut("credenciales"))
+            .and_then(Value::as_array_mut)
+        else {
+            continue;
+        };
+        if acto.get("tipo").and_then(Value::as_str) == Some("alta_credencial") {
+            suyas.push(credencial.clone());
+        } else {
+            let quitar = jcs(credencial).ok();
+            suyas.retain(|c| jcs(c).ok() != quitar);
+        }
+    }
+    Some(Value::Array(censo))
+}
+
 /// Los tipos de entrada del registro del órgano que cambian las credenciales
 /// y se copian a cada asunto abierto (D25, D37).
 pub const TIPOS_DE_CREDENCIAL: [&str; 2] = ["alta_credencial", "baja_credencial"];
+
+/// Los tipos de entrada del registro del órgano que llegan firmados por sus
+/// miembros, sin borrador (D38, D42, D43).
+pub const TIPOS_FIRMADOS: [&str; 4] = ["alta_credencial", "baja_credencial", "composicion", "clave_instancia"];
+
+/// Los campos del acto de un cambio de composición (D42).
+const CAMPOS_DE_LA_COMPOSICION: &[&str] = &["asunto", "cabeza", "cambios", "fecha", "formato", "organo", "tipo"];
+
+/// Los campos del acto de una rotación de la clave de la instancia (D43).
+const CAMPOS_DE_LA_ROTACION: &[&str] = &[
+    "asunto",
+    "cabeza",
+    "clave_instancia",
+    "fecha",
+    "formato",
+    "motivo",
+    "organo",
+    "tipo",
+];
+
+/// Los motivos de una rotación de la clave: una lista cerrada (D43).
+const MOTIVOS_DE_ROTACION: [&str; 2] = ["rotacion", "compromiso"];
 
 /// Los campos del acto de un alta de credencial (D37).
 const CAMPOS_DEL_ALTA: &[&str] = &[
@@ -417,6 +523,25 @@ pub fn contenido_asunto_abierto(registro: &Value, asunto: &str, h_apertura: &str
     json!({ "asunto": asunto, "numero": abiertos + 1, "apertura": h_apertura })
 }
 
+/// Los asuntos abiertos según el registro del órgano: con su `asunto_abierto`
+/// y sin su `asunto_cerrado` (D15).
+pub fn asuntos_abiertos(registro: &Value) -> Vec<String> {
+    let cerrados: BTreeSet<&str> = entradas_del_tipo(registro, "asunto_cerrado")
+        .filter_map(|c| c.get("asunto").and_then(Value::as_str))
+        .collect();
+    entradas_del_tipo(registro, "asunto_abierto")
+        .filter_map(|c| c.get("asunto").and_then(Value::as_str))
+        .filter(|a| !cerrados.contains(a))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Si el registro del órgano tiene una baja de la credencial con este `id`.
+pub fn dada_de_baja(registro: &Value, credencial: &str) -> bool {
+    entradas_del_tipo(registro, "baja_credencial")
+        .any(|c| c.pointer("/acto/credencial/id").and_then(Value::as_str) == Some(credencial))
+}
+
 /// Las entradas de un tipo del registro del órgano, con su contenido.
 fn entradas_del_tipo<'a>(registro: &'a Value, tipo: &'a str) -> impl Iterator<Item = &'a Value> + 'a {
     registro
@@ -530,14 +655,24 @@ pub async fn poner_al_dia<A: Almacen, S: Sellador>(
     Ok(Some(format!("registro del órgano: {tipo} de {asunto}")))
 }
 
-/// Lee un alta o una baja de credencial (`{"acto", "firmas"}`, D37, D38) y
-/// comprueba lo que el verificador no puede saber: que es de este órgano, con
+/// Lee un acto firmado del registro del órgano (`{"acto", "firmas"}`): un alta
+/// o una baja de credencial (D37, D38), un cambio de composición (D42) o una
+/// rotación de la clave de la instancia (D43), de los `tipos` que se admiten.
+/// Comprueba lo que el verificador no puede saber: que es de este órgano, con
 /// los campos de su tipo, una fecha que no está en el futuro, un motivo de la
-/// lista y, en el alta, un algoritmo que la instancia acepta. Devuelve el tipo
-/// de la entrada y su contenido.
-pub fn leer_credencial(config: &Config, organo: &str, cuerpo: &Value, ahora: i64) -> Result<(String, Value), Rechazo> {
+/// lista, que la instancia acepta el algoritmo de cada credencial nueva y, en
+/// una rotación, que la clave nueva es la actual de esta instancia. Devuelve el
+/// tipo de la entrada y su contenido.
+pub fn leer_acto_del_registro(
+    config: &Config,
+    claves_instancia: &Claves,
+    organo: &str,
+    cuerpo: &Value,
+    ahora: i64,
+    tipos: &[&str],
+) -> Result<(String, Value), Rechazo> {
     organo_de(config, organo)?;
-    let peticion = |m: &str| Rechazo::Peticion(format!("credencial: {m}"));
+    let peticion = |m: &str| Rechazo::Peticion(format!("registro del órgano: {m}"));
     let (acto, firmas) = match cuerpo.as_object() {
         Some(o) if o.len() == 2 => (
             o.get("acto").ok_or_else(|| peticion("falta «acto»"))?,
@@ -548,10 +683,14 @@ pub fn leer_credencial(config: &Config, organo: &str, cuerpo: &Value, ahora: i64
     let tipo = acto
         .get("tipo")
         .and_then(Value::as_str)
-        .filter(|t| TIPOS_DE_CREDENCIAL.contains(t))
-        .ok_or_else(|| peticion("el acto no es un alta_credencial ni una baja_credencial"))?;
-    let alta = tipo == "alta_credencial";
-    let campos = if alta { CAMPOS_DEL_ALTA } else { CAMPOS_DE_LA_BAJA };
+        .filter(|t| tipos.contains(t))
+        .ok_or_else(|| peticion(&format!("el acto es uno de estos tipos: {}", tipos.join(", "))))?;
+    let campos = match tipo {
+        "alta_credencial" => CAMPOS_DEL_ALTA,
+        "baja_credencial" => CAMPOS_DE_LA_BAJA,
+        "composicion" => CAMPOS_DE_LA_COMPOSICION,
+        _ => CAMPOS_DE_LA_ROTACION,
+    };
     let claves: Vec<&str> = acto
         .as_object()
         .map(|o| o.keys().map(String::as_str).collect())
@@ -575,23 +714,40 @@ pub fn leer_credencial(config: &Config, organo: &str, cuerpo: &Value, ahora: i64
         Some(_) => return Err(peticion("la fecha del acto está en el futuro")),
         None => return Err(peticion("la fecha del acto no es RFC 3339 en UTC")),
     }
-    if !alta
+    let motivos: &[&str] = match tipo {
+        "baja_credencial" => &MOTIVOS,
+        "clave_instancia" => &MOTIVOS_DE_ROTACION,
+        _ => &[],
+    };
+    if !motivos.is_empty()
         && !acto
             .get("motivo")
             .and_then(Value::as_str)
-            .is_some_and(|m| MOTIVOS.contains(&m))
+            .is_some_and(|m| motivos.contains(&m))
     {
-        return Err(peticion(&format!("el motivo es uno de estos: {}", MOTIVOS.join(", "))));
+        return Err(peticion(&format!("el motivo es uno de estos: {}", motivos.join(", "))));
     }
     if !firmas.as_array().is_some_and(|f| !f.is_empty()) {
         return Err(peticion("«firmas» es una lista con alguna firma"));
     }
-    let credencial = acto.get("credencial").filter(|c| c.is_object());
-    if alta && credencial.and_then(|c| c.get("metodo")).and_then(Value::as_str) == Some("webauthn") {
-        let alg = credencial
-            .and_then(|c| c.get("alg"))
-            .and_then(Value::as_str)
-            .unwrap_or("?");
+    // Las credenciales nuevas: la del alta y la de cada miembro que entra
+    let nuevas: Vec<&Value> = match tipo {
+        "alta_credencial" => acto.get("credencial").into_iter().collect(),
+        "composicion" => {
+            let cambios = acto
+                .get("cambios")
+                .and_then(Value::as_array)
+                .filter(|c| !c.is_empty())
+                .ok_or_else(|| peticion("«cambios» es una lista con algún cambio"))?;
+            cambios.iter().filter_map(|c| c.get("credencial")).collect()
+        }
+        _ => vec![],
+    };
+    for credencial in nuevas {
+        if credencial.get("metodo").and_then(Value::as_str) != Some("webauthn") {
+            continue;
+        }
+        let alg = credencial.get("alg").and_then(Value::as_str).unwrap_or("?");
         if !config.algoritmos.iter().any(|a| a == alg) {
             return Err(Rechazo::Acto(vec![format!(
                 "la credencial nueva usa {alg}, que esta instancia no acepta ({})",
@@ -599,15 +755,23 @@ pub fn leer_credencial(config: &Config, organo: &str, cuerpo: &Value, ahora: i64
             )]));
         }
     }
+    let actual = claves_instancia.actual();
+    if tipo == "clave_instancia" && acto.get("clave_instancia") != Some(&actual.json()) {
+        return Err(Rechazo::Acto(vec![format!(
+            "la clave nueva no es la clave actual de esta instancia (id {}): la instancia no podría firmar con ella",
+            actual.id()
+        )]));
+    }
     Ok((tipo.to_string(), json!({ "acto": acto, "firmas": firmas })))
 }
 
-/// Escribe un alta o una baja de credencial, leída con [`leer_credencial`], al
-/// final del registro del órgano, si el verificador no le encuentra ningún
-/// fallo nuevo (el cargo que da fe, de la configuración), y la sella. La copia
-/// a cada asunto abierto la hace la capa. Devuelve la cabecera.
+/// Escribe un acto firmado del registro del órgano, leído con
+/// [`leer_acto_del_registro`], al final del registro, si el verificador no le
+/// encuentra ningún fallo nuevo (el cargo que da fe, de la configuración), y lo
+/// sella. La copia de un alta o una baja a cada asunto abierto la hace la capa.
+/// Devuelve la cabecera.
 #[allow(clippy::too_many_arguments)]
-pub async fn escribir_credencial<A: Almacen, S: Sellador>(
+pub async fn escribir_en_el_registro<A: Almacen, S: Sellador>(
     almacen: &A,
     config: &Config,
     sellador: &S,
@@ -680,6 +844,14 @@ fn siguiente_copia(registro: &Value, asunto: &str, exportacion: &Value) -> Optio
         .filter(|e| e.pointer("/cabecera/tipo").and_then(Value::as_str) == Some("credencial"))
         .filter_map(|e| e.pointer("/contenido/registro_organo/n").and_then(Value::as_u64))
         .fold(citada, u64::max);
+    // Solo las altas y bajas de un miembro del censo del asunto (D42)
+    let del_censo: BTreeSet<&str> = entradas
+        .first()?
+        .pointer("/contenido/acto/censo")?
+        .as_array()?
+        .iter()
+        .filter_map(|m| m.get("miembro").and_then(Value::as_str))
+        .collect();
     registro.get("entradas")?.as_array()?.iter().find_map(|e| {
         let cabecera = e.get("cabecera")?;
         let n = cabecera.get("n")?.as_u64()?;
@@ -688,6 +860,10 @@ fn siguiente_copia(registro: &Value, asunto: &str, exportacion: &Value) -> Optio
             return None;
         }
         let contenido = e.get("contenido").filter(|c| !c.is_null())?;
+        let miembro = contenido.pointer("/acto/miembro").and_then(Value::as_str)?;
+        if !del_censo.contains(miembro) {
+            return None;
+        }
         Some(json!({
             "registro_organo": { "n": n, "cabeza": hash_entrada(cabecera).ok()? },
             "acto": contenido.get("acto")?,

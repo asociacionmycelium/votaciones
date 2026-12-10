@@ -11,6 +11,11 @@
 //! Cada acto firmado que acepta la API lleva su recibo ([`ClaveInstancia::recibo`]):
 //! ML-DSA-87 pura, con el contexto vacío, sobre `JCS(recibo)`, y con
 //! aleatoriedad (D32). El paso 11 del verificador lo comprueba.
+//!
+//! **La rotación** (D43): la instancia tiene una clave actual, con la que se
+//! constituye un órgano nuevo y a la que rota cada órgano, y las anteriores
+//! que algún órgano todavía no ha rotado ([`Claves`]). Los recibos de cada
+//! órgano se firman con la clave vigente en su registro.
 
 use std::path::Path;
 
@@ -148,6 +153,54 @@ impl ClaveInstancia {
     }
 }
 
+/// Las claves de la instancia (D43): la actual y las anteriores que algún
+/// órgano todavía no ha rotado.
+#[derive(Debug)]
+pub struct Claves {
+    actual: ClaveInstancia,
+    anteriores: Vec<ClaveInstancia>,
+}
+
+impl Claves {
+    /// Las claves, sin repetir ninguna: la actual no puede estar entre las
+    /// anteriores.
+    pub fn nuevas(actual: ClaveInstancia, anteriores: Vec<ClaveInstancia>) -> Result<Self, String> {
+        let mut ids = vec![actual.id()];
+        for c in &anteriores {
+            if ids.contains(&c.id()) {
+                return Err(format!("la clave de la instancia {} está dos veces", c.id()));
+            }
+            ids.push(c.id());
+        }
+        Ok(Claves { actual, anteriores })
+    }
+
+    /// Solo la actual.
+    pub fn solo(actual: ClaveInstancia) -> Self {
+        Claves {
+            actual,
+            anteriores: vec![],
+        }
+    }
+
+    /// La clave actual: la de los órganos nuevos y la de las rotaciones.
+    pub fn actual(&self) -> &ClaveInstancia {
+        &self.actual
+    }
+
+    /// Las anteriores, en el orden de la configuración.
+    pub fn anteriores(&self) -> &[ClaveInstancia] {
+        &self.anteriores
+    }
+
+    /// La clave con este `id`, si la instancia la tiene.
+    pub fn por_id(&self, id: &str) -> Option<&ClaveInstancia> {
+        std::iter::once(&self.actual)
+            .chain(&self.anteriores)
+            .find(|c| c.id() == id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use aws_lc_rs::signature::{ML_DSA_87, UnparsedPublicKey};
@@ -195,6 +248,25 @@ mod tests {
     fn la_firma_lleva_aleatoriedad() -> Prueba {
         let c = clave()?;
         assert_ne!(firmar(&c)?["firma"], firmar(&c)?["firma"]);
+        Ok(())
+    }
+
+    #[test]
+    fn las_claves_no_se_repiten_y_se_buscan_por_su_id() -> Prueba {
+        let actual = clave()?;
+        let anterior = ClaveInstancia::desde_semilla(&[8u8; 32])?;
+        let (id_actual, id_anterior) = (actual.id().to_string(), anterior.id().to_string());
+        let claves = Claves::nuevas(actual, vec![anterior])?;
+        assert_eq!(
+            claves.por_id(&id_actual).map(ClaveInstancia::id),
+            Some(id_actual.as_str())
+        );
+        assert_eq!(
+            claves.por_id(&id_anterior).map(ClaveInstancia::id),
+            Some(id_anterior.as_str())
+        );
+        assert!(claves.por_id("00").is_none());
+        assert!(Claves::nuevas(clave()?, vec![clave()?]).is_err());
         Ok(())
     }
 

@@ -53,6 +53,8 @@ struct Fichero {
     almacenamiento: Almacenamiento,
     clave_instancia: PathBuf,
     #[serde(default)]
+    claves_anteriores: Vec<PathBuf>,
+    #[serde(default)]
     confianza: Option<PathBuf>,
     algoritmos: Vec<String>,
     conservacion: BTreeMap<String, String>,
@@ -367,8 +369,12 @@ pub struct Config {
     pub escucha: SocketAddr,
     /// Dónde se guardan los registros.
     pub almacenamiento: Almacenamiento,
-    /// Fichero de la clave de la instancia, aparte de las bases de datos (K3).
+    /// Fichero de la clave de la instancia, aparte de las bases de datos (K3):
+    /// la actual, con la que se constituye un órgano y a la que rota cada uno.
     pub clave_instancia: PathBuf,
+    /// Ficheros de las claves anteriores que algún órgano todavía no ha
+    /// rotado (D43): sus recibos se siguen firmando con ellas.
+    pub claves_anteriores: Vec<PathBuf>,
     /// Las autoridades de certificación en las que confía la instancia para
     /// las firmas con certificado. Sin el fichero, ninguna vale.
     pub confianza: Confianza,
@@ -519,6 +525,7 @@ impl Config {
             escucha,
             almacenamiento,
             clave_instancia: resolver(&f.clave_instancia),
+            claves_anteriores: f.claves_anteriores.iter().map(|p| resolver(p)).collect(),
             confianza,
             algoritmos: f.algoritmos,
             conservacion,

@@ -17,7 +17,7 @@ use votaciones_registro::formato::{hash_entrada, sha256_hex};
 use votaciones_reglas::{fecha_rfc3339, fecha_unix};
 use votaciones_servidor::api::{Estado, avanzar_todos, borrar_vencidos, rutas};
 use votaciones_servidor::config::Conservacion;
-use votaciones_servidor::{Almacen, Config, Sellador, SinPrueba, avanzar};
+use votaciones_servidor::{Almacen, ClaveInstancia, Claves, Config, Sellador, SinPrueba, avanzar};
 
 use super::cliente::{ASUNTO, Cliente, OPERADOR, ORGANO, Transporte, fases};
 use super::config;
@@ -50,6 +50,31 @@ impl<A: Almacen + 'static> Prueba<A> {
 
     pub fn con_config(almacen: A, config: Config) -> Prueba<A> {
         Prueba::con_sellador(almacen, config, SinPrueba)
+    }
+}
+
+impl<A: Almacen + Clone + 'static> Prueba<A> {
+    /// La misma instancia, reiniciada con otras claves (D43): el mismo
+    /// almacén, el mismo reloj y los mismos miembros con sus recibos, sin
+    /// sesiones.
+    pub fn reiniciada(&self, claves: Claves) -> Prueba<A> {
+        let config = self.config.clone();
+        let mut estado = Estado::con_claves(self.estado.almacen.clone(), config.clone(), claves, SinPrueba);
+        let r = Arc::clone(&self.reloj);
+        estado.reloj = Arc::new(move || Ok(r.load(Ordering::SeqCst)));
+        let estado = Arc::new(estado);
+        let r = Arc::clone(&self.reloj);
+        let cliente = self.cliente.hacia(
+            config,
+            Transporte::Memoria(rutas(Arc::clone(&estado))),
+            Arc::new(move || r.load(Ordering::SeqCst)),
+        );
+        Prueba {
+            cliente,
+            estado,
+            reloj: Arc::clone(&self.reloj),
+            t0: self.t0,
+        }
     }
 }
 
@@ -164,7 +189,7 @@ pub async fn extremo_a_extremo<A: Almacen + 'static>(almacen: A) {
     assert_eq!(lista.len(), actos.len());
     for (k, (recibo, i)) in lista.iter().zip(&actos).enumerate() {
         assert_eq!(recibo["recibo"]["n"], json!(i));
-        assert_eq!(recibo["recibo"]["clave"], json!(p.estado.clave.id()));
+        assert_eq!(recibo["recibo"]["clave"], json!(p.estado.claves.actual().id()));
         tiene(&informe, &format!("paso 11, recibo {k}: entrada {i} ("));
     }
     // Un recibo cambiado no pasa.
@@ -1273,4 +1298,295 @@ pub async fn altas_y_bajas_de_credenciales<A: Almacen + 'static>(almacen: A) {
     assert_eq!(codigo, StatusCode::CREATED, "{r}");
     assert_eq!(r["copias"], json!([]));
     assert_eq!(p.entrar_con(&nueva_m3).await, StatusCode::UNAUTHORIZED);
+}
+
+/// La exportación del asunto, del acta y del registro del órgano, con el
+/// asunto cerrado: votan M1, M2 y M3, y M2 levanta el acta y M1 la visa.
+async fn votar_y_cerrar<A: Almacen + 'static>(p: &Prueba<A>) -> Vec<u8> {
+    for (miembro, cuando) in [("M1", 3 * DIA + 2 * HORA), ("M2", 4 * DIA), ("M3", 4 * DIA + 5 * HORA)] {
+        p.a_las(cuando);
+        let (codigo, cuerpo) = p.votar(miembro, "a_favor").await;
+        assert_eq!(codigo, StatusCode::CREATED, "{miembro}: {cuerpo}");
+    }
+    p.a_las(5 * DIA);
+    p.avanzar().await;
+    let (codigo, acta) = p.acta().await;
+    assert_eq!(codigo, StatusCode::OK);
+    p.a_las(5 * DIA + 2 * HORA);
+    p.firmar_acta_como("M2", "levanta", &acta).await;
+    p.a_las(5 * DIA + 3 * HORA);
+    p.firmar_acta_como("M1", "visa", &acta).await;
+    acta
+}
+
+/// Los tipos de las entradas del registro del órgano, y que cada una tiene su
+/// sello con su tipo como fase.
+async fn tipos_del_registro<A: Almacen + 'static>(p: &Prueba<A>) -> Vec<String> {
+    let registro = p.registro_del_organo().await.unwrap();
+    let de = |lista: &str, campo: &str| -> Vec<String> {
+        registro[lista]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e.pointer(campo).and_then(Value::as_str).unwrap().to_string())
+            .collect()
+    };
+    let tipos = de("entradas", "/cabecera/tipo");
+    assert_eq!(de("sellos", "/fase"), tipos);
+    let solo = votaciones_registro::verificar_organo(
+        &serde_json::to_vec(&registro).unwrap(),
+        &p.config.confianza,
+        p.config.da_fe(ORGANO),
+    );
+    assert!(solo.fallos.is_empty(), "{:#?}", solo.fallos);
+    tipos
+}
+
+/// Los cambios de composición (D42) por `POST …/registro`: con el asunto
+/// abierto, M3 deja la Tesorería y entra M4. El asunto sigue con su censo: M3
+/// entra en la instancia, lee el asunto y vota en él, pero no es miembro del
+/// órgano; M4 es miembro, pero su voto no vale en ese asunto, y su alta no se
+/// copia. Con el asunto cerrado, M3 ya no entra.
+pub async fn cambios_de_composicion<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    let (codigo, cuerpo) = p.abrir().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(5 * 60);
+    let texto = "Se acuerda comprar seis sillas para la sala de reuniones, por un máximo de 600 euros.";
+    let (codigo, cuerpo) = p.post("propuesta", &json!({ "texto": texto })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    p.a_las(DIA);
+    let m4 = Arc::new(Passkey::nueva());
+    let cambio = p
+        .acto_del_registro(
+            "composicion",
+            json!({ "cambios": [
+                { "sale": "M3" },
+                { "entra": "M4", "cargo": "tesoreria", "voto": true, "credencial": m4.credencial() },
+            ] }),
+        )
+        .await;
+    let firmas = [
+        p.firma_con("M4", &m4, &cambio),
+        p.firma_con("M2", &p.passkey("M2"), &cambio),
+    ];
+    // Por la ruta de las credenciales, no; con un campo de más, tampoco: 400.
+    assert_eq!(
+        p.enviar_credencial("M2", &cambio, &firmas).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let mut de_mas = cambio.clone();
+    de_mas["nota"] = json!("traída en mano");
+    assert_eq!(
+        p.enviar_al_registro("M2", &de_mas, &firmas).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    // Sin la firma de quien entra, o firmado por quien no da fe: 422, sin escribir nada.
+    let (codigo, r) = p.enviar_al_registro("M2", &cambio, &firmas[1..]).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    let sin_fe = [firmas[0].clone(), p.firma_con("M1", &p.passkey("M1"), &cambio)];
+    let (codigo, r) = p.enviar_al_registro("M1", &cambio, &sin_fe).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    assert!(r.to_string().contains("no tiene el cargo que da fe"), "{r}");
+    // Quien opera no lo envía.
+    assert_eq!(
+        p.enviar_al_registro(OPERADOR, &cambio, &firmas).await.0,
+        StatusCode::FORBIDDEN
+    );
+
+    let (codigo, r) = p.enviar_al_registro("M2", &cambio, &firmas).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    assert_eq!(r["cabecera"]["tipo"], "composicion");
+    // No se copia al asunto: sigue con su censo.
+    assert_eq!(r["copias"], json!([]));
+    let (_, info) = p.al_organo("GET", "", None).await;
+    let miembros: Vec<&Value> = info["registro_organo"]["composicion"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["miembro"])
+        .collect();
+    assert_eq!(miembros, [&json!("M1"), &json!("M2"), &json!("M4")]);
+    assert_eq!(p.tipos().await, ["apertura", "version_propuesta"]);
+
+    // M4 entra en la instancia y es miembro del órgano.
+    p.usar_passkey("M4", Arc::clone(&m4));
+    assert_eq!(p.entrar_con(&m4).await, StatusCode::OK);
+    assert_eq!(p.al_organo_como("M4", "GET", "registro", None).await.0, StatusCode::OK);
+    // M3 sigue entrando: lee el órgano y el asunto en cuyo censo está, pero no
+    // es miembro: no envía nada al registro del órgano.
+    assert_eq!(p.entrar_con(&p.passkey("M3")).await, StatusCode::OK);
+    assert_eq!(p.al_organo_como("M3", "GET", "", None).await.0, StatusCode::OK);
+    let (codigo, _) = p
+        .enviar(
+            Some("M3"),
+            "GET",
+            &format!("/v1/organos/{ORGANO}/asuntos/{ASUNTO}/exportacion"),
+            None,
+        )
+        .await;
+    assert_eq!(codigo, StatusCode::OK);
+    let otra_m3 = Arc::new(Passkey::nueva());
+    let alta_m3 = p
+        .acto_de_credencial("alta_credencial", "M3", otra_m3.credencial(), None)
+        .await;
+    let firmas_m3 = [
+        p.firma_con("M3", &otra_m3, &alta_m3),
+        p.firma_con("M2", &p.passkey("M2"), &alta_m3),
+    ];
+    assert_eq!(
+        p.enviar_credencial("M3", &alta_m3, &firmas_m3).await.0,
+        StatusCode::FORBIDDEN
+    );
+
+    // Un alta de M4, que no está en el censo del asunto: no se copia (D42).
+    p.a_las(DIA + HORA);
+    let otra_m4 = Arc::new(Passkey::nueva());
+    let alta_m4 = p
+        .acto_de_credencial("alta_credencial", "M4", otra_m4.credencial(), None)
+        .await;
+    let firmas_m4 = [
+        p.firma_con("M4", &otra_m4, &alta_m4),
+        p.firma_con("M2", &p.passkey("M2"), &alta_m4),
+    ];
+    let (codigo, r) = p.enviar_credencial("M2", &alta_m4, &firmas_m4).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    assert_eq!(r["copias"], json!([]));
+    assert_eq!(p.avanzar().await, 0, "no hay nada que copiar");
+
+    // La votación: M4 no está en el censo, y su voto no vale; M3, sí.
+    p.a_las(3 * DIA);
+    p.avanzar().await;
+    p.a_las(3 * DIA + HORA);
+    let (codigo, cuerpo) = p.votar("M4", "a_favor").await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
+    let acta = votar_y_cerrar(&p).await;
+
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    sin_fallos(&informe);
+    tiene(
+        &informe,
+        "registro del órgano, entrada 2 (composicion): sale M3, entra M4 (tesoreria); firmado por M4 y M2",
+    );
+    tiene(
+        &informe,
+        "paso 10: el registro del órgano cierra el asunto en su último sello",
+    );
+    assert_eq!(
+        tipos_del_registro(&p).await,
+        [
+            "constitucion",
+            "asunto_abierto",
+            "composicion",
+            "alta_credencial",
+            "asunto_cerrado"
+        ]
+    );
+    // Con el asunto cerrado, M3 ya no entra.
+    assert_eq!(p.entrar_con(&p.passkey("M3")).await, StatusCode::UNAUTHORIZED);
+}
+
+/// La rotación de la clave de la instancia (D43). El órgano se constituye con
+/// K1. La instancia se reinicia con K2 como actual: sin K1, un acto del órgano
+/// se rechaza; con K1 en las anteriores, sus recibos siguen con K1 hasta que
+/// quien da fe firma la rotación, y después van con K2. El verificador da por
+/// buenos los recibos de las dos.
+pub async fn rotacion_de_la_clave<A: Almacen + Clone + 'static>(almacen: A) {
+    let k2 = || ClaveInstancia::desde_semilla(&[9u8; 32]).unwrap();
+    let p = Prueba::nueva(almacen);
+    let k1 = p.estado.claves.actual().id().to_string();
+    let (codigo, cuerpo) = p.abrir().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(5 * 60);
+    let texto = "Se acuerda comprar seis sillas para la sala de reuniones, por un máximo de 600 euros.";
+    let (codigo, cuerpo) = p.post("propuesta", &json!({ "texto": texto })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    // A una clave que no es la actual de la instancia, no: 422.
+    p.a_las(DIA);
+    let a_k2 = p
+        .acto_del_registro(
+            "clave_instancia",
+            json!({ "clave_instancia": k2().json(), "motivo": "rotacion" }),
+        )
+        .await;
+    let (codigo, r) = p
+        .enviar_al_registro("M2", &a_k2, &[p.firma_con("M2", &p.passkey("M2"), &a_k2)])
+        .await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    assert!(r.to_string().contains("no es la clave actual"), "{r}");
+
+    p.a_las(3 * DIA);
+    p.avanzar().await;
+
+    // Reiniciada con K2 y sin K1: el órgano sigue con K1, y un voto no se escribe.
+    p.a_las(3 * DIA + HORA);
+    let sin_k1 = p.reiniciada(Claves::solo(k2()));
+    let antes = sin_k1.tipos().await;
+    let (codigo, r) = sin_k1.votar("M1", "a_favor").await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "{r}");
+    assert!(r.to_string().contains("claves_anteriores"), "{r}");
+    assert_eq!(sin_k1.tipos().await, antes);
+
+    // Con K1 entre las anteriores, el recibo va con K1.
+    let q = p.reiniciada(Claves::nuevas(k2(), vec![super::clave()]).unwrap());
+    let (_, info) = q.al_organo("GET", "", None).await;
+    assert_eq!(info["clave_instancia"], k2().json());
+    assert_eq!(info["clave_vigente"], json!(k1));
+    q.a_las(3 * DIA + 2 * HORA);
+    let (codigo, r) = q.votar("M1", "a_favor").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    assert_eq!(r["recibo"]["recibo"]["clave"], json!(k1));
+
+    // La rotación: no la firma quien no da fe; la firma M2, y va.
+    q.a_las(3 * DIA + 3 * HORA);
+    let rotacion = q
+        .acto_del_registro(
+            "clave_instancia",
+            json!({ "clave_instancia": k2().json(), "motivo": "rotacion" }),
+        )
+        .await;
+    let (codigo, r) = q
+        .enviar_al_registro("M3", &rotacion, &[q.firma_con("M3", &q.passkey("M3"), &rotacion)])
+        .await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    let (codigo, r) = q
+        .enviar_al_registro("M2", &rotacion, &[q.firma_con("M2", &q.passkey("M2"), &rotacion)])
+        .await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    assert_eq!(r["copias"], json!([]));
+    let (_, info) = q.al_organo("GET", "", None).await;
+    assert_eq!(info["clave_vigente"], json!(k2().id()));
+
+    // Desde la rotación, los recibos van con K2.
+    for (miembro, cuando) in [("M2", 4 * DIA), ("M3", 4 * DIA + 5 * HORA)] {
+        q.a_las(cuando);
+        let (codigo, r) = q.votar(miembro, "a_favor").await;
+        assert_eq!(codigo, StatusCode::CREATED, "{miembro}: {r}");
+        assert_eq!(r["recibo"]["recibo"]["clave"], json!(k2().id()));
+    }
+    q.a_las(5 * DIA);
+    q.avanzar().await;
+    let (codigo, acta) = q.acta().await;
+    assert_eq!(codigo, StatusCode::OK);
+    q.a_las(5 * DIA + 2 * HORA);
+    q.firmar_acta_como("M2", "levanta", &acta).await;
+    q.a_las(5 * DIA + 3 * HORA);
+    q.firmar_acta_como("M1", "visa", &acta).await;
+
+    let exp = q.exportacion().await;
+    let informe = q.verificar(&exp, Some(&acta)).await;
+    sin_fallos(&informe);
+    tiene(
+        &informe,
+        "registro del órgano, entrada 2 (clave_instancia): clave de la instancia nueva (rotacion), firmada por M2",
+    );
+    let recibos = informe.ok.iter().filter(|m| m.starts_with("paso 11")).count();
+    assert_eq!(recibos, 6, "{:#?}", informe.ok);
+    assert_eq!(
+        tipos_del_registro(&q).await,
+        ["constitucion", "asunto_abierto", "clave_instancia", "asunto_cerrado"]
+    );
 }

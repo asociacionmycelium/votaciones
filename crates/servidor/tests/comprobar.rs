@@ -130,3 +130,49 @@ fn unas_reglas_rotas_fallan() {
     let errores = String::from_utf8(salida.stderr).unwrap();
     assert!(errores.contains("reglas no válidas"), "{errores}");
 }
+
+#[test]
+fn las_claves_anteriores_se_leen_y_no_se_repiten() {
+    // D43: la clave que algún órgano todavía no ha rotado va en claves_anteriores.
+    let dir = Directorio::nuevo();
+    let junta = docs().join("modelo-de-reglas/ejemplos/junta-de-prueba-a.yaml");
+    let asamblea = docs().join("modelo-de-reglas/ejemplos/asamblea-de-prueba.yaml");
+    let ruta = config(
+        &dir.0,
+        &[("junta_de_prueba", &junta), ("asamblea_de_prueba", &asamblea)],
+    );
+    let anterior = dir.0.join("secretos/clave-anterior.key");
+    let creada = Command::new(env!("CARGO_BIN_EXE_votaciones-servidor"))
+        .arg("--clave-nueva")
+        .arg(&anterior)
+        .output()
+        .unwrap();
+    assert!(creada.status.success(), "{creada:?}");
+    let texto = std::fs::read_to_string(&ruta).unwrap();
+    let con = |claves: &[&Path]| {
+        let lista: Vec<String> = claves.iter().map(|c| ruta_yaml(c)).collect();
+        let nuevo = texto.replacen(
+            "confianza:",
+            &format!("claves_anteriores: [{}]\nconfianza:", lista.join(", ")),
+            1,
+        );
+        std::fs::write(&ruta, nuevo).unwrap();
+        comprobar(&ruta)
+    };
+    let salida = con(&[&anterior]);
+    let stdout = String::from_utf8(salida.stdout).unwrap();
+    assert!(
+        salida.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&salida.stderr)
+    );
+    assert!(
+        stdout.contains("clave anterior de la instancia: ML-DSA-87, id "),
+        "{stdout}"
+    );
+    // La actual no puede estar también entre las anteriores.
+    let salida = con(&[&anterior, &dir.0.join("secretos/clave-instancia.key")]);
+    assert_eq!(salida.status.code(), Some(1));
+    let errores = String::from_utf8(salida.stderr).unwrap();
+    assert!(errores.contains("está dos veces"), "{errores}");
+}
