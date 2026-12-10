@@ -29,6 +29,8 @@ import {
   duracionLegible,
   envioDeAlta,
   leerEnvioDeAlta,
+  enlaceDe,
+  leerEnlace,
   mensajeDePasskey,
   mensajeDeRechazo,
   plazosMinimosDe,
@@ -215,8 +217,37 @@ test("lo que manda un miembro al crear su passkey se lee con su seudónimo, o so
   const envio = envioDeAlta("M1", credencial);
   assert.deepEqual(leerEnvioDeAlta(JSON.stringify(envio)), { miembro: "M1", credencial });
   assert.deepEqual(leerEnvioDeAlta(JSON.stringify(credencial)), { miembro: null, credencial });
-  assert.throws(() => leerEnvioDeAlta("M1"), /pégalo entero/);
+  assert.throws(() => leerEnvioDeAlta("M1"), /pega el enlace entero/);
   assert.throws(() => leerEnvioDeAlta(JSON.stringify({ miembro: "M1" })), /falta la credencial/);
+});
+
+test("lo que manda un miembro viaja en un enlace con el fragmento, y se lee igual que el texto (D40)", () => {
+  const credencial = aperturaDe(exportacion("v1-a1.json")).censo[0].credenciales[0];
+  const envio = envioDeAlta("Señora Ñ", credencial);
+  const enlace = enlaceDe("https://votaciones.example", "junta_de_prueba", "envio", envio);
+  assert.match(enlace, /^https:\/\/votaciones\.example\/firmar\?organo=junta_de_prueba#envio=[A-Za-z0-9_-]+$/);
+  // Lo que va detrás de # no llega al servidor: la consulta solo lleva el órgano.
+  assert.equal(new URL(enlace).search, "?organo=junta_de_prueba");
+  assert.deepEqual(leerEnlace(enlace), {
+    origen: "https://votaciones.example",
+    organo: "junta_de_prueba",
+    clave: "envio",
+    json: JSON.stringify(envio),
+  });
+  assert.deepEqual(leerEnvioDeAlta(enlace), { miembro: "Señora Ñ", credencial });
+  // Con espacios o saltos de línea alrededor, como sale al pegar de un mensaje.
+  assert.deepEqual(leerEnvioDeAlta(`\n  ${enlace}  \n`), { miembro: "Señora Ñ", credencial });
+  // El texto sin enlace sigue valiendo, y un enlace sin fragmento no es un enlace de la página.
+  assert.equal(leerEnlace(JSON.stringify(envio)), null);
+  assert.equal(leerEnlace("https://votaciones.example/firmar?organo=x"), null);
+  assert.equal(leerEnlace("https://votaciones.example/firmar?organo=x#otra=abc"), null);
+  // Un enlace cortado o cambiado se explica.
+  assert.throws(() => leerEnvioDeAlta(enlace.slice(0, -7)), /cortado o cambiado/);
+  assert.throws(() => leerEnvioDeAlta(enlace.replace("#envio=", "#envio=%%")), /cortado o cambiado/);
+  // El enlace de la otra clave dice dónde va.
+  const dePaquete = enlaceDe("https://votaciones.example", "junta_de_prueba", "paquete", { acto: {}, firmas: [] });
+  assert.throws(() => leerEnvioDeAlta(dePaquete), /es un alta o una baja de una passkey/);
+  assert.throws(() => leerPaquete(enlace, "junta_de_prueba"), /es lo que da «Crear mi passkey»/);
 });
 
 /** La constitución de v1, del registro del órgano del ejemplo. */
@@ -537,6 +568,10 @@ test("arma el alta y la baja de V3 igual que el script de referencia, y sus firm
     assert.deepEqual(paquete, { acto, firmas }, `entrada ${n}`);
     assert.deepEqual(papelesQueFaltan(paquete), []);
     assert.deepEqual(leerPaquete(JSON.stringify(paquete), "junta_de_prueba"), paquete);
+    // Con todas sus firmas, el paquete cabe en un enlace que se manda por mensaje (D40).
+    const enlace = enlaceDe("https://votaciones.example", "junta_de_prueba", "paquete", paquete);
+    assert.deepEqual(leerPaquete(enlace, "junta_de_prueba"), paquete);
+    assert.ok(enlace.length < 8000, `el enlace mide ${enlace.length} caracteres`);
     comprobados++;
   });
   assert.equal(comprobados, 3);
@@ -587,7 +622,7 @@ test("no prepara un alta ni una baja que el registro del órgano no admite", () 
   assert.throws(() => actoDeBaja(info, "M1", deM3.id, "sustitucion", ahora), /no está activa para M1/);
   assert.throws(() => actoDeBaja(info, "M3", deM3.id, "me apetece", ahora), /elige el motivo/);
   // Lo pegado tiene que ser un alta o una baja de este órgano.
-  assert.throws(() => leerPaquete("no es json", "junta_de_prueba"), /pégalo entero/);
+  assert.throws(() => leerPaquete("no es json", "junta_de_prueba"), /pega el enlace entero/);
   assert.throws(() => leerPaquete(JSON.stringify({ tipo: "voto" }), "junta_de_prueba"), /no es un alta ni una baja/);
   assert.throws(() => leerPaquete(JSON.stringify(alta), "otro_organo"), /no es del órgano otro_organo/);
   const tres = { acto: alta, firmas: [1, 2, 3].map(() => ({ miembro: "M2", firma: {} })) };

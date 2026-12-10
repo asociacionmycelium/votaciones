@@ -223,6 +223,20 @@ class Pestana {
     );
   }
 
+  /**
+   * Abre un enlace con un fragmento (D40), como si se pulsara en un mensaje.
+   * La página lee el fragmento y lo quita de la dirección: espera a eso.
+   * @param {string} url
+   */
+  async abrirEnlace(url) {
+    const r = await this.enviar("Page.navigate", { url });
+    if (r.errorText) throw new Error(`no carga ${url}: ${r.errorText}`);
+    const sinFragmento = url.split("#")[0];
+    await esperar("la página del enlace, sin el fragmento", ESPERA_PAGINA, () =>
+      this.evaluar(`location.href === ${JSON.stringify(sinFragmento)} && document.readyState === "complete"`),
+    );
+  }
+
   texto(id) {
     return this.evaluar(`document.getElementById(${JSON.stringify(id)})?.textContent ?? ""`);
   }
@@ -682,6 +696,8 @@ async function principal() {
     const cargos = { M1: "presidencia", M2: "secretaria", M3: "tesoreria" };
     /** @type {Record<string, any>} */
     const credenciales = {};
+    /** Los enlaces que da «Crear mi passkey» (D40). @type {Record<string, string>} */
+    const enlaces = {};
     let registroOrgano = await leerRegistro();
     const constituido = (registroOrgano?.entradas?.length ?? 0) > 0;
     if (constituido && !remoto) throw new Error("la instancia local ya tiene el órgano constituido");
@@ -743,6 +759,11 @@ async function principal() {
         assert.equal(envio.miembro, m);
         assert.equal(envio.credencial.alg, "ES256");
         credenciales[m] = envio;
+        // Lo mismo viaja en un enlace a esta página, con el envío en el fragmento (D40).
+        enlaces[m] = await pestana.texto("credencial-enlace");
+        assert.ok(enlaces[m].startsWith(`${urlOrgano}#envio=`), enlaces[m]);
+        const fragmento = enlaces[m].slice(enlaces[m].indexOf("#envio=") + "#envio=".length);
+        assert.deepEqual(JSON.parse(Buffer.from(fragmento, "base64url").toString("utf8")), envio);
       }
       paso("tres passkeys creadas en la página");
       // La passkey de quien opera, en el mismo autenticador, después de las de
@@ -752,17 +773,25 @@ async function principal() {
 
       // El borrador de la constitución (D33): cada fila de la composición
       // recibe lo que dio «Crear mi passkey» a cada miembro. Quien lo sube no
-      // firma.
+      // firma. El enlace de M1 lo abre quien opera, en la misma pestaña (solo
+      // cambia el fragmento); el de M2 se pega como texto y el de M3, como enlace.
       await entrarComo(pestana, urlOrgano, OPERA, idDe(OPERA), (e) => e.startsWith("Listo. El órgano no está constituido"));
+      await pestana.abrirEnlace(enlaces.M1);
+      await pestana.esperarEstado("la passkey de M1 desde su enlace", (e) => e.startsWith("La passkey de M1 está en una fila"));
       await pestana.evaluar(`(() => {
-        const envios = ${JSON.stringify(Object.values(credenciales).map((e) => JSON.stringify(e, null, 2)))};
+        const envios = ${JSON.stringify([null, JSON.stringify(credenciales.M2, null, 2), enlaces.M3])};
         const cargos = ${JSON.stringify(Object.values(cargos))};
         const filas = [...document.querySelectorAll("#constituir-composicion .censo-fila")];
         if (filas.length !== 3) throw new Error("el formulario propone " + filas.length + " filas, no 3");
         filas.forEach((fila, i) => {
           const envio = fila.querySelector(".envio");
-          envio.value = envios[i];
-          envio.dispatchEvent(new Event("input"));
+          if (envios[i] === null) {
+            if (!envio.value.includes("#envio=")) throw new Error("el enlace de M1 no está en la primera fila");
+          } else {
+            envio.value = envios[i];
+            envio.dispatchEvent(new Event("input"));
+          }
+          if (fila.querySelector(".seudonimo").value !== "M" + (i + 1)) throw new Error("la fila " + (i + 1) + " no lleva el seudónimo M" + (i + 1));
           fila.querySelector(".cargo").value = cargos[i];
         });
         return true;
@@ -970,19 +999,27 @@ async function principal() {
       await pestana.clic("#boton-alta");
       await pestana.esperarEstado("la passkey nueva de M3", (e) => e.startsWith("Passkey creada para M3"));
       const envioM3 = await pestana.texto("credencial");
+      const enlaceM3 = await pestana.texto("credencial-enlace");
+      // M2 abre el enlace que le manda M3: la página carga de nuevo, con la
+      // sesión de M2, y lo pone en «Alta de la passkey de otro miembro».
       await entrarComo(pestana, urlFirmar, "M2", idDe("M2"), (e) => e.startsWith("Listo. Elige qué firmas"));
-      assert.equal(await pestana.evaluar(`document.getElementById("passkeys-otro").hidden`), false);
-      await pestana.evaluar(`document.getElementById("passkeys-envio").value = ${JSON.stringify(envioM3)}`);
+      await pestana.abrirEnlace(enlaceM3);
+      await pestana.esperarEstado("el enlace de M3 en la página de M2", (e) => e.startsWith("Te han mandado la passkey nueva de M3"));
+      assert.equal(await pestana.evaluar(`document.getElementById("passkeys-otro").open`), true);
+      assert.equal(await pestana.evaluar(`document.getElementById("passkeys-envio").value`), enlaceM3);
       await pestana.clic("#boton-alta-otro");
       await pestana.esperarEstado("el alta preparada por M2", (e) => e.startsWith("Alta preparada"));
       paquete = await paqueteDe(pestana);
       assert.deepEqual(paquete.firmas, []);
       assert.equal(paquete.acto.credencial.id, JSON.parse(envioM3).credencial.id);
+      // M3 abre, sin entrar, el enlace del alta que le manda M2.
+      const enlaceAlta = await pestana.texto("paquete-enlace");
+      assert.ok(enlaceAlta.startsWith(`${urlOrgano}#paquete=`), enlaceAlta);
       await pestana.clic("#boton-salir");
       await pestana.esperarEstado("la salida", (e) => e.startsWith("Has salido"));
-      await pestana.navegar(urlFirmar);
-      await pestana.esperarEstado("la página sin sesión", (e) => e.startsWith("Entra con tu passkey"));
-      await pegarPaquete(pestana, paquete);
+      await pestana.abrirEnlace(enlaceAlta);
+      await esperar("el alta del enlace en la página", ESPERA_PAGINA, () => pestana.evaluar(`!document.getElementById("paquete").hidden`));
+      assert.deepEqual(await paqueteDe(pestana), paquete);
       assert.deepEqual(await pestana.evaluar(`[...document.getElementById("paquete-papel").options].map((o) => o.value)`), ["titular_nueva"]);
       await prepararYFirmar(pestana, "alta de la passkey nueva de M3 (M3, sin entrar)", { boton: "#boton-paquete-firmar", esperado: "Firmado" });
       paquete = await paqueteDe(pestana);

@@ -557,18 +557,97 @@ export function envioDeAlta(miembro, credencial) {
 }
 
 /**
- * Lee lo que ha mandado un miembro: `{miembro, credencial}`, o solo la
- * credencial. Comprueba que la credencial es una passkey ES256.
+ * Lo que viaja en un enlace entre personas (D40): `envio`, lo que da «Crear mi
+ * passkey», o `paquete`, un alta o una baja con sus firmas.
+ * @typedef {"envio" | "paquete"} ClaveDeEnlace
+ */
+
+/** @type {readonly ClaveDeEnlace[]} */
+const CLAVES_DE_ENLACE = ["envio", "paquete"];
+
+/**
+ * El enlace a la página que firma de esta instancia con un valor en el
+ * fragmento, en base64url (D40). El navegador no manda el fragmento al
+ * servidor: la instancia no lo ve ni lo guarda (D38).
+ *
+ * @param {string} origen el origen de la instancia, como `location.origin`
+ * @param {string} organo
+ * @param {ClaveDeEnlace} clave
+ * @param {Json} valor
+ * @returns {string}
+ */
+export function enlaceDe(origen, organo, clave, valor) {
+  const datos = base64url(new TextEncoder().encode(JSON.stringify(valor)));
+  return `${origen}/firmar?${new URLSearchParams({ organo })}#${clave}=${datos}`;
+}
+
+/**
+ * Lee un enlace de `enlaceDe`. Si el texto no es un enlace con `#envio=` o
+ * `#paquete=`, devuelve `null`: entonces se lee como JSON.
+ *
+ * @param {string} texto
+ * @returns {{ origen: string, organo: string | null, clave: ClaveDeEnlace, json: string } | null}
+ */
+export function leerEnlace(texto) {
+  const limpio = texto.trim();
+  if (!/^https?:\/\//.test(limpio)) return null;
+  let url;
+  try {
+    url = new URL(limpio);
+  } catch {
+    return null;
+  }
+  const [clave, ...resto] = url.hash.replace(/^#/, "").split("=");
+  const tipo = CLAVES_DE_ENLACE.find((c) => c === clave);
+  if (!tipo) return null;
+  const datos = resto.join("=");
+  let json;
+  try {
+    if (!/^[A-Za-z0-9_-]+$/.test(datos)) throw new Error();
+    json = new TextDecoder("utf-8", { fatal: true }).decode(bytesDeBase64url(datos));
+    JSON.parse(json);
+  } catch {
+    throw new Error("el enlace está cortado o cambiado: pide que te lo manden otra vez, o pega el texto que va con él");
+  }
+  return { origen: url.origin, organo: url.searchParams.get("organo"), clave: tipo, json };
+}
+
+/**
+ * El JSON de un texto pegado: el del enlace si es un enlace de la clave que se
+ * espera, o el propio texto.
+ *
+ * @param {string} texto
+ * @param {ClaveDeEnlace} clave
+ * @returns {string}
+ */
+function jsonDeEnlaceOTexto(texto, clave) {
+  const enlace = leerEnlace(texto);
+  if (!enlace) return texto;
+  if (enlace.clave !== clave) {
+    throw new Error(
+      enlace.clave === "paquete"
+        ? "este enlace es un alta o una baja de una passkey: ábrelo, o pégalo en «Firmar o enviar un alta o una baja que te han mandado»"
+        : "este enlace es lo que da «Crear mi passkey»: pégalo en la constitución o en «Alta de la passkey de otro miembro»",
+    );
+  }
+  return enlace.json;
+}
+
+/**
+ * Lee lo que ha mandado un miembro: el enlace de «Crear mi passkey», o su
+ * JSON (`{miembro, credencial}`, o solo la credencial). Comprueba que la
+ * credencial es una passkey ES256.
  *
  * @param {string} texto
  * @returns {{ miembro: string | null, credencial: Record<string, string> }}
  */
 export function leerEnvioDeAlta(texto) {
+  const json = jsonDeEnlaceOTexto(texto, "envio");
   let valor;
   try {
-    valor = JSON.parse(texto);
+    valor = JSON.parse(json);
   } catch {
-    throw new Error("no es lo que da «Crear mi passkey»: pégalo entero, con las llaves");
+    throw new Error("no es lo que da «Crear mi passkey»: pega el enlace entero, o el texto con las llaves");
   }
   const credencial = valor?.credencial ?? valor;
   const miembro = typeof valor?.miembro === "string" && valor?.credencial ? valor.miembro : null;
@@ -928,11 +1007,12 @@ export function actoDeBaja(info, miembro, id, motivo, ahora) {
  * @returns {Paquete}
  */
 export function leerPaquete(texto, organo) {
+  const json = jsonDeEnlaceOTexto(texto, "paquete");
   let valor;
   try {
-    valor = JSON.parse(texto);
+    valor = JSON.parse(json);
   } catch {
-    throw new Error("no es lo que da la página al preparar un alta o una baja: pégalo entero, con las llaves");
+    throw new Error("no es lo que da la página al preparar un alta o una baja: pega el enlace entero, o el texto con las llaves");
   }
   const acto = valor?.acto ?? valor;
   const firmas = valor?.acto ? (valor.firmas ?? []) : [];

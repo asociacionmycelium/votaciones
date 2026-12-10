@@ -17,9 +17,12 @@
 // órgano, y el censo es su composición.
 //
 // Con el órgano constituido, prepara el alta y la baja de una passkey (D37,
-// D38). Viajan como un paquete `{acto, firmas}` que se copia y se pega entre
-// quienes firman, y lo envía un miembro que ha entrado. Quien ha perdido su
-// única passkey firma su alta con la nueva sin entrar: solo firma, no envía.
+// D38). Viajan como un paquete `{acto, firmas}` entre quienes firman, en un
+// enlace a esta página con el paquete en el fragmento (D40), y lo envía un
+// miembro que ha entrado. Quien ha perdido su única passkey firma su alta con
+// la nueva sin entrar: solo firma, no envía. Lo que da «Crear mi passkey»
+// viaja igual. El fragmento no llega a la instancia: al abrir el enlace, la
+// página lo lee y lo quita de la dirección.
 //
 // interfaz/ensamblar.py quita las líneas de import y junta este fichero con el
 // pegamento de wasm-bindgen, verificar/verificacion.js y firma.js en un solo
@@ -45,6 +48,7 @@ import {
   cuerpoDeEntrada,
   duracionLegible,
   entradaConHuella,
+  enlaceDe,
   envioDeAlta,
   fechaDeActo,
   fechaLegible,
@@ -53,6 +57,7 @@ import {
   firmanteDe,
   huellaDe,
   instanciaDe,
+  leerEnlace,
   leerEnvioDeAlta,
   leerPaquete,
   mensajeDePasskey,
@@ -84,6 +89,7 @@ import {
  * @typedef {import("./firma.js").PasskeyRecordada} PasskeyRecordada
  * @typedef {import("./firma.js").Paquete} Paquete
  * @typedef {import("./firma.js").Papel} Papel
+ * @typedef {import("./firma.js").ClaveDeEnlace} ClaveDeEnlace
  * @typedef {{ credencial: string, operador: boolean, organos: { organo: string, miembro: string, constituido: boolean }[] }} Sesion
  */
 
@@ -150,6 +156,14 @@ let preparado = null;
 let paqueteActual = null;
 /** Los recibos, si el navegador no deja guardarlos. @type {Json[]} */
 let recibosEnMemoria = [];
+/**
+ * Lo que ha llegado en el fragmento de la dirección (D40), hasta que la página
+ * sabe qué hacer con ello: lo que da «Crear mi passkey» espera a la sesión.
+ * @type {{ clave: ClaveDeEnlace, texto: string } | null}
+ */
+let llegadoPorEnlace = null;
+/** El enlace de «Crear mi passkey», para copiarlo o compartirlo. */
+let enlaceDeAlta = "";
 
 /**
  * @template {HTMLElement} T
@@ -854,8 +868,8 @@ function filaDeMiembro(info) {
   const fila = crear("fieldset", undefined, "censo-fila");
   const envio = /** @type {HTMLTextAreaElement} */ (crear("textarea", undefined, "envio"));
   envio.spellcheck = false;
-  envio.placeholder = '{ "miembro": "…", "credencial": { … } }';
-  const etiquetaEnvio = crear("label", "Lo que ha mandado el miembro al crear su passkey");
+  envio.placeholder = "https://…/firmar?organo=…#envio=…";
+  const etiquetaEnvio = crear("label", "El enlace que ha mandado el miembro al crear su passkey (o el texto)");
   etiquetaEnvio.append(envio);
 
   const seudonimo = /** @type {HTMLInputElement} */ (crear("input", undefined, "seudonimo"));
@@ -897,7 +911,7 @@ function filaDeMiembro(info) {
     aviso.textContent = "";
     if (!envio.value.trim()) return;
     try {
-      const leido = leerEnvioDeAlta(envio.value);
+      const leido = leerEnvioDeAlta(deEstaInstancia(envio.value));
       if (leido.miembro && (!seudonimo.value || seudonimo.dataset["auto"] === "1")) {
         seudonimo.value = leido.miembro;
         seudonimo.dataset["auto"] = "1";
@@ -960,7 +974,7 @@ function filasDeLaComposicion() {
     if (!envio.trim()) throw new Error(`falta lo que ha mandado el miembro de la fila ${i + 1}`);
     let leido;
     try {
-      leido = leerEnvioDeAlta(envio);
+      leido = leerEnvioDeAlta(deEstaInstancia(envio));
     } catch (e) {
       throw new Error(`fila ${i + 1}: ${mensajeDe(e)}`);
     }
@@ -1309,13 +1323,15 @@ function pintarPaquete() {
   const completo = faltan.length === 0;
   const puedeEnviar = completo && Boolean(miMiembro());
   elementoFirma("boton-paquete-enviar", HTMLButtonElement).hidden = !puedeEnviar;
+  elementoFirma("boton-paquete-compartir", HTMLButtonElement).hidden = !puedeCompartir();
   elementoFirma("paquete-siguiente", HTMLElement).textContent = puedeEnviar
-    ? "Pulsa «Enviar a la instancia». Si prefieres que lo envíe otro miembro, cópialo y mándaselo."
+    ? "Pulsa «Enviar a la instancia». Si prefieres que lo envíe otro miembro, copia el enlace y mándaselo."
     : completo
-      ? "Cópialo y mándaselo a quien da fe, o a otro miembro que pueda entrar: lo envía un miembro que haya entrado con su passkey."
+      ? "Copia el enlace y mándaselo a quien da fe, o a otro miembro que pueda entrar: lo envía un miembro que haya entrado con su passkey."
       : posibles.length
-        ? "Firma tú, o cópialo y mándaselo a quien tiene que firmar."
-        : "Cópialo y mándaselo a quien tiene que firmar, por el canal que uséis.";
+        ? "Firma tú, o copia el enlace y mándaselo a quien tiene que firmar."
+        : "Copia el enlace y mándaselo a quien tiene que firmar, por el canal que uséis. Al abrirlo, verá esto mismo.";
+  elementoFirma("paquete-enlace", HTMLElement).textContent = enlaceDePaquete(paquete);
   elementoFirma("paquete-json", HTMLElement).textContent = JSON.stringify(paquete, null, 2);
 }
 
@@ -1354,10 +1370,10 @@ async function anadirPasskey() {
 function prepararAltaDeOtro() {
   const info = organoActual?.info;
   if (!info) throw new Error("entra antes con tu passkey");
-  const envio = leerEnvioDeAlta(elementoFirma("passkeys-envio", HTMLTextAreaElement).value);
-  if (!envio.miembro) throw new Error("falta el seudónimo: pega entero lo que da «Crear mi passkey»");
+  const envio = leerEnvioDeAlta(deEstaInstancia(elementoFirma("passkeys-envio", HTMLTextAreaElement).value));
+  if (!envio.miembro) throw new Error("falta el seudónimo: pega entero el enlace o el texto de «Crear mi passkey»");
   empezarPaquete({ acto: actoDeAlta(info, envio.miembro, envio.credencial, new Date()), firmas: [] });
-  avisar(`Alta preparada. Cópiala y mándasela a ${envio.miembro} para que la firme con su passkey nueva.`);
+  avisar(`Alta preparada. Copia el enlace y mándaselo a ${envio.miembro} para que la firme con su passkey nueva.`);
 }
 
 /** La baja de una passkey activa, que firma quien la prepara si puede. */
@@ -1376,7 +1392,7 @@ function prepararBaja() {
 
 /** Lee lo que han mandado y enseña qué falta. */
 function leerPaquetePegado() {
-  const paquete = leerPaquete(elementoFirma("paquete-pegado", HTMLTextAreaElement).value, organo);
+  const paquete = leerPaquete(deEstaInstancia(elementoFirma("paquete-pegado", HTMLTextAreaElement).value), organo);
   empezarPaquete(paquete);
   const posibles = papelesPosibles(paquete, organoActual?.info ?? null, miMiembro());
   avisar(
@@ -1415,17 +1431,31 @@ function firmaDelPaquete(firma) {
     completo
       ? miMiembro()
         ? "Tu firma está en el paquete y ya tiene todas. Pulsa «Enviar a la instancia»."
-        : "Tu firma está en el paquete y ya tiene todas. Cópialo y devuélveselo a quien da fe: lo envía un miembro que haya entrado."
-      : "Tu firma está en el paquete. Cópialo y mándaselo a quien tiene que firmar después.",
+        : "Tu firma está en el paquete y ya tiene todas. Copia el enlace y devuélveselo a quien da fe: lo envía un miembro que haya entrado."
+      : "Tu firma está en el paquete. Copia el enlace y mándaselo a quien tiene que firmar después.",
   ]);
   avisar(completo ? "Firmado: ya tiene todas las firmas." : "Firmado: falta otra firma.");
   elementoFirma("paquete", HTMLElement).scrollIntoView({ block: "start" });
 }
 
+/**
+ * El enlace de un paquete, a esta página y a este órgano (D40).
+ * @param {Paquete} paquete
+ */
+function enlaceDePaquete(paquete) {
+  return enlaceDe(location.origin, organo, "paquete", paquete);
+}
+
 async function copiarPaquete() {
   if (!paqueteActual) throw new Error("no hay nada que copiar");
-  await navigator.clipboard.writeText(JSON.stringify(paqueteActual, null, 2));
-  avisar("Copiado. Pégalo en el mensaje para quien tiene que firmar o enviar.");
+  await navigator.clipboard.writeText(enlaceDePaquete(paqueteActual));
+  avisar("Enlace copiado. Pégalo en el mensaje para quien tiene que firmar o enviar.");
+}
+
+async function compartirPaquete() {
+  if (!paqueteActual) throw new Error("no hay nada que compartir");
+  const alta = paqueteActual.acto.tipo === "alta_credencial";
+  await compartir(alta ? "El alta de una passkey" : "La baja de una passkey", enlaceDePaquete(paqueteActual));
 }
 
 /**
@@ -1552,16 +1582,136 @@ async function darDeAlta() {
   const envio = envioDeAlta(seudonimo, credencialDe(/** @type {any} */ (alta)));
   recordar({ id: alta.id, miembro: seudonimo });
   if (!sesionActual) pintarPasskeysParaEntrar();
-  const salida = elementoFirma("credencial", HTMLElement);
-  salida.textContent = JSON.stringify(envio, null, 2);
-  salida.hidden = false;
-  elementoFirma("boton-copiar", HTMLButtonElement).hidden = false;
-  avisar(`Passkey creada para ${seudonimo} en ${rpId}. Manda lo de abajo a quien prepara la constitución del órgano.`);
+  enlaceDeAlta = enlaceDe(location.origin, organo, "envio", envio);
+  elementoFirma("credencial", HTMLElement).textContent = JSON.stringify(envio, null, 2);
+  elementoFirma("credencial-enlace", HTMLElement).textContent = enlaceDeAlta;
+  elementoFirma("credencial-para", HTMLElement).textContent =
+    "Tu passkey está creada en este dispositivo. Manda este enlace a quien prepara la constitución del órgano o, si ya está constituido, a quien da fe de las passkeys. Después, entra con tu passkey.";
+  elementoFirma("boton-compartir", HTMLButtonElement).hidden = !puedeCompartir();
+  elementoFirma("credencial-salida", HTMLElement).hidden = false;
+  avisar(`Passkey creada para ${seudonimo} en ${rpId}. Manda el enlace de abajo a quien prepara la constitución del órgano.`);
 }
 
 async function copiarAlta() {
-  await navigator.clipboard.writeText(elementoFirma("credencial", HTMLElement).textContent ?? "");
-  avisar("Copiado. Pégalo en el mensaje para quien prepara la constitución.");
+  if (!enlaceDeAlta) throw new Error("crea antes la passkey");
+  await navigator.clipboard.writeText(enlaceDeAlta);
+  avisar("Enlace copiado. Pégalo en el mensaje para quien prepara la constitución.");
+}
+
+async function compartirAlta() {
+  if (!enlaceDeAlta) throw new Error("crea antes la passkey");
+  await compartir("Mi passkey para el órgano", enlaceDeAlta);
+}
+
+/** Si el navegador sabe compartir un enlace con otra aplicación (sobre todo en el móvil). */
+function puedeCompartir() {
+  return typeof navigator.share === "function";
+}
+
+/**
+ * Comparte un enlace con otra aplicación del dispositivo. Si quien comparte
+ * lo cancela, no es un error.
+ * @param {string} titulo
+ * @param {string} url
+ */
+async function compartir(titulo, url) {
+  try {
+    await navigator.share({ title: titulo, url });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") return;
+    throw new Error("este navegador no ha podido compartirlo: copia el enlace y pégalo en el mensaje");
+  }
+}
+
+/**
+ * Lo pegado, si es un enlace, tiene que ser de esta instancia y de este
+ * órgano: una passkey solo vale en el sitio donde se creó.
+ * @param {string} texto
+ * @returns {string}
+ */
+function deEstaInstancia(texto) {
+  const enlace = leerEnlace(texto);
+  if (enlace && enlace.origen !== location.origin) {
+    throw new Error(`el enlace es de otra instancia (${enlace.origen}) y esta página está en ${location.origin}`);
+  }
+  if (enlace && enlace.organo !== organo) {
+    throw new Error(`el enlace es del órgano ${enlace.organo ?? "(ninguno)"} y esta página es del órgano ${organo}`);
+  }
+  return texto;
+}
+
+/**
+ * Lee lo que llega en el fragmento de la dirección (D40) y lo quita en
+ * seguida, para que no quede a la vista ni se reenvíe con la dirección.
+ */
+function leerFragmento() {
+  if (!/^#(envio|paquete)=/.test(location.hash)) return;
+  const texto = location.href;
+  history.replaceState(history.state, "", location.pathname + location.search);
+  try {
+    const enlace = leerEnlace(texto);
+    if (enlace) llegadoPorEnlace = { clave: enlace.clave, texto };
+  } catch (e) {
+    avisar(`El enlace que has abierto no se puede leer: ${mensajeDe(e)}`);
+  }
+}
+
+/**
+ * Lleva lo que ha llegado por el enlace a su sitio. Un alta o una baja se
+ * enseña también sin sesión, porque el titular firma el alta de su passkey
+ * nueva sin entrar (D37). Lo que da «Crear mi passkey» es para quien prepara
+ * la constitución o para quien da fe: espera a que entre.
+ */
+function usarLoLlegado() {
+  const llegado = llegadoPorEnlace;
+  if (!llegado) return;
+  try {
+    if (llegado.clave === "paquete") {
+      llegadoPorEnlace = null;
+      elementoFirma("paquete-pegado", HTMLTextAreaElement).value = llegado.texto;
+      elementoFirma("paquete-pegar", HTMLDetailsElement).open = true;
+      leerPaquetePegado();
+      return;
+    }
+    if (!sesionActual || !organoActual) {
+      avisar("Te han mandado una passkey nueva. Entra con tu passkey: lo que te han mandado queda listo.");
+      return;
+    }
+    llegadoPorEnlace = null;
+    const envio = leerEnvioDeAlta(llegado.texto);
+    const quien = envio.miembro ?? "un miembro";
+    if (!organoActual.info.registro_organo && sesionActual.operador) {
+      const composicion = elementoFirma("constituir-composicion", HTMLElement);
+      const filas = [...composicion.querySelectorAll(".censo-fila .envio")].filter((e) => e instanceof HTMLTextAreaElement);
+      const libre = /** @type {HTMLTextAreaElement | undefined} */ (filas.find((e) => !(/** @type {HTMLTextAreaElement} */ (e).value.trim())));
+      const destino = libre ?? (() => {
+        const fila = filaDeMiembro(organoActual.info);
+        composicion.append(fila);
+        return /** @type {HTMLTextAreaElement} */ (fila.querySelector(".envio"));
+      })();
+      destino.value = llegado.texto;
+      destino.dispatchEvent(new Event("input"));
+      elementoFirma("constituir-nuevo", HTMLDetailsElement).open = true;
+      destino.scrollIntoView({ block: "center" });
+      avisar(`La passkey de ${quien} está en una fila de «Preparar el borrador». Elige su cargo y si vota.`);
+      return;
+    }
+    const otro = elementoFirma("passkeys-otro", HTMLDetailsElement);
+    if (organoActual.info.registro_organo && !otro.hidden) {
+      elementoFirma("passkeys-envio", HTMLTextAreaElement).value = llegado.texto;
+      otro.open = true;
+      otro.scrollIntoView({ block: "start" });
+      avisar(`Te han mandado la passkey nueva de ${quien}. Comprueba con esa persona, por otra vía, que es suya, y pulsa «Preparar el alta».`);
+      return;
+    }
+    avisar(
+      organoActual.info.registro_organo
+        ? `Te han mandado la passkey nueva de ${quien}. Es para quien da fe de las passkeys: reenvíale el enlace.`
+        : `Te han mandado la passkey de ${quien}. Es para quien prepara la constitución: reenvíale el enlace.`,
+    );
+  } catch (e) {
+    avisar(`No se ha podido usar el enlace que has abierto: ${mensajeDe(e)}`);
+  }
 }
 
 function pintarGuiaHash() {
@@ -1595,6 +1745,7 @@ function alPulsar(id, accion) {
 }
 
 async function empezar() {
+  leerFragmento();
   pintarGuiaHash();
   alPulsar("boton-preparar", prepararActo);
   alPulsar("boton-abrir", prepararApertura);
@@ -1602,6 +1753,8 @@ async function empezar() {
   alPulsar("boton-firmar", firmar);
   alPulsar("boton-alta", darDeAlta);
   alPulsar("boton-copiar", copiarAlta);
+  alPulsar("boton-compartir", compartirAlta);
+  alPulsar("boton-paquete-compartir", compartirPaquete);
   alPulsar("boton-descargar-exportacion", descargarExportacion);
   alPulsar("boton-descargar-acta", descargarActa);
   alPulsar("boton-descargar-recibos", descargarRecibos);
@@ -1625,6 +1778,12 @@ async function empezar() {
     elementoFirma("constituir-composicion", HTMLElement).append(filaDeMiembro(organoActual.info));
   });
   elementoFirma("miembro", HTMLSelectElement).addEventListener("change", () => void pintarDetalle());
+  // Un enlace abierto en una pestaña que ya tiene esta página solo cambia el
+  // fragmento: el navegador no la vuelve a cargar.
+  addEventListener("hashchange", () => {
+    leerFragmento();
+    usarLoLlegado();
+  });
   try {
     const bytes = bytesDeBase64(elementoFirma("nucleo", HTMLScriptElement).text);
     initSync({ module: await WebAssembly.compile(/** @type {BufferSource} */ (bytes)) });
@@ -1646,6 +1805,7 @@ async function empezar() {
   elementoFirma("alta", HTMLDetailsElement).open = !sesionActual && passkeysRecordadas().length === 0;
   if (!sesionActual) {
     avisar("Entra con tu passkey para ver el órgano.");
+    usarLoLlegado();
     return;
   }
   await cargar();
@@ -1676,7 +1836,9 @@ async function cargar() {
     );
   } catch (e) {
     avisar(`No se ha podido leer el órgano o el asunto: ${mensajeDe(e)}`);
+    return;
   }
+  usarLoLlegado();
 }
 
 void empezar();
