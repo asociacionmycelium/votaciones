@@ -3,6 +3,11 @@
 # linux/amd64 y linux/arm64. No despliega: cada entorno se promociona por digest
 # (docs/despliegue.md).
 #
+# Cada plataforma se compila una sola vez, en su job (imagen/construir-ci.sh).
+# En main, cada job sube su imagen por digest, y el que publica solo junta los
+# dos bajo sha-<7>: lo publicado es lo que se ha probado, y no se vuelve a
+# compilar.
+#
 # Sin acciones de terceros: docker y buildx ya vienen en el runner, y aquí se
 # llaman directamente.
 name: imagen
@@ -48,33 +53,66 @@ env:
   IMAGEN: ghcr.io/asociacionmycelium/votaciones-servidor
   # BuildKit para el build multiarquitectura, fijado por digest.
   BUILDKIT: moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+  # En main, cada job sube por digest la imagen que construye.
+  PUBLICA: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
 
 jobs:
+  # En main, la imagen que pasa la prueba de humo es la que se sube.
   prueba:
     name: construye y prueba (amd64)
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Construye
-        run: docker buildx build --platform linux/amd64 --load -t votaciones-servidor:prueba -f imagen/Dockerfile .
-      - name: Arranca como en un clúster
-        run: imagen/probar.sh votaciones-servidor:prueba
-
-  # La compilación cruzada a arm64 también en los PR: un fallo de arm64 no se
-  # descubre al publicar.
-  arm64:
-    name: construye (arm64)
-    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.construye.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Builder multiarquitectura
         run: docker buildx create --name multi --driver docker-container --driver-opt "image=$BUILDKIT" --use
+      - name: Entra en GHCR
+        if: env.PUBLICA == 'true'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: Construye
-        run: docker buildx build --platform linux/arm64 -f imagen/Dockerfile .
+        id: construye
+        run: imagen/construir-ci.sh amd64 votaciones-servidor:prueba
+      - name: Arranca como en un clúster
+        run: imagen/probar.sh votaciones-servidor:prueba
+      - name: Sale de GHCR
+        if: always() && env.PUBLICA == 'true'
+        run: docker logout ghcr.io
+
+  # La compilación cruzada a arm64 también en los PR: un fallo de arm64 no se
+  # descubre al publicar.
+  arm64:
+    name: construye (arm64)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.construye.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Builder multiarquitectura
+        run: docker buildx create --name multi --driver docker-container --driver-opt "image=$BUILDKIT" --use
+      - name: Entra en GHCR
+        if: env.PUBLICA == 'true'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Construye
+        id: construye
+        run: imagen/construir-ci.sh arm64
+      - name: Sale de GHCR
+        if: always() && env.PUBLICA == 'true'
+        run: docker logout ghcr.io
 
   publica:
     name: publica en GHCR (amd64 + arm64)
@@ -88,34 +126,38 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Etiqueta y builder multiarquitectura
-        run: |
-          echo "ETIQUETA=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
-          docker buildx create --name multi --driver docker-container --driver-opt "image=$BUILDKIT" --use
+      - name: Etiqueta
+        run: echo "ETIQUETA=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
       - name: Entra en GHCR
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      # Sin atestaciones de buildx: su procedencia copia el evento de GitHub
-      # entero (mensajes de commit, autores, quién hizo el push) dentro de la
-      # imagen. Ya es público en el repositorio, pero si un día hubiera que
-      # borrar algo del historial, la imagen lo seguiría llevando.
-      - name: Construye y publica
+      # Junta las imágenes que subieron los dos jobs, sin volver a compilar.
+      - name: Publica las dos plataformas
+        env:
+          AMD64: ${{ needs.prueba.outputs.digest }}
+          ARM64: ${{ needs.arm64.outputs.digest }}
         run: |
-          docker buildx build --platform linux/amd64,linux/arm64 --push \
-            --provenance=false --sbom=false \
-            -t "$IMAGEN:$ETIQUETA" \
-            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.licenses=AGPL-3.0-or-later" \
-            --metadata-file meta.json \
-            -f imagen/Dockerfile .
+          for d in "$AMD64" "$ARM64"; do
+            case "$d" in sha256:*) ;; *) echo "::error::falta el digest de una plataforma ($d)"; exit 1 ;; esac
+          done
+          docker buildx imagetools create -t "$IMAGEN:$ETIQUETA" "$IMAGEN@$AMD64" "$IMAGEN@$ARM64"
       - name: Resumen
+        env:
+          AMD64: ${{ needs.prueba.outputs.digest }}
+          ARM64: ${{ needs.arm64.outputs.digest }}
         run: |
-          digest=$(jq -r '."containerimage.digest"' meta.json)
-          arqs=$(docker buildx imagetools inspect "$IMAGEN:$ETIQUETA" --raw \
-            | jq -r '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort | unique | join(",")')
+          digest=$(docker buildx imagetools inspect "$IMAGEN:$ETIQUETA" --format '{{json .Manifest}}' | jq -r .digest)
+          raw=$(docker buildx imagetools inspect "$IMAGEN:$ETIQUETA" --raw)
+          arqs=$(echo "$raw" | jq -r '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort | unique | join(",")')
           case ",$arqs," in *,amd64,*arm64,*) ;; *) echo "::error::a la imagen le falta amd64 o arm64 ($arqs)"; exit 1 ;; esac
+          # Cada plataforma es la imagen que subió su job: la de amd64, la que pasó la prueba de humo.
+          for arq in amd64 arm64; do
+            if [ "$arq" = amd64 ]; then esperado=$AMD64; else esperado=$ARM64; fi
+            if [ "$(echo "$raw" | jq -r --arg a "$arq" '.manifests[] | select(.platform.architecture == $a) | .digest')" != "$esperado" ]; then
+              echo "::error::la imagen $arq publicada no es la que se construyó en su job"; exit 1
+            fi
+          done
           pagina=$(awk '$2 == "firmar.html" { print $1 }' interfaz/SHA256SUMS)
           {
             echo "| imagen | etiqueta | digest | arquitecturas | firmar.html |"
