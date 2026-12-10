@@ -558,6 +558,12 @@ async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
             // Quién da fe de las altas y bajas de credenciales (D37): la página
             // que firma lo necesita para saber qué firma falta.
             "credenciales": { "da_fe": reglas.credenciales.da_fe.cargo },
+            // Quién levanta y quién visa el acta (R9): la página que firma
+            // ofrece la firma del acta a esos cargos.
+            "acta": {
+                "levanta": reglas.acta.levanta.cargo,
+                "visa": reglas.acta.visa.as_ref().map(|v| &v.cargo),
+            },
         },
     }))
     .into_response()
