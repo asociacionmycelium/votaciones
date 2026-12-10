@@ -1,0 +1,79 @@
+# Guía de los miembros: firmar en el órgano
+
+Esta guía es para quien forma parte de un órgano que usa una instancia de votaciones. Dice qué hace cada papel, paso a paso, con los nombres de los botones tal como salen en la página. Es genérica: las reglas de tu órgano dicen qué cargo tiene cada papel. Tu organización te manda con ella el enlace a su instancia.
+
+La página que firma está en la instancia, en una dirección como `https://<instancia>/firmar?organo=<órgano>`. Cuando entras, «Lo que te toca» te dice qué te toca hacer a ti.
+
+## Antes de nada
+
+1. Abre el enlace **en el dispositivo donde vas a tener la passkey**: el móvil o el ordenador. La passkey es la llave con la que entras y firmas. Se queda en ese dispositivo y la desbloqueas con su huella, su cara o su PIN.
+2. Si quieres comprobar que la página es la publicada, abre al final «Cómo comprobar que esta página es la publicada». Si el resultado no coincide, no firmes y avisa.
+
+## Si es tu primera vez
+
+1. Abre «¿Es tu primera vez? Crea tu passkey».
+2. Escribe tu seudónimo. Es el nombre con el que apareces en el órgano: en la lista de quien vota, en cada voto, en el acta y en los ficheros que cualquiera puede descargar. Elige uno corto que reconozcan los demás, **sin tu nombre real ni tu cargo**. Después de la constitución no se puede cambiar.
+3. Pulsa «Crear la passkey». Tu dispositivo te pide la huella, la cara o el PIN.
+4. Pulsa «Copiar el enlace» o «Compartir». Manda el enlace a quien prepara la constitución del órgano o, si el órgano ya está constituido, a quien da fe de las passkeys. El enlace lleva tu seudónimo y la parte pública de la passkey, que no da acceso a nada.
+5. Cuando te avisen de que hay un borrador de la constitución, entra con «Entrar con mi passkey». En «Constituir el órgano», lee el borrador y pulsa «Preparar mi firma». Después, «Firmar con mi passkey». Con la última firma de todos, el órgano queda constituido.
+
+## Cada vez que firmas algo
+
+1. Entra con «Entrar con mi passkey». Entrar no firma nada.
+2. Elige qué firmas y pulsa «Ver lo que vas a firmar».
+3. En «Revisa antes de firmar», lee la frase. Si dice lo que quieres firmar, pulsa «Firmar con mi passkey». Los detalles (el acto completo y su huella) están plegados, por si quieres comprobarlos.
+4. La página te dice si ha quedado registrado. Antes lo comprueba en tu dispositivo, sin fiarse de la instancia.
+
+## Votar u oponerse
+
+- **Votar:** en «Qué quieres firmar», elige «Votar». Lee el texto de la propuesta, elige tu voto y sigue los pasos de arriba. Solo se puede votar mientras la votación está abierta.
+- **Oponerte al procedimiento escrito**, si las reglas de tu órgano lo permiten: elige «Oponerme al procedimiento escrito». Si se oponen bastantes miembros, el asunto pasa a una reunión.
+- **En una reunión**, si la hay: la página te ofrece firmar tu asistencia y, si te vas antes, tu salida.
+- Lo demás está en «Otros actos», plegado.
+
+## Levantar o visar el acta
+
+Cuando termina la votación, la instancia escribe el acta. Si tu cargo la levanta o la visa, elige «Firmar el acta», lee el texto y marca si la firmas como quien la levanta o como quien la visa.
+
+## Añadir o sustituir tu passkey
+
+- **Otra passkey**, por ejemplo en el ordenador además del móvil: entra, ve a «Otras cosas» → «Las passkeys del órgano» → «Añadir una passkey mía» y pulsa «Crear la passkey y preparar el alta». Manda el enlace que te da a quien da fe de las passkeys.
+- **Para sustituir una**, añade primero la nueva. Cuando esté registrada, entra con ella y da de baja la vieja en «Dar de baja una passkey».
+- **Si has perdido tu única passkey**, crea otra en «¿Es tu primera vez? Crea tu passkey», sin entrar, y manda el enlace a quien da fe. Te devolverá otro enlace: ábrelo en el mismo dispositivo, pulsa «Preparar mi firma» y firma con la passkey nueva. Después, devuelve el enlace que te da a quien da fe.
+- **Si te la han robado**, avisa en seguida a quien da fe para que la dé de baja.
+
+## Quien da fe de las passkeys
+
+Las reglas del órgano dicen qué cargo da fe de las altas y bajas de passkeys.
+
+1. **El alta de la passkey de otro miembro:** abre el enlace que te ha mandado y entra si hace falta. La página lo pone en «Alta de la passkey de otro miembro». **Comprueba con esa persona, por otra vía, que la passkey es suya.** Pulsa «Preparar el alta» y mándale el enlace que te da. Cuando te lo devuelva firmado, ábrelo, firma y pulsa «Enviar a la instancia».
+2. **Un alta que te manda un miembro con su passkey nueva:** abre el enlace, firma y pulsa «Enviar a la instancia».
+3. **Una baja:** en «Dar de baja una passkey», elige de quién, qué passkey y por qué, y firma. Desde que se registra, esa passkey ya no entra ni firma.
+
+## Abrir un asunto
+
+Quien abre un asunto entra, escribe su identificador en «Abrir un asunto o firmar en él» y pulsa «Ir al asunto». En «Abrir el asunto» pone el título, el tipo y las fechas (la página propone los plazos mínimos de las reglas) y pulsa «Preparar la apertura». La lista de quien vota es la composición del órgano en ese momento.
+
+## Quien opera la instancia
+
+- **El borrador de la constitución:** cada miembro te manda un enlace. Al abrirlo con tu sesión, la página lo pone en una fila de «Preparar el borrador». Elige su cargo y si vota, y pulsa «Preparar la constitución». No lo firmas tú: lo firma cada miembro.
+- **La propuesta de cada asunto:** en «Enviar la propuesta», pega el texto y envíalo.
+
+## Guardar una copia y comprobarla
+
+En «Guardar una copia» descarga el asunto, el acta, quién forma el órgano y tus justificantes. Con ellos, cualquiera puede comprobar el asunto sin la instancia en la página de verificación (`verificar.html`), que se abre en el navegador sin conexión. Avisa si dice que algo no cuadra.
+
+## Si algo no cuadra
+
+- Si la frase de «Revisa antes de firmar» no dice lo que esperabas, **no firmes**.
+- Si «Desde tu última visita» enseña una passkey o una firma que no reconoces, avisa a quien da fe.
+- Si la página dice que no ha podido hacer algo, el mensaje explica por qué. Si no lo entiendes, manda una captura a quien opera la instancia.
+
+## Palabras de la página
+
+- **Passkey:** la llave para entrar y firmar. Vive en tu dispositivo.
+- **Seudónimo:** el nombre con el que apareces en el órgano.
+- **Acto:** lo que firmas, con todos sus datos.
+- **Huella:** un resumen del acto. Si cambia una letra del acto, cambia la huella.
+- **Registro del órgano:** quién forma el órgano y con qué passkeys.
+- **Justificante (recibo):** la prueba de que la instancia aceptó lo que firmaste.
