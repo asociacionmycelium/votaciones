@@ -21,6 +21,8 @@
   color-scheme: light;
 }
 * { box-sizing: border-box; }
+/* Lo escondido se esconde también donde el estilo pone otro display. */
+[hidden] { display: none !important; }
 html { background: var(--papel); color: var(--tinta); }
 html.soltando { outline: 3px dashed var(--foco); outline-offset: -12px; }
 body {
@@ -125,16 +127,31 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 <body>
 <main>
 <h1>Firmar en el órgano</h1>
-<p class="entrada">Aquí se constituye el órgano, se abren sus asuntos y se firma en ellos. Antes de pedir la firma a tu passkey, esta página te enseña el acto que vas a firmar y su huella. La huella la calcula aquí el núcleo en WebAssembly, no el servidor. Después, la página vuelve a leer el registro del asunto, lo verifica y te dice si lo registrado es lo que firmaste.</p>
+<p class="entrada">Aquí los miembros del órgano firman con su passkey: la constitución del órgano, sus votos y el acta de cada asunto. Antes de firmar, la página te dice en una frase qué vas a firmar. Después comprueba, en este dispositivo y sin fiarse de la instancia, que lo que ha guardado es exactamente lo que firmaste.</p>
 <p id="estado" role="status">Cargando el núcleo…</p>
 
+<details class="guia" id="alta">
+<summary>¿Es tu primera vez? Crea tu passkey</summary>
+<p class="entrada">Una passkey es la llave con la que entras y firmas en esta instancia. Se crea en tu dispositivo (el móvil o el ordenador, con su huella, su cara o su PIN) y no sale de él. Al crearla, la página te da un texto con tu seudónimo y la parte pública de la passkey, que no da acceso a nada. Mándaselo, por correo o por mensaje, a quien prepara la constitución del órgano. Si el órgano ya está constituido y has perdido tu passkey, mándaselo a quien da fe de las passkeys.</p>
+<p><label for="seudonimo">Tu seudónimo en el órgano</label><br><input type="text" id="seudonimo" autocomplete="off" aria-describedby="seudonimo-ayuda"></p>
+<p class="dato" id="seudonimo-ayuda">Es el nombre con el que apareces en el órgano: en la lista de quien vota, en cada voto que firmas, en el acta y en los ficheros que cualquiera puede descargar para comprobar un asunto. Elige uno corto que reconozcan los demás miembros, sin tu nombre real ni tu cargo. Después de la constitución no se puede cambiar.</p>
+<p><button type="button" id="boton-alta">Crear la passkey</button></p>
+<pre class="acto" id="credencial" hidden></pre>
+<p><button type="button" id="boton-copiar" hidden>Copiar</button></p>
+</details>
+
 <section id="sesion" aria-label="Tu sesión">
-<p class="dato" id="sesion-quien">Para ver el órgano y firmar en él, entra con tu passkey. Al entrar, tu passkey firma un reto de la instancia, que no es ningún acto.</p>
+<p class="dato" id="sesion-quien">Para ver el órgano y firmar en él, entra con tu passkey. Entrar no firma nada en el órgano.</p>
 <div id="entrar">
 <p><label for="entrar-con">Con qué passkey</label><br><select id="entrar-con"></select></p>
 <p><button type="button" class="principal" id="boton-entrar">Entrar con mi passkey</button></p>
 </div>
 <p><button type="button" id="boton-salir" hidden>Salir</button></p>
+</section>
+
+<section id="te-toca" hidden>
+<h2>Lo que te toca</h2>
+<ul class="lista-censo" id="te-toca-lista"></ul>
 </section>
 
 <section id="novedades" hidden>
@@ -150,18 +167,19 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 
 <section id="constituir" hidden>
 <h2>Constituir el órgano</h2>
-<p class="entrada">El órgano todavía no está constituido en esta instancia. Lo constituyen todos sus miembros firmando el mismo acto: la composición (quién es miembro, con qué cargo, si vota y con qué passkey) y la clave con la que la instancia firma los recibos. Alguien prepara el borrador, y cada miembro lo firma cuando quiere, desde su dispositivo. Con la última firma, el órgano queda constituido y ya se pueden abrir asuntos.</p>
+<p class="entrada">El órgano todavía no está constituido en esta instancia. Lo constituyen todos sus miembros firmando lo mismo: quién es miembro, con qué cargo, si vota y con qué passkey, y la clave con la que la instancia firma los justificantes (recibos) de lo que guarda. Quien opera la instancia prepara el borrador, y cada miembro lo firma cuando quiere, desde su dispositivo. Con la última firma, el órgano queda constituido y ya se pueden abrir asuntos.</p>
 <div id="constituir-borrador" hidden>
 <h3>El borrador de la constitución</h3>
 <div class="resumen-acto" id="borrador-resumen"></div>
 <p class="dato" id="borrador-firmas"></p>
-<p><label for="constituir-quien">Quién firma</label><br><select id="constituir-quien"></select></p>
+<p class="dato" id="constituir-como"></p>
+<p id="constituir-elegir"><label for="constituir-quien">Quién firma</label><br><select id="constituir-quien"></select></p>
 <p><button type="button" id="boton-constitucion">Preparar mi firma</button></p>
 </div>
 <details class="plegado" id="constituir-nuevo" hidden>
 <summary>Preparar el borrador</summary>
 <p class="dato" id="constituir-aviso"></p>
-<p class="dato">Cada miembro crea su passkey en esta página («Crear mi passkey», abajo) y te manda lo que le da. Pega aquí lo de cada uno, en su fila.</p>
+<p class="dato">Cada miembro crea su passkey en esta página («¿Es tu primera vez? Crea tu passkey», arriba) y te manda lo que le da. Pega aquí lo de cada uno, en su fila.</p>
 <div id="constituir-composicion"></div>
 <p><button type="button" id="boton-anadir-miembro">Añadir un miembro</button></p>
 <p><button type="button" id="boton-preparar-constitucion">Preparar la constitución</button></p>
@@ -225,15 +243,20 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 
 <section id="preparar" hidden>
 <h2>Qué vas a firmar</h2>
+<p class="dato" id="firmas-como"></p>
 <ol class="pasos">
-  <li>
+  <li id="elegir-miembro" hidden>
     <label for="miembro">Quién firma</label>
     <select id="miembro"></select>
   </li>
   <li>
     <fieldset>
-      <legend>El acto</legend>
+      <legend>Qué quieres firmar</legend>
       <div class="opciones" id="tipos"></div>
+      <details class="plegado" id="tipos-otros-pliegue">
+        <summary>Otros actos</summary>
+        <div class="opciones" id="tipos-otros"></div>
+      </details>
     </fieldset>
     <div id="detalle-voto" hidden>
       <p class="dato" id="ronda-voto"></p>
@@ -260,19 +283,21 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
     </div>
   </li>
 </ol>
-<p><button type="button" id="boton-preparar">Preparar el acto</button></p>
+<p><button type="button" id="boton-preparar">Ver lo que vas a firmar</button></p>
 </section>
 
 <section id="revisar" hidden>
 <h2>Revisa antes de firmar</h2>
 <div class="resumen-acto" id="resumen-acto"></div>
+<p class="dato">Si la frase dice lo que quieres firmar, pulsa «Firmar con mi passkey». Tu dispositivo te pedirá la huella, la cara o el PIN.</p>
 <details class="plegado">
-<summary>El acto completo, tal como lo firma tu passkey</summary>
+<summary>Para comprobarlo con detalle: lo que firma tu passkey</summary>
+<p class="dato">Lo que firmas es este texto (el acto), con todos sus datos:</p>
 <pre class="acto" id="acto-json"></pre>
-</details>
 <h3>La huella del acto</h3>
 <p class="huella-grande" id="huella"></p>
-<p class="dato">La huella resume el acto entero: tu passkey firma esta huella y nada más. Si alguien cambiara una sola letra del acto, la huella sería otra y tu firma no valdría para él. Después de firmar, la página busca en el registro un acto con esta misma huella.</p>
+<p class="dato">La huella es un resumen del acto entero, calculado en este dispositivo: tu passkey firma esta huella. Si cambiara una sola letra del acto, la huella sería otra y tu firma no valdría para él. Después de firmar, la página busca en el registro un acto con esta misma huella. No hace falta que la copies.</p>
+</details>
 <p><button type="button" class="principal" id="boton-firmar">Firmar con mi passkey</button></p>
 </section>
 
@@ -280,13 +305,15 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 
 <section id="descargas" hidden>
 <h2>Guardar una copia</h2>
-<p class="entrada">Con la exportación, el acta si la hay y el registro del órgano, cualquiera comprueba el asunto sin esta instancia. Tus recibos prueban que la instancia aceptó tus actos: esta página los guarda en este navegador, pero descárgalos y guárdalos tú.</p>
-<p><button type="button" id="boton-descargar-exportacion" hidden>Descargar la exportación</button> <button type="button" id="boton-descargar-acta" hidden>Descargar el acta</button> <button type="button" id="boton-descargar-recibos" hidden>Descargar mis recibos</button> <button type="button" id="boton-descargar-organo" hidden>Descargar el registro del órgano</button></p>
+<p class="entrada">Con estos ficheros, cualquiera puede comprobar el asunto en la página de verificación, sin esta instancia: todo lo que pasó en el asunto (la exportación), el acta si la hay, y quién forma el órgano (el registro del órgano). Tus justificantes (recibos) los da la instancia cada vez que guarda algo que firmas, y prueban que lo aceptó. Esta página los guarda en este navegador, pero descárgalos y guárdalos tú.</p>
+<p><button type="button" id="boton-descargar-exportacion" hidden>Descargar el asunto (exportación)</button> <button type="button" id="boton-descargar-acta" hidden>Descargar el acta</button> <button type="button" id="boton-descargar-recibos" hidden>Descargar mis justificantes (recibos)</button> <button type="button" id="boton-descargar-organo" hidden>Descargar quién forma el órgano (registro del órgano)</button></p>
 </section>
 
+<h2 id="otras-cosas">Otras cosas</h2>
+
 <section id="passkeys" hidden>
-<h2>Las passkeys del órgano</h2>
-<p class="entrada">Cada alta y cada baja de una passkey queda en el registro del órgano, y la instancia la copia a cada asunto abierto. Un alta la firman dos personas: el titular, con la passkey nueva, y quien tiene el cargo que da fe (<span id="passkeys-da-fe"></span>). Una baja la firma quien da fe, o el propio titular con otra passkey suya. La página prepara el alta o la baja y la firma. Lo que da se copia y se manda a quien firma después, por el canal que uséis.</p>
+<h3>Las passkeys del órgano</h3>
+<p class="entrada">Un miembro puede tener varias passkeys, por ejemplo una en el móvil y otra en el ordenador. Añadir una (un alta) lo firman dos personas: el titular, con la passkey nueva, y quien da fe de las passkeys (<span id="passkeys-da-fe"></span>). Quitar una (una baja) lo firma quien da fe, o el propio titular con otra passkey suya. Cada alta y cada baja queda en el registro del órgano y llega a los asuntos abiertos. La página la prepara y la firma; lo que te da lo copias y se lo mandas a quien firma después, por el canal que uséis.</p>
 <p class="dato" id="passkeys-mias"></p>
 <details class="plegado">
 <summary>Añadir una passkey mía</summary>
@@ -295,7 +322,7 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 </details>
 <details class="plegado" id="passkeys-otro">
 <summary>Alta de la passkey de otro miembro</summary>
-<p class="dato">Es para quien da fe, cuando un miembro ha perdido su única passkey. El miembro crea una en «Crear mi passkey» y te manda lo que le da. Comprueba con él que es suya por otra vía, no solo por ese mensaje. Después, la página prepara el alta: se la mandas para que la firme con la passkey nueva, y te la devuelve.</p>
+<p class="dato">Es para quien da fe, cuando un miembro ha perdido su única passkey. El miembro crea una en «¿Es tu primera vez? Crea tu passkey» y te manda lo que le da. Comprueba con él que es suya por otra vía, no solo por ese mensaje. Después, la página prepara el alta: se la mandas para que la firme con la passkey nueva, y te la devuelve.</p>
 <p><label for="passkeys-envio">Lo que te ha mandado</label><br><textarea id="passkeys-envio" spellcheck="false"></textarea></p>
 <p><button type="button" id="boton-alta-otro">Preparar el alta</button></p>
 </details>
@@ -312,8 +339,16 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 </details>
 </section>
 
+
+<details class="plegado" id="paquete-pegar">
+<summary>Firmar o enviar un alta o una baja que te han mandado</summary>
+<p class="entrada">Pega lo que te han mandado. La página te enseña qué es, quién lo ha firmado ya y qué firma falta. Si has perdido tu única passkey, aquí firmas el alta de la nueva sin entrar: lo que te da se lo devuelves a quien da fe de las passkeys, que lo envía.</p>
+<p><label for="paquete-pegado">Lo que te han mandado</label><br><textarea id="paquete-pegado" spellcheck="false"></textarea></p>
+<p><button type="button" id="boton-paquete-leer">Leerlo</button></p>
+</details>
+
 <section id="paquete" hidden>
-<h2 id="paquete-titulo">El alta o la baja</h2>
+<h3 id="paquete-titulo">El alta o la baja</h3>
 <div class="resumen-acto" id="paquete-resumen"></div>
 <p class="dato" id="paquete-firmas"></p>
 <div id="paquete-firmar">
@@ -324,22 +359,6 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 <pre class="acto" id="paquete-json"></pre>
 <p><button type="button" id="boton-paquete-copiar">Copiar</button> <button type="button" class="principal" id="boton-paquete-enviar" hidden>Enviar a la instancia</button></p>
 </section>
-
-<details id="alta">
-<summary>Crear mi passkey</summary>
-<p class="entrada">Crea una passkey para esta instancia y manda lo que te da a quien prepara la constitución del órgano, por correo o por mensaje. Es tu seudónimo con tu clave pública: no da acceso a nada. La passkey se queda en tu dispositivo. Cuando estés en el borrador o en el órgano, entras con ella.</p>
-<p><label for="seudonimo">Tu seudónimo en el órgano</label><br><input type="text" id="seudonimo" autocomplete="off"></p>
-<p><button type="button" id="boton-alta">Crear la passkey</button></p>
-<pre class="acto" id="credencial" hidden></pre>
-<p><button type="button" id="boton-copiar" hidden>Copiar</button></p>
-</details>
-
-<details id="paquete-pegar">
-<summary>Firmar o enviar un alta o una baja que te han mandado</summary>
-<p class="entrada">Pega lo que te han mandado. La página te enseña qué es, quién lo ha firmado ya y qué firma falta. Si has perdido tu única passkey, aquí firmas tu alta con la passkey nueva sin entrar: lo que te da se lo devuelves a quien da fe, que lo envía.</p>
-<p><label for="paquete-pegado">Lo que te han mandado</label><br><textarea id="paquete-pegado" spellcheck="false"></textarea></p>
-<p><button type="button" id="boton-paquete-leer">Leerlo</button></p>
-</details>
 
 <details class="guia" id="guia-hash">
 <summary>Cómo comprobar que esta página es la publicada</summary>

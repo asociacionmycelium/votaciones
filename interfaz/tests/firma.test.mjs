@@ -11,6 +11,9 @@ import { dirname, join } from "node:path";
 
 import {
   ACTOS_DE_MIEMBRO,
+  actosQueTocan,
+  loQueTeToca,
+  papelEnElActa,
   actoDeAlta,
   actoDeBaja,
   firmanteDe,
@@ -624,4 +627,66 @@ test("en un asunto abierto, firman las passkeys del censo con las altas y bajas 
   // Los demás no cambian.
   assert.deepEqual(passkeysEnElAsunto(exp, "M2"), passkeysDe(aperturaDe(exp), "M2"));
   assert.throws(() => passkeysEnElAsunto(exp, "M9"), /M9 no está en el censo/);
+});
+
+// ---------------------------------------------------------------------------
+// Lo que le toca a cada papel (#25).
+
+const REGLAS_CON_ACTA = {
+  ...infoDeV1().info.reglas,
+  credenciales: { da_fe: "secretaria" },
+  acta: { levanta: "secretaria", visa: "presidencia" },
+};
+
+test("el papel en el acta sale de las reglas", () => {
+  assert.equal(papelEnElActa("secretaria", REGLAS_CON_ACTA), "levanta");
+  assert.equal(papelEnElActa("presidencia", REGLAS_CON_ACTA), "visa");
+  assert.equal(papelEnElActa("tesoreria", REGLAS_CON_ACTA), null);
+  assert.equal(papelEnElActa(null, REGLAS_CON_ACTA), null);
+  // Una instancia que no da quién levanta el acta.
+  assert.equal(papelEnElActa("secretaria", infoDeV1().info.reglas), null);
+});
+
+test("por escrito, la oposición está a la vista y la sesión plegada", () => {
+  const exp = exportacion("v1-a1.json");
+  exp.entradas = exp.entradas.slice(0, 5);
+  const { principales, otros } = actosQueTocan(exp, "tesoreria", REGLAS_CON_ACTA);
+  assert.deepEqual(principales, ["voto", "oposicion"]);
+  assert.deepEqual(otros, ["conflicto", "asistencia", "retirada", "firma_acta"]);
+  assert.ok(actosQueTocan(exp, "secretaria", REGLAS_CON_ACTA).principales.includes("firma_acta"));
+});
+
+test("en sesión, la asistencia y la retirada están a la vista y la oposición plegada", () => {
+  const { principales, otros } = actosQueTocan(exportacion("v2-a1.json"), "presidencia", REGLAS_CON_ACTA);
+  assert.deepEqual(principales, ["voto", "asistencia", "retirada", "firma_acta"]);
+  assert.deepEqual(otros, ["oposicion", "conflicto"]);
+});
+
+test("ningún acto desaparece: los que no están a la vista están plegados", () => {
+  for (const ejemplo of ["v1-a1.json", "v2-a1.json"]) {
+    for (const cargo of [null, "presidencia", "secretaria", "tesoreria"]) {
+      for (const reglas of [REGLAS_CON_ACTA, infoDeV1().info.reglas]) {
+        const { principales, otros } = actosQueTocan(exportacion(ejemplo), cargo, reglas);
+        assert.deepEqual([...principales, ...otros].sort(), [...ACTOS_DE_MIEMBRO].sort());
+      }
+    }
+  }
+  // Sin quién levanta el acta en las reglas, su firma está a la vista para todos.
+  assert.ok(actosQueTocan(exportacion("v1-a1.json"), "tesoreria", infoDeV1().info.reglas).principales.includes("firma_acta"));
+});
+
+test("lo que le toca a cada papel", () => {
+  const base = { miembro: "M3", cargo: "tesoreria", vota: true, operador: false, reglas: REGLAS_CON_ACTA, constituido: true, faltaMiFirma: false };
+  const de = (cambios) => loQueTeToca({ ...base, ...cambios }).join("\n");
+  assert.match(de({}), /^Votar en cada asunto abierto/);
+  assert.doesNotMatch(de({}), /acta|passkeys|operas/);
+  assert.match(de({ cargo: "secretaria" }), /Levantar el acta/);
+  assert.match(de({ cargo: "secretaria" }), /Dar fe de las passkeys/);
+  assert.match(de({ cargo: "presidencia" }), /Visar el acta/);
+  assert.match(de({ vota: false }), /En este órgano no votas/);
+  assert.match(de({ constituido: false, faltaMiFirma: true }), /^Firmar la constitución/);
+  assert.match(de({ constituido: false }), /^Ya has firmado la constitución/);
+  assert.equal(de({ miembro: "", operador: true, cargo: null, constituido: false }).split("\n")[0], "Como operas la instancia, preparas el borrador de la constitución con lo que te manda cada miembro.");
+  assert.match(de({ miembro: "", operador: true, cargo: null }), /envías el texto de la propuesta[^]*No firmas en el órgano/);
+  assert.doesNotMatch(de({ operador: true }), /No firmas/);
 });

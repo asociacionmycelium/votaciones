@@ -27,7 +27,6 @@
 import { initSync, verificar, verificarOrgano, huellaActo, hashEntrada, retoDeSesion } from "votaciones-wasm";
 import { bytesDeBase64, informeDe, sha256Hex } from "../verificar/verificacion.js";
 import {
-  ACTOS_DE_MIEMBRO,
   MOTIVOS_DE_BAJA,
   NOMBRES_DE_MOTIVO,
   NOMBRES_DE_OPCION,
@@ -35,6 +34,7 @@ import {
   OPCIONES_DE_VOTO,
   actoDeAlta,
   actoDeBaja,
+  actosQueTocan,
   anadirRecibo,
   aperturaDe,
   aperturaDesdeFormulario,
@@ -47,6 +47,7 @@ import {
   entradaConHuella,
   envioDeAlta,
   fechaDeActo,
+  fechaLegible,
   ficheroDeRecibos,
   firmaDe,
   firmanteDe,
@@ -71,6 +72,8 @@ import {
   resumenDeActo,
   textoDeVersion,
   ultimaDeTipo,
+  loQueTeToca,
+  papelEnElActa,
 } from "./firma.js";
 
 /**
@@ -96,6 +99,25 @@ const NOMBRES_DE_ACTO = {
   firma_acta: "Firmar el acta",
   pegado: "Otro acto (pegar el JSON)",
 };
+
+/** Lo último que ha pasado en el asunto, en palabras sencillas. */
+const NOMBRES_DE_ENTRADA = /** @type {Record<string, string>} */ ({
+  apertura: "se abrió el asunto",
+  version_propuesta: "una versión de la propuesta",
+  lectura_deliberacion: "lo que se ha dicho en la deliberación",
+  apertura_votacion: "se abrió la votación",
+  voto: "un voto",
+  oposicion: "una oposición al procedimiento escrito",
+  conflicto: "un conflicto de intereses",
+  fin_procedimiento_escrito: "el asunto pasó a sesión",
+  convocatoria: "la convocatoria de la sesión",
+  asistencia: "una asistencia a la sesión",
+  retirada: "alguien se fue de la sesión",
+  cierre: "se cerró la votación",
+  acta: "la instancia escribió el acta",
+  firma_acta: "una firma del acta",
+  credencial: "un alta o una baja de passkey",
+});
 
 /** El órgano y el asunto de la URL: `?organo=…&asunto=…`. Sin asunto, la
  * página constituye el órgano o lleva a un asunto. */
@@ -251,6 +273,7 @@ async function recargar() {
   pintarAsunto();
   pintarTipos();
   pintarPasskeys();
+  pintarTeToca();
 }
 
 // ---------------------------------------------------------------------------
@@ -305,7 +328,7 @@ function pintarPasskeysParaEntrar() {
 
 /** Esconde lo que no se puede ver sin sesión. */
 function esconderSinSesion() {
-  for (const id of ["asunto", "constituir", "ir", "abrir", "propuesta", "preparar", "revisar", "descargas", "novedades", "passkeys"]) {
+  for (const id of ["te-toca", "asunto", "constituir", "ir", "abrir", "propuesta", "preparar", "revisar", "descargas", "novedades", "passkeys"]) {
     elementoFirma(id, HTMLElement).hidden = true;
   }
 }
@@ -315,9 +338,11 @@ function pintarSesion() {
   const texto = elementoFirma("sesion-quien", HTMLElement);
   elementoFirma("entrar", HTMLElement).hidden = Boolean(sesionActual);
   elementoFirma("boton-salir", HTMLButtonElement).hidden = !sesionActual;
+  // Quien ha entrado ya tiene passkey: para otra, «Añadir una passkey mía».
+  elementoFirma("alta", HTMLDetailsElement).hidden = Boolean(sesionActual);
   if (!sesionActual) {
     texto.textContent =
-      "Para ver el órgano y firmar en él, entra con tu passkey. Al entrar, tu passkey firma un reto de la instancia, que no es ningún acto.";
+      "Para ver el órgano y firmar en él, entra con tu passkey. Entrar no firma nada en el órgano.";
     pintarPasskeysParaEntrar();
     esconderSinSesion();
     return;
@@ -326,10 +351,37 @@ function pintarSesion() {
   const partes = [];
   if (yo) partes.push(`Has entrado como ${yo} en el órgano ${organo}.`);
   else if (sesionActual.operador) {
-    partes.push("Has entrado como quien opera la instancia: subes el borrador de la constitución y envías la propuesta, pero no firmas en el órgano.");
+    partes.push("Has entrado como quien opera la instancia.");
   } else partes.push(`Has entrado, pero tu passkey no es de ningún miembro del órgano ${organo}.`);
   if (yo && sesionActual.operador) partes.push("También operas la instancia.");
   texto.textContent = partes.join(" ");
+}
+
+/**
+ * Quien ha entrado en el órgano: su cargo y si vota, de la composición
+ * vigente o del borrador de la constitución; y si le falta firmar este.
+ */
+function quienSoy() {
+  const yo = miMiembro();
+  const pos = organoActual?.info.registro_organo ?? null;
+  /** @type {Json[]} */
+  const composicion = pos?.composicion ?? constitucionActual?.acto?.composicion ?? [];
+  const yoEn = composicion.find((m) => m?.miembro === yo);
+  const faltan = Array.isArray(constitucionActual?.faltan) ? constitucionActual.faltan.map(String) : [];
+  return { yo, cargo: yoEn?.cargo ?? null, vota: yoEn ? yoEn.voto !== false : false, constituido: Boolean(pos), faltaMiFirma: faltan.includes(yo) };
+}
+
+/** «Lo que te toca»: lo de quien ha entrado, antes que nada (#25). */
+function pintarTeToca() {
+  const seccion = elementoFirma("te-toca", HTMLElement);
+  if (!sesionActual || !organoActual) {
+    seccion.hidden = true;
+    return;
+  }
+  const { yo, cargo, vota, constituido, faltaMiFirma } = quienSoy();
+  const lineas = loQueTeToca({ miembro: yo, cargo, vota, operador: sesionActual.operador, reglas: organoActual.info.reglas, constituido, faltaMiFirma });
+  seccion.hidden = lineas.length === 0;
+  elementoFirma("te-toca-lista", HTMLElement).replaceChildren(...lineas.map((l) => crear("li", l)));
 }
 
 /**
@@ -511,10 +563,10 @@ function pintarAsunto() {
   elementoFirma("constituir", HTMLElement).hidden = !organoActual || constituido;
   elementoFirma("ir", HTMLElement).hidden = !constituido || Boolean(asunto);
   elementoFirma("asunto", HTMLElement).hidden = !asunto;
-  elementoFirma("abrir", HTMLElement).hidden = Boolean(exp) || !asunto || !constituido;
+  elementoFirma("abrir", HTMLElement).hidden = Boolean(exp) || !asunto || !constituido || !miMiembro();
   elementoFirma("propuesta", HTMLElement).hidden = !exp || !sesionActual?.operador;
   elementoFirma("constituir-nuevo", HTMLDetailsElement).hidden = !sesionActual?.operador;
-  elementoFirma("preparar", HTMLElement).hidden = !exp;
+  elementoFirma("preparar", HTMLElement).hidden = !exp || !enElCenso();
   elementoFirma("descargas", HTMLElement).hidden = !exp && !constituido;
   elementoFirma("boton-descargar-exportacion", HTMLButtonElement).hidden = !exp;
   elementoFirma("boton-descargar-acta", HTMLButtonElement).hidden = !exp || !ultimaDeTipo(exp, "acta");
@@ -532,11 +584,15 @@ function pintarAsunto() {
   const apertura = aperturaDe(exp);
   const ultima = exp.entradas[exp.entradas.length - 1].cabecera;
   titulo.textContent = apertura?.asunto_detalle?.titulo ?? asunto;
+  const yo = miMiembro();
   datos.replaceChildren(
     `Órgano ${organo}, asunto ${asunto}, por ${apertura.modalidad === "sesion" ? "sesión" : "procedimiento escrito"}. `,
-    crear("strong", `${exp.entradas.length} entradas`),
-    `; la última es «${ultima.tipo}», del ${ultima.fecha}.`,
+    "Lo último: ",
+    crear("strong", NOMBRES_DE_ENTRADA[ultima.tipo] ?? `«${ultima.tipo}»`),
+    `, el ${fechaLegible(ultima.fecha)}.`,
+    yo && !enElCenso() ? ` No estás en el censo de este asunto: no firmas en él.` : "",
   );
+  elementoFirma("firmas-como", HTMLElement).textContent = enElCenso() ? `Firmas como ${yo}.` : "";
   const elegido = miembros.value;
   miembros.replaceChildren(
     ...(apertura.censo ?? []).map((/** @type {Json} */ m) => {
@@ -545,10 +601,16 @@ function pintarAsunto() {
       return o;
     }),
   );
-  const censo = (apertura.censo ?? []).map((/** @type {Json} */ m) => m.miembro);
-  // Quien ha entrado firma como sí mismo; si no es del censo, lo que había.
-  if (censo.includes(miMiembro())) miembros.value = miMiembro();
+  // Quien ha entrado firma como sí mismo (D34): la lista queda escondida.
+  if (enElCenso()) miembros.value = yo;
   else if (elegido) miembros.value = elegido;
+}
+
+/** Si quien ha entrado está en el censo del asunto. */
+function enElCenso() {
+  const yo = miMiembro();
+  if (!yo || !exportacionActual) return false;
+  return (aperturaDe(exportacionActual)?.censo ?? []).some((/** @type {Json} */ m) => m.miembro === yo);
 }
 
 /** El borrador de la constitución, quién ha firmado y quién falta. */
@@ -580,26 +642,40 @@ function pintarConstitucion() {
       return o;
     }),
   );
-  if (faltan.includes(miMiembro())) quien.value = miMiembro();
+  const yoFalto = faltan.includes(miMiembro());
+  if (yoFalto) quien.value = miMiembro();
   else if (faltan.includes(elegido)) quien.value = elegido;
+  // Quien ha entrado firma como sí mismo (D34): la lista queda escondida, y
+  // el botón, para quien todavía no ha firmado.
+  elementoFirma("constituir-elegir", HTMLElement).hidden = true;
+  elementoFirma("boton-constitucion", HTMLButtonElement).hidden = !yoFalto;
+  elementoFirma("constituir-como", HTMLElement).textContent = yoFalto
+    ? `Firmas como ${miMiembro()}.`
+    : miMiembro()
+      ? "Ya has firmado la constitución."
+      : "";
 }
 
 function pintarTipos() {
-  const tipos = elementoFirma("tipos", HTMLElement);
-  /** @type {string[]} */
-  const disponibles = [...ACTOS_DE_MIEMBRO, "pegado"];
-  tipos.replaceChildren(
-    ...disponibles.map((t) => {
-      const etiqueta = crear("label");
-      const radio = /** @type {HTMLInputElement} */ (crear("input"));
-      radio.type = "radio";
-      radio.name = "tipo";
-      radio.value = t;
-      radio.addEventListener("change", () => void pintarDetalle());
-      etiqueta.append(radio, ` ${NOMBRES_DE_ACTO[/** @type {keyof typeof NOMBRES_DE_ACTO} */ (t)]}`);
-      return etiqueta;
-    }),
-  );
+  const elegido = tipoElegido();
+  const { principales, otros } = exportacionActual
+    ? actosQueTocan(exportacionActual, quienSoy().cargo, organoActual?.info.reglas)
+    : { principales: [], otros: [] };
+  const opcion = (/** @type {string} */ t) => {
+    const etiqueta = crear("label");
+    const radio = /** @type {HTMLInputElement} */ (crear("input"));
+    radio.type = "radio";
+    radio.name = "tipo";
+    radio.value = t;
+    radio.checked = t === elegido;
+    radio.addEventListener("change", () => void pintarDetalle());
+    etiqueta.append(radio, ` ${NOMBRES_DE_ACTO[/** @type {keyof typeof NOMBRES_DE_ACTO} */ (t)]}`);
+    return etiqueta;
+  };
+  elementoFirma("tipos", HTMLElement).replaceChildren(...principales.map(opcion));
+  elementoFirma("tipos-otros", HTMLElement).replaceChildren(...[...otros, "pegado"].map(opcion));
+  // Si lo elegido está plegado, el pliegue se abre para que se vea.
+  if (elegido && !(/** @type {string[]} */ (principales)).includes(elegido)) elementoFirma("tipos-otros-pliegue", HTMLDetailsElement).open = true;
   const opciones = elementoFirma("opciones-voto", HTMLElement);
   opciones.replaceChildren(
     ...OPCIONES_DE_VOTO.map((o) => {
@@ -639,6 +715,9 @@ async function pintarDetalle() {
     }
   }
   if (tipo === "firma_acta") {
+    const papel = papelEnElActa(quienSoy().cargo, organoActual?.info.reglas);
+    const marcar = document.querySelector(`input[name="papel"][value="${papel}"]`);
+    if (papel && !radioElegido("papel") && marcar instanceof HTMLInputElement) marcar.checked = true;
     actaActual = await leerActa();
     const registrada = exportacionActual ? ultimaDeTipo(exportacionActual, "acta") : null;
     elementoFirma("texto-acta", HTMLElement).textContent = actaActual?.texto ?? "Todavía no hay acta.";
@@ -1564,6 +1643,7 @@ async function empezar() {
     return;
   }
   pintarSesion();
+  elementoFirma("alta", HTMLDetailsElement).open = !sesionActual && passkeysRecordadas().length === 0;
   if (!sesionActual) {
     avisar("Entra con tu passkey para ver el órgano.");
     return;
@@ -1576,16 +1656,22 @@ async function cargar() {
   try {
     await recargar();
     await pintarNovedades();
-    const constituido = Boolean(organoActual?.info.registro_organo);
+    const { yo, constituido, faltaMiFirma } = quienSoy();
     avisar(
       !constituido
         ? constitucionActual?.acto
-          ? "Listo. Hay un borrador de la constitución: cada miembro lo firma con su passkey."
+          ? faltaMiFirma
+            ? "Listo. Hay un borrador de la constitución: fírmalo con tu passkey, en «Constituir el órgano»."
+            : "Listo. Hay un borrador de la constitución: cada miembro lo firma con su passkey."
           : "Listo. El órgano no está constituido: prepara el borrador de la constitución."
         : !asunto
           ? "Listo. El órgano está constituido: escribe el asunto."
           : exportacionActual
-            ? "Listo. Elige quién firma y qué."
+            ? enElCenso()
+              ? "Listo. Elige qué firmas."
+              : yo
+                ? "Listo. No estás en el censo de este asunto."
+                : "Listo. Como operas la instancia, envías la propuesta del asunto."
             : "Listo. El asunto no está abierto: quien lo abre rellena «Abrir el asunto».",
     );
   } catch (e) {

@@ -541,7 +541,8 @@ export function entradaConHuella(exportacion, nucleo, huellaHex) {
  * @property {{ fichero: string, yaml: string, version_esquema: number, cargos: string[],
  *   tipos_de_asunto: Record<string, { se_vota: boolean, admite_procedimiento_escrito: boolean }>,
  *   procedimiento_escrito: { permitido: boolean, plazos_minimos: { deliberacion: string, votacion: string } | null },
- *   credenciales: { da_fe: string } }} reglas
+ *   credenciales: { da_fe: string },
+ *   acta?: { levanta: string, visa: string | null } }} reglas
  */
 
 /**
@@ -1074,6 +1075,105 @@ export function anadirRecibo(lista, recibo) {
  */
 export function ficheroDeRecibos(organo, asunto, lista) {
   return { formato: "votaciones/v1/recibos", organo, asunto, recibos: lista };
+}
+
+// ---------------------------------------------------------------------------
+// Lo que le toca a cada papel (#25): la página enseña primero lo de quien ha
+// entrado. No da ni quita permisos: el servidor y el verificador comprueban
+// cada acto.
+
+/**
+ * El papel de un cargo en el acta, según las reglas: `levanta`, `visa` o null.
+ * Sin `reglas.acta` (una instancia anterior), null.
+ *
+ * @param {string | null | undefined} cargo
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @returns {"levanta" | "visa" | null}
+ */
+export function papelEnElActa(cargo, reglas) {
+  if (!cargo || !reglas?.acta) return null;
+  if (reglas.acta.levanta === cargo) return "levanta";
+  if (reglas.acta.visa === cargo) return "visa";
+  return null;
+}
+
+/**
+ * Los actos que la página ofrece a la vista y los que deja plegados, en
+ * «Otros actos». Ninguno desaparece: solo cambia dónde está.
+ *
+ * - El voto, siempre a la vista.
+ * - La oposición, a la vista mientras el asunto va por escrito.
+ * - La asistencia y la retirada, a la vista cuando hay una convocatoria.
+ * - La firma del acta, a la vista para el cargo que la levanta o la visa
+ *   (para todos si las reglas no lo dicen).
+ * - El conflicto de intereses, plegado.
+ *
+ * @param {Json} exportacion
+ * @param {string | null | undefined} cargo
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @returns {{ principales: ActoDeMiembro[], otros: ActoDeMiembro[] }}
+ */
+export function actosQueTocan(exportacion, cargo, reglas) {
+  const apertura = aperturaDe(exportacion);
+  const porEscrito = apertura?.modalidad === "procedimiento_escrito" && !ultimaDeTipo(exportacion, "fin_procedimiento_escrito");
+  const enSesion = Boolean(ultimaDeTipo(exportacion, "convocatoria"));
+  const acta = !reglas?.acta || papelEnElActa(cargo, reglas) !== null;
+  /** @type {Record<ActoDeMiembro, boolean>} */
+  const aLaVista = {
+    voto: true,
+    oposicion: porEscrito,
+    conflicto: false,
+    asistencia: enSesion,
+    retirada: enSesion,
+    firma_acta: acta,
+  };
+  return {
+    principales: ACTOS_DE_MIEMBRO.filter((t) => aLaVista[t]),
+    otros: ACTOS_DE_MIEMBRO.filter((t) => !aLaVista[t]),
+  };
+}
+
+/**
+ * Lo que le toca a quien ha entrado, en frases cortas.
+ *
+ * @param {{ miembro: string, cargo?: string | null, vota: boolean, operador: boolean,
+ *   reglas?: InfoOrgano["reglas"], constituido: boolean, faltaMiFirma: boolean }} p
+ * @returns {string[]}
+ */
+export function loQueTeToca({ miembro, cargo, vota, operador, reglas, constituido, faltaMiFirma }) {
+  /** @type {string[]} */
+  const lineas = [];
+  if (miembro && !constituido) {
+    lineas.push(
+      faltaMiFirma
+        ? "Firmar la constitución del órgano, en «Constituir el órgano». Hasta que firmen todos sus miembros, no se puede abrir ningún asunto."
+        : "Ya has firmado la constitución. Falta que la firmen los demás miembros.",
+    );
+  }
+  if (miembro && constituido) {
+    lineas.push(
+      vota
+        ? "Votar en cada asunto abierto. Mientras se decide por escrito, también puedes oponerte a que se decida así."
+        : "Seguir los asuntos abiertos. En este órgano no votas.",
+    );
+    const papel = papelEnElActa(cargo, reglas);
+    if (papel === "levanta") lineas.push("Levantar el acta de cada asunto: cuando la instancia la escribe, la lees y la firmas.");
+    if (papel === "visa") lineas.push("Visar el acta de cada asunto: cuando la instancia la escribe, la lees y la firmas para dar tu visto bueno.");
+    if (cargo && reglas?.credenciales.da_fe === cargo) {
+      lineas.push(
+        "Dar fe de las passkeys de los miembros: firmas el alta de una passkey nueva después de comprobar con su titular que es suya, y la baja de una perdida o robada. Está abajo, en «Otras cosas».",
+      );
+    }
+  }
+  if (operador) {
+    lineas.push(
+      constituido
+        ? "Como operas la instancia, envías el texto de la propuesta de cada asunto abierto."
+        : "Como operas la instancia, preparas el borrador de la constitución con lo que te manda cada miembro.",
+    );
+    if (!miembro) lineas.push("No firmas en el órgano: votan y firman sus miembros.");
+  }
+  return lineas;
 }
 
 // ---------------------------------------------------------------------------
