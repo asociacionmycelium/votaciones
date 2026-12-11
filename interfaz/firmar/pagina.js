@@ -17,10 +17,13 @@
 // órgano, y el censo es su composición.
 //
 // Con el órgano constituido, prepara el alta y la baja de una passkey (D37,
-// D38). Viajan como un paquete `{acto, firmas}` entre quienes firman, en un
+// D38), y quien da fe, los cambios de composición (D42) y la rotación de la
+// clave de la instancia (D43). Viajan como un paquete `{acto, firmas}` entre quienes firman, en un
 // enlace a esta página con el paquete en el fragmento (D40), y lo envía un
 // miembro que ha entrado. Quien ha perdido su única passkey firma su alta con
-// la nueva sin entrar: solo firma, no envía. Lo que da «Crear mi passkey»
+// la nueva sin entrar, y quien entra en el órgano firma así el cambio de
+// composición: solo firma, no envía. Quien ha salido del órgano entra solo
+// para los asuntos abiertos en cuyo censo sigue. Lo que da «Crear mi passkey»
 // viaja igual. El fragmento no llega a la instancia: al abrir el enlace, la
 // página lo lee y lo quita de la dirección.
 //
@@ -31,12 +34,19 @@ import { initSync, verificar, verificarOrgano, huellaActo, hashEntrada, retoDeSe
 import { bytesDeBase64, informeDe, sha256Hex } from "../verificar/verificacion.js";
 import {
   MOTIVOS_DE_BAJA,
+  MOTIVOS_DE_ROTACION,
   NOMBRES_DE_MOTIVO,
+  NOMBRES_DE_MOTIVO_DE_ROTACION,
   NOMBRES_DE_OPCION,
-  NOMBRES_DE_PAPEL,
   OPCIONES_DE_VOTO,
+  TIPOS_DE_CREDENCIAL,
   actoDeAlta,
   actoDeBaja,
+  actoDeComposicion,
+  actoDeRotacion,
+  cambiosLegibles,
+  claveNuevaSinFirmar,
+  nombreDePapel,
   actosQueTocan,
   anadirRecibo,
   aperturaDe,
@@ -90,7 +100,9 @@ import {
  * @typedef {import("./firma.js").Paquete} Paquete
  * @typedef {import("./firma.js").Papel} Papel
  * @typedef {import("./firma.js").ClaveDeEnlace} ClaveDeEnlace
- * @typedef {{ credencial: string, operador: boolean, organos: { organo: string, miembro: string, constituido: boolean }[] }} Sesion
+ * @typedef {import("./firma.js").Cambio} Cambio
+ * @typedef {{ credencial: string, operador: boolean,
+ *   organos: { organo: string, miembro: string, constituido: boolean, salio?: boolean, asuntos?: string[] }[] }} Sesion
  */
 
 const nucleoFirma = { huellaActo, hashEntrada };
@@ -152,8 +164,10 @@ let constitucionActual = null;
  * @type {{ accion: Accion, acto: Json, miembro: string, huella: HuellaDeActo, rpId: string, origen: string, passkeys: string[], papel?: Papel | undefined } | null}
  */
 let preparado = null;
-/** El alta o la baja de una passkey que se está firmando (D37, D38). @type {Paquete | null} */
+/** El acto del registro del órgano que se está firmando (D37, D38, D42, D43). @type {Paquete | null} */
 let paqueteActual = null;
+/** Los cambios de composición que prepara quien da fe, en orden (D42). @type {Cambio[]} */
+let cambiosActuales = [];
 /** Los recibos, si el navegador no deja guardarlos. @type {Json[]} */
 let recibosEnMemoria = [];
 /**
@@ -298,6 +312,16 @@ function miMiembro() {
   return sesionActual?.organos.find((o) => o.organo === organo)?.miembro ?? "";
 }
 
+/**
+ * Si quien ha entrado salió del órgano (D42): los asuntos abiertos en cuyo
+ * censo sigue. Null si sigue en el órgano o no ha entrado.
+ * @returns {string[] | null}
+ */
+function misAsuntosDeSalida() {
+  const o = sesionActual?.organos.find((x) => x.organo === organo);
+  return o?.salio ? (o.asuntos ?? []) : null;
+}
+
 const CLAVE_PASSKEYS = "votaciones/passkeys";
 
 /** Las passkeys de esta instancia que recuerda el navegador. @returns {PasskeyRecordada[]} */
@@ -362,8 +386,22 @@ function pintarSesion() {
     return;
   }
   const yo = miMiembro();
+  const salida = misAsuntosDeSalida();
+  const lista = elementoFirma("sesion-asuntos", HTMLElement);
+  lista.hidden = !salida;
+  lista.replaceChildren(
+    ...(salida ?? []).map((a) => {
+      const li = crear("li");
+      const enlace = /** @type {HTMLAnchorElement} */ (crear("a", a));
+      enlace.href = `/firmar?organo=${encodeURIComponent(organo)}&asunto=${encodeURIComponent(a)}`;
+      li.append(enlace);
+      return li;
+    }),
+  );
   const partes = [];
-  if (yo) partes.push(`Has entrado como ${yo} en el órgano ${organo}.`);
+  if (yo && salida) {
+    partes.push(`Has entrado como ${yo} en el órgano ${organo}, del que ya has salido. Sigues en el censo de estos asuntos abiertos, y en ellos votas y firmas:`);
+  } else if (yo) partes.push(`Has entrado como ${yo} en el órgano ${organo}.`);
   else if (sesionActual.operador) {
     partes.push("Has entrado como quien opera la instancia.");
   } else partes.push(`Has entrado, pero tu passkey no es de ningún miembro del órgano ${organo}.`);
@@ -378,8 +416,12 @@ function pintarSesion() {
 function quienSoy() {
   const yo = miMiembro();
   const pos = organoActual?.info.registro_organo ?? null;
+  // Dentro de un asunto, el cargo y el voto son los de su censo: quien ha
+  // cambiado de cargo o ha salido después de abrirlo sigue con los de
+  // entonces (D42).
+  const censo = exportacionActual ? aperturaDe(exportacionActual)?.censo : null;
   /** @type {Json[]} */
-  const composicion = pos?.composicion ?? constitucionActual?.acto?.composicion ?? [];
+  const composicion = censo ?? pos?.composicion ?? constitucionActual?.acto?.composicion ?? [];
   const yoEn = composicion.find((m) => m?.miembro === yo);
   const faltan = Array.isArray(constitucionActual?.faltan) ? constitucionActual.faltan.map(String) : [];
   return { yo, cargo: yoEn?.cargo ?? null, vota: yoEn ? yoEn.voto !== false : false, constituido: Boolean(pos), faltaMiFirma: faltan.includes(yo) };
@@ -393,7 +435,17 @@ function pintarTeToca() {
     return;
   }
   const { yo, cargo, vota, constituido, faltaMiFirma } = quienSoy();
-  const lineas = loQueTeToca({ miembro: yo, cargo, vota, operador: sesionActual.operador, reglas: organoActual.info.reglas, constituido, faltaMiFirma });
+  const lineas = loQueTeToca({
+    miembro: yo,
+    cargo,
+    vota,
+    operador: sesionActual.operador,
+    reglas: organoActual.info.reglas,
+    constituido,
+    faltaMiFirma,
+    salio: misAsuntosDeSalida(),
+    claveNueva: claveNuevaSinFirmar(organoActual.info),
+  });
   seccion.hidden = lineas.length === 0;
   elementoFirma("te-toca-lista", HTMLElement).replaceChildren(...lineas.map((l) => crear("li", l)));
 }
@@ -575,9 +627,9 @@ function pintarAsunto() {
   const datos = elementoFirma("datos-asunto", HTMLElement);
   const miembros = elementoFirma("miembro", HTMLSelectElement);
   elementoFirma("constituir", HTMLElement).hidden = !organoActual || constituido;
-  elementoFirma("ir", HTMLElement).hidden = !constituido || Boolean(asunto);
+  elementoFirma("ir", HTMLElement).hidden = !constituido || Boolean(asunto) || Boolean(misAsuntosDeSalida());
   elementoFirma("asunto", HTMLElement).hidden = !asunto;
-  elementoFirma("abrir", HTMLElement).hidden = Boolean(exp) || !asunto || !constituido || !miMiembro();
+  elementoFirma("abrir", HTMLElement).hidden = Boolean(exp) || !asunto || !constituido || !miMiembro() || Boolean(misAsuntosDeSalida());
   elementoFirma("propuesta", HTMLElement).hidden = !exp || !sesionActual?.operador;
   elementoFirma("constituir-nuevo", HTMLDetailsElement).hidden = !sesionActual?.operador;
   elementoFirma("preparar", HTMLElement).hidden = !exp || !enElCenso();
@@ -755,7 +807,7 @@ async function pintarDetalle() {
  * @param {Json} referencia la apertura del asunto, o la constitución
  * @param {Accion} [accion]
  * @param {string} [miembro] quien firma; en un acto del asunto, el del acto
- * @param {{ passkeys: string[], papel: Papel }} [credencial] en un alta o una baja, con qué passkeys y en qué papel
+ * @param {{ passkeys: string[], papel: Papel }} [credencial] en un acto del registro del órgano, con qué passkeys y en qué papel
  */
 function mostrarParaFirmar(acto, referencia, accion = "acto", miembro = acto.miembro, credencial = undefined) {
   const { origen, rpId } = instanciaDe(referencia);
@@ -773,7 +825,7 @@ function mostrarParaFirmar(acto, referencia, accion = "acto", miembro = acto.mie
   preparado = { accion, acto, miembro, huella, rpId, origen, passkeys, papel: credencial?.papel };
   elementoFirma("resumen-acto", HTMLElement).replaceChildren(
     ...(accion === "constitucion" ? [crear("p", `Firmas como ${miembro}.`)] : []),
-    ...(credencial ? [crear("p", `Firmas ${NOMBRES_DE_PAPEL[credencial.papel]} (${miembro}).`)] : []),
+    ...(credencial ? [crear("p", `Firmas ${nombreDePapel(credencial.papel)} (${miembro}).`)] : []),
     ...resumenDeActo(acto).map((l) => crear("p", l)),
   );
   elementoFirma("acto-json", HTMLElement).textContent = JSON.stringify(acto, null, 2);
@@ -1231,8 +1283,8 @@ function pintarPasskeys() {
   const pos = info?.registro_organo ?? null;
   const yo = miMiembro();
   const seccion = elementoFirma("passkeys", HTMLElement);
-  seccion.hidden = !pos || !yo;
-  if (!info || !pos || !yo) return;
+  seccion.hidden = !pos || !yo || Boolean(misAsuntosDeSalida());
+  if (!info || !pos || !yo || misAsuntosDeSalida()) return;
   const cargo = info.reglas.credenciales.da_fe;
   const daFe = pos.composicion.find((m) => m.miembro === yo)?.cargo === cargo;
   elementoFirma("passkeys-da-fe", HTMLElement).textContent = `el cargo «${cargo}»`;
@@ -1241,6 +1293,9 @@ function pintarPasskeys() {
     .map((c) => `${nombreDePasskey(c)}${c.id === sesionActual?.credencial ? " (con la que has entrado)" : ""}`)
     .join(", ")}.${daFe ? ` Tienes el cargo «${cargo}»: das fe de las altas y bajas.` : ""}`;
   elementoFirma("passkeys-otro", HTMLElement).hidden = !daFe;
+  elementoFirma("composicion", HTMLElement).hidden = !daFe;
+  elementoFirma("rotacion", HTMLElement).hidden = !daFe || !claveNuevaSinFirmar(info);
+  if (daFe) pintarComposicion(info);
   // Quien da fe da de baja la de cualquiera; los demás, solo las suyas.
   const quien = elementoFirma("baja-miembro", HTMLSelectElement);
   const elegido = quien.value || yo;
@@ -1287,6 +1342,126 @@ function pintarPasskeysDeBaja() {
 }
 
 /**
+ * Lo que ve quien da fe para cambiar la composición (D42) y firmar la clave
+ * nueva de la instancia (D43).
+ * @param {InfoOrgano} info
+ */
+function pintarComposicion(info) {
+  const pos = info.registro_organo;
+  if (!pos) return;
+  elementoFirma("composicion-actual", HTMLElement).textContent = `Hoy: ${pos.composicion
+    .map((m) => `${m.miembro} (${m.cargo}${m.voto === false ? ", sin voto" : ""})`)
+    .join("; ")}.`;
+  const opciones = (/** @type {string[]} */ valores, /** @type {string} */ id) => {
+    const select = elementoFirma(id, HTMLSelectElement);
+    const elegido = select.value;
+    select.replaceChildren(
+      ...valores.map((v) => {
+        const o = /** @type {HTMLOptionElement} */ (crear("option", v));
+        o.value = v;
+        return o;
+      }),
+    );
+    if (valores.includes(elegido)) select.value = elegido;
+  };
+  opciones(pos.composicion.map((m) => m.miembro), "cambio-miembro");
+  opciones(info.reglas.cargos ?? [], "cambio-cargo");
+  pintarTipoDeCambio();
+  pintarCambios();
+  elementoFirma("rotacion-clave", HTMLElement).textContent = claveNuevaSinFirmar(info)
+    ? `La clave nueva de la instancia: ${info.clave_instancia.alg} ${info.clave_instancia.id}. La que firma hoy los recibos de este órgano: ${info.clave_vigente}.`
+    : "";
+  const motivos = elementoFirma("rotacion-motivos", HTMLElement);
+  if (motivos.childElementCount === 0) {
+    motivos.replaceChildren(
+      ...MOTIVOS_DE_ROTACION.map((m) => {
+        const etiqueta = crear("label");
+        const radio = /** @type {HTMLInputElement} */ (crear("input"));
+        radio.type = "radio";
+        radio.name = "motivo-rotacion";
+        radio.value = m;
+        etiqueta.append(radio, ` ${NOMBRES_DE_MOTIVO_DE_ROTACION[m]}`);
+        return etiqueta;
+      }),
+    );
+  }
+}
+
+/** Enseña los campos del tipo de cambio elegido. */
+function pintarTipoDeCambio() {
+  const tipo = radioElegido("cambio") || "entra";
+  elementoFirma("cambio-entra", HTMLElement).hidden = tipo !== "entra";
+  elementoFirma("cambio-quien", HTMLElement).hidden = tipo === "entra";
+  elementoFirma("cambio-cargo-voto", HTMLElement).hidden = tipo === "sale";
+}
+
+/** La lista de cambios que lleva preparados quien da fe. */
+function pintarCambios() {
+  elementoFirma("cambios-lista", HTMLElement).replaceChildren(...cambiosActuales.map((c) => crear("li", cambiosLegibles([c]))));
+  elementoFirma("boton-cambio-quitar", HTMLButtonElement).hidden = cambiosActuales.length === 0;
+  elementoFirma("boton-cambio-preparar", HTMLButtonElement).hidden = cambiosActuales.length === 0;
+}
+
+/** Añade a la lista el cambio del formulario. */
+function anadirCambio() {
+  const tipo = radioElegido("cambio") || "entra";
+  const cargo = elementoFirma("cambio-cargo", HTMLSelectElement).value;
+  const voto = elementoFirma("cambio-vota", HTMLInputElement).checked;
+  /** @type {Cambio} */
+  let cambio;
+  if (tipo === "entra") {
+    const envio = leerEnvioDeAlta(deEstaInstancia(elementoFirma("cambio-envio", HTMLTextAreaElement).value));
+    if (!envio.miembro) throw new Error("falta el seudónimo: pega entero el enlace o el texto de «Crear mi passkey» de quien entra");
+    cambio = { entra: envio.miembro, cargo, voto, credencial: envio.credencial };
+    elementoFirma("cambio-envio", HTMLTextAreaElement).value = "";
+  } else {
+    const miembro = elementoFirma("cambio-miembro", HTMLSelectElement).value;
+    cambio = tipo === "sale" ? { sale: miembro } : { cambia: miembro, cargo, voto };
+  }
+  cambiosActuales = [...cambiosActuales, cambio];
+  pintarCambios();
+  avisar(`Cambio añadido: ${cambiosLegibles([cambio])}. Añade otro o pulsa «Preparar el cambio».`);
+}
+
+function quitarCambio() {
+  cambiosActuales = cambiosActuales.slice(0, -1);
+  pintarCambios();
+}
+
+/** Prepara el cambio de composición con la lista: si nadie entra, lo firma ya quien da fe. */
+function prepararCambio() {
+  const info = organoActual?.info;
+  if (!info) throw new Error("entra antes con tu passkey");
+  const paquete = { acto: actoDeComposicion(info, cambiosActuales, new Date()), firmas: [] };
+  cambiosActuales = [];
+  pintarCambios();
+  const entran = paquete.acto.cambios.filter((/** @type {Json} */ c) => c.entra).map((/** @type {Json} */ c) => c.entra);
+  if (entran.length === 0) {
+    empezarPaquete(paquete, "da_fe");
+    return;
+  }
+  empezarPaquete(paquete);
+  avisar(`Cambio preparado. Copia el enlace y mándaselo a ${entran.join(" y a ")} para que lo firme con su passkey nueva, sin entrar. Después firmas tú y lo envías.`);
+}
+
+/** Prepara y firma la rotación de la clave de la instancia (D43). */
+function prepararRotacion() {
+  const info = organoActual?.info;
+  if (!info) throw new Error("entra antes con tu passkey");
+  const motivo = radioElegido("motivo-rotacion");
+  if (!motivo) throw new Error("elige por qué cambia la clave");
+  empezarPaquete({ acto: actoDeRotacion(info, motivo, new Date()), firmas: [] }, "da_fe");
+}
+
+/** El título de cada acto del registro del órgano, para quien firma. */
+const TITULOS_DE_PAQUETE = /** @type {Record<string, string>} */ ({
+  alta_credencial: "El alta de una passkey",
+  baja_credencial: "La baja de una passkey",
+  composicion: "Un cambio de composición",
+  clave_instancia: "La clave nueva de la instancia",
+});
+
+/**
  * Enseña el paquete: qué es, quién lo ha firmado, qué falta, en qué papel
  * puede firmar quien está ante la página y si ya se puede enviar.
  */
@@ -1295,8 +1470,8 @@ function pintarPaquete() {
   const paquete = paqueteActual;
   seccion.hidden = !paquete;
   if (!paquete) return;
-  const alta = paquete.acto.tipo === "alta_credencial";
-  elementoFirma("paquete-titulo", HTMLElement).textContent = alta ? "El alta de una passkey" : "La baja de una passkey";
+  const baja = paquete.acto.tipo === "baja_credencial";
+  elementoFirma("paquete-titulo", HTMLElement).textContent = TITULOS_DE_PAQUETE[paquete.acto.tipo] ?? "Un acto del registro del órgano";
   elementoFirma("paquete-resumen", HTMLElement).replaceChildren(...resumenDeActo(paquete.acto).map((l) => crear("p", l)));
   const faltan = papelesQueFaltan(paquete);
   const firmado = paquete.firmas.map((f) => f.miembro);
@@ -1304,27 +1479,33 @@ function pintarPaquete() {
   const queFalta = (/** @type {Papel} */ p) =>
     p === "titular_nueva"
       ? `${paquete.acto.miembro}, con la passkey nueva`
-      : p === "da_fe"
-        ? `quien da fe${cargo ? ` (el cargo «${cargo}»)` : ""}`
-        : `${paquete.acto.miembro}, con otra passkey suya`;
+      : p.startsWith("entra:")
+        ? `${p.slice(6)}, que entra, con su passkey nueva`
+        : p === "da_fe"
+          ? `quien da fe${cargo ? ` (el cargo «${cargo}»)` : ""}`
+          : `${paquete.acto.miembro}, con otra passkey suya`;
   elementoFirma("paquete-firmas", HTMLElement).textContent =
     `Han firmado: ${firmado.length ? firmado.join(", ") : "nadie todavía"}. ` +
     (faltan.length === 0
       ? "Ya tiene todas las firmas."
-      : alta
-        ? `Falta: ${faltan.map(queFalta).join(" y ")}.`
-        : `Falta una firma: la de ${faltan.map(queFalta).join(" o la de ")}.`);
-  const posibles = papelesPosibles(paquete, organoActual?.info ?? null, miMiembro());
+      : baja
+        ? `Falta una firma: la de ${faltan.map(queFalta).join(" o la de ")}.`
+        : `Falta: ${faltan.map(queFalta).join(" y ")}.`);
+  // Si quien ha entrado da fe, su papel va el primero: el de una passkey nueva
+  // es de otra persona.
+  const posibles = papelesPosibles(paquete, organoActual?.info ?? null, miMiembro()).sort(
+    (a, b) => Number(b === "da_fe" && Boolean(miMiembro())) - Number(a === "da_fe" && Boolean(miMiembro())),
+  );
   elementoFirma("paquete-firmar", HTMLElement).hidden = posibles.length === 0;
   elementoFirma("paquete-papel", HTMLSelectElement).replaceChildren(
     ...posibles.map((p) => {
-      const o = /** @type {HTMLOptionElement} */ (crear("option", NOMBRES_DE_PAPEL[p]));
+      const o = /** @type {HTMLOptionElement} */ (crear("option", nombreDePapel(p)));
       o.value = p;
       return o;
     }),
   );
   const completo = faltan.length === 0;
-  const puedeEnviar = completo && Boolean(miMiembro());
+  const puedeEnviar = completo && Boolean(miMiembro()) && !misAsuntosDeSalida();
   elementoFirma("boton-paquete-enviar", HTMLButtonElement).hidden = !puedeEnviar;
   elementoFirma("boton-paquete-compartir", HTMLButtonElement).hidden = !puedeCompartir();
   elementoFirma("paquete-siguiente", HTMLElement).textContent = puedeEnviar
@@ -1405,7 +1586,7 @@ function leerPaquetePegado() {
         ? "Ya tiene todas las firmas."
         : sesionActual
           ? "Te faltan permisos para firmarlo: mira abajo quién tiene que firmar."
-          : "Sin entrar solo se firma un alta con la passkey nueva. Para lo demás, entra con tu passkey.",
+          : "Sin entrar solo se firma con una passkey nueva: la de un alta o la de quien entra en el órgano. Para lo demás, entra con tu passkey.",
   );
 }
 
@@ -1414,7 +1595,7 @@ function leerPaquetePegado() {
  * @param {Papel} papel
  */
 function prepararFirmaDelPaquete(papel) {
-  if (!paqueteActual) throw new Error("no hay ningún alta ni ninguna baja que firmar");
+  if (!paqueteActual) throw new Error("no hay nada que firmar del registro del órgano");
   const { miembro, passkeys } = firmanteDe(paqueteActual, papel, organoActual?.info ?? null, miMiembro());
   mostrarParaFirmar(paqueteActual.acto, instanciaDeLaPagina(), "credencial", miembro, { passkeys, papel });
 }
@@ -1424,7 +1605,7 @@ function prepararFirmaDelPaquete(papel) {
  * @param {Json} firma
  */
 function firmaDelPaquete(firma) {
-  if (!paqueteActual || !preparado?.papel) throw new Error("no hay ningún alta ni ninguna baja que firmar");
+  if (!paqueteActual || !preparado?.papel) throw new Error("no hay nada que firmar del registro del órgano");
   paqueteActual = ponerFirma(paqueteActual, preparado.papel, preparado.miembro, firma);
   preparado = null;
   elementoFirma("revisar", HTMLElement).hidden = true;
@@ -1457,8 +1638,7 @@ async function copiarPaquete() {
 
 async function compartirPaquete() {
   if (!paqueteActual) throw new Error("no hay nada que compartir");
-  const alta = paqueteActual.acto.tipo === "alta_credencial";
-  await compartir(alta ? "El alta de una passkey" : "La baja de una passkey", enlaceDePaquete(paqueteActual));
+  await compartir(TITULOS_DE_PAQUETE[paqueteActual.acto.tipo] ?? "Un acto del registro del órgano", enlaceDePaquete(paqueteActual));
 }
 
 /**
@@ -1468,7 +1648,10 @@ async function compartirPaquete() {
 async function enviarPaquete() {
   if (!paqueteActual) throw new Error("no hay nada que enviar");
   avisar("Enviando…");
-  const respuesta = await api(rutaOrgano("credenciales"), {
+  // Las altas y bajas van por su ruta de siempre; los cambios de composición
+  // y la rotación de la clave, por la del registro del órgano (D44).
+  const credencial = /** @type {readonly string[]} */ (TIPOS_DE_CREDENCIAL).includes(paqueteActual.acto.tipo);
+  const respuesta = await api(rutaOrgano(credencial ? "credenciales" : "registro"), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(paqueteActual),
@@ -1476,7 +1659,7 @@ async function enviarPaquete() {
   const cuerpo = await respuesta.json().catch(() => null);
   if (!respuesta.ok) {
     pintarRechazo(respuesta, cuerpo, "No registrado");
-    avisar("La instancia no ha registrado el alta ni la baja.");
+    avisar("La instancia no ha registrado el acto.");
     return;
   }
   const { acto } = paqueteActual;
@@ -1491,27 +1674,53 @@ async function enviarPaquete() {
   const informe = { verifica: i.verifica, ok: [...i.ok], fallos: [...i.fallos] };
   i.free();
   const entrada = entradaConHuella(registro.json, nucleoFirma, huella.hex);
-  const alta = acto.tipo === "alta_credencial";
   const bien = Boolean(entrada) && informe.verifica;
+  /** @type {Record<string, [string, string]>} */
+  const que = {
+    alta_credencial: [
+      "el alta",
+      `Desde ahora, la passkey ${nombreDePasskey(acto.credencial)} de ${acto.miembro} entra y firma. La instancia copia el alta a cada asunto abierto.`,
+    ],
+    baja_credencial: [
+      "la baja",
+      `Desde ahora, la passkey ${nombreDePasskey(acto.credencial)} de ${acto.miembro} ya no entra ni firma. La instancia copia la baja a cada asunto abierto.`,
+    ],
+    composicion: [
+      "el cambio de composición",
+      `Desde ahora, la composición del órgano cambia: ${cambiosLegibles(acto.cambios)}. Los asuntos que ya estaban abiertos siguen con su censo.`,
+    ],
+    clave_instancia: [
+      "la clave nueva",
+      "Desde ahora, la instancia firma los recibos de este órgano con la clave nueva. Los recibos de antes siguen valiendo con la anterior.",
+    ],
+  };
+  const [nombre, despues] = que[acto.tipo] ?? ["el acto", ""];
   pintarResultado(bien, bien ? "Registrado" : "Revísalo", [
     entrada
-      ? `El registro del órgano tiene ${alta ? "el alta" : "la baja"} en la entrada ${entrada.cabecera.n}, con la huella ${huella.hex}.`
+      ? `El registro del órgano tiene ${nombre} en la entrada ${entrada.cabecera.n}, con la huella ${huella.hex}.`
       : `El registro del órgano NO tiene ningún acto con la huella ${huella.hex}.`,
     informe.verifica
       ? `El verificador, aquí, da el registro del órgano por bueno: ${informe.ok.length} comprobaciones sin fallos.`
       : `El verificador, aquí, encuentra fallos. El primero: ${informe.fallos[0]}`,
-    alta
-      ? `Desde ahora, la passkey ${nombreDePasskey(acto.credencial)} de ${acto.miembro} entra y firma. La instancia copia el alta a cada asunto abierto.`
-      : `Desde ahora, la passkey ${nombreDePasskey(acto.credencial)} de ${acto.miembro} ya no entra ni firma. La instancia copia la baja a cada asunto abierto.`,
+    despues,
   ]);
-  avisar(bien ? `${alta ? "El alta" : "La baja"} está registrada y el registro del órgano verifica.` : "Algo no cuadra: descarga el registro del órgano y verifícalo.");
-  // Si se ha dado de baja la passkey con la que se entró, la sesión ya no vale.
+  avisar(
+    bien
+      ? `${nombre.charAt(0).toUpperCase()}${nombre.slice(1)} está registrad${nombre.startsWith("el ") ? "o" : "a"} y el registro del órgano verifica.`
+      : "Algo no cuadra: descarga el registro del órgano y verifícalo.",
+  );
+  // Una baja de la passkey con la que se entró, o un cambio en el que sale
+  // quien lo envía, cambian la sesión: se vuelve a leer.
+  sesionActual = await leerSesion();
+  pintarSesion();
+  if (!sesionActual) {
+    avisar("La passkey con la que habías entrado está dada de baja: entra con otra.");
+    return;
+  }
   try {
     await recargar();
-  } catch {
-    sesionActual = await leerSesion();
-    pintarSesion();
-    if (!sesionActual) avisar("La passkey con la que habías entrado está dada de baja: entra con otra.");
+  } catch (e) {
+    avisar(`Registrado, pero la página no puede leer el órgano: ${mensajeDe(e)}`);
   }
 }
 
@@ -1699,6 +1908,21 @@ function usarLoLlegado() {
       avisar(`La passkey de ${quien} está en una fila de «Preparar el borrador». Elige su cargo y si vota.`);
       return;
     }
+    // Quien no está en la composición entra en el órgano: va a «Cambiar la
+    // composición» de quien da fe (D42).
+    const composicion = elementoFirma("composicion", HTMLDetailsElement);
+    const pos = organoActual.info.registro_organo;
+    if (pos && !composicion.hidden && envio.miembro && !pos.composicion.some((m) => m.miembro === envio.miembro)) {
+      elementoFirma("cambio-envio", HTMLTextAreaElement).value = llegado.texto;
+      elementoFirma("cambio-entra", HTMLElement).querySelector("textarea")?.focus();
+      const radio = /** @type {HTMLInputElement | null} */ (document.querySelector('input[name="cambio"][value="entra"]'));
+      if (radio) radio.checked = true;
+      pintarTipoDeCambio();
+      composicion.open = true;
+      composicion.scrollIntoView({ block: "start" });
+      avisar(`Te han mandado la passkey de ${quien}, que no está en el órgano. Comprueba con esa persona, por otra vía, que es suya; elige su cargo y si vota, y pulsa «Añadir el cambio».`);
+      return;
+    }
     const otro = elementoFirma("passkeys-otro", HTMLDetailsElement);
     if (organoActual.info.registro_organo && !otro.hidden) {
       elementoFirma("passkeys-envio", HTMLTextAreaElement).value = llegado.texto;
@@ -1775,6 +1999,11 @@ async function empezar() {
   alPulsar("boton-paquete-firmar", () => prepararFirmaDelPaquete(/** @type {Papel} */ (elementoFirma("paquete-papel", HTMLSelectElement).value)));
   alPulsar("boton-paquete-copiar", copiarPaquete);
   alPulsar("boton-paquete-enviar", enviarPaquete);
+  alPulsar("boton-cambio-anadir", anadirCambio);
+  alPulsar("boton-cambio-quitar", quitarCambio);
+  alPulsar("boton-cambio-preparar", prepararCambio);
+  alPulsar("boton-rotacion", prepararRotacion);
+  for (const radio of document.querySelectorAll('input[name="cambio"]')) radio.addEventListener("change", pintarTipoDeCambio);
   elementoFirma("baja-miembro", HTMLSelectElement).addEventListener("change", pintarPasskeysDeBaja);
   alPulsar("boton-anadir-miembro", () => {
     if (!organoActual) return;

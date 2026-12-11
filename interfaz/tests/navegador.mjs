@@ -8,8 +8,11 @@
 // apertura, que cita el registro del órgano, los votos y las firmas del acta.
 // Cada acto trae su recibo, que la página comprueba y guarda. Con el acta
 // escrita, M1 sustituye su passkey (el alta con M2, que da fe, y la baja de la
-// vieja) y M3 da de alta otra sin entrar (D37, D38); M1 visa el acta con la
-// nueva. Esto último solo en local, no en el modo remoto. Al final, la
+// vieja) y M3 da de alta otra sin entrar (D37, D38); después M2 deja la
+// Secretaría y entra M4, que firma sin entrar (D42), la instancia se reinicia
+// con una clave nueva y M4 firma su rotación (D43). M2, que salió, sigue en el
+// asunto y levanta el acta, y M1 la visa con su passkey nueva. Esto último
+// solo en local, no en el modo remoto. Al final, la
 // página de verificación sin conexión, abierta como fichero, da el registro
 // por bueno.
 //
@@ -392,15 +395,54 @@ operadores:
   return { ruta, reglas };
 }
 
+/**
+ * Crea una clave de la instancia con el programa, como en una instalación.
+ * @param {string} ruta
+ */
+function claveNueva(ruta) {
+  mkdirSync(join(temporal, "secretos"), { recursive: true });
+  const clave = spawnSync(servidorBin, ["--clave-nueva", ruta]);
+  if (clave.status !== 0) throw new Error(`no se pudo crear la clave de la instancia:\n${clave.stderr}`);
+}
+
 /** @param {string} config @param {string} base */
 async function arrancarServidor(config, base) {
-  // La clave de la instancia, con el programa, como en una instalación.
-  mkdirSync(join(temporal, "secretos"), { recursive: true });
-  const clave = spawnSync(servidorBin, ["--clave-nueva", join(temporal, "secretos/clave-instancia.key")]);
-  if (clave.status !== 0) throw new Error(`no se pudo crear la clave de la instancia:\n${clave.stderr}`);
+  claveNueva(join(temporal, "secretos/clave-instancia.key"));
+  return lanzarServidor(config, base);
+}
+
+/**
+ * Rota la clave de la instancia como dice `docs/despliegue.md` (D43): la
+ * nueva en otro fichero, la anterior en `claves_anteriores`, y el servidor se
+ * reinicia sobre los mismos datos. Las sesiones, en memoria, se pierden.
+ * @param {string} config @param {string} base
+ */
+async function reiniciarConClaveNueva(config, base) {
+  const anterior = servidorActual;
+  if (anterior && anterior.exitCode === null) {
+    const fin = new Promise((r) => anterior.once("exit", r));
+    anterior.kill("SIGTERM");
+    await fin;
+  }
+  const nueva = join(temporal, "secretos/clave-instancia-2.key");
+  claveNueva(nueva);
+  const texto = readFileSync(config, "utf8").replace(
+    /^clave_instancia: .*$/m,
+    `clave_instancia: ${yaml(nueva)}\nclaves_anteriores: [${yaml(join(temporal, "secretos/clave-instancia.key"))}]`,
+  );
+  writeFileSync(config, texto);
+  return lanzarServidor(config, base);
+}
+
+/** El proceso del servidor que está en marcha. @type {import("node:child_process").ChildProcess | null} */
+let servidorActual = null;
+
+/** @param {string} config @param {string} base */
+async function lanzarServidor(config, base) {
   const log = [];
   const p = spawn(servidorBin, [config], { stdio: ["ignore", "ignore", "pipe"] });
   procesos.push(p);
+  servidorActual = p;
   p.stderr.on("data", (d) => log.push(String(d)));
   const errores = () => log.join("").slice(-4000);
   await esperar("el servidor", 30_000, async () => {
@@ -586,7 +628,7 @@ async function enviarPaquete(pestana, que) {
   const sello = await esperar(`el envío de ${que}`, ESPERA_PAGINA, async () => {
     const e = await pestana.estado();
     if (e.startsWith("No se ha podido") || e.startsWith("La instancia no ha")) throw new Error(`la página dice: ${e}`);
-    if (!/registrada y el registro del órgano verifica|Algo no cuadra/.test(e)) return false;
+    if (!/registrad[ao] y el registro del órgano verifica|Algo no cuadra/.test(e)) return false;
     return pestana.evaluar(`document.querySelector("#resultado .sello")?.textContent ?? ""`);
   });
   const resultado = await pestana.texto("resultado");
@@ -640,7 +682,7 @@ async function prepararLocal() {
   const { ruta: config, reglas } = escribirConfig(puerto, operador.credencial);
   const erroresServidor = await arrancarServidor(config, base);
   paso(`servidor en ${base}`);
-  return { base, origen, rpId: "localhost", operador, reglas, erroresServidor };
+  return { base, origen, rpId: "localhost", operador, reglas, erroresServidor, config };
 }
 
 /** Una instancia desplegada (D36): todo sale del fichero de claves. */
@@ -658,17 +700,20 @@ function prepararRemoto() {
     operador,
     reglas: null,
     erroresServidor: () => "(instancia remota: su log está en el clúster)",
+    config: "",
   };
 }
 
 async function principal() {
-  const { base, origen, rpId, operador, reglas, erroresServidor } = remoto ? prepararRemoto() : await prepararLocal();
+  const preparada = remoto ? prepararRemoto() : await prepararLocal();
+  const { base, origen, rpId, operador, reglas, config } = preparada;
+  let { erroresServidor } = preparada;
   const { cdp, pestana, authenticatorId } = await arrancarChrome();
   // Sin sesión, la API no da nada (D34).
   for (const ruta of [`/v1/organos/${ORGANO}`, `/v1/organos/${ORGANO}/registro`, `/v1/organos/${ORGANO}/asuntos/${ASUNTO}/exportacion`]) {
     assert.equal((await fetch(`${base}${ruta}`)).status, 401, `${ruta} sin sesión`);
   }
-  const asunto = api(base, await cookieDeOperador(base, origen, rpId, operador));
+  let asunto = api(base, await cookieDeOperador(base, origen, rpId, operador));
   const OPERA = "quien opera";
   const urlOrgano = `${origen}/firmar?organo=${ORGANO}`;
   const urlFirmar = `${urlOrgano}&asunto=${ASUNTO}`;
@@ -1035,6 +1080,85 @@ async function principal() {
         [["M1", "M2"], ["M1"], ["M3", "M2"]],
       );
       paso("M1 sustituye su passkey y M3 da de alta otra sin entrar, con M2 dando fe");
+
+      // 5. Un cambio de composición (D42): M2 deja la Secretaría y entra M4.
+      // M4 crea su passkey sin entrar y manda el enlace a M2, que da fe. M2
+      // prepara el cambio y lo firma; M4 lo firma sin entrar, y M2 lo envía.
+      await pestana.navegar(urlFirmar);
+      await pestana.esperarEstado("la página", (e) => e.startsWith("Listo") || e.startsWith("Entra con tu passkey"));
+      if (!(await pestana.evaluar(`document.getElementById("boton-salir").hidden`))) {
+        await pestana.clic("#boton-salir");
+        await pestana.esperarEstado("la salida", (e) => e.startsWith("Has salido"));
+      }
+      await pestana.evaluar(`document.getElementById("seudonimo").value = "M4"`);
+      await pestana.clic("#boton-alta");
+      await pestana.esperarEstado("la passkey nueva de M4", (e) => e.startsWith("Passkey creada para M4"));
+      const credencialM4 = JSON.parse(await pestana.texto("credencial")).credencial;
+      const enlaceM4 = await pestana.texto("credencial-enlace");
+      await entrarComo(pestana, urlFirmar, "M2", idDe("M2"), (e) => e.startsWith("Listo. Elige qué firmas"));
+      await pestana.abrirEnlace(enlaceM4);
+      await pestana.esperarEstado("el enlace de M4 en la página de M2", (e) => e.startsWith("Te han mandado la passkey de M4, que no está en el órgano"));
+      assert.equal(await pestana.evaluar(`document.getElementById("composicion").open`), true);
+      assert.equal(await pestana.evaluar(`document.getElementById("cambio-envio").value`), enlaceM4);
+      await pestana.evaluar(`document.getElementById("cambio-cargo").value = "secretaria"`);
+      await pestana.clic("#boton-cambio-anadir");
+      await pestana.esperarEstado("el cambio de M4", (e) => e.startsWith("Cambio añadido: entra M4 (secretaria)"));
+      await pestana.clic('input[name="cambio"][value="sale"]');
+      await pestana.evaluar(`document.getElementById("cambio-miembro").value = "M2"`);
+      await pestana.clic("#boton-cambio-anadir");
+      await pestana.esperarEstado("la salida de M2", (e) => e.startsWith("Cambio añadido: sale M2"));
+      await pestana.clic("#boton-cambio-preparar");
+      await pestana.esperarEstado("el cambio preparado", (e) => e.startsWith("Cambio preparado"));
+      paquete = await paqueteDe(pestana);
+      assert.deepEqual(paquete.acto.cambios, [{ entra: "M4", cargo: "secretaria", voto: true, credencial: credencialM4 }, { sale: "M2" }]);
+      assert.deepEqual(paquete.firmas, []);
+      // Quien da fe ve su papel el primero.
+      assert.deepEqual(await pestana.evaluar(`[...document.getElementById("paquete-papel").options].map((o) => o.value)`), ["da_fe", "entra:M4"]);
+      const { resumen: resumenCambio } = await prepararYFirmar(pestana, "cambio de composición (M2 da fe)", { boton: "#boton-paquete-firmar", esperado: "Firmado" });
+      assert.deepEqual(resumenCambio.slice(0, 2), [
+        "Firmas como quien da fe (M2).",
+        `Cambia la composición del órgano «${ORGANO}»: entra M4 (secretaria); sale M2.`,
+      ]);
+      const enlaceCambio = await pestana.texto("paquete-enlace");
+      await pestana.clic("#boton-salir");
+      await pestana.esperarEstado("la salida", (e) => e.startsWith("Has salido"));
+      await pestana.abrirEnlace(enlaceCambio);
+      await esperar("el cambio del enlace en la página", ESPERA_PAGINA, () => pestana.evaluar(`!document.getElementById("paquete").hidden`));
+      assert.deepEqual(await pestana.evaluar(`[...document.getElementById("paquete-papel").options].map((o) => o.value)`), ["entra:M4"]);
+      await prepararYFirmar(pestana, "cambio de composición (M4, sin entrar)", { boton: "#boton-paquete-firmar", esperado: "Firmado" });
+      paquete = await paqueteDe(pestana);
+      assert.deepEqual(paquete.firmas.map((f) => f.miembro), ["M4", "M2"]);
+      credenciales.M4 = { miembro: "M4", credencial: credencialM4 };
+      await entrarComo(pestana, urlFirmar, "M2", idDe("M2"), (e) => e.startsWith("Listo. Elige qué firmas"));
+      await pegarPaquete(pestana, paquete);
+      await enviarPaquete(pestana, "el cambio de composición");
+      // M2 ya no está en el órgano, pero sigue en el censo de este asunto.
+      assert.match(await pestana.texto("sesion-quien"), new RegExp(`como M2 en el órgano ${ORGANO}, del que ya has salido`));
+      assert.equal(await pestana.texto("sesion-asuntos"), ASUNTO);
+      assert.equal(await pestana.evaluar(`document.getElementById("passkeys").hidden`), true);
+      const conCambio = await leerRegistro();
+      const ultimaCambio = conCambio.entradas[conCambio.entradas.length - 1];
+      assert.equal(ultimaCambio.cabecera.tipo, "composicion");
+      assert.deepEqual(ultimaCambio.contenido.firmas.map((f) => f.miembro), ["M4", "M2"]);
+      paso("M2 deja la Secretaría y entra M4, que firma sin entrar; M2 sigue en el asunto");
+
+      // 6. Quien opera rota la clave de la instancia y reinicia; M4, que ahora
+      // da fe, firma la rotación en la página (D43).
+      erroresServidor = await reiniciarConClaveNueva(config, base);
+      asunto = api(base, await cookieDeOperador(base, origen, rpId, operador));
+      const antes = await (await asunto.leer(`${base}/v1/organos/${ORGANO}`)).json();
+      assert.notEqual(antes.clave_vigente, antes.clave_instancia.id);
+      await entrarComo(pestana, urlOrgano, "M4", idDe("M4"), (e) => e.startsWith("Listo"));
+      assert.match(await pestana.texto("te-toca-lista"), /firma la rotación/);
+      assert.equal(await pestana.evaluar(`document.getElementById("rotacion").hidden`), false);
+      assert.match(await pestana.texto("rotacion-clave"), new RegExp(`La clave nueva de la instancia: ML-DSA-87 ${antes.clave_instancia.id}\\.`));
+      await pestana.clic('input[name="motivo-rotacion"][value="rotacion"]');
+      await prepararYFirmar(pestana, "rotación de la clave (M4 da fe)", { boton: "#boton-rotacion", esperado: "Firmado" });
+      await enviarPaquete(pestana, "la rotación de la clave de la instancia");
+      const despues = await (await asunto.leer(`${base}/v1/organos/${ORGANO}`)).json();
+      assert.equal(despues.clave_vigente, despues.clave_instancia.id);
+      assert.equal(await pestana.evaluar(`document.getElementById("rotacion").hidden`), true);
+      paso("la instancia rota su clave y M4 firma la rotación");
     }
     for (const [miembro, papel] of [
       ["M2", "levanta"],

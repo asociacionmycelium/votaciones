@@ -17,6 +17,11 @@ import {
   papelEnElActa,
   actoDeAlta,
   actoDeBaja,
+  actoDeComposicion,
+  actoDeRotacion,
+  claveNuevaSinFirmar,
+  nombreDePapel,
+  quienesEntran,
   firmanteDe,
   leerPaquete,
   papelesPosibles,
@@ -498,10 +503,10 @@ test("lo nuevo en el registro del órgano desde la última visita (A8)", () => {
   // Un contenido borrado por su plazo, o un tipo que la página no conoce.
   const borrado = structuredClone(registro);
   borrado.entradas[1].contenido = null;
-  borrado.entradas[2].cabecera.tipo = "composicion";
+  borrado.entradas[2].cabecera.tipo = "tipo_futuro";
   const [, abierto, otro] = novedadesDelRegistro(borrado, null).lineas;
   assert.match(abierto, /contenido borrado/);
-  assert.match(otro, /«composicion»/);
+  assert.match(otro, /«tipo_futuro»/);
   assert.deepEqual(novedadesDelRegistro({}, null), { lineas: [], ultima: -1 });
 });
 
@@ -776,4 +781,157 @@ test("lo que le toca a cada papel", () => {
   assert.equal(de({ miembro: "", operador: true, cargo: null, constituido: false }).split("\n")[0], "Como operas la instancia, preparas el borrador de la constitución con lo que te manda cada miembro.");
   assert.match(de({ miembro: "", operador: true, cargo: null }), /envías el texto de la propuesta[^]*No firmas en el órgano/);
   assert.doesNotMatch(de({ operador: true }), /No firmas/);
+});
+
+/**
+ * Lo que daría `GET /v1/organos/junta_de_prueba` en V4 con el registro del
+ * órgano hasta su entrada `k`: la composición vigente, con los cambios de
+ * composición y las altas y bajas aplicados en orden (D42), y la clave
+ * vigente de los recibos (D43). La instancia ya tiene la clave nueva de V4.
+ */
+function infoDeV4(k) {
+  const registro = exportacion("v4-organo.json");
+  const constitucion = registro.entradas[0].contenido.acto;
+  let composicion = structuredClone(constitucion.composicion);
+  let vigente = constitucion.clave_instancia.id;
+  for (const e of registro.entradas.slice(1, k + 1)) {
+    const a = e.contenido?.acto;
+    if (!a) continue;
+    const m = composicion.find((x) => x.miembro === a.miembro);
+    if (e.cabecera.tipo === "alta_credencial") m.credenciales.push(a.credencial);
+    if (e.cabecera.tipo === "baja_credencial") m.credenciales = m.credenciales.filter((c) => c.id !== a.credencial.id);
+    if (e.cabecera.tipo === "clave_instancia") vigente = a.clave_instancia.id;
+    if (e.cabecera.tipo === "composicion") {
+      for (const c of a.cambios) {
+        if (c.sale) composicion = composicion.filter((x) => x.miembro !== c.sale);
+        if (c.entra) composicion.push({ miembro: c.entra, cargo: c.cargo, voto: c.voto, credenciales: [c.credencial] });
+        if (c.cambia) Object.assign(composicion.find((x) => x.miembro === c.cambia), { cargo: c.cargo, voto: c.voto });
+      }
+    }
+  }
+  const { info } = infoDeV1();
+  info.registro_organo = { n: k, cabeza: hashEntrada(JSON.stringify(registro.entradas[k].cabecera)), composicion };
+  info.reglas.credenciales = { da_fe: "secretaria" };
+  info.clave_instancia = registro.entradas[6].contenido.acto.clave_instancia;
+  info.clave_vigente = vigente;
+  return { registro, info };
+}
+
+test("arma los cambios de composición y la rotación de V4 igual que el script de referencia, con las firmas en el orden de D42", () => {
+  const { registro } = infoDeV4(0);
+  let comprobados = 0;
+  registro.entradas.forEach((e, n) => {
+    if (!["composicion", "clave_instancia"].includes(e.cabecera.tipo)) return;
+    const { acto, firmas } = e.contenido;
+    const { info } = infoDeV4(n - 1);
+    const armado =
+      acto.tipo === "composicion"
+        ? actoDeComposicion(info, acto.cambios, new Date(acto.fecha))
+        : actoDeRotacion(info, acto.motivo, new Date(acto.fecha));
+    assert.deepEqual(armado, acto, `entrada ${n}`);
+    for (const f of firmas) {
+      const clientData = JSON.parse(Buffer.from(f.firma.client_data_json, "base64url").toString("utf8"));
+      assert.equal(huellaDe(nucleo, armado).challenge, clientData.challenge, `entrada ${n}, firma de ${f.miembro}`);
+    }
+    // Se firme en el orden que se firme, el paquete queda como en el registro.
+    let paquete = leerPaquete(JSON.stringify(armado), "junta_de_prueba");
+    for (const f of [...firmas].reverse()) {
+      const papel = quienesEntran(acto).includes(f.miembro) ? `entra:${f.miembro}` : "da_fe";
+      paquete = ponerFirma(paquete, papel, f.miembro, f.firma);
+    }
+    assert.deepEqual(paquete, { acto, firmas }, `entrada ${n}`);
+    assert.deepEqual(papelesQueFaltan(paquete), []);
+    const enlace = enlaceDe("https://votaciones.example", "junta_de_prueba", "paquete", paquete);
+    assert.deepEqual(leerPaquete(enlace, "junta_de_prueba"), paquete);
+    comprobados++;
+  });
+  assert.equal(comprobados, 3);
+});
+
+test("quién firma un cambio de composición y una rotación, y con qué passkeys", () => {
+  const { registro, info } = infoDeV4(0);
+  const cambio = registro.entradas[1].contenido.acto;
+  const nuevaDeM4 = cambio.cambios[1].credencial.id;
+  const paquete = { acto: cambio, firmas: [] };
+  assert.deepEqual(quienesEntran(cambio), ["M4"]);
+  assert.deepEqual(papelesQueFaltan(paquete), ["entra:M4", "da_fe"]);
+  assert.equal(nombreDePapel("entra:M4"), "como M4, que entra, con su passkey nueva");
+  assert.equal(nombreDePapel("da_fe"), "como quien da fe");
+  // Quien entra firma sin sesión, con su passkey nueva.
+  assert.deepEqual(firmanteDe(paquete, "entra:M4", null, ""), { miembro: "M4", passkeys: [nuevaDeM4] });
+  assert.deepEqual(papelesPosibles(paquete, null, ""), ["entra:M4"]);
+  assert.throws(() => firmanteDe(paquete, "entra:M9", null, ""), /M9 no entra en este acto/);
+  // Quien da fe es quien tiene el cargo en el estado anterior.
+  assert.deepEqual(papelesPosibles(paquete, info, "M2"), ["entra:M4", "da_fe"]);
+  assert.throws(() => firmanteDe(paquete, "da_fe", info, "M1"), /cargo «secretaria», y tú \(M1\) no lo tienes/);
+  // Un paquete con más firmas de las que lleva no se lee.
+  const de_mas = { acto: cambio, firmas: [1, 2, 3].map(() => ({ miembro: "M2", firma: {} })) };
+  assert.throws(() => leerPaquete(JSON.stringify(de_mas), "junta_de_prueba"), /lleva 3 firmas y este acto lleva 2/);
+  // La rotación la firma quien da fe: en V4, M5.
+  const { info: conM5 } = infoDeV4(5);
+  const rotacion = { acto: registro.entradas[6].contenido.acto, firmas: [] };
+  assert.deepEqual(papelesQueFaltan(rotacion), ["da_fe"]);
+  assert.deepEqual(papelesPosibles(rotacion, conM5, "M5"), ["da_fe"]);
+  assert.deepEqual(papelesPosibles(rotacion, conM5, "M1"), []);
+  assert.throws(() => leerPaquete(JSON.stringify({ ...rotacion, firmas: [{ miembro: "M5", firma: {} }, { miembro: "M1", firma: {} }] }), "junta_de_prueba"), /lleva 2 firmas y este acto lleva una/);
+});
+
+test("no prepara un cambio de composición ni una rotación que el registro del órgano no admite", () => {
+  const { registro, info } = infoDeV4(0);
+  const ahora = new Date("2026-03-01T11:00:00Z");
+  const nueva = registro.entradas[1].contenido.acto.cambios[1].credencial;
+  const deM1 = info.registro_organo.composicion[0].credenciales[0];
+  const entra = (m, extra = {}) => ({ entra: m, cargo: "tesoreria", voto: true, credencial: nueva, ...extra });
+  assert.throws(() => actoDeComposicion(info, [], ahora), /al menos un cambio/);
+  assert.throws(() => actoDeComposicion(info, [entra("M1")], ahora), /M1 ya está en el órgano/);
+  assert.throws(() => actoDeComposicion(info, [{ sale: "M9" }], ahora), /M9 no está en la composición/);
+  assert.throws(() => actoDeComposicion(info, [{ sale: "M3" }, { cambia: "M3", cargo: "tesoreria", voto: true }], ahora), /M3 está más de una vez/);
+  assert.throws(() => actoDeComposicion(info, [entra("M4", { cargo: "tesorera" })], ahora), /«tesorera» no es un cargo de las reglas/);
+  assert.throws(() => actoDeComposicion(info, [entra("M4", { credencial: deM1 })], ahora), /la passkey de M4 ya está activa/);
+  assert.throws(() => actoDeComposicion(info, [entra("M4", { credencial: { ...nueva, alg: "EdDSA" } })], ahora), /EdDSA, que esta instancia no acepta/);
+  assert.throws(() => actoDeComposicion(info, [{ cambia: "M3", cargo: "tesoreria", voto: true }], ahora), /no cambia ni su cargo ni su voto/);
+  assert.throws(() => actoDeComposicion(info, [{ sale: "M2" }], ahora), /no quedaría nadie con el cargo «secretaria»/);
+  // Una vacante se cubre con la salida y la entrada en el mismo acto.
+  assert.equal(actoDeComposicion(info, [{ sale: "M2" }, entra("M4", { cargo: "secretaria" })], ahora).cambios.length, 2);
+  assert.throws(() => actoDeComposicion({ ...info, registro_organo: null }, [{ sale: "M3" }], ahora), /no está constituido/);
+  // La rotación: solo si la instancia tiene una clave que el órgano no ha autorizado.
+  assert.equal(claveNuevaSinFirmar(info), true);
+  assert.throws(() => actoDeRotacion(info, "porque sí", ahora), /elige el motivo/);
+  const { info: rotada } = infoDeV4(6);
+  assert.equal(claveNuevaSinFirmar(rotada), false);
+  assert.throws(() => actoDeRotacion(rotada, "rotacion", ahora), /no hay nada que rotar/);
+  assert.equal(claveNuevaSinFirmar({ ...info, clave_vigente: null }), false);
+  assert.throws(() => leerPaquete(JSON.stringify({ ...registro.entradas[1].contenido.acto, cambios: [{ entra: "M4" }] }), "junta_de_prueba"), /no se pueden leer/);
+});
+
+test("el cambio de composición y la rotación, en una frase, en lo nuevo del registro y en los rechazos", () => {
+  const { registro } = infoDeV4(0);
+  const cambio = registro.entradas[3].contenido.acto;
+  const rotacion = registro.entradas[6].contenido.acto;
+  assert.deepEqual(resumenDeActo(cambio).slice(0, 2), [
+    "Cambia la composición del órgano «junta_de_prueba»: sale M2; entra M5 (secretaria).",
+    "Lo firman M5, que entra, con su passkey nueva, y al final quien da fe.",
+  ]);
+  assert.match(resumenDeActo(rotacion)[0], /^La instancia firma los recibos del órgano «junta_de_prueba» con una clave nueva: ML-DSA-87 [0-9a-f]{64}\.$/);
+  assert.match(resumenDeActo(rotacion)[1], /^Motivo: rotación ordinaria\./);
+  assert.match(resumenDeActo({ ...rotacion, motivo: "compromiso" })[1], /piden atención/);
+  const lineas = novedadesDelRegistro(registro, 0).lineas;
+  assert.match(lineas[0], /^Entrada 1, .*: cambió la composición del órgano: sale M3; entra M4 \(tesoreria\), y M2 dio fe\.$/);
+  assert.match(lineas[5], /^Entrada 6, .*: la instancia firma los recibos con una clave nueva \([0-9a-f]{12}…\), por rotación ordinaria, con la firma de M5\.$/);
+  assert.match(mensajeDeRechazo(422, { fallos: ["registro del órgano, entrada 3 (composicion): M3 ya está o estuvo en el órgano"] }), /^M3 ya está o estuvo en el órgano: quien vuelve entra con otro seudónimo\.$/);
+  assert.match(mensajeDeRechazo(422, { fallos: ["x: después del cambio no queda ningún miembro con el cargo que da fe (secretaria)"] }), /no quedaría nadie/);
+  assert.match(mensajeDeRechazo(422, { fallos: ["x: falta la firma de M4, que entra, en su sitio"] }), /^Falta la firma de M4, que entra/);
+  assert.match(mensajeDeRechazo(422, { fallos: ["x: firma de M4 con la credencial nueva: no vale"] }), /^La firma de M4 no es de su passkey nueva/);
+  assert.match(mensajeDeRechazo(422, { fallos: ["la clave nueva no es la clave actual de esta instancia (id ab): la instancia no podría firmar con ella"] }), /vuelve a cargar la página/);
+});
+
+test("lo que le toca a quien sale del órgano y a quien da fe con una clave nueva", () => {
+  const base = { miembro: "M2", cargo: "secretaria", vota: true, operador: false, reglas: REGLAS_CON_ACTA, constituido: true, faltaMiFirma: false };
+  const salio = loQueTeToca({ ...base, salio: ["A-1", "A-2"] });
+  assert.match(salio[0], /^Ya no estás en el órgano\. Sigues en el censo de los asuntos que estaban abiertos cuando saliste \(A-1, A-2\)/);
+  assert.match(salio.join("\n"), /levantas el acta/);
+  assert.doesNotMatch(salio.join("\n"), /Dar fe/);
+  assert.match(loQueTeToca({ ...base, claveNueva: true }).join("\n"), /firma la rotación/);
+  assert.doesNotMatch(loQueTeToca(base).join("\n"), /rotación/);
+  assert.doesNotMatch(loQueTeToca({ ...base, cargo: "tesoreria", claveNueva: true }).join("\n"), /rotación/);
 });

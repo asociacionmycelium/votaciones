@@ -157,6 +157,7 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 
 <section id="sesion" aria-label="Tu sesión">
 <p class="dato" id="sesion-quien">Para ver el órgano y firmar en él, entra con tu passkey. Entrar no firma nada en el órgano.</p>
+<ul class="lista-censo" id="sesion-asuntos" hidden></ul>
 <div id="entrar">
 <p><label for="entrar-con">Con qué passkey</label><br><select id="entrar-con"></select></p>
 <p><button type="button" class="principal" id="boton-entrar">Entrar con mi passkey</button></p>
@@ -327,7 +328,7 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 <h2 id="otras-cosas">Otras cosas</h2>
 
 <section id="passkeys" hidden>
-<h3>Las passkeys del órgano</h3>
+<h3>Las passkeys y la composición del órgano</h3>
 <p class="entrada">Un miembro puede tener varias passkeys, por ejemplo una en el móvil y otra en el ordenador. Añadir una (un alta) lo firman dos personas: el titular, con la passkey nueva, y quien da fe de las passkeys (<span id="passkeys-da-fe"></span>). Quitar una (una baja) lo firma quien da fe, o el propio titular con otra passkey suya. Cada alta y cada baja queda en el registro del órgano y llega a los asuntos abiertos. La página la prepara y la firma, y te da un enlace que mandas a quien firma después, por el canal que uséis. Quien lo abre ve qué es y qué firma falta.</p>
 <p class="dato" id="passkeys-mias"></p>
 <details class="plegado">
@@ -352,18 +353,50 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 </fieldset>
 <p><button type="button" id="boton-baja">Preparar la baja</button></p>
 </details>
+<details class="plegado" id="composicion" hidden>
+<summary>Cambiar la composición del órgano</summary>
+<p class="dato">Es para quien da fe: cuando entra o sale un miembro, o cambia su cargo o si vota. Quien entra crea su passkey en «¿Es tu primera vez? Crea tu passkey» y te manda el enlace: comprueba con esa persona, por otra vía, que es suya. Añade los cambios uno a uno y prepara el cambio. Si alguien entra, le mandas el enlace para que lo firme con su passkey nueva, sin entrar, y te lo devuelve. Tú firmas al final y lo envías. Los asuntos que ya están abiertos siguen con su censo: quien sale sigue en ellos hasta que se cierran.</p>
+<p class="dato" id="composicion-actual"></p>
+<fieldset>
+  <legend>Qué cambia</legend>
+  <div class="opciones">
+    <label><input type="radio" name="cambio" value="entra" checked> Entra un miembro</label>
+    <label><input type="radio" name="cambio" value="sale"> Sale un miembro</label>
+    <label><input type="radio" name="cambio" value="cambia"> Cambia el cargo o el voto de un miembro</label>
+  </div>
+</fieldset>
+<p id="cambio-entra"><label for="cambio-envio">El enlace que te ha mandado quien entra (o el texto)</label><br><textarea id="cambio-envio" spellcheck="false" placeholder="https://…/firmar?organo=…#envio=…"></textarea></p>
+<p id="cambio-quien" hidden><label for="cambio-miembro">Quién</label><br><select id="cambio-miembro"></select></p>
+<div id="cambio-cargo-voto">
+<p><label for="cambio-cargo">Cargo</label><br><select id="cambio-cargo"></select></p>
+<p><label><input type="checkbox" id="cambio-vota" checked> Vota</label></p>
+</div>
+<p><button type="button" id="boton-cambio-anadir">Añadir el cambio</button></p>
+<ol class="lista-censo" id="cambios-lista"></ol>
+<p><button type="button" id="boton-cambio-quitar">Quitar el último</button> <button type="button" class="principal" id="boton-cambio-preparar">Preparar el cambio</button></p>
+</details>
+<details class="plegado" id="rotacion" hidden>
+<summary>Firmar la clave nueva de la instancia</summary>
+<p class="dato">La instancia firma un recibo de cada acto con su clave. Quien opera la instancia la cambia de vez en cuando, o en cuanto cree que alguien ha podido copiarla. Para este órgano, la clave nueva solo vale cuando la firma quien da fe. Antes, comprueba con quien opera la instancia, por otra vía y no solo por esta página, que este es el id de su clave nueva.</p>
+<p class="dato" id="rotacion-clave"></p>
+<fieldset>
+  <legend>Por qué cambia</legend>
+  <div class="opciones" id="rotacion-motivos"></div>
+</fieldset>
+<p><button type="button" id="boton-rotacion">Preparar la rotación</button></p>
+</details>
 </section>
 
 
 <details class="plegado" id="paquete-pegar">
-<summary>Firmar o enviar un alta o una baja que te han mandado</summary>
-<p class="entrada">Lo más fácil es abrir el enlace que te han mandado: la página lo trae aquí sola. También puedes pegarlo. La página te enseña qué es, quién lo ha firmado ya y qué firma falta. Si has perdido tu única passkey, aquí firmas el alta de la nueva sin entrar: el enlace que te da se lo devuelves a quien da fe de las passkeys, que la envía.</p>
+<summary>Firmar o enviar un alta, una baja o un cambio que te han mandado</summary>
+<p class="entrada">Lo más fácil es abrir el enlace que te han mandado: la página lo trae aquí sola. También puedes pegarlo. La página te enseña qué es, quién lo ha firmado ya y qué firma falta. Si has perdido tu única passkey, o si entras en el órgano, aquí firmas con tu passkey nueva sin entrar: el enlace que te da se lo devuelves a quien da fe de las passkeys, que lo envía.</p>
 <p><label for="paquete-pegado">El enlace que te han mandado (o el texto)</label><br><textarea id="paquete-pegado" spellcheck="false" placeholder="https://…/firmar?organo=…#paquete=…"></textarea></p>
 <p><button type="button" id="boton-paquete-leer">Leerlo</button></p>
 </details>
 
 <section id="paquete" hidden>
-<h3 id="paquete-titulo">El alta o la baja</h3>
+<h3 id="paquete-titulo">El acto del registro del órgano</h3>
 <div class="resumen-acto" id="paquete-resumen"></div>
 <p class="dato" id="paquete-firmas"></p>
 <div id="paquete-firmar">
@@ -375,7 +408,7 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 <p><button type="button" id="boton-paquete-copiar">Copiar el enlace</button> <button type="button" id="boton-paquete-compartir" hidden>Compartir</button> <button type="button" class="principal" id="boton-paquete-enviar" hidden>Enviar a la instancia</button></p>
 <details class="plegado">
 <summary>Lo que lleva el enlace</summary>
-<p class="dato">El enlace lleva este texto: el alta o la baja y las firmas que tiene. Si el enlace no se abre bien, manda este texto en su lugar.</p>
+<p class="dato">El enlace lleva este texto: el acto y las firmas que tiene. Si el enlace no se abre bien, manda este texto en su lugar.</p>
 <pre class="acto" id="paquete-json"></pre>
 </details>
 </section>
