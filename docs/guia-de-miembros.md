@@ -37,7 +37,7 @@ Cuando termina la votación, la instancia escribe el acta. Si tu cargo la levant
 
 ## Añadir o sustituir tu passkey
 
-- **Otra passkey**, por ejemplo en el ordenador además del móvil: entra, ve a «Otras cosas» → «Las passkeys del órgano» → «Añadir una passkey mía» y pulsa «Crear la passkey y preparar el alta». Manda el enlace que te da a quien da fe de las passkeys.
+- **Otra passkey**, por ejemplo en el ordenador además del móvil: entra, ve a «Otras cosas» → «Las passkeys y la composición del órgano» → «Añadir una passkey mía» y pulsa «Crear la passkey y preparar el alta». Manda el enlace que te da a quien da fe de las passkeys.
 - **Para sustituir una**, añade primero la nueva. Cuando esté registrada, entra con ella y da de baja la vieja en «Dar de baja una passkey».
 - **Si has perdido tu única passkey**, crea otra en «¿Es tu primera vez? Crea tu passkey», sin entrar, y manda el enlace a quien da fe. Te devolverá otro enlace: ábrelo en el mismo dispositivo, pulsa «Preparar mi firma» y firma con la passkey nueva. Después, devuelve el enlace que te da a quien da fe.
 - **Si te la han robado**, avisa en seguida a quien da fe para que la dé de baja.
@@ -49,6 +49,20 @@ Las reglas del órgano dicen qué cargo da fe de las altas y bajas de passkeys.
 1. **El alta de la passkey de otro miembro:** abre el enlace que te ha mandado y entra si hace falta. La página lo pone en «Alta de la passkey de otro miembro». **Comprueba con esa persona, por otra vía, que la passkey es suya.** Pulsa «Preparar el alta» y mándale el enlace que te da. Cuando te lo devuelva firmado, ábrelo, firma y pulsa «Enviar a la instancia».
 2. **Un alta que te manda un miembro con su passkey nueva:** abre el enlace, firma y pulsa «Enviar a la instancia».
 3. **Una baja:** en «Dar de baja una passkey», elige de quién, qué passkey y por qué, y firma. Desde que se registra, esa passkey ya no entra ni firma.
+4. **Un cambio de composición** (entra o sale un miembro, o cambia su cargo o si vota): en «Cambiar la composición del órgano», añade los cambios uno a uno con «Añadir el cambio» y pulsa «Preparar el cambio».
+   - **Quien entra** crea su passkey en «¿Es tu primera vez? Crea tu passkey» y te manda el enlace. Al abrirlo, la página lo pone en «Cambiar la composición del órgano». **Comprueba con esa persona, por otra vía, que la passkey es suya.** Elige su cargo y si vota.
+   - Firma tú con «Preparar mi firma». Si alguien entra, mándale el enlace: lo firma con su passkey nueva, sin entrar, y te lo devuelve. Ábrelo y pulsa «Enviar a la instancia».
+   - Si sale quien da fe, en el mismo cambio alguien tiene que entrar en ese cargo o pasar a él. Quien sale puede firmar el cambio: así entrega el puesto.
+   - Los asuntos que ya están abiertos siguen con quien estaba al abrirlos. El cambio vale desde el siguiente asunto.
+5. **La clave nueva de la instancia:** cuando quien opera la instancia la cambia, «Lo que te toca» te lo dice. **Comprueba con quien opera, por otra vía, que el id que enseña la página es el de su clave nueva.** En «Firmar la clave nueva de la instancia», elige por qué cambia y firma. Después, pulsa «Enviar a la instancia».
+
+## Si sales del órgano
+
+Sigues entrando con tu passkey mientras haya asuntos abiertos en los que estabas cuando saliste. La página te los enseña al entrar: en ellos votas y firmas el acta como antes, con el cargo que tenías. Cuando se cierran, ya no puedes entrar.
+
+## Si entras en el órgano
+
+Crea tu passkey en «¿Es tu primera vez? Crea tu passkey» y manda el enlace a quien da fe de las passkeys. Te devolverá otro enlace con el cambio de composición: ábrelo en el mismo dispositivo, sin entrar, pulsa «Preparar mi firma» y firma con tu passkey nueva. Devuelve el enlace que te da a quien da fe, que lo envía. Desde entonces entras con esa passkey.
 
 ## Abrir un asunto
 

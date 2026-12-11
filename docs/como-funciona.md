@@ -80,12 +80,12 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - decidir por escrito de principio a fin: abrir el asunto, la propuesta, votar, el cierre, el recuento con las reglas y el acta firmada;
 - la oposición al procedimiento escrito, que lleva el asunto a una reunión, y la votación en la reunión;
 - añadir, sustituir y dar de baja passkeys;
-- en la instancia, que alguien entre o salga del órgano y cambiar la clave con la que firma la instancia;
+- que alguien entre o salga del órgano, o cambie de cargo, y cambiar la clave con la que firma la instancia, también desde la página;
 - los justificantes, los sellos en el tiempo y la verificación sin conexión, en la página y en el programa;
 - una instancia que se despliega con una imagen de contenedor.
 
 **Falta:**
-- firmar desde la página la entrada y la salida de miembros del órgano ([#26](https://github.com/asociacionmycelium/votaciones/issues/26)). Hoy la instancia lo admite, pero la página todavía no lo prepara;
+- llevar por escrito un asunto en el que solo se da cuenta, sin votación ([#33](https://github.com/asociacionmycelium/votaciones/issues/33)). Hoy la votación se abre igual y el asunto no puede cerrarse;
 - que la página tenga los botones de quien preside para convocar y para abrir y cerrar la votación en una reunión ([#31](https://github.com/asociacionmycelium/votaciones/issues/31)). Hoy se hace por la API;
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
 - los votos en papel o a mano alzada ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));

@@ -64,10 +64,10 @@ La clave se rota cuando toca cambiarla o cuando se teme que se haya filtrado (K3
    ```
 
    `--comprobar` dice el `id` de cada una. No puede haber dos iguales. Se reinicia el servidor.
-3. En cada órgano, quien da fe firma la rotación: un acto `clave_instancia` con la clave nueva (`GET /v1/organos/{organo}` la da en `clave_instancia`) y el motivo, `rotacion` o `compromiso`. Lo envía por `POST /v1/organos/{organo}/registro`. Hasta entonces, `clave_vigente` es la anterior.
+3. En cada órgano, quien da fe firma la rotación: un acto `clave_instancia` con la clave nueva (`GET /v1/organos/{organo}` la da en `clave_instancia`) y el motivo, `rotacion` o `compromiso`. La página que firma se lo enseña en «Lo que te toca» y lo prepara en «Firmar la clave nueva de la instancia», y lo envía por `POST /v1/organos/{organo}/registro`. Hasta entonces, `clave_vigente` es la anterior. Quien opera le dice a quien da fe, por otra vía, el `id` de la clave nueva, para que lo compare con el de la página.
 4. Cuando todos los órganos han rotado, la anterior sale de `claves_anteriores`, y su fichero se borra. Un órgano que todavía la tenga vigente no acepta actos: la respuesta es 409.
 
-Si la clave se ha filtrado, el motivo es `compromiso`, y conviene que cada órgano rote cuanto antes: los recibos que alguien firme con ella después de la rotación no valen, y el verificador avisa de los que tienen fecha anterior. La página que firma todavía no prepara la rotación (#26).
+Si la clave se ha filtrado, el motivo es `compromiso`, y conviene que cada órgano rote cuanto antes: los recibos que alguien firme con ella después de la rotación no valen, y el verificador avisa de los que tienen fecha anterior.
 
 ## Una sola réplica
 
