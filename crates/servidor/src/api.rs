@@ -70,6 +70,7 @@ use crate::config::Config;
 use crate::registro_organo;
 use crate::sellador::{Sellador, SinPrueba};
 use votaciones_registro::formato::sha256_hex;
+use votaciones_reglas::{Convocante, FormaDeSesion};
 
 /// El tamaño máximo del cuerpo de una petición. Un acto con una firma con
 /// certificado ocupa unos pocos KiB.
@@ -647,6 +648,23 @@ async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
             "acta": {
                 "levanta": reglas.acta.levanta.cargo,
                 "visa": reglas.acta.visa.as_ref().map(|v| &v.cargo),
+            },
+            // La convocatoria de una sesión (R2): la página que firma la arma
+            // para quien convoca. Solo los cargos: otro órgano o una petición
+            // de miembros no convocan desde la página.
+            "convocatoria": {
+                "quien_convoca": reglas.convocatoria.quien_convoca.iter().filter_map(|q| match q {
+                    Convocante::Cargo(c) => Some(c),
+                    _ => None,
+                }).collect::<Vec<_>>(),
+                "antelacion_minima": reglas.convocatoria.antelacion_minima,
+                "segunda": reglas.convocatoria.segunda_convocatoria.as_ref().map(|s| &s.separacion_minima),
+                "canales": reglas.convocatoria.canales,
+                "formas": reglas.modalidades.sesion.iter().map(|f| match f {
+                    FormaDeSesion::Presencial => "presencial",
+                    FormaDeSesion::Telematica => "telematica",
+                    FormaDeSesion::Mixta => "mixta",
+                }).collect::<Vec<_>>(),
             },
         },
     }))

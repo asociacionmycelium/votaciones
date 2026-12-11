@@ -197,6 +197,16 @@ async fn el_organo_da_la_instancia_y_las_reglas_de_la_apertura() {
         cuerpo["reglas"]["acta"],
         json!({ "levanta": "secretaria", "visa": "presidencia" })
     );
+    assert_eq!(
+        cuerpo["reglas"]["convocatoria"],
+        json!({
+            "quien_convoca": ["presidencia"],
+            "antelacion_minima": "PT72H",
+            "segunda": null,
+            "canales": ["plataforma", "correo_electronico"],
+            "formas": ["telematica"],
+        })
+    );
     assert!(cuerpo["algoritmos"].as_array().unwrap().iter().any(|a| a == "ES256"));
 }
 
