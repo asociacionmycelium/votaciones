@@ -234,6 +234,20 @@ pub async fn extremo_a_extremo<A: Almacen + 'static>(almacen: A) {
     assert_eq!(p.avanzar().await, 0);
 }
 
+/// Un asunto de un tipo que no se vota no se abre (D45): la capa todavía no
+/// sabe terminarlo sin votación (#33). Uno que se vota, sí.
+pub async fn asunto_que_no_se_vota<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    p.constituir_antes_de_t0().await;
+    let (codigo, cuerpo) = p
+        .abrir_de_tipo("dar_cuenta", p.t0 + 3 * DIA, p.t0 + 5 * DIA, None)
+        .await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
+    assert!(cuerpo.to_string().contains("«dar_cuenta» no se vota"), "{cuerpo}");
+    let (codigo, cuerpo) = p.abrir().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+}
+
 /// El borrado por plazos (D19, D39): con todos los plazos vencidos, un asunto
 /// abierto no se toca.
 pub async fn borrado_por_plazos<A: Almacen + 'static>(almacen: A) {

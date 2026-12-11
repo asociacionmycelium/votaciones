@@ -85,7 +85,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - una instancia que se despliega con una imagen de contenedor.
 
 **Falta:**
-- llevar por escrito un asunto en el que solo se da cuenta, sin votación ([#33](https://github.com/asociacionmycelium/votaciones/issues/33)). Hoy la votación se abre igual y el asunto no puede cerrarse;
+- llevar por escrito un asunto en el que solo se da cuenta, sin votación ([#33](https://github.com/asociacionmycelium/votaciones/issues/33)). Mientras tanto, la instancia no deja abrirlo (D45);
 - que la página tenga los botones de quien preside para convocar y para abrir y cerrar la votación en una reunión ([#31](https://github.com/asociacionmycelium/votaciones/issues/31)). Hoy se hace por la API;
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
 - los votos en papel o a mano alzada ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));

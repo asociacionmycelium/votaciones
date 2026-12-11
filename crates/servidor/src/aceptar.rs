@@ -16,6 +16,9 @@
 //! - su opción es una de las que la instancia sabe contar en el cierre
 //!   ([`opciones_admitidas`]).
 //!
+//! Y una de la apertura: su tipo de asunto se vota (D45). La capa todavía no
+//! sabe terminar un asunto sin votación (#33), y abrirlo lo dejaría sin cierre.
+//!
 //! Entre la comprobación y la escritura no puede entrar otra entrada en la
 //! misma cadena: quien llama lo garantiza (la API, con un cerrojo de escritura).
 
@@ -437,6 +440,15 @@ fn comprobar_apertura(config: &Config, organo: &Organo, contenido: &Value) -> Re
         return Err(Rechazo::Acto(vec![format!(
             "la apertura no cita las reglas del órgano en esta instancia ({})",
             organo.fichero_reglas
+        )]));
+    }
+    // D45: un asunto que no se vota todavía no se puede terminar (#33).
+    let tipo = acto.pointer("/asunto_detalle/tipo_de_asunto").and_then(Value::as_str);
+    if let Some(t) = tipo
+        && organo.reglas.tipos_de_asunto.get(t).is_some_and(|x| !x.se_vota)
+    {
+        return Err(Rechazo::Acto(vec![format!(
+            "un asunto de tipo «{t}» no se vota, y esta instancia todavía no sabe terminarlo sin votación"
         )]));
     }
     let censo = acto.get("censo").and_then(Value::as_array).cloned().unwrap_or_default();

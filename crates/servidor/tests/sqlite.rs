@@ -304,3 +304,9 @@ async fn permisos_de_cada_ruta() {
     let dir = Directorio::nuevo();
     comun::sesiones::permisos_de_cada_ruta(dir.sqlite()).await;
 }
+
+#[tokio::test]
+async fn asunto_que_no_se_vota() {
+    let dir = Directorio::nuevo();
+    comun::extremo::asunto_que_no_se_vota(dir.sqlite()).await;
+}

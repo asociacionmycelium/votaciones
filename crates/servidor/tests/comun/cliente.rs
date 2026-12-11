@@ -504,6 +504,18 @@ impl Cliente {
         votacion_hasta: i64,
         posicion: Option<Value>,
     ) -> (StatusCode, Value) {
+        self.abrir_de_tipo("acuerdo", deliberacion_hasta, votacion_hasta, posicion)
+            .await
+    }
+
+    /// Como [`Cliente::abrir_citando`], con este tipo de asunto.
+    pub async fn abrir_de_tipo(
+        &self,
+        tipo_de_asunto: &str,
+        deliberacion_hasta: i64,
+        votacion_hasta: i64,
+        posicion: Option<Value>,
+    ) -> (StatusCode, Value) {
         let org = self.config.organos.iter().find(|o| o.id == ORGANO).unwrap();
         let instancia = &self.config.instancia;
         // Si el órgano está constituido, la apertura cita su registro y el
@@ -519,7 +531,7 @@ impl Cliente {
             "formato": "votaciones/v1/acto",
             "organo": ORGANO, "asunto": ASUNTO, "tipo": "apertura",
             "miembro": "M1", "fecha": self.fecha(),
-            "asunto_detalle": { "tipo_de_asunto": "acuerdo", "titulo": "Comprar sillas para la sala de reuniones (prueba)" },
+            "asunto_detalle": { "tipo_de_asunto": tipo_de_asunto, "titulo": "Comprar sillas para la sala de reuniones (prueba)" },
             "modalidad": "procedimiento_escrito",
             "calendario": {
                 "deliberacion_hasta": fecha_rfc3339(deliberacion_hasta).unwrap(),

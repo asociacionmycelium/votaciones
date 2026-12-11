@@ -329,6 +329,12 @@ test("el formulario no prepara una apertura que las reglas o el órgano no admit
   assert.throws(con((f) => (f.titulo = "  ")), /título/);
   assert.throws(con((f) => (f.tipoDeAsunto = "")), /tipo de asunto/);
   assert.throws(con((f) => (f.tipoDeAsunto = "estatutos")), /por escrito/);
+  // D45: un asunto que no se vota, todavía no (#33).
+  assert.throws(con((f) => (f.tipoDeAsunto = "dar_cuenta")), /no se vota, y esta instancia todavía no sabe terminarlo/);
+  assert.equal(
+    mensajeDeRechazo(422, { fallos: ["un asunto de tipo «dar_cuenta» no se vota, y esta instancia todavía no sabe terminarlo sin votación"] }),
+    "Esta instancia todavía no puede llevar un asunto en el que solo se da cuenta, sin votación.",
+  );
   assert.throws(con((f) => (f.abre = "M9")), /composición del órgano/);
   assert.throws(con((f) => (f.deliberacionHasta = new Date(fecha.getTime() + 3600_000))), /deliberación dura menos.*3 días/);
   assert.throws(con((f) => (f.votacionHasta = new Date(f.deliberacionHasta.getTime() + 3600_000))), /votación dura menos.*2 días/);

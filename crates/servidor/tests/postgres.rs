@@ -91,6 +91,7 @@ con_postgres!(altas_y_bajas_de_credenciales, |a| {
 });
 con_postgres!(cambios_de_composicion, |a| comun::extremo::cambios_de_composicion(a));
 con_postgres!(rotacion_de_la_clave, |a| comun::extremo::rotacion_de_la_clave(a));
+con_postgres!(asunto_que_no_se_vota, |a| comun::extremo::asunto_que_no_se_vota(a));
 con_postgres!(
     empate_repite_la_votacion,
     |a| comun::extremo::empate_repite_la_votacion(a)

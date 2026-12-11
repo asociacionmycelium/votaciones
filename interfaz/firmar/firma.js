@@ -831,6 +831,10 @@ export function aperturaDesdeFormulario(f, info, sha256Reglas, ahora) {
   if (!tipo.admite_procedimiento_escrito) {
     throw new Error(`las reglas no dejan decidir un asunto de tipo «${f.tipoDeAsunto}» por escrito`);
   }
+  // D45: la instancia todavía no sabe terminar un asunto sin votación (#33).
+  if (!tipo.se_vota) {
+    throw new Error(`un asunto de tipo «${f.tipoDeAsunto}» no se vota, y esta instancia todavía no sabe terminarlo sin votación`);
+  }
 
   const registro = info.registro_organo;
   if (!registro) throw new Error("el órgano no está constituido: antes de abrir un asunto, sus miembros firman la constitución");
@@ -1676,6 +1680,9 @@ export function mensajeDeRechazo(estado, cuerpo) {
     if (/fuera de plazo/.test(primero)) return "La votación terminó antes de que llegara tu voto: no entra.";
     if (/la opción de voto .* no es una de las que acepta/.test(primero)) {
       return "Esa opción de voto no está entre las que admite este órgano: elige otra.";
+    }
+    if (/no se vota, y esta instancia todavía no sabe terminarlo/.test(primero)) {
+      return "Esta instancia todavía no puede llevar un asunto en el que solo se da cuenta, sin votación.";
     }
     if (/para otra instancia|no cita las reglas del órgano/.test(primero)) {
       return "La apertura no es para esta instancia o no cita las reglas de este órgano: revísala antes de firmar otra vez.";

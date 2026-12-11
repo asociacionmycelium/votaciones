@@ -987,10 +987,11 @@ function prepararFormulario() {
   const { info } = organoActual;
   const tipo = elementoFirma("abrir-tipo", HTMLSelectElement);
   tipo.replaceChildren(
+    // Los que no se votan, todavía no (D45, #33).
     ...Object.entries(info.reglas.tipos_de_asunto)
-      .filter(([, t]) => t.admite_procedimiento_escrito)
-      .map(([id, t]) => {
-        const o = /** @type {HTMLOptionElement} */ (crear("option", `${id} (${t.se_vota ? "se vota" : "solo se da cuenta"})`));
+      .filter(([, t]) => t.admite_procedimiento_escrito && t.se_vota)
+      .map(([id]) => {
+        const o = /** @type {HTMLOptionElement} */ (crear("option", id));
         o.value = id;
         return o;
       }),
