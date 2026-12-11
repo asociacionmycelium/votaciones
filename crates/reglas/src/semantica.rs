@@ -215,9 +215,21 @@ pub(crate) fn comprobar_organos(r: &Reglas, organos: &[&str]) -> Vec<Error> {
             citados.push((format!("convocatoria.quien_convoca[{i}]"), o));
         }
     }
-    citados
+    for (i, o) in r.acta.lectores.iter().enumerate() {
+        citados.push((format!("acta.lectores[{i}]"), o));
+    }
+    let mut errores: Vec<Error> = citados
         .into_iter()
         .filter(|(_, o)| !organos.contains(o))
         .map(|(donde, o)| error(format!("{donde} cita el órgano «{o}», que no existe en la instancia")))
-        .collect()
+        .collect();
+    // Los miembros del órgano ya leen su libro: citarse a sí mismo es un error
+    // de escritura (D47).
+    if r.acta.lectores.contains(&r.organo.id) {
+        errores.push(error(format!(
+            "acta.lectores cita el propio órgano «{}»: sus miembros ya leen su libro de actas",
+            r.organo.id
+        )));
+    }
+    errores
 }

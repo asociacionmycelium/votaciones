@@ -509,6 +509,10 @@ pub struct Acta {
     pub firma: String,
     /// Contenido mínimo.
     pub contenido_minimo: Vec<String>,
+    /// R15, D47. Otros órganos de la instancia cuyos miembros leen el libro
+    /// de actas de este órgano.
+    #[serde(default)]
+    pub lectores: Vec<String>,
 }
 
 /// R10.
@@ -579,8 +583,8 @@ pub fn cargar(yaml: &str) -> Result<Reglas, Vec<Error>> {
 }
 
 impl Reglas {
-    /// Los órganos que se citan (`organo_superior`, `quien_convoca.organo`)
-    /// tienen que existir en la instancia.
+    /// Los órganos que se citan (`organo_superior`, `quien_convoca.organo`,
+    /// `acta.lectores`) tienen que existir en la instancia.
     pub fn comprobar_organos(&self, organos_de_la_instancia: &[&str]) -> Vec<Error> {
         semantica::comprobar_organos(self, organos_de_la_instancia)
     }

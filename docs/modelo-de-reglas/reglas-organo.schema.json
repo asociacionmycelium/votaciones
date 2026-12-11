@@ -298,6 +298,12 @@
               "referencia_de_integridad"
             ]
           }
+        },
+        "lectores": {
+          "description": "R15. Otros órganos de la instancia cuyos miembros leen el libro de actas de este órgano, además de sus propios miembros y de quien opera la instancia (D47).",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/id" }
         }
       }
     },

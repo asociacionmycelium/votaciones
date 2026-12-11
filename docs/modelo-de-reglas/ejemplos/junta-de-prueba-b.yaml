@@ -87,6 +87,8 @@ acta:
     - resultado
     - fecha_del_ultimo_voto
     - referencia_de_integridad
+  # R15, D47: los miembros de la asamblea también leen el libro de actas de la Junta
+  lectores: [asamblea_de_prueba]
 
 # R10: quién da fe del alta y la baja de las credenciales
 credenciales:

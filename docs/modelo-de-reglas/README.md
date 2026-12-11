@@ -37,7 +37,7 @@ Todos los ejemplos son inventados.
 | `empate` | R6 | Cadena de reglas para resolver un empate |
 | `voto` | R7 | Nominal o secreto, opciones, bloqueo y cambio de voto |
 | `delegacion` | R8 | Si se permite, en quién, cuántas por persona, con qué constancia y para qué |
-| `acta` | R9 | Quién la levanta, quién la visa, con qué firma y qué contiene como mínimo |
+| `acta` | R9, R15 | Quién la levanta, quién la visa, con qué firma y qué contiene como mínimo. Opcional, `lectores`: otros órganos de la instancia cuyos miembros leen el libro de actas del órgano (D47) |
 | `credenciales` | R10 | Qué cargo da fe del alta y la baja de las credenciales de los miembros, de los cambios de composición y de la rotación de la clave de la instancia ([registro del órgano](../registro/README.md#el-registro-del-órgano)) |
 
 ## Cómo se aplican
@@ -156,7 +156,7 @@ El CI valida los ejemplos en cada cambio (workflow `modelo-de-reglas`).
 - Con voto secreto, el acta no lleva `voto_de_cada_miembro` y el empate no usa `voto_de_calidad`, que revelaría el voto del cargo.
 - `quorum.en_segunda_convocatoria` y `convocatoria.segunda_convocatoria` van juntos.
 - El órgano puede decidir de algún modo: hay al menos una forma de sesión o el procedimiento escrito está permitido. Si la oposición hace que el asunto pase a sesión, hay alguna forma de sesión.
-- Los órganos que se citan (`organo_superior`, `quien_convoca.organo`) existen en la instancia.
+- Los órganos que se citan (`organo_superior`, `quien_convoca.organo`, `acta.lectores`) existen en la instancia, y `acta.lectores` no cita el propio órgano.
 
 ## Lo que el modelo deja fuera a propósito
 

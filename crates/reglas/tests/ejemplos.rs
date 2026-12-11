@@ -158,3 +158,30 @@ fn organo_citado_que_no_existe_en_la_instancia() {
     let asamblea = cargar(ASAMBLEA).unwrap();
     assert_eq!(asamblea.comprobar_organos(&["asamblea_de_prueba"]).len(), 1);
 }
+
+#[test]
+fn lectores_del_libro_de_actas() {
+    // B cita la asamblea como órgano superior y como lectora (D47).
+    let junta = cargar(JUNTA_B).unwrap();
+    assert_eq!(junta.acta.lectores, ["asamblea_de_prueba"]);
+    let errores = junta.comprobar_organos(&["junta_de_prueba"]);
+    assert!(errores.iter().any(|e| {
+        e.to_string()
+            .contains("acta.lectores[0] cita el órgano «asamblea_de_prueba»")
+    }));
+    // Sin lectores, la lista está vacía.
+    assert!(cargar(JUNTA_A).unwrap().acta.lectores.is_empty());
+    // El propio órgano no es lector de su libro.
+    let propio = JUNTA_B.replace("lectores: [asamblea_de_prueba]", "lectores: [junta_de_prueba]");
+    let errores = cargar(&propio)
+        .unwrap()
+        .comprobar_organos(&["junta_de_prueba", "asamblea_de_prueba"]);
+    assert_eq!(errores.len(), 1);
+    assert!(errores[0].to_string().contains("cita el propio órgano"));
+    // Un lector repetido no pasa el esquema.
+    let repetido = JUNTA_B.replace(
+        "lectores: [asamblea_de_prueba]",
+        "lectores: [asamblea_de_prueba, asamblea_de_prueba]",
+    );
+    assert!(cargar(&repetido).is_err());
+}
