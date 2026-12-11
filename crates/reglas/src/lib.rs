@@ -25,8 +25,8 @@ use serde::{Deserialize, Serialize};
 pub use fecha::{duracion_segundos, fecha_rfc3339, fecha_unix};
 pub use fraccion::Fraccion;
 pub use plazos::{
-    ActoFechado, Comprobacion, ConvocatoriaLeida, FinPorOposicion, ProcedimientoEscritoLeido, SesionLeida,
-    VotacionEnSesion, VotacionEscrita, comprobar_procedimiento_escrito, comprobar_sesion,
+    ActoFechado, Comprobacion, ConvocatoriaLeida, FinPorOposicion, FinSinVotacionEnSesion, ProcedimientoEscritoLeido,
+    SesionLeida, VotacionEnSesion, VotacionEscrita, comprobar_procedimiento_escrito, comprobar_sesion,
 };
 pub use resultado::{
     Calculo, CalculoMayoria, CalculoQuorum, DelegacionDeVoto, Entrada, ErrorCalculo, MiembroDelCenso, Modalidad,

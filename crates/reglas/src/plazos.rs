@@ -75,6 +75,10 @@ pub struct ProcedimientoEscritoLeido {
     /// El fin por oposición, si lo hay.
     #[serde(default)]
     pub fin: Option<FinPorOposicion>,
+    /// Cuándo termina sin votación un asunto que no se vota (D46), si termina
+    /// así por escrito.
+    #[serde(default)]
+    pub fin_sin_votacion: Option<String>,
 }
 
 /// La convocatoria de una sesión.
@@ -108,6 +112,16 @@ pub struct VotacionEnSesion {
     pub apertura: String,
 }
 
+/// El fin sin votación de un asunto en sesión (D46).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FinSinVotacionEnSesion {
+    /// En qué convocatoria se trata el asunto.
+    pub convocatoria: NumeroDeConvocatoria,
+    /// Cuándo termina.
+    pub fecha: String,
+}
+
 /// Un asunto en sesión.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -122,6 +136,9 @@ pub struct SesionLeida {
     /// Las rondas de votación, en orden.
     #[serde(default)]
     pub votaciones: Vec<VotacionEnSesion>,
+    /// El fin sin votación, si el asunto no se vota (D46).
+    #[serde(default)]
+    pub fin_sin_votacion: Option<FinSinVotacionEnSesion>,
 }
 
 // ---------------------------------------------------------------------------
@@ -168,6 +185,21 @@ fn tipo<'r>(reglas: &'r Reglas, id: &str, c: &mut Comprobacion) -> Option<&'r Ti
             .push(format!("el tipo de asunto «{id}» no está en las reglas"));
     }
     t
+}
+
+/// Un tipo de asunto que no se vota no abre votaciones, y uno que se vota no
+/// termina sin votación (D46).
+fn se_vota_o_no(c: &mut Comprobacion, t: &TipoDeAsunto, id: &str, votaciones: bool, fin_sin_votacion: bool) {
+    if !t.se_vota && votaciones {
+        c.errores.push(format!(
+            "el tipo de asunto «{id}» no se vota: no se abre ninguna votación"
+        ));
+    }
+    if t.se_vota && fin_sin_votacion {
+        c.errores.push(format!(
+            "el tipo de asunto «{id}» se vota: no puede terminar sin votación"
+        ));
+    }
 }
 
 fn nombre_forma(f: FormaDeSesion) -> &'static str {
@@ -229,6 +261,24 @@ pub fn comprobar_procedimiento_escrito(reglas: &Reglas, e: &ProcedimientoEscrito
         },
         None => None,
     };
+    let fin_sin_votacion = match &e.fin_sin_votacion {
+        Some(f) => match leer_fecha(&mut c, f) {
+            Some(x) => Some(x),
+            None => return c,
+        },
+        None => None,
+    };
+    se_vota_o_no(
+        &mut c,
+        t,
+        &e.tipo_de_asunto,
+        !rondas.is_empty(),
+        fin_sin_votacion.is_some(),
+    );
+    if fin.is_some() && fin_sin_votacion.is_some() {
+        c.errores
+            .push("el procedimiento escrito termina sin votación y por oposición".into());
+    }
 
     // La deliberación mínima y la duración de cada ronda
     if let Some(minimos) = &escrito.plazos_minimos {
@@ -243,6 +293,12 @@ pub fn comprobar_procedimiento_escrito(reglas: &Reglas, e: &ProcedimientoEscrito
         {
             c.errores.push(format!(
                 "la votación se abre antes de que acabe la deliberación mínima ({})",
+                minimos.deliberacion
+            ));
+        }
+        if fin_sin_votacion.is_some_and(|f| f - apertura < deliberacion) {
+            c.errores.push(format!(
+                "el asunto termina sin votación antes de que acabe la deliberación mínima ({})",
                 minimos.deliberacion
             ));
         }
@@ -288,9 +344,11 @@ pub fn comprobar_procedimiento_escrito(reglas: &Reglas, e: &ProcedimientoEscrito
         return c;
     };
     // Hasta cuándo se puede oponer: abrir la primera ronda o cerrar la última.
-    let limite = match oposicion.plazo {
-        PlazoOposicion::HastaAbrirVotacion => rondas.first().map(|(a, _, _)| *a),
-        PlazoOposicion::HastaCerrarVotacion => rondas.last().and_then(|(_, _, x)| *x),
+    // Sin votación, con los dos plazos, hasta el fin (D46).
+    let limite = match (fin_sin_votacion, oposicion.plazo) {
+        (Some(f), _) => Some(f),
+        (None, PlazoOposicion::HastaAbrirVotacion) => rondas.first().map(|(a, _, _)| *a),
+        (None, PlazoOposicion::HastaCerrarVotacion) => rondas.last().and_then(|(_, _, x)| *x),
     };
     let mut en_plazo = 0u32;
     for o in &e.oposiciones {
@@ -331,6 +389,12 @@ pub fn comprobar_procedimiento_escrito(reglas: &Reglas, e: &ProcedimientoEscrito
                 ));
             }
             _ => {}
+        }
+        if fin_sin_votacion.is_some() {
+            c.errores.push(format!(
+                "las oposiciones en plazo ({en_plazo}) llegan al mínimo ({}): el procedimiento escrito no puede terminar sin votación",
+                oposicion.minimo
+            ));
         }
         if let Some((_, dice)) = fin
             && dice != oposicion.efecto
@@ -438,25 +502,45 @@ pub fn comprobar_sesion(reglas: &Reglas, s: &SesionLeida) -> Comprobacion {
             ));
         }
     }
+    // La hora de una convocatoria; sin segunda, anota el error con `que`.
+    let hora_de = |c: &mut Comprobacion, n: NumeroDeConvocatoria, que: &str| match n {
+        NumeroDeConvocatoria::Primera => Some(primera),
+        NumeroDeConvocatoria::Segunda => {
+            if segunda.is_none() {
+                c.errores.push(format!(
+                    "{que} en segunda convocatoria, y la convocatoria no tiene segunda"
+                ));
+            }
+            segunda
+        }
+    };
     for (n, v) in s.votaciones.iter().enumerate() {
         let ronda = v.ronda.map_or(n + 1, |r| usize::try_from(r).unwrap_or(usize::MAX));
         let Some(apertura) = leer_fecha(&mut c, &v.apertura) else {
             continue;
         };
-        let hora = match v.convocatoria {
-            NumeroDeConvocatoria::Primera => Some(primera),
-            NumeroDeConvocatoria::Segunda => {
-                if segunda.is_none() {
-                    c.errores.push(format!(
-                        "la ronda {ronda} se vota en segunda convocatoria, y la convocatoria no tiene segunda"
-                    ));
-                }
-                segunda
-            }
-        };
+        let hora = hora_de(&mut c, v.convocatoria, &format!("la ronda {ronda} se vota"));
         if hora.is_some_and(|h| apertura < h) {
             c.errores
                 .push(format!("la ronda {ronda} se abre antes de la hora convocada"));
+        }
+    }
+
+    // Sin votación (D46)
+    se_vota_o_no(
+        &mut c,
+        t,
+        &s.tipo_de_asunto,
+        !s.votaciones.is_empty(),
+        s.fin_sin_votacion.is_some(),
+    );
+    if let Some(f) = &s.fin_sin_votacion
+        && let Some(fecha) = leer_fecha(&mut c, &f.fecha)
+    {
+        let hora = hora_de(&mut c, f.convocatoria, "el asunto se trata");
+        if hora.is_some_and(|h| fecha < h) {
+            c.errores
+                .push("el asunto termina sin votación antes de la hora convocada".into());
         }
     }
     c

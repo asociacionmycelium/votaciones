@@ -1,6 +1,6 @@
 {
   "formato": "votaciones/v1/casos-plazos",
-  "nota": "Casos de la comprobación de plazos (nivel 2): procedimiento escrito, oposición y convocatoria de una sesión. Cada caso usa un fichero de ../ejemplos/ y, en el procedimiento escrito, un censo de «censos». Un caso sin «errores» o sin «avisos» espera una lista vacía. Datos inventados.",
+  "nota": "Casos de la comprobación de plazos (nivel 2): procedimiento escrito, oposición, convocatoria de una sesión y asuntos que terminan sin votación (D46). Cada caso usa un fichero de ../ejemplos/ y, en el procedimiento escrito, un censo de «censos». Un caso sin «errores» o sin «avisos» espera una lista vacía. Datos inventados.",
   "censos": {
     "junta": [
       { "miembro": "M1", "cargo": "presidencia", "voto": true },
@@ -336,6 +336,122 @@
         }
       },
       "avisos": ["el tipo de asunto «cambio_de_estatutos» pide una convocatoria específica, que el registro todavía no recoge"]
+    },
+    {
+      "nombre": "V5: se da cuenta por escrito y termina sin votación a los 3 días (D46)",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "dar_cuenta", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "fin_sin_votacion": "2026-03-05T09:00:00Z"
+      }
+    },
+    {
+      "nombre": "Se da cuenta: termina sin votación antes de la deliberación mínima",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "dar_cuenta", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "fin_sin_votacion": "2026-03-04T09:00:00Z"
+      },
+      "errores": ["el asunto termina sin votación antes de que acabe la deliberación mínima (P3D)"]
+    },
+    {
+      "nombre": "Se da cuenta: un asunto que no se vota abre una votación",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "dar_cuenta", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "votaciones": [{ "apertura": "2026-03-05T09:00:00Z", "hasta": "2026-03-07T09:00:00Z", "cierre": "2026-03-07T09:00:00Z" }]
+      },
+      "errores": ["el tipo de asunto «dar_cuenta» no se vota: no se abre ninguna votación"]
+    },
+    {
+      "nombre": "Un acuerdo, que se vota, termina sin votación",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "fin_sin_votacion": "2026-03-05T09:00:00Z"
+      },
+      "errores": ["el tipo de asunto «acuerdo» se vota: no puede terminar sin votación"]
+    },
+    {
+      "nombre": "Se da cuenta: M2 se opone antes del fin, y el asunto termina sin votación en vez de pasar a sesión",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "dar_cuenta", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "oposiciones": [{ "miembro": "M2", "fecha": "2026-03-04T10:00:00Z" }],
+        "fin_sin_votacion": "2026-03-05T09:00:00Z"
+      },
+      "errores": ["las oposiciones en plazo (1) llegan al mínimo (1): el procedimiento escrito no puede terminar sin votación"]
+    },
+    {
+      "nombre": "Se da cuenta: M2 se opone antes del fin y pasa a sesión",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "dar_cuenta", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "oposiciones": [{ "miembro": "M2", "fecha": "2026-03-04T10:00:00Z" }],
+        "fin": { "fecha": "2026-03-04T10:05:00Z", "efecto": "pasa_a_sesion" }
+      }
+    },
+    {
+      "nombre": "Se da cuenta: M2 se opone después del fin sin votación",
+      "reglas": "junta-de-prueba-a.yaml",
+      "procedimiento_escrito": {
+        "tipo_de_asunto": "dar_cuenta", "censo": "junta", "apertura": "2026-03-02T09:00:00Z",
+        "oposiciones": [{ "miembro": "M2", "fecha": "2026-03-05T10:00:00Z" }],
+        "fin_sin_votacion": "2026-03-05T09:00:00Z"
+      },
+      "errores": ["M2 se opone fuera de plazo"]
+    },
+    {
+      "nombre": "Se da cuenta en sesión: termina sin votación después de la hora convocada",
+      "reglas": "junta-de-prueba-a.yaml",
+      "sesion": {
+        "tipo_de_asunto": "dar_cuenta",
+        "convocatoria": {
+          "fecha": "2026-03-03T10:00:00Z", "cargo": "presidencia", "forma": "telematica",
+          "primera": "2026-03-06T18:00:00Z"
+        },
+        "asistencias": [{ "miembro": "M1", "fecha": "2026-03-06T18:00:00Z" }, { "miembro": "M2", "fecha": "2026-03-06T18:01:00Z" }],
+        "fin_sin_votacion": { "convocatoria": "primera", "fecha": "2026-03-06T18:20:00Z" }
+      }
+    },
+    {
+      "nombre": "Se da cuenta en sesión: termina sin votación antes de la hora convocada",
+      "reglas": "junta-de-prueba-a.yaml",
+      "sesion": {
+        "tipo_de_asunto": "dar_cuenta",
+        "convocatoria": {
+          "fecha": "2026-03-03T10:00:00Z", "cargo": "presidencia", "forma": "telematica",
+          "primera": "2026-03-06T18:00:00Z"
+        },
+        "fin_sin_votacion": { "convocatoria": "primera", "fecha": "2026-03-06T17:50:00Z" }
+      },
+      "errores": ["el asunto termina sin votación antes de la hora convocada"]
+    },
+    {
+      "nombre": "Se da cuenta en sesión: un asunto que no se vota se vota en la sesión",
+      "reglas": "junta-de-prueba-a.yaml",
+      "sesion": {
+        "tipo_de_asunto": "dar_cuenta",
+        "convocatoria": {
+          "fecha": "2026-03-03T10:00:00Z", "cargo": "presidencia", "forma": "telematica",
+          "primera": "2026-03-06T18:00:00Z"
+        },
+        "votaciones": [{ "convocatoria": "primera", "apertura": "2026-03-06T18:10:00Z" }]
+      },
+      "errores": ["el tipo de asunto «dar_cuenta» no se vota: no se abre ninguna votación"]
+    },
+    {
+      "nombre": "Un acuerdo, en sesión, termina sin votación",
+      "reglas": "junta-de-prueba-a.yaml",
+      "sesion": {
+        "tipo_de_asunto": "acuerdo",
+        "convocatoria": {
+          "fecha": "2026-03-03T10:00:00Z", "cargo": "presidencia", "forma": "telematica",
+          "primera": "2026-03-06T18:00:00Z"
+        },
+        "fin_sin_votacion": { "convocatoria": "primera", "fecha": "2026-03-06T18:20:00Z" }
+      },
+      "errores": ["el tipo de asunto «acuerdo» se vota: no puede terminar sin votación"]
     }
   ]
 }
