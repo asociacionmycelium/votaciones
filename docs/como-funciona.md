@@ -86,7 +86,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 
 **Falta:**
 - firmar desde la página la entrada y la salida de miembros del órgano ([#26](https://github.com/asociacionmycelium/votaciones/issues/26)). Hoy la instancia lo admite, pero la página todavía no lo prepara;
-- que la página tenga los botones de quien preside para abrir y cerrar la votación en una reunión. Hoy se hace por la API;
+- que la página tenga los botones de quien preside para convocar y para abrir y cerrar la votación en una reunión ([#31](https://github.com/asociacionmycelium/votaciones/issues/31)). Hoy se hace por la API;
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
 - los votos en papel o a mano alzada ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
@@ -104,4 +104,4 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 | Quien quiere el detalle técnico | [El registro](registro/README.md) y [el modelo de amenazas](modelo-de-amenazas.md). |
 | Quien pregunta por la legalidad | [El marco legal](marco-legal/README.md). No es asesoramiento jurídico. |
 
-**Las guías por papel se irán añadiendo.** En este repositorio van las de cada papel genérico (quien preside, quien levanta el acta, quien da fe, quien vota). Las que usan el nombre de los cargos de una organización concreta van con la configuración de su instancia, porque cada organización llama a sus cargos a su manera.
+**Las guías por papel se irán añadiendo** ([#32](https://github.com/asociacionmycelium/votaciones/issues/32)). En este repositorio van las de cada papel genérico (quien preside, quien levanta el acta, quien da fe, quien vota). Las que usan el nombre de los cargos de una organización concreta van con la configuración de su instancia, porque cada organización llama a sus cargos a su manera.
