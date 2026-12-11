@@ -195,7 +195,7 @@ async fn el_organo_da_la_instancia_y_las_reglas_de_la_apertura() {
     );
     assert_eq!(
         cuerpo["reglas"]["acta"],
-        json!({ "levanta": "secretaria", "visa": "presidencia" })
+        json!({ "levanta": "secretaria", "visa": "presidencia", "lectores": [] })
     );
     assert_eq!(
         cuerpo["reglas"]["convocatoria"],

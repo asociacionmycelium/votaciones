@@ -413,6 +413,7 @@ conservacion:
   deliberacion: P26W
   actos: sin_limite
   capa: sin_limite
+  libro_de_actas: sin_limite
 sellado: ninguno
 interfaz:
   firmar: ${yaml(join(raiz, "target/interfaz/firmar.html"))}

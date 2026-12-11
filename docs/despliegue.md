@@ -85,7 +85,8 @@ Quien termina el TLS ve todo el tráfico, también qué acto firma cada seudóni
 
 ## Las copias de seguridad
 
-- Los plazos de `conservacion` se aplican una vez por hora, solo en los asuntos cerrados (D39). El de `capa` tiene que cubrir lo que la organización conserve su libro de actas: con el contenido de la entrada del acta borrado, el acta ya no se puede cotejar con el registro, y el verificador solo avisa de ello.
+- Los plazos de `conservacion` se aplican una vez por hora, solo en los asuntos cerrados (D39). El libro de actas tiene su propio plazo, `libro_de_actas`, que cuenta desde que se visa cada acta (D47): borrar los asuntos no lo toca. Desde v0.6.0 es obligatorio: una configuración sin él no arranca.
+- El libro de actas de cada órgano se lee en `/v1/organos/<órgano>/libro` (JSON) y `/v1/organos/<órgano>/libro.html`. Lo leen quien opera, los miembros del órgano y los de los órganos de `acta.lectores` en sus reglas, si están constituidos en la instancia.
 - Los dos ficheros de SQLite se copian juntos: las cabeceras y los contenidos van en un solo commit (D24). Las copias de los contenidos tienen que caducar con su plazo de conservación (D19), o el borrado no es real.
 - La clave se guarda aparte, como secreto, nunca con las bases de datos (K3).
 

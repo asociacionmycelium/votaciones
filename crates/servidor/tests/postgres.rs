@@ -85,6 +85,10 @@ con_postgres!(borrado_por_plazos, |a| comun::extremo::borrado_por_plazos(a));
 con_postgres!(borrado_por_plazos_cerrado, |a| {
     comun::extremo::borrado_por_plazos_cerrado(a)
 });
+con_postgres!(libro_de_actas, |a| comun::extremo::libro_de_actas(a));
+con_postgres!(libro_de_actas_con_plazo_corto, |a| {
+    comun::extremo::libro_de_actas_con_plazo_corto(a)
+});
 con_postgres!(constitucion_asincrona, |a| comun::extremo::constitucion_asincrona(a));
 con_postgres!(altas_y_bajas_de_credenciales, |a| {
     comun::extremo::altas_y_bajas_de_credenciales(a)

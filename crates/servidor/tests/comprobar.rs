@@ -53,6 +53,7 @@ conservacion:
   deliberacion: P26W
   actos: sin_limite
   capa: sin_limite
+  libro_de_actas: sin_limite
 sellado: ninguno
 organos:
 {lista}",

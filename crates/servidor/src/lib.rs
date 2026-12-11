@@ -19,6 +19,7 @@ pub mod capa;
 pub mod clave;
 pub mod config;
 pub mod interfaz;
+pub mod libro;
 pub mod registro_organo;
 pub mod sellador;
 pub mod sesion;

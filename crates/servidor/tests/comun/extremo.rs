@@ -451,10 +451,15 @@ pub async fn dar_cuenta_pasa_a_sesion<A: Almacen + 'static>(almacen: A) {
 /// abierto no se toca.
 pub async fn borrado_por_plazos<A: Almacen + 'static>(almacen: A) {
     let mut config = config();
-    let plazos = [("deliberacion", "P1D"), ("actos", "P1D"), ("capa", "P1D")]
-        .into_iter()
-        .map(|(a, b)| (a.to_string(), b.to_string()))
-        .collect();
+    let plazos = [
+        ("deliberacion", "P1D"),
+        ("actos", "P1D"),
+        ("capa", "P1D"),
+        ("libro_de_actas", "sin_limite"),
+    ]
+    .into_iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
     config.conservacion = Conservacion::desde(&plazos).unwrap();
     let p = Prueba::con_config(almacen, config);
     let (codigo, cuerpo) = p.abrir().await;
@@ -470,10 +475,15 @@ pub async fn borrado_por_plazos<A: Almacen + 'static>(almacen: A) {
 /// lo borrado.
 pub async fn borrado_por_plazos_cerrado<A: Almacen + 'static>(almacen: A) {
     let mut config = config();
-    let plazos = [("deliberacion", "P1D"), ("actos", "P1D"), ("capa", "P1D")]
-        .into_iter()
-        .map(|(a, b)| (a.to_string(), b.to_string()))
-        .collect();
+    let plazos = [
+        ("deliberacion", "P1D"),
+        ("actos", "P1D"),
+        ("capa", "P1D"),
+        ("libro_de_actas", "sin_limite"),
+    ]
+    .into_iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
     config.conservacion = Conservacion::desde(&plazos).unwrap();
     let p = Prueba::con_config(almacen, config);
     let (_, acta) = procedimiento_escrito(&p).await;
@@ -718,6 +728,213 @@ pub async fn procedimiento_escrito<A: Almacen + 'static, S: Sellador + 'static>(
     // La tarea de avance encuentra el asunto.
     assert_eq!(p.estado.almacen.asuntos(ORGANO).await.unwrap(), [ASUNTO]);
     (exp, acta)
+}
+
+/// El libro de actas (R15, R16, D47). El acta visada entra en el libro de su
+/// órgano con sus pruebas. Lo leen quien opera, los miembros del órgano y los
+/// de un órgano lector constituido; el borrador de ese órgano no da permiso.
+/// Borrado el asunto por sus plazos, el acta se sigue sirviendo desde el
+/// libro, hasta que vence el plazo del libro.
+pub async fn libro_de_actas<A: Almacen + 'static>(almacen: A) {
+    const ASAMBLEA: &str = "asamblea_de_prueba";
+    let mut config = config();
+    for o in &mut config.organos {
+        if o.id == ORGANO {
+            o.reglas.acta.lectores = vec![ASAMBLEA.into()];
+        }
+    }
+    let plazos = [
+        ("deliberacion", "P1D"),
+        ("actos", "P1D"),
+        ("capa", "P1D"),
+        ("libro_de_actas", "P52W"),
+    ]
+    .into_iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
+    config.conservacion = Conservacion::desde(&plazos).unwrap();
+    let p = Prueba::con_config(almacen, config);
+    let ruta_libro = format!("/v1/organos/{ORGANO}/libro");
+
+    // Antes de ningún acta, el libro está vacío.
+    let (codigo, libro) = p.al_organo("GET", "libro", None).await;
+    assert_eq!(codigo, StatusCode::OK, "{libro}");
+    assert_eq!(
+        libro,
+        json!({ "formato": "votaciones/v1/libro", "organo": ORGANO, "actas": [] })
+    );
+
+    let (exp, acta) = procedimiento_escrito(&p).await;
+    let (codigo, libro) = p.al_organo("GET", "libro", None).await;
+    assert_eq!(codigo, StatusCode::OK, "{libro}");
+    let actas = libro["actas"].as_array().unwrap();
+    assert_eq!(actas.len(), 1, "{libro}");
+    let a = &actas[0];
+    assert_eq!(a["asunto"], ASUNTO);
+    assert_eq!(a["tipo_de_asunto"], "acuerdo");
+    assert!(a["titulo"].is_string());
+    assert_eq!(a["acta"].as_str().unwrap().as_bytes(), acta.as_slice());
+    // Su SHA-256 es el de la entrada `acta`, y la entrada va tal cual.
+    let entrada_acta = exp["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rfind(|e| e["cabecera"]["tipo"] == "acta")
+        .unwrap();
+    assert_eq!(a["sha256_acta"], entrada_acta["contenido"]["sha256_acta"]);
+    assert_eq!(a["sha256_acta"], sha256_hex(&acta));
+    assert_eq!(&a["entradas"][0], entrada_acta);
+    let tipos: Vec<&str> = a["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["cabecera"]["tipo"].as_str().unwrap())
+        .collect();
+    assert_eq!(tipos, ["acta", "firma_acta", "firma_acta"]);
+    assert_eq!(fases(a), ["cierre", "acta_visada"]);
+    assert_eq!(a["fecha"], a["sellos"][1]["fecha"]);
+
+    // Un miembro del órgano lo lee; sin sesión, no.
+    let (codigo, _) = p.al_organo_como("M3", "GET", "libro", None).await;
+    assert_eq!(codigo, StatusCode::OK);
+    let (codigo, _, _) = p.pedir_con(None, None, "GET", &ruta_libro, None).await;
+    assert_eq!(codigo, StatusCode::UNAUTHORIZED);
+
+    // La asamblea, lectora: con su borrador, A1 entra pero no lee el libro;
+    // con la asamblea constituida, sí.
+    let a1 = Arc::new(Passkey::nueva());
+    p.usar_passkey("A1", Arc::clone(&a1));
+    let (codigo, info) = p
+        .enviar(Some(OPERADOR), "GET", &format!("/v1/organos/{ASAMBLEA}"), None)
+        .await;
+    assert_eq!(codigo, StatusCode::OK, "{info}");
+    let constitucion = json!({
+        "formato": "votaciones/v1/acto",
+        "organo": ASAMBLEA, "asunto": null, "tipo": "constitucion",
+        "fecha": p.fecha(),
+        "instancia": info["instancia"],
+        "composicion": [{ "miembro": "A1", "cargo": "secretaria", "voto": true, "credenciales": [a1.credencial()] }],
+        "clave_instancia": info["clave_instancia"],
+    });
+    let ruta_asamblea = format!("/v1/organos/{ASAMBLEA}/constitucion");
+    let (codigo, cuerpo) = p
+        .enviar(
+            Some(OPERADOR),
+            "POST",
+            &ruta_asamblea,
+            Some(&json!({ "acto": constitucion })),
+        )
+        .await;
+    assert_eq!(codigo, StatusCode::OK, "{cuerpo}");
+    let (codigo, _) = p.enviar(Some("A1"), "GET", &ruta_libro, None).await;
+    assert_eq!(
+        codigo,
+        StatusCode::FORBIDDEN,
+        "el borrador de la asamblea no da permiso"
+    );
+    let instancia = &p.config.instancia;
+    let firma = a1.firmar(&constitucion, &instancia.origen, &instancia.rp_id);
+    let (codigo, cuerpo) = p
+        .enviar(
+            Some("A1"),
+            "POST",
+            &format!("{ruta_asamblea}/firmas"),
+            Some(&json!({ "miembro": "A1", "firma": firma })),
+        )
+        .await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    let (codigo, desde_la_asamblea) = p.enviar(Some("A1"), "GET", &ruta_libro, None).await;
+    assert_eq!(codigo, StatusCode::OK, "{desde_la_asamblea}");
+    assert_eq!(desde_la_asamblea, libro);
+    // Pero A1 no lee el asunto: el libro no abre el registro.
+    let (codigo, _) = p
+        .enviar(
+            Some("A1"),
+            "GET",
+            &format!("/v1/organos/{ORGANO}/asuntos/{ASUNTO}/exportacion"),
+            None,
+        )
+        .await;
+    assert_eq!(codigo, StatusCode::FORBIDDEN);
+
+    // El libro en HTML: sin scripts ni conexiones, con el acta escapada.
+    let cookie = p.entrar(OPERADOR).await.unwrap();
+    let (codigo, cabeceras, cuerpo) = p
+        .pedir_con_cabeceras(
+            axum::http::Request::get(format!("{ruta_libro}.html"))
+                .header(
+                    axum::http::header::COOKIE,
+                    format!("{}={cookie}", votaciones_servidor::sesion::COOKIE),
+                )
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(codigo, StatusCode::OK);
+    assert_eq!(cabeceras["content-type"], "text/html; charset=utf-8");
+    let csp = cabeceras["content-security-policy"].to_str().unwrap();
+    assert!(csp.starts_with("default-src 'none'; style-src 'sha256-"), "{csp}");
+    let html = String::from_utf8(cuerpo).unwrap();
+    assert!(html.contains(a["sha256_acta"].as_str().unwrap()));
+    assert!(!html.contains("<script"));
+    let html_raro = votaciones_servidor::libro::html(&json!({
+        "organo": ORGANO,
+        "actas": [{ "asunto": "<b>A</b>", "titulo": "\"x\" & 'y'", "acta": "<script>alert(1)</script>" }],
+    }));
+    assert!(html_raro.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert!(html_raro.contains("&lt;b&gt;A&lt;/b&gt;: &quot;x&quot; &amp; &#39;y&#39;"));
+    assert!(!html_raro.contains("<script>") && !html_raro.contains("<b>"));
+
+    // Borrado el contenido del asunto, el acta sale del libro, cotejada con
+    // la cabecera de su entrada.
+    p.a_las(60 * DIA);
+    let entradas = exp["entradas"].as_array().unwrap().len();
+    assert_eq!(borrar_vencidos(&p.estado).await, entradas - 1);
+    assert!(p.exportacion().await["entradas"][9]["contenido"].is_null());
+    assert_eq!(p.avanzar().await, 0, "el acta ya está en el libro");
+    let (codigo, desde_el_libro) = p.acta().await;
+    assert_eq!(codigo, StatusCode::OK);
+    assert_eq!(desde_el_libro, acta);
+    let (_, sigue) = p.al_organo("GET", "libro", None).await;
+    assert_eq!(sigue, libro);
+
+    // Vencido el plazo del libro, el acta sale de él y no vuelve.
+    p.a_las(60 * DIA + 52 * 7 * DIA);
+    assert_eq!(borrar_vencidos(&p.estado).await, 1);
+    assert_eq!(p.avanzar().await, 0);
+    let (_, vacio) = p.al_organo("GET", "libro", None).await;
+    assert_eq!(vacio["actas"], json!([]));
+    let (codigo, _) = p.acta().await;
+    assert_eq!(codigo, StatusCode::NOT_FOUND);
+}
+
+/// Con el plazo del libro más corto que el del asunto, el acta sale del libro
+/// a su plazo y la capa no la vuelve a meter, aunque el asunto la conserve.
+pub async fn libro_de_actas_con_plazo_corto<A: Almacen + 'static>(almacen: A) {
+    let mut config = config();
+    let plazos = [
+        ("deliberacion", "sin_limite"),
+        ("actos", "sin_limite"),
+        ("capa", "sin_limite"),
+        ("libro_de_actas", "P1D"),
+    ]
+    .into_iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
+    config.conservacion = Conservacion::desde(&plazos).unwrap();
+    let p = Prueba::con_config(almacen, config);
+    let (_, acta) = procedimiento_escrito(&p).await;
+    let (_, libro) = p.al_organo("GET", "libro", None).await;
+    assert_eq!(libro["actas"].as_array().unwrap().len(), 1);
+    p.a_las(60 * DIA);
+    assert_eq!(borrar_vencidos(&p.estado).await, 1);
+    assert_eq!(p.avanzar().await, 0, "el acta vencida no vuelve al libro");
+    let (_, libro) = p.al_organo("GET", "libro", None).await;
+    assert_eq!(libro["actas"], json!([]));
+    // El asunto conserva su acta: se sigue sirviendo desde el registro.
+    let (codigo, del_registro) = p.acta().await;
+    assert_eq!(codigo, StatusCode::OK);
+    assert_eq!(del_registro, acta);
 }
 
 /// Un empate manda repetir: la capa cierra la ronda 1 y abre la 2 con el

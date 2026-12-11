@@ -32,6 +32,7 @@ fn el_ejemplo_carga() {
         Plazo::Segundos(26 * 7 * 86_400)
     );
     assert_eq!(config.conservacion.plazo(Categoria::Actos), Plazo::SinLimite);
+    assert_eq!(config.conservacion.plazo(Categoria::LibroDeActas), Plazo::SinLimite);
     let Almacenamiento::Sqlite { registro, contenidos } = &config.almacenamiento else {
         panic!("{:?}", config.almacenamiento);
     };
@@ -157,8 +158,15 @@ fn postgres_con_la_url_en_una_variable() {
 fn la_conservacion_no_tiene_valor_por_defecto() {
     let sin_capa = ejemplo().replace("  capa: sin_limite\n", "");
     assert!(error(&sin_capa).contains("falta «capa»"), "{}", error(&sin_capa));
+    // El libro de actas tiene su propio plazo, también sin valor por defecto (D47).
+    let sin_libro = ejemplo().replace("  libro_de_actas: sin_limite\n", "");
+    assert!(
+        error(&sin_libro).contains("falta «libro_de_actas»"),
+        "{}",
+        error(&sin_libro)
+    );
     let sin_nada = ejemplo().replace(
-        "conservacion:\n  deliberacion: P26W\n  actos: sin_limite\n  capa: sin_limite\n",
+        "conservacion:\n  deliberacion: P26W\n  actos: sin_limite\n  capa: sin_limite\n  libro_de_actas: sin_limite\n",
         "",
     );
     assert!(error(&sin_nada).contains("conservacion"), "{}", error(&sin_nada));

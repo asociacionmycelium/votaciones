@@ -18,7 +18,14 @@
 //!   capa, y la pide quien opera la instancia.
 //! - `GET /v1/organos/{organo}/asuntos/{asunto}/acta`: el borrador del acta
 //!   que está en el registro, en texto. Es el que firman quien la levanta y
-//!   quien la visa.
+//!   quien la visa. Si el contenido del asunto ya está borrado por sus plazos,
+//!   da la copia del libro de actas, si la hay (D47).
+//!
+//! - `GET /v1/organos/{organo}/libro`: el libro de actas del órgano en JSON
+//!   (R15, R16, D47), cada acta visada con su texto, sus pruebas y sus sellos.
+//!   `GET /v1/organos/{organo}/libro.html`: el mismo libro en una página sin
+//!   scripts ni conexiones. Los leen quien opera, los miembros del órgano y
+//!   los de los órganos de `acta.lectores` en sus reglas.
 //!
 //! - `POST /v1/organos/{organo}/asuntos/{asunto}/sesion/votacion`: abre la
 //!   votación en sesión, `{"convocatoria": "primera" | "segunda"}` (D27). La
@@ -55,8 +62,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
 use crate::sesion::{
-    self, Quien, Sesiones, exigir_convocante, exigir_lector_del_asunto, exigir_lector_del_organo, exigir_miembro,
-    exigir_miembro_del_asunto, exigir_operador,
+    self, Quien, Sesiones, exigir_convocante, exigir_lector_del_asunto, exigir_lector_del_libro,
+    exigir_lector_del_organo, exigir_miembro, exigir_miembro_del_asunto, exigir_operador,
 };
 use axum::{Json, extract::FromRequest};
 use serde_json::{Value, json};
@@ -67,6 +74,7 @@ use crate::almacen::{self, Almacen, Error, fecha_de, nonce_nuevo};
 use crate::capa::{abrir_votacion_en_sesion, acta_del_registro, avanzar, cerrar_votacion_en_sesion, proponer_version};
 use crate::clave::{ClaveInstancia, Claves};
 use crate::config::Config;
+use crate::libro;
 use crate::registro_organo;
 use crate::sellador::{Sellador, SinPrueba};
 use votaciones_registro::formato::sha256_hex;
@@ -164,6 +172,8 @@ pub fn rutas<A: Almacen + 'static, S: Sellador + 'static>(estado: Arc<Estado<A, 
             post(propuesta::<A, S>),
         )
         .route("/v1/organos/{organo}/asuntos/{asunto}/acta", get(acta::<A, S>))
+        .route("/v1/organos/{organo}/libro", get(libro_json::<A, S>))
+        .route("/v1/organos/{organo}/libro.html", get(libro_html::<A, S>))
         .route(
             "/v1/organos/{organo}/asuntos/{asunto}/sesion/votacion",
             post(sesion_votacion::<A, S>),
@@ -648,6 +658,8 @@ async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
             "acta": {
                 "levanta": reglas.acta.levanta.cargo,
                 "visa": reglas.acta.visa.as_ref().map(|v| &v.cargo),
+                // Los órganos cuyos miembros también leen el libro (D47).
+                "lectores": reglas.acta.lectores,
             },
             // La convocatoria de una sesión (R2): la página que firma la arma
             // para quien convoca. Solo los cargos: otro órgano o una petición
@@ -709,14 +721,104 @@ async fn acta<A: Almacen + 'static, S: Sellador + 'static>(
         .and_then(|e| e.pointer("/contenido/sha256_acta"))
         .and_then(Value::as_str)
         .map(str::to_string);
+    let texto_plano = |t: String| ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], t).into_response();
     let Some(sha) = en_el_registro else {
-        return error(StatusCode::NOT_FOUND, "no existe: el acta del asunto");
+        // El contenido de la entrada `acta` está borrado, o no hay acta: la
+        // copia del libro, si la hay, cotejada con la cabecera (D47).
+        return match del_libro(&estado.almacen, &organo, &asunto, &exportacion).await {
+            Ok(Some(texto)) => texto_plano(texto),
+            Ok(None) => error(StatusCode::NOT_FOUND, "no existe: el acta del asunto"),
+            Err(r) => rechazo(&r),
+        };
     };
     match acta_del_registro(&exportacion, &estado.config, &organo) {
-        Ok(texto) if sha256_hex(texto.as_bytes()) == sha => {
-            ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], texto).into_response()
-        }
+        Ok(texto) if sha256_hex(texto.as_bytes()) == sha => texto_plano(texto),
         Ok(_) => interno("el acta generada no es la del registro"),
+        Err(r) => rechazo(&r),
+    }
+}
+
+/// El texto del acta de un asunto en el libro de actas, si su entrada `acta`
+/// es la que está en la cadena: el compromiso de su contenido es el de la
+/// cabecera, y el SHA-256 del texto es el de su contenido.
+async fn del_libro<A: Almacen>(
+    almacen: &A,
+    organo: &str,
+    asunto: &str,
+    exportacion: &Value,
+) -> Result<Option<String>, Rechazo> {
+    let Some(copia) = almacen.en_el_libro(organo, asunto).await? else {
+        return Ok(None);
+    };
+    let entrada = copia.pointer("/entradas/0");
+    let n = entrada
+        .and_then(|e| e.pointer("/cabecera/n"))
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok());
+    let en_la_cadena = n.and_then(|n| exportacion.pointer(&format!("/entradas/{n}/cabecera")));
+    let (Some(entrada), Some(cabecera)) = (entrada, en_la_cadena) else {
+        return Err(Rechazo::Almacen(Error::Cadena(
+            "el acta del libro no está en la cadena del asunto".into(),
+        )));
+    };
+    let compromiso = match (entrada.get("contenido"), entrada.get("nonce").and_then(Value::as_str)) {
+        (Some(c), Some(nonce)) => almacen::nonce_de_texto(nonce)
+            .and_then(|nonce| votaciones_registro::formato::compromiso_contenido(&nonce, c).ok()),
+        _ => None,
+    };
+    let texto = copia.get("acta").and_then(Value::as_str).unwrap_or_default();
+    let sha = entrada.pointer("/contenido/sha256_acta").and_then(Value::as_str);
+    if entrada.get("cabecera") != Some(cabecera)
+        || compromiso.as_ref()
+            != cabecera
+                .get("contenido")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .as_ref()
+        || sha != Some(sha256_hex(texto.as_bytes()).as_str())
+    {
+        return Err(Rechazo::Almacen(Error::Cadena(
+            "el acta del libro no es la de la cadena del asunto".into(),
+        )));
+    }
+    Ok(Some(texto.to_string()))
+}
+
+async fn libro_json<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    Path(organo): Path<String>,
+    quien: Quien,
+) -> Response {
+    if let Err(r) = exigir_lector_del_libro(&estado, quien, &organo).await {
+        return r;
+    }
+    match libro::libro(&estado.almacen, &organo).await {
+        Ok(v) => Json(v).into_response(),
+        Err(r) => rechazo(&r),
+    }
+}
+
+async fn libro_html<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    Path(organo): Path<String>,
+    quien: Quien,
+) -> Response {
+    if let Err(r) = exigir_lector_del_libro(&estado, quien, &organo).await {
+        return r;
+    }
+    match libro::libro(&estado.almacen, &organo).await {
+        Ok(v) => (
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
+                (header::CONTENT_SECURITY_POLICY, libro::csp_html()),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!("inline; filename=\"libro-de-actas-{organo}.html\""),
+                ),
+            ],
+            libro::html(&v),
+        )
+            .into_response(),
         Err(r) => rechazo(&r),
     }
 }

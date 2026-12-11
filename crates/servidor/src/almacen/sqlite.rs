@@ -16,8 +16,8 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 
 use super::{
-    Almacen, ConContenido, Error, ReglasExportadas, Resultado, asunto_de_clave, base, clave_asunto, clave_sello,
-    comprobar_hecha, json_guardado, montar_exportacion, nonce_hex, nueva_cabecera,
+    Almacen, ConContenido, EnElLibro, Error, ReglasExportadas, Resultado, asunto_de_clave, base, clave_asunto,
+    clave_sello, comprobar_hecha, json_guardado, montar_exportacion, nonce_hex, nueva_cabecera,
 };
 
 const ESQUEMA: &str = "
@@ -65,6 +65,13 @@ CREATE TABLE IF NOT EXISTS contenidos.contenidos (
 CREATE TABLE IF NOT EXISTS contenidos.borradores (
     organo TEXT NOT NULL PRIMARY KEY,
     borrador TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS contenidos.libro (
+    organo TEXT NOT NULL,
+    asunto TEXT NOT NULL,
+    fecha TEXT NOT NULL,
+    acta TEXT NOT NULL,
+    PRIMARY KEY (organo, asunto)
 ) STRICT;
 ";
 
@@ -477,6 +484,91 @@ impl Almacen for Sqlite {
             c.execute("DELETE FROM contenidos.borradores WHERE organo = ?1", params![organo])
                 .map_err(base)?;
             Ok(())
+        })
+        .await
+    }
+
+    async fn guardar_en_el_libro(&self, organo: &str, asunto: &str, fecha: &str, acta: &Value) -> Resultado<bool> {
+        let (organo, asunto, fecha, texto) = (
+            organo.to_string(),
+            asunto.to_string(),
+            fecha.to_string(),
+            acta.to_string(),
+        );
+        self.con(move |c| {
+            let guardadas = c
+                .execute(
+                    "INSERT INTO contenidos.libro (organo, asunto, fecha, acta) VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT (organo, asunto) DO NOTHING",
+                    params![organo, asunto, fecha, texto],
+                )
+                .map_err(base)?;
+            Ok(guardadas > 0)
+        })
+        .await
+    }
+
+    async fn libro(&self, organo: &str) -> Resultado<Vec<Value>> {
+        let organo = organo.to_string();
+        self.con(move |c| {
+            let mut st = c
+                .prepare("SELECT acta FROM contenidos.libro WHERE organo = ?1 ORDER BY fecha, asunto")
+                .map_err(base)?;
+            let textos = st
+                .query_map(params![organo], |f| f.get::<_, String>(0))
+                .map_err(base)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(base)?;
+            textos.iter().map(|t| json_guardado(t)).collect()
+        })
+        .await
+    }
+
+    async fn en_el_libro(&self, organo: &str, asunto: &str) -> Resultado<Option<Value>> {
+        let (organo, asunto) = (organo.to_string(), asunto.to_string());
+        self.con(move |c| {
+            let texto: Option<String> = c
+                .query_row(
+                    "SELECT acta FROM contenidos.libro WHERE organo = ?1 AND asunto = ?2",
+                    params![organo, asunto],
+                    |f| f.get(0),
+                )
+                .optional()
+                .map_err(base)?;
+            texto.as_deref().map(json_guardado).transpose()
+        })
+        .await
+    }
+
+    async fn indice_del_libro(&self) -> Resultado<Vec<EnElLibro>> {
+        self.con(|c| {
+            let mut st = c
+                .prepare("SELECT organo, asunto, fecha FROM contenidos.libro ORDER BY organo, fecha, asunto")
+                .map_err(base)?;
+            st.query_map([], |f| {
+                Ok(EnElLibro {
+                    organo: f.get(0)?,
+                    asunto: f.get(1)?,
+                    fecha: f.get(2)?,
+                })
+            })
+            .map_err(base)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(base)
+        })
+        .await
+    }
+
+    async fn borrar_del_libro(&self, organo: &str, asunto: &str) -> Resultado<bool> {
+        let (organo, asunto) = (organo.to_string(), asunto.to_string());
+        self.con(move |c| {
+            let borradas = c
+                .execute(
+                    "DELETE FROM contenidos.libro WHERE organo = ?1 AND asunto = ?2",
+                    params![organo, asunto],
+                )
+                .map_err(base)?;
+            Ok(borradas > 0)
         })
         .await
     }

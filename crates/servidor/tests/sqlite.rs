@@ -177,6 +177,18 @@ async fn borrado_por_plazos_cerrado() {
 }
 
 #[tokio::test]
+async fn libro_de_actas() {
+    let dir = Directorio::nuevo();
+    comun::extremo::libro_de_actas(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn libro_de_actas_con_plazo_corto() {
+    let dir = Directorio::nuevo();
+    comun::extremo::libro_de_actas_con_plazo_corto(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn empate_repite_la_votacion() {
     let dir = Directorio::nuevo();
     comun::extremo::empate_repite_la_votacion(dir.sqlite()).await;

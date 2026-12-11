@@ -19,7 +19,7 @@ use tokio::sync::Mutex;
 use tokio_postgres::{Client, NoTls, Transaction};
 
 use super::{
-    Almacen, ConContenido, Error, ReglasExportadas, Resultado, asunto_de_clave, clave_asunto, clave_sello,
+    Almacen, ConContenido, EnElLibro, Error, ReglasExportadas, Resultado, asunto_de_clave, clave_asunto, clave_sello,
     comprobar_hecha, json_guardado, montar_exportacion, nonce_hex, nueva_cabecera,
 };
 
@@ -121,6 +121,13 @@ CREATE TABLE IF NOT EXISTS {c}.contenidos (
 CREATE TABLE IF NOT EXISTS {c}.borradores (
     organo TEXT NOT NULL PRIMARY KEY,
     borrador TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS {c}.libro (
+    organo TEXT NOT NULL,
+    asunto TEXT NOT NULL,
+    fecha TEXT NOT NULL,
+    acta TEXT NOT NULL,
+    PRIMARY KEY (organo, asunto)
 );
 "
         );
@@ -483,5 +490,93 @@ impl Almacen for Postgres {
             .await
             .map_err(pg)?;
         Ok(())
+    }
+
+    async fn guardar_en_el_libro(&self, organo: &str, asunto: &str, fecha: &str, acta: &Value) -> Resultado<bool> {
+        let texto = acta.to_string();
+        let guardadas = self
+            .cliente
+            .lock()
+            .await
+            .execute(
+                &format!(
+                    "INSERT INTO {}.libro (organo, asunto, fecha, acta) VALUES ($1, $2, $3, $4)
+                     ON CONFLICT (organo, asunto) DO NOTHING",
+                    self.c
+                ),
+                &[&organo, &asunto, &fecha, &texto],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(guardadas > 0)
+    }
+
+    async fn libro(&self, organo: &str) -> Resultado<Vec<Value>> {
+        let filas = self
+            .cliente
+            .lock()
+            .await
+            .query(
+                &format!(
+                    "SELECT acta FROM {}.libro WHERE organo = $1 ORDER BY fecha, asunto",
+                    self.c
+                ),
+                &[&organo],
+            )
+            .await
+            .map_err(pg)?;
+        filas.iter().map(|f| json_guardado(&f.get::<_, String>(0))).collect()
+    }
+
+    async fn en_el_libro(&self, organo: &str, asunto: &str) -> Resultado<Option<Value>> {
+        let fila = self
+            .cliente
+            .lock()
+            .await
+            .query_opt(
+                &format!("SELECT acta FROM {}.libro WHERE organo = $1 AND asunto = $2", self.c),
+                &[&organo, &asunto],
+            )
+            .await
+            .map_err(pg)?;
+        fila.map(|f| json_guardado(&f.get::<_, String>(0))).transpose()
+    }
+
+    async fn indice_del_libro(&self) -> Resultado<Vec<EnElLibro>> {
+        let filas = self
+            .cliente
+            .lock()
+            .await
+            .query(
+                &format!(
+                    "SELECT organo, asunto, fecha FROM {}.libro ORDER BY organo, fecha, asunto",
+                    self.c
+                ),
+                &[],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(filas
+            .iter()
+            .map(|f| EnElLibro {
+                organo: f.get(0),
+                asunto: f.get(1),
+                fecha: f.get(2),
+            })
+            .collect())
+    }
+
+    async fn borrar_del_libro(&self, organo: &str, asunto: &str) -> Resultado<bool> {
+        let borradas = self
+            .cliente
+            .lock()
+            .await
+            .execute(
+                &format!("DELETE FROM {}.libro WHERE organo = $1 AND asunto = $2", self.c),
+                &[&organo, &asunto],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(borradas > 0)
     }
 }

@@ -75,6 +75,17 @@ pub struct ConContenido {
     pub fecha: String,
 }
 
+/// Un acta del libro de actas, para el borrado por plazos (D47).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnElLibro {
+    /// El órgano del libro.
+    pub organo: String,
+    /// El asunto del acta.
+    pub asunto: String,
+    /// La fecha del sello `acta_visada`.
+    pub fecha: String,
+}
+
 /// La interfaz del almacenamiento. Cada operación es atómica.
 pub trait Almacen: Send + Sync {
     /// Crea una cadena vacía. Un asunto lleva sus reglas; el registro de un
@@ -146,6 +157,32 @@ pub trait Almacen: Send + Sync {
 
     /// Borra el borrador de la constitución del órgano, si lo hay.
     fn borrar_borrador(&self, organo: &str) -> impl Future<Output = Resultado<()>> + Send;
+
+    /// Guarda en el libro de actas del órgano el acta visada de un asunto,
+    /// con sus pruebas, tal como sale en el libro (D47). `fecha` es la del
+    /// sello `acta_visada`, desde la que cuenta su plazo. Va con los
+    /// contenidos. Si el asunto ya tiene su acta en el libro, no la cambia.
+    /// Devuelve si la ha guardado.
+    fn guardar_en_el_libro(
+        &self,
+        organo: &str,
+        asunto: &str,
+        fecha: &str,
+        acta: &Value,
+    ) -> impl Future<Output = Resultado<bool>> + Send;
+
+    /// El libro de actas de un órgano, por fecha y asunto.
+    fn libro(&self, organo: &str) -> impl Future<Output = Resultado<Vec<Value>>> + Send;
+
+    /// El acta de un asunto en el libro de actas, si está.
+    fn en_el_libro(&self, organo: &str, asunto: &str) -> impl Future<Output = Resultado<Option<Value>>> + Send;
+
+    /// Lo que hay en los libros de actas de la instancia: órgano, asunto y
+    /// fecha de cada acta. Lo mira el borrado por plazos.
+    fn indice_del_libro(&self) -> impl Future<Output = Resultado<Vec<EnElLibro>>> + Send;
+
+    /// Borra un acta del libro de actas (R17, D47). Devuelve si estaba.
+    fn borrar_del_libro(&self, organo: &str, asunto: &str) -> impl Future<Output = Resultado<bool>> + Send;
 }
 
 /// Un almacenamiento compartido es un almacenamiento: así la API y otras
@@ -220,6 +257,32 @@ impl<A: Almacen> Almacen for std::sync::Arc<A> {
 
     fn borrar_borrador(&self, organo: &str) -> impl Future<Output = Resultado<()>> + Send {
         (**self).borrar_borrador(organo)
+    }
+
+    fn guardar_en_el_libro(
+        &self,
+        organo: &str,
+        asunto: &str,
+        fecha: &str,
+        acta: &Value,
+    ) -> impl Future<Output = Resultado<bool>> + Send {
+        (**self).guardar_en_el_libro(organo, asunto, fecha, acta)
+    }
+
+    fn libro(&self, organo: &str) -> impl Future<Output = Resultado<Vec<Value>>> + Send {
+        (**self).libro(organo)
+    }
+
+    fn en_el_libro(&self, organo: &str, asunto: &str) -> impl Future<Output = Resultado<Option<Value>>> + Send {
+        (**self).en_el_libro(organo, asunto)
+    }
+
+    fn indice_del_libro(&self) -> impl Future<Output = Resultado<Vec<EnElLibro>>> + Send {
+        (**self).indice_del_libro()
+    }
+
+    fn borrar_del_libro(&self, organo: &str, asunto: &str) -> impl Future<Output = Resultado<bool>> + Send {
+        (**self).borrar_del_libro(organo, asunto)
     }
 }
 
@@ -319,12 +382,15 @@ pub async fn importar<A: Almacen>(almacen: &A, exportacion: &Value) -> Resultado
 }
 
 /// Borra el contenido de las entradas cuyo plazo de conservación ha vencido
-/// en `ahora` (segundos desde 1970). Devuelve cuántas ha borrado.
+/// en `ahora` (segundos desde 1970), y las actas del libro de actas cuyo plazo
+/// ha vencido (D47). Devuelve cuántas cosas ha borrado.
 ///
 /// Solo toca los asuntos de `cerrados`, cada uno con su órgano (D39): el
 /// contenido de un asunto abierto lo necesita la capa, y el del registro del
 /// órgano, la composición vigente. Nunca borra en el registro del órgano ni
-/// la apertura de un asunto, sin la que el asunto no se puede verificar.
+/// la apertura de un asunto, sin la que el asunto no se puede verificar. El
+/// libro de actas tiene su propio plazo, que cuenta desde el sello
+/// `acta_visada`: borrar el asunto no lo toca.
 pub async fn borrar_vencidos<A: Almacen>(
     almacen: &A,
     ahora: i64,
@@ -350,6 +416,14 @@ pub async fn borrar_vencidos<A: Almacen>(
         if fecha.saturating_add(plazo) <= ahora && almacen.borrar_contenido(&e.organo, e.asunto.as_deref(), e.n).await?
         {
             borradas += 1;
+        }
+    }
+    if let Plazo::Segundos(plazo) = conservacion.plazo(Categoria::LibroDeActas) {
+        for a in almacen.indice_del_libro().await? {
+            let fecha = fecha_unix(&a.fecha).ok_or_else(|| Error::Cadena(format!("fecha no válida: {}", a.fecha)))?;
+            if fecha.saturating_add(plazo) <= ahora && almacen.borrar_del_libro(&a.organo, &a.asunto).await? {
+                borradas += 1;
+            }
         }
     }
     Ok(borradas)

@@ -206,10 +206,15 @@ pub async fn borrar_un_contenido<A: Almacen>(almacen: &A) {
 /// 4. El borrado por plazos respeta cada categoría y `sin_limite`.
 pub async fn borrar_vencidos_por_categoria<A: Almacen>(almacen: &A) {
     importar(almacen, &exportacion("v1-a1")).await.unwrap();
-    let plazos: BTreeMap<String, String> = [("deliberacion", "P1D"), ("actos", "sin_limite"), ("capa", "P1W")]
-        .into_iter()
-        .map(|(a, b)| (a.to_string(), b.to_string()))
-        .collect();
+    let plazos: BTreeMap<String, String> = [
+        ("deliberacion", "P1D"),
+        ("actos", "sin_limite"),
+        ("capa", "P1W"),
+        ("libro_de_actas", "sin_limite"),
+    ]
+    .into_iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
     let conservacion = Conservacion::desde(&plazos).unwrap();
     let ahora = votaciones_reglas::fecha_unix("2026-03-04T10:00:00Z").unwrap();
     // Un asunto que no está entre los cerrados no se toca (D39).

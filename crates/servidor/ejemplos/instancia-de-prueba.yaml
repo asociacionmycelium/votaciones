@@ -27,6 +27,7 @@ conservacion:
   deliberacion: P26W
   actos: sin_limite
   capa: sin_limite
+  libro_de_actas: sin_limite
 # Dónde se sella cada fase (D13, D29). No hay valor por defecto: `ninguno` no
 # envía nada fuera y el sello va sin prueba. En producción, OpenTimestamps:
 #

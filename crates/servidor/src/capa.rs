@@ -32,6 +32,7 @@ use crate::aceptar::{Rechazo, anadir_de_la_capa, organo_de, se_vota};
 use crate::acta;
 use crate::almacen::{self, Almacen, Error, fecha_de, nonce_nuevo};
 use crate::config::Config;
+use crate::libro;
 use crate::registro_organo;
 use crate::sellador::{Sellador, sellar};
 
@@ -115,7 +116,10 @@ pub async fn proponer_version<A: Almacen>(
 /// 5. con un cierre que no manda repetir, o con el fin sin votación, genera el
 ///    acta y escribe su entrada;
 /// 6. cuando el acta tiene las firmas de quien la levanta y de quien la visa,
-///    la sella (`acta_visada`).
+///    la sella (`acta_visada`);
+/// 7. con el acta visada, guarda su copia en el libro de actas del órgano
+///    (D47). Como la capa pasa también por los asuntos terminados, las actas
+///    visadas antes del libro entran en él la primera vez que arranca.
 ///
 /// En sesión, la votación la abren y la cierran las rutas de quien preside
 /// ([`abrir_votacion_en_sesion`], [`cerrar_votacion_en_sesion`]). Si el asunto
@@ -271,8 +275,13 @@ async fn paso<A: Almacen, S: Sellador>(
     {
         return Ok(true);
     }
-    // 7. Con el acta visada, el asunto termina en el registro del órgano.
+    // 7. Con el acta visada, el acta va al libro de actas del órgano (D47) y
+    // el asunto termina en el registro del órgano.
     if leidas.sellado("acta_visada") {
+        if libro::al_libro(almacen, config, organo, asunto, &exportacion, ahora).await? {
+            avance.hecho.push("acta al libro de actas".into());
+            return Ok(true);
+        }
         return terminar(almacen, config, sellador, organo, asunto, &exportacion, &fecha, avance).await;
     }
     Ok(false)

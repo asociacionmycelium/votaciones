@@ -135,7 +135,8 @@ pub enum Almacenamiento {
     },
 }
 
-/// A qué plazo de conservación va cada tipo de entrada (D19).
+/// A qué plazo de conservación va cada tipo de entrada (D19), y el del libro
+/// de actas (D47).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Categoria {
     /// Lo que la capa lee de la herramienta de deliberación.
@@ -144,13 +145,17 @@ pub enum Categoria {
     Actos,
     /// Las entradas que escribe la capa sin firma.
     Capa,
+    /// La copia de cada acta visada en el libro de actas del órgano (D47).
+    /// No es un tipo de entrada: su plazo cuenta desde el sello `acta_visada`.
+    LibroDeActas,
 }
 
 impl Categoria {
-    const TODAS: [(Categoria, &'static str); 3] = [
+    const TODAS: [(Categoria, &'static str); 4] = [
         (Categoria::Deliberacion, "deliberacion"),
         (Categoria::Actos, "actos"),
         (Categoria::Capa, "capa"),
+        (Categoria::LibroDeActas, "libro_de_actas"),
     ];
 
     /// La categoría de un tipo de entrada, del registro de un asunto o del de
@@ -188,7 +193,7 @@ pub enum Plazo {
 pub struct Conservacion(BTreeMap<Categoria, Plazo>);
 
 impl Conservacion {
-    /// Lee los plazos: las tres categorías, cada una con una duración ISO 8601
+    /// Lee los plazos: las cuatro categorías, cada una con una duración ISO 8601
     /// o `sin_limite`.
     pub fn desde(plazos: &BTreeMap<String, String>) -> Result<Conservacion, Error> {
         let mut mapa = BTreeMap::new();

@@ -359,6 +359,45 @@ pub async fn exigir_lector_del_organo<A: Almacen, S>(
     }
 }
 
+/// Quien lee el libro de actas del órgano (R15, D47): quien opera, un miembro
+/// del órgano o un miembro de un órgano de `acta.lectores` en sus reglas. Un
+/// órgano lector cuenta solo si está constituido: su borrador no da permiso.
+pub async fn exigir_lector_del_libro<A: Almacen, S>(
+    estado: &Estado<A, S>,
+    quien: Quien,
+    organo: &str,
+) -> Result<(), Response> {
+    let id = quien.exigir()?;
+    existe(estado, organo)?;
+    if es_operador(estado, &id) {
+        return Ok(());
+    }
+    if miembro_del_organo(&estado.almacen, organo, &id)
+        .await
+        .map_err(|r| rechazo(&r))?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let lectores = estado
+        .config
+        .organos
+        .iter()
+        .find(|o| o.id == organo)
+        .map(|o| o.reglas.acta.lectores.clone())
+        .unwrap_or_default();
+    for lector in &lectores {
+        if let Some((c, true)) = composicion(&estado.almacen, lector).await.map_err(|r| rechazo(&r))?
+            && miembro_con(&c, id.credencial()).is_some()
+        {
+            return Ok(());
+        }
+    }
+    Err(prohibido(&format!(
+        "solo los miembros del órgano {organo}, los de los órganos que leen su libro de actas y quien opera la instancia"
+    )))
+}
+
 /// Un miembro del órgano o del censo del asunto: envía un acto.
 pub async fn exigir_miembro_del_asunto<A: Almacen, S>(
     estado: &Estado<A, S>,
