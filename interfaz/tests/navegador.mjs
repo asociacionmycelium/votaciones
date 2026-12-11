@@ -16,6 +16,11 @@
 // página de verificación sin conexión, abierta como fichero, da el registro
 // por bueno.
 //
+// A la vez lleva otro asunto, de un tipo que no se vota (D46, #33): M1 lo
+// abre sin fecha de votación, la instancia da cuenta del texto al acabar la
+// deliberación, y M2 y M1 firman su acta. En el modo remoto, solo si las
+// reglas del órgano tienen un tipo así que admite el procedimiento escrito.
+//
 // No usa ninguna dependencia: habla con Chrome por el protocolo de DevTools
 // (CDP) con el WebSocket de Node. Las reglas tienen plazos de un minuto
 // (crates/servidor/ejemplos/junta-de-prueba-rapida.yaml), así que tarda de dos
@@ -29,7 +34,8 @@
 //
 // Con VOTACIONES_NAVEGADOR_SALIDA=<directorio>, deja allí `exportacion.json`,
 // `acta.txt`, `organo.json` y `recibos.json`, descargados desde la página, para
-// pasarlos por `votaciones-verificar`. Con CI=true, Chrome va
+// pasarlos por `votaciones-verificar`; y los del asunto que no se vota, con el
+// prefijo `dar-cuenta-`, que se verifican con el mismo `organo.json`. Con CI=true, Chrome va
 // con --no-sandbox: Ubuntu 24.04 no deja crear el sandbox sin privilegios.
 //
 // **El modo remoto** (D36, la skill validar-qa) lleva el mismo asunto en una
@@ -67,6 +73,10 @@ const ORGANO = remoto ? claves.organo : "junta_de_prueba";
 const ASUNTO = remoto ? requerida("ASUNTO") : "A-7";
 const TITULO = "Comprar sillas para la sala de reuniones (prueba)";
 const TEXTO = "Se acuerda comprar seis sillas para la sala de reuniones, por un máximo de 600 euros.";
+/** El asunto que no se vota (D46): se da cuenta de un texto. */
+const CUENTA = remoto ? `${ASUNTO}-cuenta` : "A-8";
+const TITULO_CUENTA = "Informe de la tesorería del trimestre (prueba)";
+const TEXTO_CUENTA = "La tesorería informa de que en el trimestre se gastaron 120 euros en material de oficina.";
 const ESPERA_CAPA = 4 * 60_000;
 const ESPERA_PAGINA = 30_000;
 const ESPERA_SELLOS = 10 * 60_000;
@@ -510,9 +520,13 @@ async function arrancarChrome() {
 // ---------------------------------------------------------------------------
 // El asunto, por la API y en la página.
 
-/** @param {string} base @param {string} cookie la sesión de quien opera */
-function api(base, cookie) {
-  const ruta = (final_) => `${base}/v1/organos/${ORGANO}/asuntos/${ASUNTO}/${final_}`;
+/**
+ * @param {string} base
+ * @param {string} cookie la sesión de quien opera
+ * @param {string} [id] el asunto
+ */
+function api(base, cookie, id = ASUNTO) {
+  const ruta = (final_) => `${base}/v1/organos/${ORGANO}/asuntos/${id}/${final_}`;
   const conSesion = { headers: { cookie } };
   return {
     /** Una lectura con la sesión de quien opera. @param {string} url */
@@ -717,6 +731,10 @@ async function principal() {
   const OPERA = "quien opera";
   const urlOrgano = `${origen}/firmar?organo=${ORGANO}`;
   const urlFirmar = `${urlOrgano}&asunto=${ASUNTO}`;
+  const urlCuenta = `${urlOrgano}&asunto=${CUENTA}`;
+  const salida = process.env.VOTACIONES_NAVEGADOR_SALIDA;
+  const dirFicheros = salida ? resolve(salida) : join(temporal, "salida");
+  mkdirSync(dirFicheros, { recursive: true });
   /** El registro del órgano, o null si no está constituido. */
   const leerRegistro = async () => {
     const r = await asunto.leer(`${base}/v1/organos/${ORGANO}/registro`);
@@ -733,6 +751,8 @@ async function principal() {
     assert.equal(r.headers.get("repr-digest"), `sha-256=:${sha256(html).toString("base64")}:`);
     // Un asunto que ya existe no se puede abrir otra vez.
     assert.equal(await asunto.exportacion(), null, `el asunto ${ASUNTO} ya existe en la instancia`);
+    const cuenta = api(base, await cookieDeOperador(base, origen, rpId, operador), CUENTA);
+    assert.equal(await cuenta.exportacion(), null, `el asunto ${CUENTA} ya existe en la instancia`);
 
     // Sin sesión, la página solo deja entrar y crear una passkey.
     await pestana.navegar(urlOrgano);
@@ -945,6 +965,66 @@ async function principal() {
     });
     assert.deepEqual(tipos(await asunto.exportacion()), ["apertura", "version_propuesta"]);
 
+    // El asunto que no se vota (D46): un tipo de las reglas que no se vota y
+    // admite el procedimiento escrito. En local, `dar_cuenta`.
+    const infoReglas = (await (await asunto.leer(`${base}/v1/organos/${ORGANO}`)).json()).reglas;
+    const tipoCuenta =
+      Object.entries(infoReglas.tipos_de_asunto).find(([, t]) => t.se_vota === false && t.admite_procedimiento_escrito)?.[0] ?? null;
+    if (!remoto) assert.equal(tipoCuenta, "dar_cuenta");
+    if (tipoCuenta) {
+      await entrarComo(pestana, urlCuenta, "M1", idDe("M1"), (e) => e.startsWith("Listo. El asunto no está abierto"));
+      const deliberacionCuenta = new Date(Math.ceil((Date.now() + 90_000) / 1000) * 1000);
+      const formulario = await pestana.evaluar(`(() => {
+        const poner = (id, valor, evento = "input") => { const e = document.getElementById(id); e.value = valor; e.dispatchEvent(new Event(evento)); };
+        poner("abrir-titulo", ${JSON.stringify(TITULO_CUENTA)});
+        poner("abrir-tipo", ${JSON.stringify(tipoCuenta)}, "change");
+        poner("abrir-deliberacion", ${JSON.stringify(fechaLocal(deliberacionCuenta))});
+        return {
+          votacionEscondida: document.getElementById("abrir-campo-votacion").hidden,
+          modo: document.getElementById("abrir-modo").textContent,
+          quien: document.getElementById("abrir-quien").value,
+        };
+      })()`);
+      assert.deepEqual(formulario, {
+        votacionEscondida: true,
+        modo: "No se vota: se da cuenta por escrito, sin reunión. Cuando acaba la deliberación, la instancia da cuenta de la última versión del texto. Las reglas del órgano dicen qué pasa si alguien se opone.",
+        quien: "M1",
+      });
+      const { acto: aperturaCuenta, resumen: resumenCuenta } = await prepararYFirmar(pestana, `apertura de ${CUENTA}, que no se vota (M1)`, {
+        boton: "#boton-abrir",
+      });
+      assert.deepEqual(aperturaCuenta.calendario, { deliberacion_hasta: fechaDeActo(deliberacionCuenta) });
+      assert.equal(aperturaCuenta.asunto_detalle.tipo_de_asunto, tipoCuenta);
+      assert.ok(resumenCuenta.includes("No se vota: cuando acaba la deliberación, se da cuenta de la última versión del texto."), resumenCuenta.join("\n"));
+      // El texto del que se da cuenta lo envía quien opera.
+      await entrarComo(pestana, urlCuenta, OPERA, idDe(OPERA), (e) => e.startsWith("Listo. Como operas la instancia"));
+      await pestana.evaluar(`document.getElementById("propuesta-texto").value = ${JSON.stringify(TEXTO_CUENTA)}`);
+      await pestana.clic("#boton-propuesta");
+      await pestana.esperarEstado("el texto del que se da cuenta", (e) => {
+        if (e.startsWith("No se ha podido") || e.startsWith("La instancia no ha")) throw new Error(`la página dice: ${e}`);
+        return e === "Propuesta registrada.";
+      });
+      // Mientras delibera, M3 puede oponerse; el voto queda plegado.
+      await entrarComo(pestana, urlCuenta, "M3", idDe("M3"), (e) => e.startsWith("Listo. Elige qué firmas"));
+      const vista = await pestana.evaluar(`({
+        principales: [...document.querySelectorAll("#tipos input")].map((i) => i.value),
+        otros: [...document.querySelectorAll("#tipos-otros input")].map((i) => i.value),
+        teToca: document.getElementById("te-toca-lista").textContent,
+      })`);
+      assert.ok(!tipos(await cuenta.exportacion()).includes("fin_sin_votacion"), `${CUENTA} terminó antes de que M3 lo viera`);
+      assert.deepEqual(vista.principales, ["oposicion"]);
+      assert.ok(vista.otros.includes("voto"), vista.otros.join(", "));
+      assert.match(vista.teToca, /En este asunto no se vota: se da cuenta de un texto/);
+      await pestana.clic('input[name="tipo"][value="voto"]');
+      assert.equal(
+        await esperar("el detalle del voto", ESPERA_PAGINA, () => pestana.texto("ronda-voto")),
+        "En este asunto no se vota: se da cuenta del texto.",
+      );
+      paso(`${CUENTA}: abierto sin votación; M3 ve la oposición y no el voto`);
+    } else {
+      paso("las reglas del órgano no tienen un tipo de asunto que no se vote: sin el segundo asunto");
+    }
+
     // La tarea del programa abre la votación al terminar la deliberación.
     await esperar("apertura_votacion", ESPERA_CAPA, async () => tipos(await asunto.exportacion()).includes("apertura_votacion"), 2000);
     paso("votación abierta");
@@ -961,7 +1041,10 @@ async function principal() {
         assert.equal(await pestana.texto("novedades-intro"), "No hay nada nuevo en el registro del órgano desde tu última visita.");
       }
       if (miembro === "M2") {
-        assert.match(await pestana.texto("novedades-intro"), new RegExp(`primera visita desde este navegador\\. El registro del órgano tiene ${entradas(nOrgano + 1)}:`));
+        assert.match(
+          await pestana.texto("novedades-intro"),
+          new RegExp(`primera visita desde este navegador\\. El registro del órgano tiene ${entradas(nOrgano + (tipoCuenta ? 2 : 1))}:`),
+        );
         assert.match(await pestana.texto("novedades-lista"), new RegExp(`se abrió el asunto ${ASUNTO}`));
       }
       await elegir(pestana, urlFirmar, miembro, "voto");
@@ -977,6 +1060,61 @@ async function principal() {
     // Y la cierra al terminar la votación, con el acta.
     await esperar("acta", ESPERA_CAPA, async () => tipos(await asunto.exportacion()).includes("acta"), 2000);
     paso("acta escrita");
+
+    if (tipoCuenta) {
+      // El asunto que no se vota: al acabar la deliberación, la instancia da
+      // cuenta del texto y escribe el acta (D46). M2 la levanta y M1 la visa.
+      await esperar(`el acta de ${CUENTA}`, ESPERA_CAPA, async () => tipos(await cuenta.exportacion()).includes("acta"), 2000);
+      assert.deepEqual(tipos(await cuenta.exportacion()), ["apertura", "version_propuesta", "fin_sin_votacion", "acta"]);
+      const actaCuenta = await cuenta.acta();
+      assert.match(actaCuenta, /Resultado: se da cuenta; el asunto no se vota\./);
+      // Cita el texto del que se da cuenta por su SHA-256 (D46).
+      assert.ok(actaCuenta.includes(`SHA-256 ${sha256(TEXTO_CUENTA).toString("hex")}`), actaCuenta);
+      for (const [miembro, papel] of [
+        ["M2", "levanta"],
+        ["M1", "visa"],
+      ]) {
+        await entrarComo(pestana, urlCuenta, miembro, idDe(miembro), (e) => e.startsWith("Listo. Elige qué firmas"));
+        assert.deepEqual(await pestana.evaluar(`[...document.querySelectorAll("#tipos input")].map((i) => i.value)`), ["firma_acta"]);
+        await elegir(pestana, urlCuenta, miembro, "firma_acta");
+        const sha = await esperar(`el SHA-256 del acta de ${CUENTA} para ${miembro}`, ESPERA_PAGINA, () => pestana.texto("sha-acta"));
+        assert.match(sha, /Es el del registro\.$/, sha);
+        await pestana.clic(`input[name="papel"][value="${papel}"]`);
+        await prepararYFirmar(pestana, `firma del acta de ${CUENTA} de ${miembro} (${papel})`);
+      }
+      // El registro del órgano lo cierra: ya no recibe copias de altas ni bajas.
+      await esperar(`el cierre de ${CUENTA} en el registro del órgano`, ESPERA_CAPA, async () =>
+        (await leerRegistro()).entradas.some((e) => e.cabecera.tipo === "asunto_cerrado" && e.contenido.asunto === CUENTA),
+      2000);
+      assert.deepEqual(tipos(await cuenta.exportacion()), ["apertura", "version_propuesta", "fin_sin_votacion", "acta", "firma_acta", "firma_acta"]);
+      // La exportación, el acta y los recibos, descargados desde la página.
+      const descargasCuenta = join(temporal, "descargas-cuenta");
+      mkdirSync(descargasCuenta, { recursive: true });
+      await cdp.enviar("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: descargasCuenta });
+      await pestana.navegar(urlCuenta);
+      await pestana.esperarEstado("la página lista", (e) => e.startsWith("Listo"));
+      const delCuenta = `${base}/v1/organos/${ORGANO}/asuntos/${CUENTA}`;
+      for (const [boton, fichero, destino, original] of [
+        ["#boton-descargar-exportacion", `${ORGANO}-${CUENTA}-exportacion.json`, "dar-cuenta-exportacion.json", `${delCuenta}/exportacion`],
+        ["#boton-descargar-acta", `${ORGANO}-${CUENTA}-acta.txt`, "dar-cuenta-acta.txt", `${delCuenta}/acta`],
+        ["#boton-descargar-recibos", `${ORGANO}-${CUENTA}-recibos.json`, "dar-cuenta-recibos.json", null],
+      ]) {
+        await pestana.clic(boton);
+        const bytes = await esperar(`la descarga de ${fichero}`, ESPERA_PAGINA, () => {
+          try {
+            return readFileSync(join(descargasCuenta, fichero));
+          } catch {
+            return false;
+          }
+        });
+        if (original) assert.ok(bytes.equals(Buffer.from(await (await cuenta.leer(original)).arrayBuffer())), `${fichero}: no son los bytes de la instancia`);
+        writeFileSync(join(dirFicheros, destino), bytes);
+      }
+      // Un recibo por acto firmado: la apertura y las dos firmas del acta.
+      const recibosCuenta = JSON.parse(readFileSync(join(dirFicheros, "dar-cuenta-recibos.json"), "utf8"));
+      assert.equal(recibosCuenta.recibos.length, 3);
+      paso(`${CUENTA}: se da cuenta del texto, el acta firmada y el asunto cerrado`);
+    }
 
     if (!remoto) {
       // Las passkeys del órgano (D37, D38), con el asunto abierto: la capa
@@ -1236,9 +1374,6 @@ async function principal() {
     assert.equal(conActo.length, 6);
     paso("la exportación, el acta, el registro del órgano y los recibos, descargados desde la página");
 
-    const salida = process.env.VOTACIONES_NAVEGADOR_SALIDA;
-    const dirFicheros = salida ? resolve(salida) : join(temporal, "salida");
-    mkdirSync(dirFicheros, { recursive: true });
     writeFileSync(join(dirFicheros, "exportacion.json"), descargado.exportacion);
     writeFileSync(join(dirFicheros, "acta.txt"), descargado.acta);
     writeFileSync(join(dirFicheros, "organo.json"), descargado.organo);

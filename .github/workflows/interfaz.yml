@@ -107,6 +107,8 @@ jobs:
             node interfaz/tests/navegador.mjs
       - name: su exportación en el verificador
         run: target/release/votaciones-verificar "$SALIDA/exportacion.json" --acta "$SALIDA/acta.txt" --confianza docs/registro/ejemplos/confianza-de-prueba.json --organo "$SALIDA/organo.json" --recibos "$SALIDA/recibos.json"
+      - name: la del asunto que no se vota (D46), en el verificador
+        run: target/release/votaciones-verificar "$SALIDA/dar-cuenta-exportacion.json" --acta "$SALIDA/dar-cuenta-acta.txt" --confianza docs/registro/ejemplos/confianza-de-prueba.json --organo "$SALIDA/organo.json" --recibos "$SALIDA/dar-cuenta-recibos.json"
 
   tipos:
     runs-on: ubuntu-latest
