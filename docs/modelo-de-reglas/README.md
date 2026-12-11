@@ -107,6 +107,8 @@ Hay empate cuando no se adopta el acuerdo y los votos a favor y en contra son ig
 
 Un tipo de asunto con `admite_procedimiento_escrito: false` solo se decide en sesión.
 
+**Un tipo de asunto que no se vota** (`se_vota: false`, por ejemplo para dar cuenta) sigue los pasos 1 a 3, pero no tiene votación (D46). Cuando acaba la deliberación, y nunca antes de `plazos_minimos.deliberacion`, el procedimiento termina sin votación, con la última versión del texto. Si las oposiciones llegan al mínimo antes, se aplica `oposicion.efecto`, como en un asunto que se vota. En sesión, el punto se trata sin votación y lo termina quien convocó.
+
 ### Plazos
 
 El motor comprueba también los plazos de un asunto, con datos abstractos como en el cálculo del resultado: quién hace cada cosa y cuándo (D22). Las fechas son RFC 3339 en UTC. Da la lista de lo que las reglas no admiten y avisa de lo que no puede comprobar. Los casos están en [`casos/plazos.json`](casos/plazos.json).
@@ -117,12 +119,14 @@ El motor comprueba también los plazos de un asunto, con datos abstractos como e
 - Una ronda nueva por empate se abre después de cerrar la anterior.
 - Cada oposición es de quien dice `oposicion.quien` y llega dentro de `oposicion.plazo`: desde la apertura hasta que se abre la primera votación, o hasta que se cierra la última. Con `miembros_con_voto_en_el_asunto`, no puede oponerse quien declaró antes un conflicto.
 - Si las oposiciones en plazo llegan a `oposicion.minimo`, el procedimiento termina sin resultado y se aplica `oposicion.efecto`. Con `hasta_abrir_votacion` no se abre la votación; con `hasta_cerrar_votacion` no se cierra con un resultado. Sin ese mínimo, el procedimiento no puede terminar por oposición.
+- **Sin votación** (`se_vota: false`, D46): no se abre ninguna votación, y el procedimiento termina sin votación cuando ha pasado, como poco, `plazos_minimos.deliberacion` desde la apertura. Las oposiciones valen hasta ese fin, con los dos plazos de `oposicion.plazo`. Si llegan al mínimo, no puede terminar sin votación por escrito. Un tipo que se vota no puede terminar sin votación.
 
 **En una sesión:**
 - La forma de la sesión está en `modalidades.sesion`.
 - Convoca un cargo de `quien_convoca`. Si las reglas admiten otro convocante (un órgano, una petición de miembros), el motor avisa: el registro todavía no lo recoge.
 - Entre la convocatoria y la primera convocatoria pasa, como poco, `antelacion_minima`. La segunda convocatoria, si el órgano la tiene, está como poco a `separacion_minima` de la primera.
 - Nadie firma su asistencia antes de la hora de la sesión, y ninguna votación se abre antes de la hora de su convocatoria.
+- Un tipo de asunto que no se vota no abre votaciones, y termina sin votación, no antes de la hora de su convocatoria (D46). Un tipo que se vota no termina sin votación.
 - Si el tipo de asunto pide una convocatoria específica, el motor avisa: todavía no se comprueba.
 
 ### Conflicto de intereses

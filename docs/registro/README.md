@@ -15,6 +15,7 @@ Las decisiones son D11 (registro), D12 (actos firmados), D13 (sellado), D15 (reg
 | [`ejemplos/v1-a1-acta.txt`](ejemplos/v1-a1-acta.txt) | Su acta |
 | [`ejemplos/v2-a1.json`](ejemplos/v2-a1.json) | El mismo asunto en la variante V2: un miembro se opone y el asunto se decide en sesión |
 | [`ejemplos/v2-a1-acta.txt`](ejemplos/v2-a1-acta.txt) | Su acta |
+| [`ejemplos/v5-a1.json`](ejemplos/v5-a1.json) y [`ejemplos/v5-a1-acta.txt`](ejemplos/v5-a1-acta.txt) | Un asunto que no se vota (`dar_cuenta`), por escrito y sin oposición: termina sin votación (D46) |
 | [`ejemplos/v1-organo.json`](ejemplos/v1-organo.json) y [`ejemplos/v2-organo.json`](ejemplos/v2-organo.json) | El [registro del órgano](#el-registro-del-órgano) de cada variante: la constitución y el asunto A-1 abierto y cerrado |
 | [`ejemplos/registro_ejemplo.py`](ejemplos/registro_ejemplo.py) | Genera el ejemplo y lo comprueba: es un verificador de nivel 1 de referencia |
 
@@ -90,7 +91,8 @@ Cada entrada tiene una **cabecera** y un **contenido**:
 | `apertura_votacion` | Se abre una ronda de votación | — (la capa) | Ronda, versión y **SHA-256 del texto fijado** y entrada de la versión. Por escrito, el plazo (`hasta`) y las oposiciones recibidas en plazo. En sesión, la convocatoria en la que se vota (`convocatoria`: `primera` o `segunda`) |
 | `voto` | Un miembro vota | Quien vota | El acto firmado |
 | `cierre` | Termina la ronda o el procedimiento | — (la capa) | Ronda, votos que se cuentan (hashes de sus entradas), recuento, quórum (`base`, `asistentes`, `cumple`), mayoría (`cumple`) y resultado: `adoptado`, `rechazado`, `sin_quorum`, `repetir` o `elevado` ([modelo de reglas](../modelo-de-reglas/README.md#cómo-se-aplican)) |
-| `acta` | Se genera el acta | — (la capa) | SHA-256 del acta y cabeza del registro en el cierre |
+| `fin_sin_votacion` | Termina un asunto de un tipo que no se vota (D46) | — (la capa) | Versión, **SHA-256 del texto** del que se da cuenta y entrada de la versión, como en `apertura_votacion`. En sesión, la convocatoria (`convocatoria`: `primera` o `segunda`) |
+| `acta` | Se genera el acta | — (la capa) | SHA-256 del acta y cabeza del registro en el cierre o en el fin sin votación (`cierre_cabeza`) |
 | `firma_acta` | Se levanta o se visa el acta | El cargo que la levanta o la visa (R9) | El acto firmado |
 | `credencial` | El registro del órgano recibe un alta o una baja de credencial con el asunto abierto (D25) | — (la capa copia un acto ya firmado) | La copia del acto `alta_credencial` o `baja_credencial` con sus firmas, y la posición del registro del órgano en la que está: `{"registro_organo": {"n", "cabeza"}, "acto", "firmas"}` (D37) |
 
@@ -103,6 +105,7 @@ Cada entrada tiene una **cabecera** y un **contenido**:
   - las lecturas de la deliberación se contrastan con la herramienta;
   - el recuento del cierre se recalcula con los votos firmados, y su resultado con las reglas (nivel 2).
 - **El texto que se vota** queda fijado por su SHA-256 en `apertura_votacion`. Cada voto firma ese mismo SHA-256, así que un voto no vale para otro texto.
+- **Un asunto que no se vota** (`se_vota: false` en las reglas, D46) no tiene votación: termina con `fin_sin_votacion`, que fija la última versión del texto. Por escrito, la capa lo escribe en `deliberacion_hasta`, que es el único plazo de su calendario, y nunca antes de la deliberación mínima. Las oposiciones valen hasta ese fin; si llegan al mínimo, se aplica su efecto, como en un asunto que se vota. En sesión, quien firmó la convocatoria termina el punto, no antes de la hora convocada. Después vienen el acta y sus firmas, como siempre. Un asunto con `fin_sin_votacion` no tiene `apertura_votacion`, `voto` ni `cierre`.
 - **El empate con `repetir`** (R6) abre otra ronda: otra entrada `apertura_votacion` con `ronda` 2, sus votos y su cierre. Solo hay ronda 2 si el cierre de la ronda 1 dice `repetir`.
 - **La sesión** (D23) va en la misma cadena del asunto. El asunto se abre con la modalidad `sesion`, o pasa a sesión con `fin_procedimiento_escrito` cuando la oposición lo pide. Después vienen la `convocatoria`, las asistencias y las delegaciones, y cada ronda de votación:
   - **asisten a una ronda** quienes firmaron su `asistencia` antes de su `apertura_votacion`, menos quienes firmaron después su `retirada`, también antes de esa apertura;
@@ -215,7 +218,7 @@ Un voto firmado identifica a quien vota. Con voto secreto (R7) no se puede usar 
   `c = H("votaciones/v1/sello", nonce_sello ‖ cabeza)`
 
   `nonce_sello` es un valor aleatorio de 256 bits, nuevo en cada sello, que se guarda fuera de la cadena, en la exportación.
-- **Cuándo.** En la apertura, en el fin del procedimiento escrito, en la apertura de cada votación, en cada cierre y cuando el acta está visada. La `fase` del sello es `apertura`, `fin_procedimiento_escrito`, `apertura_votacion`, `cierre` o `acta_visada`.
+- **Cuándo.** En la apertura, en el fin del procedimiento escrito, en la apertura de cada votación, en cada cierre, en el fin sin votación (D46) y cuando el acta está visada. La `fase` del sello es `apertura`, `fin_procedimiento_escrito`, `apertura_votacion`, `cierre`, `fin_sin_votacion` o `acta_visada`.
 - **Dónde.**
   - Por defecto, en **OpenTimestamps**: la capa envía `c` a sus servidores de calendario, que lo agregan con otros y anclan la raíz en Bitcoin.
   - Opcionalmente, en cada instancia, también un **sello de tiempo RFC 3161** de un prestador cualificado.
@@ -223,7 +226,7 @@ Un voto firmado identifica a quien vota. Con voto secreto (R7) no se puede usar 
   Es el mismo `c` para los dos. A ningún servicio de fuera le llega un dato personal ni la cabeza en bruto.
 - **Las pruebas no son entradas de la cadena.** La de OpenTimestamps tarda horas en confirmarse. Van en la sección `sellos` de la exportación, con la fase, la entrada hasta la que llega, la cabeza, el nonce, `c` y las pruebas de cada servicio.
 - **La prueba de OpenTimestamps** (D29) es un fichero `.ots` en base64, en `{"servicio": "opentimestamps", "prueba": "<base64>"}`. Su operación de fichero es sha256 y su resumen es `c`. Se comprueba también con la herramienta de referencia: `ots verify -d <c> prueba.ots`. Mientras no se ha enviado, `prueba` es `null` y una `nota` dice por qué.
-- **El acta** lleva en su línea «Integridad» la cabeza del registro en el cierre y el `c` de ese sello.
+- **El acta** lleva en su línea «Integridad» la cabeza del registro en el cierre, o en el fin sin votación, y el `c` de ese sello.
 - **Desvincular.** Si se destruye `nonce_sello`, lo anclado queda sin vínculo con el registro. El registro pierde también esa prueba de fecha: es lo que cuesta.
 
 **Interpretación** (ver [marco legal](../marco-legal/ue.md), §1): `c` es un compromiso con hash y un valor aleatorio largo. Las Directrices 02/2025 del EDPB tratan las funciones con clave y los compromisos en sus apdos. 33, 34 y 52 a 54. Es computacionalmente ocultante: no es el compromiso «perfectly hiding» del apdo. 53. Por eso el valor está en que `nonce_sello` no se filtre y en que SHA-256 siga siendo seguro, que son las condiciones del apdo. 52.
@@ -420,7 +423,7 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
    - cada entrada `credencial` copia un alta o una baja de este órgano, de una posición del registro del órgano posterior a la que cita la apertura y a la copia anterior, con sus firmas válidas con las credenciales activas del asunto y el cargo que da fe de las reglas de la apertura;
    - si el algoritmo de la firma está en cuestión, se avisa (D21).
 5. Cada voto lo emite alguien con voto y es sobre el texto fijado en su ronda. Cada delegación la hace alguien con voto. La asistencia, la retirada y la delegación apuntan a una convocatoria del registro.
-6. El recuento de cada cierre sale de los votos firmados de la ronda (el último de cada miembro), sin votos de más ni de menos.
+6. El recuento de cada cierre sale de los votos firmados de la ronda (el último de cada miembro), sin votos de más ni de menos. Si el asunto termina sin votación (D46), tiene un solo `fin_sin_votacion`, sin `apertura_votacion`, `voto` ni `cierre`, y su texto es el de la última `version_propuesta` anterior.
 7. El acta tiene el SHA-256 de su entrada `acta`, su línea «Integridad» corresponde a un sello del registro y está firmada por quien levanta y quien visa. Si el contenido de la última entrada `acta` está borrado por su plazo de conservación (D19, D39), el acta no se puede cotejar: se avisa («el acta no se puede cotejar: el contenido de su entrada está borrado») y no se comprueba (#28).
 8. Cada sello:
    - su cabeza es la de la entrada que dice;
@@ -457,9 +460,10 @@ Los dos verificadores hacen el registro del órgano entero: la constitución con
 
 12. El quórum (`base`, `asistentes`, `cumple`), la mayoría (`cumple`) y el `resultado` del cierre son los que dan las reglas.
 13. Las reglas admiten la entrada: nadie vota estando excluido por un conflicto que le quita el voto, y no hay más rondas de las que permite la cadena de empate. En sesión, nadie vota sin asistir ni estar representado, y las delegaciones son las que permiten las reglas.
-14. La primera ronda es la 1, y cada ronda siguiente sigue a un cierre que dice `repetir`. Después del fin del procedimiento escrito, la primera ronda que se cierra es la siguiente a la última que se abrió por escrito, aunque esa no tenga cierre (D28).
+14. La primera ronda es la 1, y cada ronda siguiente sigue a un cierre que dice `repetir`. Después del fin del procedimiento escrito, la primera ronda que se cierra es la siguiente a la última que se abrió por escrito, aunque esa no tenga cierre (D28). Un tipo de asunto que no se vota no abre ninguna votación, y uno que se vota no termina sin votación (D46).
 15. Los plazos ([modelo de reglas](../modelo-de-reglas/README.md#plazos)):
-    - por escrito, la deliberación y la votación mínimas, los votos dentro del plazo, las oposiciones en plazo y el efecto de la oposición: si llegan al mínimo, no hay votación con resultado y el procedimiento termina como dicen las reglas;
+    - por escrito, la deliberación y la votación mínimas, los votos dentro del plazo, las oposiciones en plazo y el efecto de la oposición: si llegan al mínimo, no hay votación con resultado y el procedimiento termina como dicen las reglas. Sin votación, el fin no llega antes de la deliberación mínima, las oposiciones valen hasta él, y con el mínimo de oposiciones no hay fin sin votación por escrito (D46);
+    - en sesión, sin votación, el fin no llega antes de la hora de su convocatoria;
     - en sesión, la forma, quien convoca, la antelación, la segunda convocatoria, y que nadie firma su asistencia ni se abre una votación antes de la hora convocada.
 
     Las fechas son las de las cabeceras. Las pone el servidor, y las acotan los sellos y los recibos ([modelo de amenazas](../modelo-de-amenazas.md), A13).
@@ -468,18 +472,19 @@ Los dos verificadores hacen el registro del órgano entero: la constitución con
 
 ## El ejemplo
 
-Hay cuatro exportaciones del asunto A-1, una por variante del escenario, cada una con su registro del órgano. En todas, M1 y M2 firman con passkey (ES256), M3 firma con certificado, y M2 levanta el acta y M1 la visa.
+Hay cinco exportaciones del asunto A-1, una por variante, cada una con su registro del órgano. En todas, M1 y M2 firman con passkey (ES256), M3 firma con certificado, y M2 levanta el acta y M1 la visa.
 - `ejemplos/v1-a1.json`, la variante V1: por escrito y sin oposición. Tiene 12 entradas y 4 sellos.
 - `ejemplos/v2-a1.json`, la variante V2 (D23): M2 se opone, el procedimiento escrito termina y el asunto pasa a sesión. M1, que tiene el cargo que convoca, convoca una sesión telemática. Asisten M1 y M2, y M3 no: el quórum es de 2 de 3. Tiene 14 entradas y 5 sellos; el fin del procedimiento escrito también se sella.
 - `ejemplos/v3-a1.json`, la variante V3 (D25, D37): por escrito, como V1, con altas y bajas de credenciales. Antes de abrir el asunto, M3 da de alta una passkey, con la firma de M2, que tiene el cargo que da fe (`secretaria`): el censo de la apertura ya la lleva, y M3 vota con ella. Con el asunto abierto, M1 da de alta una passkey nueva, con la firma de M2, y da de baja la suya, por `sustitucion`, firmando con la nueva. Las dos van copiadas al asunto en entradas `credencial`, y M1 vota y visa el acta con la nueva. Tiene 14 entradas y 4 sellos.
 - `ejemplos/v4-a1.json`, la variante V4 (D42, D43): como V3, con cambios de composición y la rotación de la clave de la instancia. Antes de abrir el asunto, M3 deja la Tesorería y entra M4, con la firma de M4 y la de M2, que da fe: el censo de la apertura es M1, M2 y M4. Con el asunto abierto, M2 deja la Secretaría y entra M5, que firma al entrar, y M2 entrega el puesto con su firma. El cambio no se copia al asunto: M2 sigue en su censo, vota y levanta el acta. M1 sustituye su passkey con la firma de M5, que no está en el censo del asunto: sin el registro del órgano, la copia avisa de que la firma de M5 no se comprueba. Después, M5 firma la rotación de la clave de la instancia, y los recibos de después van con la clave nueva. Tiene 14 entradas y 4 sellos.
-- `ejemplos/v1-organo.json` a `ejemplos/v4-organo.json`, el registro del órgano de cada variante: la constitución el día antes, firmada por los tres y con la clave de la instancia, y el asunto A-1 abierto después de su apertura y cerrado después de su último sello. En V1 y V2 tiene 3 entradas y 3 sellos. En V3 tiene además las dos altas y la baja: 6 entradas y 6 sellos. En V4, los dos cambios de composición, el alta, la baja y la rotación de la clave: 8 entradas y 8 sellos. Cada variante tiene el suyo porque todas son el mismo asunto A-1 con aperturas distintas.
-- `ejemplos/v1-a1-recibos.json` a `ejemplos/v4-a1-recibos.json`, los recibos ML-DSA-87 de cada variante: uno por cada acto firmado del asunto (6 en V1, 9 en V2, 6 en V3 y 6 en V4), con la fecha de su entrada más un segundo. En V4, el de la apertura va con la clave de la constitución, y los demás, con la de la rotación. Las entradas `credencial` las escribe la capa y no tienen recibo. Van juntos en un fichero; en uso real, cada miembro guarda los suyos.
+- `ejemplos/v5-a1.json`, la variante V5 (D46): un asunto de tipo `dar_cuenta`, que no se vota, por escrito y sin oposición. La capa lee dos versiones del texto y, en `deliberacion_hasta`, escribe el fin sin votación con la segunda y lo sella. El acta dice que se da cuenta, y en los puntos de la votación, que no aplican. Tiene 8 entradas y 3 sellos.
+- `ejemplos/v1-organo.json` a `ejemplos/v5-organo.json`, el registro del órgano de cada variante: la constitución el día antes, firmada por los tres y con la clave de la instancia, y el asunto A-1 abierto después de su apertura y cerrado después de su último sello. En V1 y V2 tiene 3 entradas y 3 sellos. En V3 tiene además las dos altas y la baja: 6 entradas y 6 sellos. En V4, los dos cambios de composición, el alta, la baja y la rotación de la clave: 8 entradas y 8 sellos. En V5, como en V1. Cada variante tiene el suyo porque todas son el mismo asunto A-1 con aperturas distintas.
+- `ejemplos/v1-a1-recibos.json` a `ejemplos/v5-a1-recibos.json`, los recibos ML-DSA-87 de cada variante: uno por cada acto firmado del asunto (6 en V1, 9 en V2, 6 en V3, 6 en V4 y 3 en V5), con la fecha de su entrada más un segundo. En V4, el de la apertura va con la clave de la constitución, y los demás, con la de la rotación. Las entradas `credencial` las escribe la capa y no tienen recibo. Van juntos en un fichero; en uso real, cada miembro guarda los suyos.
 
 ```bash
 pip install cryptography==50.0.2 dilithium-py==1.5.1   # y el programa openssl
-python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los cuatro ejemplos con su registro del órgano y sus recibos, y V1 con el acta borrada (avisa, #28)
-python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 28 manipulaciones; todas se detectan
+python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los cinco ejemplos con su registro del órgano y sus recibos, y V1 con el acta borrada (avisa, #28)
+python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 32 manipulaciones; todas se detectan
 python3 docs/registro/ejemplos/registro_ejemplo.py generar     # los regenera, igual byte a byte
 ```
 
@@ -508,6 +513,12 @@ Cinco casos salen de V4, los cambios de composición y la rotación de la clave 
 - un recibo con la clave rotada: quien tiene la clave anterior firma con ella un recibo del voto de M4, posterior a la rotación (paso 11). Va también con los recibos;
 - una rotación sin quien da fe: la firma M1.
 
+Cuatro casos son de un asunto que no se vota (D46):
+- una votación colada: quien administra añade una apertura de votación después del fin sin votación de V5;
+- el texto de otra versión: el fin sin votación fija la primera versión, y no la última;
+- una votación en un asunto que no se vota: V1 abierto como `dar_cuenta`, con su votación, su cierre y su acta. La integridad está bien, y lo detectan las reglas (nivel 2);
+- un fin antes de tiempo: V5 termina antes de la deliberación mínima de las reglas (nivel 2).
+
 Los demás van sin registro del órgano. Cada vector dice también su nivel:
 - **nivel 1**: lo detecta la integridad. El script y el verificador en Rust dan el mismo primer fallo;
 - **nivel 2**: la integridad está bien y lo detecta el motor de reglas, por el resultado o por los plazos. Por ejemplo, un quórum que cuenta a quien no firmó su asistencia, o una votación abierta pese a la oposición. El script, que solo hace el nivel 1, comprueba que pasan la integridad, y el primer fallo lo da el verificador en Rust. `generar` escribe también `confianza-de-prueba.json`, la AC inventada que hace de lista de confianza. Quien verifica la da desde fuera, nunca la toma de la exportación. El CI hace todo eso en cada cambio y comprueba que los ficheros son los que genera el script (workflow `registro`).
@@ -533,7 +544,7 @@ node --test crates/wasm/tests/node.mjs
 ```
 
 La prueba de Node carga el mismo pegamento que el navegador (`wasm-bindgen --target web`). Comprueba tres cosas:
-- los cuatro ejemplos, sin y con su registro del órgano y sus recibos, y las 28 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
+- los cinco ejemplos, sin y con su registro del órgano y sus recibos, y las 32 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
 - la huella de cada acto firmado con passkey es el `challenge` que escribió el script de Python;
 - una entrada que no vale da un error de JavaScript, no un pánico.
 
@@ -552,7 +563,7 @@ La aleatoriedad que piden las dependencias del esquema la da `crypto.getRandomVa
 - No usa la retirada ni la delegación: la Junta del escenario no admite la delegación. Las prueban los tests del verificador y los casos del motor.
 - El script no valida el YAML contra el esquema (paso 3); el verificador en Rust sí. Ninguno de los dos comprueba que quien levanta y quien visa el acta tengan el cargo que piden las reglas (R9). El script no lee las pruebas de sello (paso 8); el verificador en Rust las comprueba sin conexión, sin la cabecera del bloque. El script no tiene nivel 2; para él están los casos de [`casos/resultado.json`](../modelo-de-reglas/casos/resultado.json) y [`casos/plazos.json`](../modelo-de-reglas/casos/plazos.json).
 
-Son los **vectores de test** de cualquier implementación: tiene que verificar los cuatro ejemplos y detectar las mismas manipulaciones.
+Son los **vectores de test** de cualquier implementación: tiene que verificar los cinco ejemplos y detectar las mismas manipulaciones.
 
 ## Lo que queda del stack (#6)
 
