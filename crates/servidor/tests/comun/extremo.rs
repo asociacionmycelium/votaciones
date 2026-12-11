@@ -1418,6 +1418,19 @@ pub async fn cambios_de_composicion<A: Almacen + 'static>(almacen: A) {
     // es miembro: no envía nada al registro del órgano.
     assert_eq!(p.entrar_con(&p.passkey("M3")).await, StatusCode::OK);
     assert_eq!(p.al_organo_como("M3", "GET", "", None).await.0, StatusCode::OK);
+    // La sesión dice que salió y en qué asuntos sigue, para la página.
+    let (codigo, sesion) = p.enviar(Some("M3"), "GET", "/v1/sesion", None).await;
+    assert_eq!(codigo, StatusCode::OK, "{sesion}");
+    assert_eq!(
+        sesion["organos"],
+        json!([{ "organo": ORGANO, "miembro": "M3", "constituido": true, "salio": true, "asuntos": [ASUNTO] }])
+    );
+    // Quien sigue en el órgano no lleva «salio».
+    let (_, sesion) = p.enviar(Some("M1"), "GET", "/v1/sesion", None).await;
+    assert_eq!(
+        sesion["organos"],
+        json!([{ "organo": ORGANO, "miembro": "M1", "constituido": true }])
+    );
     let (codigo, _) = p
         .enviar(
             Some("M3"),

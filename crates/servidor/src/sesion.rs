@@ -222,6 +222,8 @@ async fn composicion<A: Almacen>(almacen: &A, organo: &str) -> Result<Option<(Va
 
 /// Quien salió del órgano (D42) y sigue en el censo de algún asunto abierto.
 struct Salido {
+    /// Su seudónimo en el censo de esos asuntos.
+    miembro: String,
     /// La credencial con la que entra, como va en el censo.
     credencial: Value,
     /// Los asuntos abiertos en cuyo censo sigue.
@@ -277,6 +279,7 @@ async fn de_quien_salio<A: Almacen>(almacen: &A, organo: &str, credencial: &str)
             Some(s) => s.asuntos.push(asunto),
             None => {
                 salido = Some(Salido {
+                    miembro: miembro.clone(),
                     credencial: cred,
                     asuntos: vec![asunto],
                 })
@@ -585,6 +588,16 @@ async fn quien_es<A: Almacen, S>(estado: &Estado<A, S>, identidad: &Identidad) -
             && let Some(m) = miembro_con(&c, identidad.credencial())
         {
             organos.push(json!({ "organo": o.id, "miembro": m, "constituido": constituido }));
+        } else if let Some(s) = de_quien_salio(&estado.almacen, &o.id, identidad.credencial())
+            .await
+            .map_err(|r| rechazo(&r))?
+        {
+            // Quien salió (D42) sigue en los asuntos abiertos en cuyo censo
+            // está: la página que firma se los enseña.
+            organos.push(json!({
+                "organo": o.id, "miembro": s.miembro, "constituido": true,
+                "salio": true, "asuntos": s.asuntos,
+            }));
         }
     }
     Ok(json!({
