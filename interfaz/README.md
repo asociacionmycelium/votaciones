@@ -35,7 +35,7 @@ interfaz/construir.sh --comprobar   # falla si lo construido no da los hashes de
 node --test interfaz/tests/*.test.mjs
 ```
 
-La prueba en navegador va aparte, porque necesita el servidor y Chrome o Chromium (2-3 minutos, por los plazos de un minuto de las reglas). No usa dependencias: habla con Chrome por el protocolo de DevTools con el WebSocket de Node. Cada miembro entra con la passkey que crea en la página. Con el acta escrita, M1 sustituye su passkey, M3 da de alta otra sin entrar, y M1 visa el acta con la nueva; esto, solo en local. La passkey de quien opera la crea Node: va en `operadores` y se añade al autenticador virtual (`WebAuthn.addCredential`). El CI la lanza en cada cambio del núcleo o de la interfaz.
+La prueba en navegador va aparte, porque necesita el servidor y Chrome o Chromium (3-4 minutos, por los plazos de un minuto de las reglas). No usa dependencias: habla con Chrome por el protocolo de DevTools con el WebSocket de Node. Cada miembro entra con la passkey que crea en la página. Con el acta escrita, M1 sustituye su passkey, M3 da de alta otra sin entrar, y M1 visa el acta con la nueva; esto, solo en local. A la vez lleva un asunto que no se vota (D46) y, solo en local, otro que pasa a sesión: M3 se opone, M1 convoca la sesión desde la página, y a la hora abre y cierra su votación (#31). Para eso, la instancia local usa una copia de las reglas rápidas con un minuto de antelación para convocar, en lugar de 72 horas. La passkey de quien opera la crea Node: va en `operadores` y se añade al autenticador virtual (`WebAuthn.addCredential`). El CI la lanza en cada cambio del núcleo o de la interfaz.
 
 ```bash
 cargo build --release -p votaciones-servidor -p votaciones-verificador

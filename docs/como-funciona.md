@@ -86,7 +86,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - una instancia que se despliega con una imagen de contenedor.
 
 **Falta:**
-- la prueba en navegador de un asunto que pasa a una reunión hasta el acta, y volver a convocar una reunión desde la página ([#31](https://github.com/asociacionmycelium/votaciones/issues/31)). Hoy, volver a convocar se hace pegando la convocatoria;
+- volver a convocar una reunión desde la página ([#31](https://github.com/asociacionmycelium/votaciones/issues/31)). Hoy se hace pegando la convocatoria;
 - que cada miembro firme que ha leído un asunto del que se da cuenta, si las reglas lo piden ([#33](https://github.com/asociacionmycelium/votaciones/issues/33));
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
 - los votos en papel o a mano alzada ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));

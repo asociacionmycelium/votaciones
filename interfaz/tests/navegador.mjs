@@ -21,10 +21,18 @@
 // deliberación, y M2 y M1 firman su acta. En el modo remoto, solo si las
 // reglas del órgano tienen un tipo así que admite el procedimiento escrito.
 //
+// Y un tercero que pasa a sesión (D23, D27, #31), solo en local: M3 se opone
+// al procedimiento escrito, M1, que preside, convoca la sesión desde la
+// página, y a la hora convocada los tres firman su asistencia, M1 abre la
+// votación, votan, M1 la cierra, y M2 y M1 firman el acta. Las reglas rápidas
+// piden 72 horas de antelación para convocar, como las del modelo, y dev las
+// usa así: la instancia local lleva una copia con un minuto
+// (`junta-de-prueba-sesion.yaml`, en el directorio temporal).
+//
 // No usa ninguna dependencia: habla con Chrome por el protocolo de DevTools
 // (CDP) con el WebSocket de Node. Las reglas tienen plazos de un minuto
-// (crates/servidor/ejemplos/junta-de-prueba-rapida.yaml), así que tarda de dos
-// a tres minutos. Datos y claves inventados; los sellos no salen a ningún
+// (crates/servidor/ejemplos/junta-de-prueba-rapida.yaml), así que tarda de tres
+// a cuatro minutos. Datos y claves inventados; los sellos no salen a ningún
 // servicio (`sellado: ninguno`).
 //
 // Antes: interfaz/construir.sh y `cargo build --release -p votaciones-servidor`.
@@ -35,7 +43,8 @@
 // Con VOTACIONES_NAVEGADOR_SALIDA=<directorio>, deja allí `exportacion.json`,
 // `acta.txt`, `organo.json` y `recibos.json`, descargados desde la página, para
 // pasarlos por `votaciones-verificar`; y los del asunto que no se vota, con el
-// prefijo `dar-cuenta-`, que se verifican con el mismo `organo.json`. Con CI=true, Chrome va
+// prefijo `dar-cuenta-`, y los del asunto que pasa a sesión, con `sesion-`, que
+// se verifican con el mismo `organo.json`. Con CI=true, Chrome va
 // con --no-sandbox: Ubuntu 24.04 no deja crear el sandbox sin privilegios.
 //
 // **El modo remoto** (D36, la skill validar-qa) lleva el mismo asunto en una
@@ -77,6 +86,10 @@ const TEXTO = "Se acuerda comprar seis sillas para la sala de reuniones, por un 
 const CUENTA = remoto ? `${ASUNTO}-cuenta` : "A-8";
 const TITULO_CUENTA = "Informe de la tesorería del trimestre (prueba)";
 const TEXTO_CUENTA = "La tesorería informa de que en el trimestre se gastaron 120 euros en material de oficina.";
+/** El asunto que pasa a sesión (D23, #31): solo en local, porque las reglas de dev piden días de antelación. */
+const SESION = "A-9";
+const TITULO_SESION = "Cambiar el horario de la sala de reuniones (prueba)";
+const TEXTO_SESION = "Se acuerda abrir la sala de reuniones los sábados de 10 a 14 horas.";
 const ESPERA_CAPA = 4 * 60_000;
 const ESPERA_PAGINA = 30_000;
 const ESPERA_SELLOS = 10 * 60_000;
@@ -371,7 +384,19 @@ async function cookieDeOperador(base, origen, rpId, operador) {
 /** @param {number} puerto @param {object} credencialDeOperador */
 function escribirConfig(puerto, credencialDeOperador) {
   const docs = join(raiz, "docs");
-  const reglas = join(raiz, "crates/servidor/ejemplos/junta-de-prueba-rapida.yaml");
+  // Las reglas rápidas piden 72 horas de antelación para convocar, como las
+  // del modelo, y dev las usa así. Para recorrer la sesión en minutos, esta
+  // instancia lleva una copia con un minuto, con otro nombre.
+  const rapidas = readFileSync(join(raiz, "crates/servidor/ejemplos/junta-de-prueba-rapida.yaml"), "utf8");
+  const ANTELACION = "antelacion_minima: PT72H";
+  if (!rapidas.includes(ANTELACION)) throw new Error(`las reglas rápidas ya no llevan «${ANTELACION}»: revisa la copia de navegador.mjs`);
+  const reglas = join(temporal, "junta-de-prueba-sesion.yaml");
+  writeFileSync(
+    reglas,
+    rapidas
+      .replace(/^# Reglas de la Junta de prueba con plazos de minutos/, "# Copia de la prueba en navegador: la antelación de la convocatoria, de un minuto.\n$&")
+      .replace(ANTELACION, "antelacion_minima: PT1M"),
+  );
   const texto = `# Instancia local de la prueba en navegador (interfaz/tests/navegador.mjs). Datos inventados.
 instancia:
   origen: http://localhost:${puerto}
@@ -732,6 +757,7 @@ async function principal() {
   const urlOrgano = `${origen}/firmar?organo=${ORGANO}`;
   const urlFirmar = `${urlOrgano}&asunto=${ASUNTO}`;
   const urlCuenta = `${urlOrgano}&asunto=${CUENTA}`;
+  const urlSesion = `${urlOrgano}&asunto=${SESION}`;
   const salida = process.env.VOTACIONES_NAVEGADOR_SALIDA;
   const dirFicheros = salida ? resolve(salida) : join(temporal, "salida");
   mkdirSync(dirFicheros, { recursive: true });
@@ -741,6 +767,38 @@ async function principal() {
     if (r.status === 404) return null;
     assert.equal(r.status, 200, `registro del órgano: ${r.status}`);
     return r.json();
+  };
+  /**
+   * Descarga desde la página la exportación, el acta y los recibos de un
+   * asunto, comprueba que son los bytes de la instancia y los deja en la
+   * salida con un prefijo. Devuelve los recibos.
+   * @param {string} id @param {string} prefijo @param {ReturnType<typeof api>} lector
+   */
+  const descargarAsunto = async (id, prefijo, lector) => {
+    const dir = join(temporal, `descargas-${id}`);
+    mkdirSync(dir, { recursive: true });
+    await cdp.enviar("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dir });
+    await pestana.navegar(`${urlOrgano}&asunto=${id}`);
+    await pestana.esperarEstado("la página lista", (e) => e.startsWith("Listo"));
+    const del = `${base}/v1/organos/${ORGANO}/asuntos/${id}`;
+    for (const [boton, final_, original] of [
+      ["#boton-descargar-exportacion", "exportacion.json", `${del}/exportacion`],
+      ["#boton-descargar-acta", "acta.txt", `${del}/acta`],
+      ["#boton-descargar-recibos", "recibos.json", null],
+    ]) {
+      const fichero = `${ORGANO}-${id}-${final_}`;
+      await pestana.clic(boton);
+      const bytes = await esperar(`la descarga de ${fichero}`, ESPERA_PAGINA, () => {
+        try {
+          return readFileSync(join(dir, fichero));
+        } catch {
+          return false;
+        }
+      });
+      if (original) assert.ok(bytes.equals(Buffer.from(await (await lector.leer(original)).arrayBuffer())), `${fichero}: no son los bytes de la instancia`);
+      writeFileSync(join(dirFicheros, `${prefijo}-${final_}`), bytes);
+    }
+    return JSON.parse(readFileSync(join(dirFicheros, `${prefijo}-recibos.json`), "utf8"));
   };
 
   try {
@@ -753,6 +811,8 @@ async function principal() {
     assert.equal(await asunto.exportacion(), null, `el asunto ${ASUNTO} ya existe en la instancia`);
     const cuenta = api(base, await cookieDeOperador(base, origen, rpId, operador), CUENTA);
     assert.equal(await cuenta.exportacion(), null, `el asunto ${CUENTA} ya existe en la instancia`);
+    const sesion = api(base, await cookieDeOperador(base, origen, rpId, operador), SESION);
+    if (!remoto) assert.equal(await sesion.exportacion(), null, `el asunto ${SESION} ya existe en la instancia`);
 
     // Sin sesión, la página solo deja entrar y crear una passkey.
     await pestana.navegar(urlOrgano);
@@ -1057,6 +1117,152 @@ async function principal() {
       assert.deepEqual(resumen, [`${miembro} vota «${nombre}» en la ronda 1, sobre el texto de arriba.`]);
     }
 
+    if (!remoto) {
+      // Un asunto que pasa a sesión (D23, D27, #31), mientras la instancia
+      // cierra la votación del primero. M3 se opone al procedimiento escrito;
+      // M1, que preside, convoca la sesión, abre su votación a la hora y la
+      // cierra, todo desde la página. En el modo remoto no: las reglas de dev
+      // piden días de antelación para convocar.
+      await entrarComo(pestana, urlSesion, "M1", idDe("M1"), (e) => e.startsWith("Listo. El asunto no está abierto"));
+      const deliberacionSesion = new Date(Math.ceil((Date.now() + 65_000) / 1000) * 1000);
+      await pestana.evaluar(`(() => {
+        const poner = (id, valor, evento = "input") => { const e = document.getElementById(id); e.value = valor; e.dispatchEvent(new Event(evento)); };
+        poner("abrir-titulo", ${JSON.stringify(TITULO_SESION)});
+        poner("abrir-tipo", "acuerdo", "change");
+        poner("abrir-deliberacion", ${JSON.stringify(fechaLocal(deliberacionSesion))});
+        poner("abrir-votacion", ${JSON.stringify(fechaLocal(new Date(deliberacionSesion.getTime() + 65_000)))});
+        return true;
+      })()`);
+      await prepararYFirmar(pestana, `apertura de ${SESION} (M1)`, { boton: "#boton-abrir" });
+      await entrarComo(pestana, urlSesion, OPERA, idDe(OPERA), (e) => e.startsWith("Listo. Como operas la instancia"));
+      await pestana.evaluar(`document.getElementById("propuesta-texto").value = ${JSON.stringify(TEXTO_SESION)}`);
+      await pestana.clic("#boton-propuesta");
+      await pestana.esperarEstado(`la propuesta de ${SESION}`, (e) => {
+        if (e.startsWith("No se ha podido") || e.startsWith("La instancia no ha")) throw new Error(`la página dice: ${e}`);
+        return e === "Propuesta registrada.";
+      });
+      // M3 se opone: con una oposición, el asunto pasa a sesión.
+      await entrarComo(pestana, urlSesion, "M3", idDe("M3"), (e) => e.startsWith("Listo. Elige qué firmas"));
+      await elegir(pestana, urlSesion, "M3", "oposicion");
+      await prepararYFirmar(pestana, `oposición de M3 en ${SESION}`);
+      await esperar(`el paso a sesión de ${SESION}`, ESPERA_CAPA, async () =>
+        (await sesion.exportacion()).entradas.some((e) => e.cabecera.tipo === "fin_procedimiento_escrito" && e.contenido.efecto === "pasa_a_sesion"),
+      1000);
+      // M1 preside: la página le ofrece la convocatoria, con las reglas.
+      await entrarComo(pestana, urlSesion, "M1", idDe("M1"), (e) => e.startsWith("Listo. Elige qué firmas"));
+      assert.match(await pestana.texto("te-toca-lista"), /Convocar la sesión cuando un asunto pasa a sesión, en «La sesión»/);
+      assert.deepEqual(
+        await pestana.evaluar(`({
+          seccion: document.getElementById("sesion-asunto").hidden,
+          convocar: document.getElementById("sesion-convocar").hidden,
+          formas: [...document.getElementById("convocar-forma").options].map((o) => o.value),
+          canales: [...document.querySelectorAll('input[name="canal"]')].map((c) => [c.value, c.checked]),
+        })`),
+        { seccion: false, convocar: false, formas: ["telematica"], canales: [["plataforma", true], ["correo_electronico", true]] },
+      );
+      // La primera convocatoria, con el minuto de antelación de estas reglas y un margen.
+      const primera = new Date(Math.ceil((Date.now() + 80_000) / 1000) * 1000);
+      await pestana.evaluar(`document.getElementById("convocar-primera").value = ${JSON.stringify(fechaLocal(primera))}`);
+      const { acto: convocatoria } = await prepararYFirmar(pestana, `convocatoria de ${SESION} (M1)`, { boton: "#boton-convocar" });
+      assert.equal(convocatoria.tipo, "convocatoria");
+      assert.equal(convocatoria.miembro, "M1");
+      assert.equal(convocatoria.forma, "telematica");
+      assert.equal(convocatoria.primera, fechaDeActo(primera));
+      assert.equal(convocatoria.segunda, undefined);
+      assert.deepEqual(convocatoria.canales, ["plataforma", "correo_electronico"]);
+      // Antes de la hora, la página dice cuándo; a la hora, sin volver a
+      // cargarla, ofrece abrir la votación.
+      await pestana.navegar(urlSesion);
+      await pestana.esperarEstado("la página lista", (e) => e.startsWith("Listo"));
+      assert.match(await pestana.texto("sesion-estado"), /^La sesión está convocada para el .+\. A esa hora podrás abrir la votación aquí\.$/);
+      assert.equal(await pestana.evaluar(`document.getElementById("boton-sesion-abrir").hidden`), true);
+      paso(`${SESION}: M3 se opone, pasa a sesión y M1 la convoca desde la página`);
+      await esperar("«Abrir la votación» a la hora convocada", ESPERA_CAPA, () =>
+        pestana.evaluar(`!document.getElementById("boton-sesion-abrir").hidden`),
+      1000);
+      assert.ok(Date.now() >= primera.getTime(), "la página ofrece abrir la votación antes de la hora");
+      assert.match(await pestana.texto("sesion-estado"), /^Es la hora de la sesión\./);
+      // A la hora, cada miembro firma su asistencia.
+      for (const m of ["M1", "M2", "M3"]) {
+        await entrarComo(pestana, urlSesion, m, idDe(m), (e) => e.startsWith("Listo. Elige qué firmas"));
+        await elegir(pestana, urlSesion, m, "asistencia");
+        await prepararYFirmar(pestana, `asistencia de ${m} en ${SESION}`);
+      }
+      // M1 abre la votación de la sesión.
+      await entrarComo(pestana, urlSesion, "M1", idDe("M1"), (e) => e.startsWith("Listo. Elige qué firmas"));
+      assert.equal(await pestana.evaluar(`document.getElementById("boton-sesion-abrir").hidden`), false);
+      assert.equal(await pestana.evaluar(`document.getElementById("sesion-campo-convocatoria").hidden`), true);
+      await pestana.clic("#boton-sesion-abrir");
+      await pestana.esperarEstado("la votación de la sesión abierta", (e) => {
+        if (e.startsWith("La instancia no lo ha")) throw new Error(`la página dice: ${e}`);
+        return e === "Votación abierta.";
+      });
+      const abierta = (await sesion.exportacion()).entradas.find((e) => e.cabecera.tipo === "apertura_votacion");
+      assert.equal(abierta.contenido.convocatoria, "primera");
+      for (const [miembro, opcion] of [
+        ["M1", "a_favor"],
+        ["M2", "a_favor"],
+        ["M3", "abstencion"],
+      ]) {
+        await entrarComo(pestana, urlSesion, miembro, idDe(miembro), (e) => e.startsWith("Listo. Elige qué firmas"));
+        await elegir(pestana, urlSesion, miembro, "voto");
+        assert.equal(await esperar(`el texto que vota ${miembro} en ${SESION}`, ESPERA_PAGINA, () => pestana.texto("texto-voto")), TEXTO_SESION);
+        await pestana.clic(`input[name="opcion"][value="${opcion}"]`);
+        await prepararYFirmar(pestana, `voto de ${miembro} en la sesión de ${SESION}`);
+      }
+      // M1 la cierra: la instancia hace el recuento y escribe el acta.
+      await entrarComo(pestana, urlSesion, "M1", idDe("M1"), (e) => e.startsWith("Listo. Elige qué firmas"));
+      assert.equal(await pestana.evaluar(`document.getElementById("boton-sesion-cerrar").hidden`), false);
+      await pestana.clic("#boton-sesion-cerrar");
+      await pestana.esperarEstado("la votación de la sesión cerrada", (e) => {
+        if (e.startsWith("La instancia no lo ha")) throw new Error(`la página dice: ${e}`);
+        return e === "Votación cerrada.";
+      });
+      await esperar(`el acta de ${SESION}`, ESPERA_CAPA, async () => tipos(await sesion.exportacion()).includes("acta"), 1000);
+      const cierreSesion = (await sesion.exportacion()).entradas.find((e) => e.cabecera.tipo === "cierre").contenido;
+      assert.deepEqual(cierreSesion.recuento, { a_favor: 2, en_contra: 0, abstencion: 1 });
+      assert.equal(cierreSesion.resultado, "adoptado");
+      paso(`${SESION}: asisten los tres, M1 abre y cierra la votación de la sesión y la instancia escribe el acta`);
+      for (const [miembro, papel] of [
+        ["M2", "levanta"],
+        ["M1", "visa"],
+      ]) {
+        await entrarComo(pestana, urlSesion, miembro, idDe(miembro), (e) => e.startsWith("Listo. Elige qué firmas"));
+        await elegir(pestana, urlSesion, miembro, "firma_acta");
+        const sha = await esperar(`el SHA-256 del acta de ${SESION} para ${miembro}`, ESPERA_PAGINA, () => pestana.texto("sha-acta"));
+        assert.match(sha, /Es el del registro\.$/, sha);
+        await pestana.clic(`input[name="papel"][value="${papel}"]`);
+        await prepararYFirmar(pestana, `firma del acta de ${SESION} de ${miembro} (${papel})`);
+      }
+      // El registro del órgano lo cierra antes de las altas y bajas de abajo.
+      await esperar(`el cierre de ${SESION} en el registro del órgano`, ESPERA_CAPA, async () =>
+        (await leerRegistro()).entradas.some((e) => e.cabecera.tipo === "asunto_cerrado" && e.contenido.asunto === SESION),
+      2000);
+      assert.deepEqual(tipos(await sesion.exportacion()), [
+        "apertura",
+        "version_propuesta",
+        "oposicion",
+        "fin_procedimiento_escrito",
+        "convocatoria",
+        "asistencia",
+        "asistencia",
+        "asistencia",
+        "apertura_votacion",
+        "voto",
+        "voto",
+        "voto",
+        "cierre",
+        "acta",
+        "firma_acta",
+        "firma_acta",
+      ]);
+      // Un recibo por acto firmado: la apertura, la oposición, la convocatoria,
+      // tres asistencias, tres votos y dos firmas del acta.
+      const recibosSesion = await descargarAsunto(SESION, "sesion", sesion);
+      assert.equal(recibosSesion.recibos.length, 11);
+      paso(`${SESION}: el acta firmada, el asunto cerrado y sus ficheros descargados`);
+    }
+
     // Y la cierra al terminar la votación, con el acta.
     await esperar("acta", ESPERA_CAPA, async () => tipos(await asunto.exportacion()).includes("acta"), 2000);
     paso("acta escrita");
@@ -1088,30 +1294,8 @@ async function principal() {
       2000);
       assert.deepEqual(tipos(await cuenta.exportacion()), ["apertura", "version_propuesta", "fin_sin_votacion", "acta", "firma_acta", "firma_acta"]);
       // La exportación, el acta y los recibos, descargados desde la página.
-      const descargasCuenta = join(temporal, "descargas-cuenta");
-      mkdirSync(descargasCuenta, { recursive: true });
-      await cdp.enviar("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: descargasCuenta });
-      await pestana.navegar(urlCuenta);
-      await pestana.esperarEstado("la página lista", (e) => e.startsWith("Listo"));
-      const delCuenta = `${base}/v1/organos/${ORGANO}/asuntos/${CUENTA}`;
-      for (const [boton, fichero, destino, original] of [
-        ["#boton-descargar-exportacion", `${ORGANO}-${CUENTA}-exportacion.json`, "dar-cuenta-exportacion.json", `${delCuenta}/exportacion`],
-        ["#boton-descargar-acta", `${ORGANO}-${CUENTA}-acta.txt`, "dar-cuenta-acta.txt", `${delCuenta}/acta`],
-        ["#boton-descargar-recibos", `${ORGANO}-${CUENTA}-recibos.json`, "dar-cuenta-recibos.json", null],
-      ]) {
-        await pestana.clic(boton);
-        const bytes = await esperar(`la descarga de ${fichero}`, ESPERA_PAGINA, () => {
-          try {
-            return readFileSync(join(descargasCuenta, fichero));
-          } catch {
-            return false;
-          }
-        });
-        if (original) assert.ok(bytes.equals(Buffer.from(await (await cuenta.leer(original)).arrayBuffer())), `${fichero}: no son los bytes de la instancia`);
-        writeFileSync(join(dirFicheros, destino), bytes);
-      }
+      const recibosCuenta = await descargarAsunto(CUENTA, "dar-cuenta", cuenta);
       // Un recibo por acto firmado: la apertura y las dos firmas del acta.
-      const recibosCuenta = JSON.parse(readFileSync(join(dirFicheros, "dar-cuenta-recibos.json"), "utf8"));
       assert.equal(recibosCuenta.recibos.length, 3);
       paso(`${CUENTA}: se da cuenta del texto, el acta firmada y el asunto cerrado`);
     }
