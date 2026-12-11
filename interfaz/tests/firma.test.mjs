@@ -32,6 +32,10 @@ import {
   aperturaDe,
   aperturaDesdeFormulario,
   constitucionDesdeFormulario,
+  convocaElCargo,
+  convocatoriaDesdeFormulario,
+  enSesion,
+  laSesion,
   ficheroDeRecibos,
   duracionLegible,
   envioDeAlta,
@@ -1005,4 +1009,127 @@ test("lo que le toca a quien sale del órgano y a quien da fe con una clave nuev
   assert.match(loQueTeToca({ ...base, claveNueva: true }).join("\n"), /firma la rotación/);
   assert.doesNotMatch(loQueTeToca(base).join("\n"), /rotación/);
   assert.doesNotMatch(loQueTeToca({ ...base, cargo: "tesoreria", claveNueva: true }).join("\n"), /rotación/);
+});
+
+// ---------------------------------------------------------------------------
+// La sesión desde la página (#31): la convocatoria y lo que se ofrece a quien
+// convoca en cada momento.
+
+/** Las reglas de V2 con la convocatoria, como las da la instancia. */
+const REGLAS_CON_SESION = {
+  ...REGLAS_CON_ACTA,
+  convocatoria: {
+    quien_convoca: ["presidencia"],
+    antelacion_minima: "PT72H",
+    segunda: null,
+    canales: ["plataforma", "correo_electronico"],
+    formas: ["telematica"],
+  },
+};
+const infoConSesion = (reglas = REGLAS_CON_SESION) => ({ ...infoDeV1().info, reglas });
+
+/** La convocatoria de V2 (entrada 4) y el formulario que la da. */
+function convocatoriaDeV2() {
+  const acto = exportacion("v2-a1.json").entradas[4].contenido.acto;
+  const formulario = { forma: acto.forma, primera: new Date(acto.primera), segunda: null, canales: [...acto.canales].reverse() };
+  return { acto, formulario, ahora: new Date(acto.fecha) };
+}
+
+test("el formulario da la convocatoria de V2 igual que el script de referencia, con la huella que firmó", () => {
+  const { acto, formulario, ahora } = convocatoriaDeV2();
+  const exp = exportacion("v2-a1.json");
+  const antes = hasta("v2-a1.json", 4);
+  assert.equal(enSesion(hasta("v2-a1.json", 3)), false);
+  assert.equal(enSesion(antes), true);
+  const armado = convocatoriaDesdeFormulario(formulario, antes, nucleo, infoConSesion(), "M1", ahora);
+  // Los canales van en el orden de las reglas, aunque se marquen en otro.
+  assert.deepEqual(armado, acto);
+  const clientData = JSON.parse(Buffer.from(exp.entradas[4].contenido.firma.client_data_json, "base64url").toString("utf8"));
+  assert.equal(huellaDe(nucleo, armado).challenge, clientData.challenge);
+  assert.match(resumenDeActo(armado).join("\n"), /M1 convoca la sesión telemática[^]*Primera convocatoria: [^]*2026-03-06T18:00:00Z[^]*correo electrónico/);
+});
+
+test("el formulario no prepara una convocatoria que las reglas o el asunto no admiten", () => {
+  const { formulario, ahora } = convocatoriaDeV2();
+  const antes = hasta("v2-a1.json", 4);
+  const con = (cambios, { exp = antes, info = infoConSesion(), yo = "M1", cuando = ahora } = {}) =>
+    convocatoriaDesdeFormulario({ ...formulario, ...cambios }, exp, nucleo, info, yo, cuando);
+  assert.throws(() => con({}, { exp: hasta("v2-a1.json", 3) }), /no está en sesión/);
+  assert.throws(() => con({}, { exp: hasta("v2-a1.json", 5) }), /ya está convocada/);
+  assert.throws(() => con({}, { yo: "M2" }), /convoca presidencia/);
+  assert.throws(() => con({}, { yo: "M9" }), /censo/);
+  assert.throws(() => con({ forma: "presencial" }), /forma/);
+  // 72 horas de antelación: con una hora menos, no.
+  assert.throws(() => con({}, { cuando: new Date(formulario.primera.getTime() - 71 * 3600 * 1000) }), /menos antelación[^]*3 días/);
+  assert.throws(() => con({ segunda: new Date(formulario.primera.getTime() + 3600 * 1000) }), /no tienen segunda convocatoria/);
+  const conSegunda = infoConSesion({ ...REGLAS_CON_SESION, convocatoria: { ...REGLAS_CON_SESION.convocatoria, segunda: "PT1H" } });
+  assert.throws(() => con({ segunda: new Date(formulario.primera.getTime() + 1800 * 1000) }, { info: conSegunda }), /1 hora después/);
+  const segunda = con({ segunda: new Date(formulario.primera.getTime() + 3600 * 1000) }, { info: conSegunda });
+  assert.equal(segunda.segunda, "2026-03-06T19:00:00Z");
+  assert.throws(() => con({ canales: [] }), /canales/);
+  assert.throws(() => con({ canales: ["correo_postal"] }), /correo_postal/);
+  assert.throws(() => con({}, { info: infoDeV1().info }), /no da las reglas de la convocatoria/);
+});
+
+test("lo que se ofrece en la sesión a quien convoca, en cada momento de V2", () => {
+  const sesion = (n, yo = "M1", cargo = "presidencia", ahora = "2026-03-06T18:05:00Z") =>
+    laSesion(hasta("v2-a1.json", n), yo, cargo, REGLAS_CON_SESION, new Date(ahora));
+  const nada = { convocar: false, abrir: [], cerrar: false, terminar: [], desde: null };
+  // Por escrito, nada; al pasar a sesión, convocar, solo a quien convoca.
+  assert.deepEqual(sesion(3), nada);
+  assert.deepEqual(sesion(4), { ...nada, convocar: true });
+  assert.deepEqual(sesion(4, "M2", "secretaria"), nada);
+  // Convocada: antes de la hora, cuándo; después, abrir. A los demás, nada.
+  assert.deepEqual(sesion(5, "M1", "presidencia", "2026-03-05T10:00:00Z"), { ...nada, desde: "2026-03-06T18:00:00Z" });
+  assert.deepEqual(sesion(7), { ...nada, abrir: ["primera"] });
+  assert.deepEqual(sesion(7, "M2", "secretaria"), nada);
+  // Con la votación abierta, cerrar; con el cierre, nada más.
+  assert.deepEqual(sesion(8), { ...nada, cerrar: true });
+  assert.deepEqual(sesion(11), nada);
+  assert.deepEqual(sesion(14), nada);
+  // Un empate con «repetir» deja abrir la ronda siguiente (R6).
+  const repetir = hasta("v2-a1.json", 11);
+  repetir.entradas[10] = structuredClone(repetir.entradas[10]);
+  repetir.entradas[10].contenido.resultado = "repetir";
+  assert.deepEqual(laSesion(repetir, "M1", "presidencia", REGLAS_CON_SESION, new Date("2026-03-06T18:40:00Z")), { ...nada, abrir: ["primera"] });
+  // Quien no está en las reglas de la convocatoria no convoca.
+  assert.equal(convocaElCargo("presidencia", REGLAS_CON_SESION), true);
+  assert.equal(convocaElCargo("tesoreria", REGLAS_CON_SESION), false);
+  assert.equal(convocaElCargo("presidencia", REGLAS_CON_ACTA), false);
+});
+
+test("en sesión, un asunto que no se vota lo termina quien convocó, en la convocatoria cuya hora ha llegado (D46)", () => {
+  const exp = hasta("v5-a1.json", 2);
+  exp.entradas.push({ cabecera: { tipo: "oposicion" }, contenido: {} });
+  exp.entradas.push({ cabecera: { tipo: "fin_procedimiento_escrito" }, contenido: { efecto: "pasa_a_sesion" } });
+  const nada = { convocar: false, abrir: [], cerrar: false, terminar: [], desde: null };
+  const sesion = (yo, ahora) => laSesion(exp, yo, yo === "M1" ? "presidencia" : "tesoreria", REGLAS_CON_SESION, new Date(ahora));
+  assert.deepEqual(sesion("M1", "2026-03-06T18:05:00Z"), { ...nada, convocar: true });
+  exp.entradas.push({
+    cabecera: { tipo: "convocatoria" },
+    contenido: { acto: { tipo: "convocatoria", miembro: "M1", primera: "2026-03-06T18:00:00Z", segunda: "2026-03-06T19:00:00Z" } },
+  });
+  assert.deepEqual(sesion("M1", "2026-03-06T17:00:00Z"), { ...nada, desde: "2026-03-06T18:00:00Z" });
+  assert.deepEqual(sesion("M1", "2026-03-06T18:05:00Z"), { ...nada, terminar: ["primera"] });
+  assert.deepEqual(sesion("M1", "2026-03-06T19:05:00Z"), { ...nada, terminar: ["primera", "segunda"] });
+  assert.deepEqual(sesion("M3", "2026-03-06T19:05:00Z"), nada);
+  exp.entradas.push({ cabecera: { tipo: "fin_sin_votacion" }, contenido: { convocatoria: "segunda" } });
+  assert.deepEqual(sesion("M1", "2026-03-06T19:10:00Z"), nada);
+});
+
+test("lo que le toca a quien convoca, y los rechazos de la sesión en palabras sencillas", () => {
+  const base = { miembro: "M1", cargo: "presidencia", vota: true, operador: false, reglas: REGLAS_CON_SESION, constituido: true, faltaMiFirma: false };
+  assert.match(loQueTeToca({ ...base, convoca: true }).join("\n"), /Convocar la sesión[^]*abres la votación/);
+  assert.match(loQueTeToca({ ...base, convoca: true, seVota: false }).join("\n"), /Convocar la sesión[^]*terminas el punto/);
+  assert.doesNotMatch(loQueTeToca(base).join("\n"), /Convocar/);
+  assert.match(mensajeDeRechazo(409, { error: "la ronda 1 está abierta" }), /Ya hay una votación abierta/);
+  assert.match(mensajeDeRechazo(409, { error: "el asunto junta_de_prueba/A-1 ya tiene un cierre con resultado" }), /ya terminó con un resultado/);
+  assert.match(mensajeDeRechazo(409, { error: "el asunto junta_de_prueba/A-1 no tiene ninguna ronda abierta" }), /ninguna votación abierta/);
+  assert.match(mensajeDeRechazo(409, { error: "el asunto junta_de_prueba/A-1 no tiene convocatoria" }), /no está convocada/);
+  assert.match(mensajeDeRechazo(409, { error: "el asunto junta_de_prueba/A-1 sigue por procedimiento escrito" }), /sigue por procedimiento escrito/);
+  assert.match(mensajeDeRechazo(409, { error: "el asunto junta_de_prueba/A-1 ya terminó sin votación" }), /ya terminó/);
+  assert.match(mensajeDeRechazo(422, { error: "x", fallos: ["nivel 2: la ronda 1 se abre antes de la hora convocada"] }), /Todavía no es la hora/);
+  assert.match(mensajeDeRechazo(422, { error: "x", fallos: ["nivel 2: el asunto termina sin votación antes de la hora convocada"] }), /Todavía no es la hora/);
+  assert.match(mensajeDeRechazo(422, { error: "x", fallos: ["nivel 2: la sesión se convoca con menos antelación que la mínima (PT72H)"] }), /menos antelación/);
+  assert.match(mensajeDeRechazo(403, { error: "la votación en sesión la abre y la cierra quien convocó (M1)" }), /quien convocó/);
 });

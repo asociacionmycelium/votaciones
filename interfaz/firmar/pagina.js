@@ -53,7 +53,10 @@ import {
   aperturaDesdeFormulario,
   armarActo,
   camposDe,
+  laSesion,
   constitucionDesdeFormulario,
+  convocaElCargo,
+  convocatoriaDesdeFormulario,
   credencialDe,
   cuerpoDeEntrada,
   duracionLegible,
@@ -87,6 +90,7 @@ import {
   resumenDeActo,
   textoDeVersion,
   seVotaElAsunto,
+  segundosDeDuracion,
   ultimaDeTipo,
   loQueTeToca,
   papelEnElActa,
@@ -301,6 +305,7 @@ async function recargar() {
   if (asunto && !exportacionActual && organoActual.info.registro_organo) prepararFormulario();
   pintarConstitucion();
   pintarAsunto();
+  pintarSesionDelAsunto();
   pintarTipos();
   pintarPasskeys();
   pintarTeToca();
@@ -368,7 +373,7 @@ function pintarPasskeysParaEntrar() {
 
 /** Esconde lo que no se puede ver sin sesión. */
 function esconderSinSesion() {
-  for (const id of ["te-toca", "asunto", "constituir", "ir", "abrir", "propuesta", "preparar", "revisar", "descargas", "novedades", "passkeys"]) {
+  for (const id of ["te-toca", "asunto", "constituir", "ir", "abrir", "propuesta", "sesion-asunto", "preparar", "revisar", "descargas", "novedades", "passkeys"]) {
     elementoFirma(id, HTMLElement).hidden = true;
   }
 }
@@ -448,6 +453,7 @@ function pintarTeToca() {
     salio: misAsuntosDeSalida(),
     claveNueva: claveNuevaSinFirmar(organoActual.info),
     seVota: exportacionActual ? seVotaElAsunto(exportacionActual, organoActual.info.reglas) : true,
+    convoca: convocaElCargo(cargo, organoActual.info.reglas),
   });
   seccion.hidden = lineas.length === 0;
   elementoFirma("te-toca-lista", HTMLElement).replaceChildren(...lineas.map((l) => crear("li", l)));
@@ -568,6 +574,139 @@ async function enviarPropuesta() {
     `La propuesta está en la entrada ${cuerpo?.cabecera?.n} del asunto, con el origen «manual». La votación se abre sobre la última versión.`,
   ]);
   avisar("Propuesta registrada.");
+}
+
+// ---------------------------------------------------------------------------
+// La sesión (D23, D27, #31): quien convoca la convoca y abre y cierra su
+// votación, o termina el punto si el asunto no se vota (D46).
+
+/** El temporizador que vuelve a pintar la sesión cuando llega su hora. @type {ReturnType<typeof setTimeout> | undefined} */
+let horaDeLaSesion;
+
+/** Lo de la sesión que toca a quien ha entrado, según el momento del asunto. */
+function pintarSesionDelAsunto() {
+  const seccion = elementoFirma("sesion-asunto", HTMLElement);
+  clearTimeout(horaDeLaSesion);
+  const reglas = organoActual?.info.reglas;
+  const s = exportacionActual && enElCenso() ? laSesion(exportacionActual, miMiembro(), quienSoy().cargo, reglas, new Date()) : null;
+  const convocatorias = s ? (s.abrir.length ? s.abrir : s.terminar) : [];
+  const votacion = Boolean(s && (convocatorias.length || s.cerrar || s.desde));
+  seccion.hidden = !s || (!s.convocar && !votacion);
+  if (!s) return;
+  const convocar = elementoFirma("sesion-convocar", HTMLElement);
+  if (s.convocar && convocar.hidden) prepararConvocatoria();
+  convocar.hidden = !s.convocar;
+  elementoFirma("sesion-votacion", HTMLElement).hidden = !votacion;
+  elementoFirma("boton-sesion-abrir", HTMLButtonElement).hidden = s.abrir.length === 0;
+  elementoFirma("boton-sesion-cerrar", HTMLButtonElement).hidden = !s.cerrar;
+  elementoFirma("boton-sesion-terminar", HTMLButtonElement).hidden = s.terminar.length === 0;
+  const select = elementoFirma("sesion-convocatoria", HTMLSelectElement);
+  select.replaceChildren(
+    ...convocatorias.map((n) => {
+      const o = /** @type {HTMLOptionElement} */ (crear("option", n === "primera" ? "Primera convocatoria" : "Segunda convocatoria"));
+      o.value = n;
+      return o;
+    }),
+  );
+  // Si han llegado las dos horas, la sesión es en segunda convocatoria.
+  if (convocatorias.length) select.value = convocatorias[convocatorias.length - 1];
+  elementoFirma("sesion-campo-convocatoria", HTMLElement).hidden = convocatorias.length < 2;
+  const seVota = seVotaElAsunto(/** @type {Json} */ (exportacionActual), reglas);
+  elementoFirma("sesion-estado", HTMLElement).textContent = s.cerrar
+    ? "La votación de la sesión está abierta. Ciérrala cuando hayan votado los asistentes: la instancia hace el recuento y escribe el acta."
+    : convocatorias.length
+      ? seVota
+        ? "Es la hora de la sesión. Cuando los asistentes hayan firmado su asistencia, abre la votación."
+        : "Es la hora de la sesión. Cuando los asistentes hayan firmado su asistencia, termina el punto: la instancia da cuenta de la última versión del texto y escribe el acta."
+      : s.desde
+        ? `La sesión está convocada para el ${fechaLegible(s.desde)}. A esa hora podrás ${seVota ? "abrir la votación" : "terminar el punto"} aquí.`
+        : "";
+  // Cuando llega la hora, la página ofrece lo que toca sin volver a cargarla.
+  const falta = s.desde ? Date.parse(s.desde) - Date.now() : Number.NaN;
+  if (falta > 0 && falta < 2 ** 31 - 1) horaDeLaSesion = setTimeout(pintarSesionDelAsunto, falta + 1000);
+}
+
+/** El formulario de la convocatoria, con lo que dicen las reglas del órgano. */
+function prepararConvocatoria() {
+  const reglas = organoActual?.info.reglas.convocatoria;
+  if (!reglas) return;
+  elementoFirma("convocar-forma", HTMLSelectElement).replaceChildren(
+    ...reglas.formas.map((f) => {
+      const o = /** @type {HTMLOptionElement} */ (crear("option", f === "telematica" ? "telemática" : f === "mixta" ? "mixta (presencial y telemática)" : f));
+      o.value = f;
+      return o;
+    }),
+  );
+  const antelacion = segundosDeDuracion(reglas.antelacion_minima);
+  // Propone la antelación mínima de las reglas, desde unos minutos después:
+  // la instancia la cuenta desde que registra la convocatoria.
+  const primera = Math.ceil(Date.now() / 60000) * 60000 + 5 * 60000 + antelacion * 1000;
+  elementoFirma("convocar-primera", HTMLInputElement).value = valorDeFechaLocal(new Date(primera));
+  elementoFirma("convocar-segunda", HTMLInputElement).value = "";
+  elementoFirma("convocar-campo-segunda", HTMLElement).hidden = !reglas.segunda;
+  elementoFirma("convocar-canales", HTMLElement).replaceChildren(
+    ...reglas.canales.map((c) => {
+      const etiqueta = crear("label");
+      const casilla = /** @type {HTMLInputElement} */ (crear("input"));
+      casilla.type = "checkbox";
+      casilla.name = "canal";
+      casilla.value = c;
+      casilla.checked = true;
+      etiqueta.append(casilla, ` ${c === "plataforma" ? "la plataforma" : c === "correo_electronico" ? "correo electrónico" : c === "correo_postal" ? "correo postal" : c}`);
+      return etiqueta;
+    }),
+  );
+  elementoFirma("convocar-minimos", HTMLElement).textContent =
+    `Las reglas del órgano piden al menos ${duracionLegible(antelacion)} de antelación` +
+    (reglas.segunda ? `, y la segunda convocatoria, como pronto, ${duracionLegible(segundosDeDuracion(reglas.segunda))} después de la primera` : "") +
+    ". Las horas van en la hora de este ordenador. Aquí la convocatoria queda firmada y registrada; la plataforma no la envía por correo: si los canales lo piden, envíala tú.";
+}
+
+/** La convocatoria, para revisarla y firmarla. */
+function prepararConvocatoriaParaFirmar() {
+  if (!organoActual || !exportacionActual) throw new Error("el asunto no está abierto");
+  const segunda = elementoFirma("convocar-segunda", HTMLInputElement).value;
+  const acto = convocatoriaDesdeFormulario(
+    {
+      forma: elementoFirma("convocar-forma", HTMLSelectElement).value,
+      primera: new Date(elementoFirma("convocar-primera", HTMLInputElement).value),
+      segunda: segunda ? new Date(segunda) : null,
+      canales: [...document.querySelectorAll('input[name="canal"]:checked')].map((c) => (c instanceof HTMLInputElement ? c.value : "")),
+    },
+    exportacionActual,
+    nucleoFirma,
+    organoActual.info,
+    miMiembro(),
+    new Date(),
+  );
+  mostrarParaFirmar(acto, aperturaDe(exportacionActual));
+}
+
+/**
+ * Pide a la instancia que abra o cierre la votación de la sesión, o que
+ * termine el punto (D27, D46). Lo pide quien firmó la convocatoria.
+ *
+ * @param {"votacion" | "cierre"} ruta
+ * @param {boolean} conConvocatoria
+ * @param {string} hecho
+ */
+async function pedirALaSesion(ruta, conConvocatoria, hecho) {
+  const cuerpo = conConvocatoria ? { convocatoria: elementoFirma("sesion-convocatoria", HTMLSelectElement).value } : {};
+  avisar("Enviando a la instancia…");
+  const respuesta = await api(rutaApi(`sesion/${ruta}`), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(cuerpo),
+  });
+  const r = await respuesta.json().catch(() => null);
+  if (!respuesta.ok) {
+    pintarRechazo(respuesta, r, "No registrado");
+    avisar("La instancia no lo ha registrado.");
+    return;
+  }
+  await recargar();
+  pintarResultado(true, hecho, [`Está en la entrada ${r?.cabecera?.n} del asunto.`]);
+  avisar(`${hecho}.`);
 }
 
 // ---------------------------------------------------------------------------
@@ -2025,6 +2164,10 @@ async function empezar() {
   alPulsar("boton-entrar", entrar);
   alPulsar("boton-salir", salir);
   alPulsar("boton-propuesta", enviarPropuesta);
+  alPulsar("boton-convocar", prepararConvocatoriaParaFirmar);
+  alPulsar("boton-sesion-abrir", () => pedirALaSesion("votacion", true, "Votación abierta"));
+  alPulsar("boton-sesion-cerrar", () => pedirALaSesion("cierre", false, "Votación cerrada"));
+  alPulsar("boton-sesion-terminar", () => pedirALaSesion("cierre", true, "Punto terminado: se ha dado cuenta del texto"));
   alPulsar("boton-anadir-passkey", anadirPasskey);
   alPulsar("boton-alta-otro", prepararAltaDeOtro);
   alPulsar("boton-baja", prepararBaja);
