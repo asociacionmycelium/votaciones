@@ -29,11 +29,12 @@ La página que firma está en la instancia, en una dirección como `https://<ins
 - **Votar:** en «Qué quieres firmar», elige «Votar». Lee el texto de la propuesta, elige tu voto y sigue los pasos de arriba. Solo se puede votar mientras la votación está abierta.
 - **Oponerte al procedimiento escrito**, si las reglas de tu órgano lo permiten: elige «Oponerme al procedimiento escrito». Si se oponen bastantes miembros, el asunto pasa a una reunión.
 - **En una reunión**, si la hay: la página te ofrece firmar tu asistencia y, si te vas antes, tu salida.
+- **Si el asunto no se vota** (por ejemplo, un informe del que se da cuenta), la página lo dice en «Lo que te toca». Lee el texto. Mientras dure la deliberación, puedes oponerte igual que en un asunto que se vota. Cuando acaba la deliberación, la instancia da cuenta de la última versión del texto y escribe el acta.
 - Lo demás está en «Otros actos», plegado.
 
 ## Levantar o visar el acta
 
-Cuando termina la votación, la instancia escribe el acta. Si tu cargo la levanta o la visa, elige «Firmar el acta», lee el texto y marca si la firmas como quien la levanta o como quien la visa.
+Cuando termina la votación, o la deliberación de un asunto que no se vota, la instancia escribe el acta. Si tu cargo la levanta o la visa, elige «Firmar el acta», lee el texto y marca si la firmas como quien la levanta o como quien la visa.
 
 ## Añadir o sustituir tu passkey
 
@@ -66,7 +67,7 @@ Crea tu passkey en «¿Es tu primera vez? Crea tu passkey» y manda el enlace a 
 
 ## Abrir un asunto
 
-Quien abre un asunto entra, escribe su identificador en «Abrir un asunto o firmar en él» y pulsa «Ir al asunto». En «Abrir el asunto» pone el título, el tipo y las fechas (la página propone los plazos mínimos de las reglas) y pulsa «Preparar la apertura». La lista de quien vota es la composición del órgano en ese momento.
+Quien abre un asunto entra, escribe su identificador en «Abrir un asunto o firmar en él» y pulsa «Ir al asunto». En «Abrir el asunto» pone el título, el tipo y las fechas (la página propone los plazos mínimos de las reglas) y pulsa «Preparar la apertura». Si el tipo de asunto no se vota, solo hay una fecha: cuándo acaba la deliberación. La lista de quien vota es la composición del órgano en ese momento.
 
 ## Quien opera la instancia
 

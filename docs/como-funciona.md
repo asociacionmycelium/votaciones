@@ -78,6 +78,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 **Funciona:**
 - crear passkeys y constituir el órgano desde la página;
 - decidir por escrito de principio a fin: abrir el asunto, la propuesta, votar, el cierre, el recuento con las reglas y el acta firmada;
+- dar cuenta por escrito de un asunto que no se vota, como un informe: se abre desde la página, sin votación, y al acabar la deliberación la instancia da cuenta del texto y escribe el acta (D46);
 - la oposición al procedimiento escrito, que lleva el asunto a una reunión, y la votación en la reunión;
 - añadir, sustituir y dar de baja passkeys;
 - que alguien entre o salga del órgano, o cambie de cargo, y cambiar la clave con la que firma la instancia, también desde la página;
@@ -85,8 +86,8 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - una instancia que se despliega con una imagen de contenedor.
 
 **Falta:**
-- abrir desde la página un asunto en el que solo se da cuenta, sin votación ([#33](https://github.com/asociacionmycelium/votaciones/issues/33)). La instancia ya lo lleva hasta el acta, por escrito o en una reunión (D46), y los verificadores lo comprueban. Falta la página: hasta entonces, no ofrece esos asuntos (D45), y se abren pegando la apertura;
-- que la página tenga los botones de quien preside para convocar y para abrir y cerrar la votación en una reunión ([#31](https://github.com/asociacionmycelium/votaciones/issues/31)). Hoy se hace por la API;
+- que la página tenga los botones de quien preside para convocar y para abrir y cerrar la votación en una reunión ([#31](https://github.com/asociacionmycelium/votaciones/issues/31)), y para terminar en la reunión un asunto que no se vota ([#33](https://github.com/asociacionmycelium/votaciones/issues/33)). Hoy se hace por la API;
+- que cada miembro firme que ha leído un asunto del que se da cuenta, si las reglas lo piden ([#33](https://github.com/asociacionmycelium/votaciones/issues/33));
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
 - los votos en papel o a mano alzada ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
