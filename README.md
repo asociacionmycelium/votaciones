@@ -2,7 +2,9 @@
 
 Plataforma libre para que un órgano colegiado delibere, vote y adopte acuerdos **válidos, trazables y verificables**: una junta directiva, una asamblea, un consejo o un equipo, de una asociación, una empresa o cualquier otro proyecto.
 
-> **Estado: fase de diseño.** Todavía no hay código. Este repositorio recoge la investigación previa y las primeras decisiones. El nombre es provisional.
+> **Empieza aquí: [cómo funciona votaciones](docs/como-funciona.md)**, una guía corta para cualquier perfil: para qué sirve, el recorrido de un acuerdo, por qué fiarse y qué funciona hoy.
+>
+> **Estado:** en pruebas. Un órgano ya puede decidir por escrito de principio a fin, firmar el acta y comprobarlo todo sin la plataforma. Lo que falta está en las [issues](https://github.com/asociacionmycelium/votaciones/issues). El nombre es provisional.
 
 ## Qué problema resuelve
 Votar en línea ya es fácil. Lo difícil es que el resultado sea un **acuerdo válido** según las reglas de quien vota, y que nadie pueda cambiarlo después sin que se note. Las herramientas libres que existen no cubren eso: lo explica la [investigación de plataformas existentes](docs/investigacion/plataformas-existentes.md). Les faltan, sobre todo, dos cosas:

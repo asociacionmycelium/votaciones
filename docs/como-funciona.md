@@ -1,0 +1,107 @@
+# Cómo funciona votaciones
+
+Esta guía es para cualquiera que llegue al proyecto: un miembro de un órgano, quien tiene un cargo, quien opera una instancia o quien tiene curiosidad. Explica para qué sirve la plataforma, cómo es un acuerdo de principio a fin y qué funciona hoy. No hace falta saber nada técnico. Al final, una tabla dice dónde seguir leyendo según lo que busques.
+
+## Para qué sirve
+
+Un órgano es un grupo que decide: una junta directiva, una asamblea, un consejo o un equipo. Con esta plataforma, el órgano decide por escrito, sin reunirse, o en una reunión. Lo que sale es un **acuerdo válido según las reglas de ese órgano** (quórum, mayorías, empate, acta), y **cualquiera puede comprobarlo sin fiarse de quien administra el servidor**.
+
+Votar en línea ya es fácil. Lo que añade esta plataforma es:
+- que se cumplan las reglas de cada organización, que cada una escribe en un fichero de configuración, sin tocar el código;
+- que nadie pueda cambiar después lo que pasó sin que se note, tampoco quien administra la instancia.
+
+## Las ideas básicas
+
+| Palabra | Qué es |
+|---|---|
+| **Órgano** | El grupo que decide. Cada uno tiene sus reglas. |
+| **Miembro** y **cargo** | Quien forma parte del órgano. Puede tener un cargo, y las reglas dicen qué hace cada cargo. |
+| **Asunto** | Un punto que se decide. Tiene una propuesta. |
+| **Propuesta** | El texto que se vota. |
+| **Votación** | El momento en que los miembros votan esa propuesta. |
+| **Acuerdo** | El resultado de una votación válida según las reglas. |
+| **Acta** | El documento que deja constancia del acuerdo. Alguien la levanta y alguien la visa. |
+| **Passkey** | La llave con la que entras y firmas. Vive en tu móvil o tu ordenador y la desbloqueas con la huella, la cara o el PIN. No hay contraseñas. |
+| **Seudónimo** | El nombre con el que apareces en el órgano. No lleva tu nombre real. |
+| **Acto** | Cada cosa que firma alguien: un voto, una oposición, la firma del acta. |
+
+## Las piezas
+
+| Pieza | Qué es | Quién la usa |
+|---|---|---|
+| **La instancia** | El servidor de una organización. Guarda el registro de cada órgano y de cada asunto, aplica las reglas, cuenta los votos y escribe el acta. | Todos, a través de la página que firma. |
+| **La página que firma** | La página web de la instancia (`/firmar`). Con ella entras con tu passkey, ves lo que te toca y lo firmas. | Los miembros y quien opera la instancia. |
+| **Las reglas del órgano** | Un fichero con el quórum, las mayorías, los plazos, qué cargo levanta el acta, etc. Cada organización escribe las suyas. | Quien opera la instancia lo instala; los miembros lo pueden leer. |
+| **La página de verificación** | Una página (`verificar.html`) que se abre en tu navegador **sin conexión**. Comprueba un asunto con los ficheros que descargaste. Hay también un programa que hace lo mismo, `votaciones-verificar`. | Cualquiera que tenga los ficheros. |
+| **El sello en el tiempo** | Una prueba de que el registro existía en un momento y no ha cambiado después. Se ancla en Bitcoin con OpenTimestamps, sin ningún dato personal. | Lo hace la instancia sola; lo comprueba la verificación. |
+
+## El recorrido de un acuerdo
+
+Las reglas de cada órgano dicen qué cargo hace cada papel. Aquí se nombran los papeles: «quien opera la instancia», «quien da fe de las passkeys», «quien preside», «quien levanta el acta», «quien la visa».
+
+1. **Crear la passkey.** Cada miembro abre la página, elige su seudónimo y crea su passkey. Manda el enlace que le da a quien prepara el órgano.
+2. **Constituir el órgano.** Quien opera la instancia prepara un borrador con los miembros, el cargo de cada uno y si vota. Cada miembro lo firma con su passkey cuando quiere. Con la última firma, el órgano queda constituido.
+3. **Abrir el asunto.** Un miembro abre el asunto con su título, su tipo y sus fechas. La página propone los plazos mínimos de las reglas. La lista de quien vota es la del órgano en ese momento.
+4. **Enviar la propuesta.** Quien opera la instancia sube el texto. Desde ese momento ese texto queda fijado: lo que se vota es exactamente eso.
+5. **Votar u oponerse.** Cuando pasa el plazo de deliberación de las reglas, la instancia abre la votación sola. Cada miembro firma su voto con su passkey. Antes de firmar, la página le enseña en una frase lo que va a firmar. Si las reglas lo permiten, un miembro se puede **oponer** a decidir por escrito. Si se oponen bastantes, el asunto pasa a una reunión, con convocatoria, asistencia y votación.
+6. **Cerrar y contar.** La instancia cierra la votación sola, en la fecha prevista, y cuenta con las reglas: quórum, mayoría y qué pasa si hay empate. Si las reglas lo dicen, repite la votación.
+7. **El acta.** La instancia escribe el acta con lo que dicen las reglas. Quien la levanta y quien la visa la firman con su passkey.
+8. **Guardar una copia y comprobarla.** Cada miembro descarga el asunto, el acta, el registro del órgano y sus justificantes. Con ellos, la página de verificación comprueba todo sin la instancia.
+9. **Los cambios en el órgano.** Un miembro puede añadir otra passkey o sustituir una perdida o robada. Quien da fe de las passkeys lo firma también. Cada cambio queda en el registro del órgano, y la página te enseña «Desde tu última visita» lo que ha cambiado.
+
+## Por qué te puedes fiar sin fiarte del servidor
+
+La plataforma no te pide que confíes en quien administra el servidor. No le impide tocar los datos: **hace que se note si los toca**. Lo consigue con cuatro cosas:
+
+- **Una cadena.** Cada paso de un asunto queda en un registro al que solo se añade. Cada entrada va enganchada a la anterior: si alguien cambia una, la cadena se rompe.
+- **Firmas.** Cada voto, oposición o firma del acta la firma quien la hace, con su passkey. Nadie puede votar en tu nombre, tampoco el servidor.
+- **Justificantes.** Cuando la instancia acepta lo que firmas, te da un justificante (un recibo) firmado. Tu navegador lo guarda. Si después el servidor quita tu voto, tu justificante lo prueba.
+- **Sellos en el tiempo.** En cada cambio de fase, la instancia sella el estado del registro. Si alguien reescribe el pasado, no coincide con el sello.
+
+Hay límites, y conviene conocerlos:
+- **Alguien tiene que comprobar.** Si nadie descarga los ficheros y los pasa por la verificación, nadie nota una manipulación.
+- La página que firma la sirve la instancia. Se puede comprobar que es la publicada (en la página, «Cómo comprobar que esta página es la publicada»).
+- El servidor podría ocultar un asunto entero. Los avisos de «Desde tu última visita» lo dificultan, pero no son una garantía independiente.
+
+El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
+
+## Los datos personales
+
+- En el órgano apareces con tu **seudónimo**, no con tu nombre.
+- Ningún dato personal sale a una cadena pública, ni su hash: lo que se sella es un valor que no identifica a nadie.
+- Cada organización configura cuánto tiempo se guarda cada dato. Pasado ese plazo, se borra de verdad, y la cadena sigue comprobándose.
+
+## Qué funciona hoy y qué falta
+
+*Estado a 11/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, y la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas.
+
+**Funciona:**
+- crear passkeys y constituir el órgano desde la página;
+- decidir por escrito de principio a fin: abrir el asunto, la propuesta, votar, el cierre, el recuento con las reglas y el acta firmada;
+- la oposición al procedimiento escrito, que lleva el asunto a una reunión, y la votación en la reunión;
+- añadir, sustituir y dar de baja passkeys;
+- en la instancia, que alguien entre o salga del órgano y cambiar la clave con la que firma la instancia;
+- los justificantes, los sellos en el tiempo y la verificación sin conexión, en la página y en el programa;
+- una instancia que se despliega con una imagen de contenedor.
+
+**Falta:**
+- firmar desde la página la entrada y la salida de miembros del órgano ([#26](https://github.com/asociacionmycelium/votaciones/issues/26)). Hoy la instancia lo admite, pero la página todavía no lo prepara;
+- que la página tenga los botones de quien preside para abrir y cerrar la votación en una reunión. Hoy se hace por la API;
+- que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
+- los votos en papel o a mano alzada ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));
+- leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
+- entrar con la cuenta de la organización, además de con passkey ([#23](https://github.com/asociacionmycelium/votaciones/issues/23));
+- los avisos por correo de los cambios del órgano ([#24](https://github.com/asociacionmycelium/votaciones/issues/24));
+- el acta como documento del libro de actas ([#18](https://github.com/asociacionmycelium/votaciones/issues/18)) y la firma con certificado electrónico ([#14](https://github.com/asociacionmycelium/votaciones/issues/14)).
+
+## Dónde seguir leyendo
+
+| Si eres… | Lee |
+|---|---|
+| Miembro de un órgano | [La guía de los miembros](guia-de-miembros.md): qué hace cada papel, paso a paso, con los nombres de los botones. |
+| Quien opera una instancia | [Desplegar una instancia](despliegue.md). |
+| Quien quiere saber por qué es así | [Los requisitos](requisitos.md) y [las decisiones](decisiones.md). |
+| Quien quiere el detalle técnico | [El registro](registro/README.md) y [el modelo de amenazas](modelo-de-amenazas.md). |
+| Quien pregunta por la legalidad | [El marco legal](marco-legal/README.md). No es asesoramiento jurídico. |
+
+**Las guías por papel se irán añadiendo.** En este repositorio van las de cada papel genérico (quien preside, quien levanta el acta, quien da fe, quien vota). Las que usan el nombre de los cargos de una organización concreta van con la configuración de su instancia, porque cada organización llama a sus cargos a su manera.
