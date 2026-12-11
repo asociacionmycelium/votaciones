@@ -24,9 +24,9 @@ struct Leida<'a> {
     contenido: Option<&'a Value>,
 }
 
-/// Genera el acta del último cierre de la exportación de un asunto. `sello`
-/// es el sello de ese cierre: su cabeza y su compromiso van en la línea
-/// «Integridad».
+/// Genera el acta del último cierre de la exportación de un asunto, o de su
+/// fin sin votación si el asunto no se vota (D46). `sello` es el sello de esa
+/// entrada: su cabeza y su compromiso van en la línea «Integridad».
 pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<String, String> {
     let asunto = exportacion.get("asunto").and_then(Value::as_str).unwrap_or("?");
     let entradas: Vec<Leida<'_>> = exportacion
@@ -89,17 +89,34 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
         }
     };
 
-    let cierre_e = entradas
+    // Sin votación (D46), los puntos de la votación no aplican, y el texto del
+    // que se da cuenta es el del fin.
+    let sin_votacion = entradas
         .iter()
-        .rfind(|e| e.tipo == "cierre")
-        .ok_or("el asunto no tiene cierre")?;
-    let cierre = cierre_e.contenido.ok_or("el contenido del cierre está borrado")?;
-    let ronda = cierre.get("ronda").and_then(Value::as_i64).unwrap_or(0);
-    let votacion = entradas
-        .iter()
-        .rfind(|e| e.tipo == "apertura_votacion" && e.n < cierre_e.n)
-        .and_then(|e| e.contenido)
-        .ok_or("la ronda del cierre no tiene apertura de votación")?;
+        .find(|e| e.tipo == "fin_sin_votacion")
+        .map(|e| e.contenido.ok_or("el contenido del fin sin votación está borrado"))
+        .transpose()?;
+    let (cierre, ronda, votacion) = match sin_votacion {
+        Some(fin) => (&Value::Null, 0, fin),
+        None => {
+            let cierre_e = entradas
+                .iter()
+                .rfind(|e| e.tipo == "cierre")
+                .ok_or("el asunto no tiene cierre")?;
+            let cierre = cierre_e.contenido.ok_or("el contenido del cierre está borrado")?;
+            let votacion = entradas
+                .iter()
+                .rfind(|e| e.tipo == "apertura_votacion" && e.n < cierre_e.n)
+                .and_then(|e| e.contenido)
+                .ok_or("la ronda del cierre no tiene apertura de votación")?;
+            (
+                cierre,
+                cierre.get("ronda").and_then(Value::as_i64).unwrap_or(0),
+                votacion,
+            )
+        }
+    };
+    const NO_APLICA: &str = "no aplica, porque el asunto no se vota";
     // Los votos que cuenta el cierre: el último de cada miembro.
     let mut votos: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
     for hv in cierre.get("votos").and_then(Value::as_array).into_iter().flatten() {
@@ -152,7 +169,9 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
                 let _ = writeln!(t, "Asunto: {titulo}.");
             }
             "asistentes" => {
-                let asistentes = if escrito && fin.is_none() {
+                let asistentes = if escrito && fin.is_none() && sin_votacion.is_some() {
+                    NO_APLICA.to_string()
+                } else if escrito && fin.is_none() {
                     format!(
                         "en procedimiento escrito, quienes votan: {}",
                         lista_de(votos.keys().copied().map(cargo_de))
@@ -161,6 +180,34 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
                     miembros_de("asistencia")
                 };
                 let _ = writeln!(t, "Asistentes: {asistentes}.");
+            }
+            "propuesta_votada" if sin_votacion.is_some() => {
+                let version = votacion.get("version").and_then(Value::as_str).unwrap_or("?");
+                let n = votacion
+                    .get("entrada_version")
+                    .and_then(Value::as_str)
+                    .and_then(|h| por_hash.get(h))
+                    .map_or_else(|| "?".to_string(), |e| e.n.to_string());
+                let sha = votacion.get("sha256_texto").and_then(Value::as_str).unwrap_or("?");
+                let _ = writeln!(
+                    t,
+                    "Texto del que se da cuenta: versión {version} (entrada {n} del registro), SHA-256 {sha}."
+                );
+            }
+            "voto_de_cada_miembro" if sin_votacion.is_some() => {
+                let _ = writeln!(t, "Votos: {NO_APLICA}.");
+            }
+            "recuento" if sin_votacion.is_some() => {
+                let _ = writeln!(t, "Recuento: {NO_APLICA}.");
+            }
+            "quorum" if sin_votacion.is_some() => {
+                let _ = writeln!(t, "Quórum: {NO_APLICA}.");
+            }
+            "resultado" if sin_votacion.is_some() => {
+                let _ = writeln!(t, "Resultado: se da cuenta; el asunto no se vota.");
+            }
+            "fecha_del_ultimo_voto" if sin_votacion.is_some() => {
+                let _ = writeln!(t, "Fecha del último voto: {NO_APLICA}.");
             }
             "propuesta_votada" => {
                 let version = votacion.get("version").and_then(Value::as_str).unwrap_or("?");

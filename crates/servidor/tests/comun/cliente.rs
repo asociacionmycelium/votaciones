@@ -504,16 +504,18 @@ impl Cliente {
         votacion_hasta: i64,
         posicion: Option<Value>,
     ) -> (StatusCode, Value) {
-        self.abrir_de_tipo("acuerdo", deliberacion_hasta, votacion_hasta, posicion)
+        self.abrir_de_tipo("acuerdo", deliberacion_hasta, Some(votacion_hasta), posicion)
             .await
     }
 
-    /// Como [`Cliente::abrir_citando`], con este tipo de asunto.
+    /// Como [`Cliente::abrir_citando`], con este tipo de asunto. Sin
+    /// `votacion_hasta`, el calendario no lo lleva: es el de un asunto que no
+    /// se vota (D46).
     pub async fn abrir_de_tipo(
         &self,
         tipo_de_asunto: &str,
         deliberacion_hasta: i64,
-        votacion_hasta: i64,
+        votacion_hasta: Option<i64>,
         posicion: Option<Value>,
     ) -> (StatusCode, Value) {
         let org = self.config.organos.iter().find(|o| o.id == ORGANO).unwrap();
@@ -535,13 +537,15 @@ impl Cliente {
             "modalidad": "procedimiento_escrito",
             "calendario": {
                 "deliberacion_hasta": fecha_rfc3339(deliberacion_hasta).unwrap(),
-                "votacion_hasta": fecha_rfc3339(votacion_hasta).unwrap(),
             },
             "reglas": { "fichero": org.fichero_reglas, "sha256": sha256_hex(org.yaml.as_bytes()), "version_esquema": 1 },
             "instancia": { "origen": instancia.origen, "rp_id": instancia.rp_id },
             "deliberacion": { "herramienta": "manual", "hilo": null },
             "censo": censo,
         });
+        if let Some(v) = votacion_hasta {
+            acto["calendario"]["votacion_hasta"] = json!(fecha_rfc3339(v).unwrap());
+        }
         if let Some(posicion) = posicion {
             acto["registro_organo"] = posicion;
         } else if !registro.is_null() {

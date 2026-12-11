@@ -131,6 +131,16 @@ pub async fn aceptar_acto<A: Almacen>(
         return Err(Rechazo::NoExiste(format!("el asunto {organo}/{asunto}")));
     }
     if tipo == "voto" {
+        // D46: un asunto que no se vota no tiene votación ni votos.
+        let apertura = entradas_actuales
+            .first()
+            .and_then(|e| e.pointer("/contenido/acto"))
+            .unwrap_or(&Value::Null);
+        if !se_vota(&org.reglas, apertura) {
+            return Err(Rechazo::Acto(vec![format!(
+                "el asunto {organo}/{asunto} no se vota: no admite votos"
+            )]));
+        }
         opcion_admitida(&org.reglas, contenido)?;
         ronda_abierta(&entradas_actuales, contenido, fecha)?;
     }
@@ -187,6 +197,7 @@ pub const TIPOS_DE_LA_CAPA: &[&str] = &[
     "fin_procedimiento_escrito",
     "apertura_votacion",
     "cierre",
+    "fin_sin_votacion",
     "acta",
     "credencial",
 ];
@@ -442,13 +453,15 @@ fn comprobar_apertura(config: &Config, organo: &Organo, contenido: &Value) -> Re
             organo.fichero_reglas
         )]));
     }
-    // D45: un asunto que no se vota todavía no se puede terminar (#33).
-    let tipo = acto.pointer("/asunto_detalle/tipo_de_asunto").and_then(Value::as_str);
-    if let Some(t) = tipo
-        && organo.reglas.tipos_de_asunto.get(t).is_some_and(|x| !x.se_vota)
-    {
+    // D46: el calendario de un asunto que no se vota lleva solo
+    // deliberacion_hasta; termina entonces, sin votación.
+    if !se_vota(&organo.reglas, acto) && acto.pointer("/calendario/votacion_hasta").is_some() {
+        let t = acto
+            .pointer("/asunto_detalle/tipo_de_asunto")
+            .and_then(Value::as_str)
+            .unwrap_or("?");
         return Err(Rechazo::Acto(vec![format!(
-            "un asunto de tipo «{t}» no se vota, y esta instancia todavía no sabe terminarlo sin votación"
+            "un asunto de tipo «{t}» no se vota: su calendario no lleva votacion_hasta"
         )]));
     }
     let censo = acto.get("censo").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -469,6 +482,17 @@ fn comprobar_apertura(config: &Config, organo: &Organo, contenido: &Value) -> Re
         }
     }
     Ok(())
+}
+
+/// Si se vota un asunto con esta apertura: su tipo de asunto tiene
+/// `se_vota: true` en las reglas, o no está en ellas (eso lo rechaza el
+/// verificador con su propio mensaje).
+pub(crate) fn se_vota(reglas: &Reglas, apertura: &Value) -> bool {
+    apertura
+        .pointer("/asunto_detalle/tipo_de_asunto")
+        .and_then(Value::as_str)
+        .and_then(|t| reglas.tipos_de_asunto.get(t))
+        .is_none_or(|t| t.se_vota)
 }
 
 /// Un voto entra si su ronda está abierta: no tiene cierre y, por escrito, no

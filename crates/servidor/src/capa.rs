@@ -12,6 +12,9 @@
 //!   [`cerrar_votacion_en_sesion`]).
 //! - El cierre lo calcula el núcleo ([`votaciones_registro::cierre_propuesto`]),
 //!   con el mismo código con el que lo comprueba el verificador.
+//! - Un asunto de un tipo que no se vota no tiene votación (D46): por escrito,
+//!   la capa escribe su fin en `deliberacion_hasta`; en sesión, lo pide quien
+//!   preside con la ruta del cierre. Después vienen el acta y su sello, igual.
 //!
 //! Cada entrada pasa por el verificador antes de guardarse
 //! ([`anadir_de_la_capa`]), igual que un acto firmado. Quien llama garantiza
@@ -25,7 +28,7 @@ use votaciones_registro::cierre_propuesto;
 use votaciones_registro::formato::{hash_entrada, sha256_hex};
 use votaciones_reglas::{EfectoOposicion, PlazosMinimos, Reglas, duracion_segundos, fecha_unix};
 
-use crate::aceptar::{Rechazo, anadir_de_la_capa, organo_de};
+use crate::aceptar::{Rechazo, anadir_de_la_capa, organo_de, se_vota};
 use crate::acta;
 use crate::almacen::{self, Almacen, Error, fecha_de, nonce_nuevo};
 use crate::config::Config;
@@ -57,7 +60,7 @@ pub async fn proponer_version<A: Almacen>(
     }
     let exportacion = almacen.exportar(organo, Some(asunto)).await?;
     let leidas = Leidas::de(&exportacion)?;
-    if leidas.del_tipo("cierre").next().is_some() {
+    if leidas.del_tipo("cierre").next().is_some() || leidas.del_tipo("fin_sin_votacion").next().is_some() {
         return Err(Rechazo::Conflicto(format!(
             "el asunto {organo}/{asunto} ya tiene un cierre: la propuesta no cambia"
         )));
@@ -104,8 +107,13 @@ pub async fn proponer_version<A: Almacen>(
 ///    resultado es `repetir`, abre otra ronda con el plazo mínimo de votación
 ///    de las reglas;
 ///
+/// en lugar de 3 y 4, si el tipo de asunto no se vota (D46), en
+/// `deliberacion_hasta` (y no antes de la deliberación mínima) escribe el fin
+/// sin votación con la última versión y lo sella;
+///
 /// por escrito y en sesión:
-/// 5. con un cierre que no manda repetir, genera el acta y escribe su entrada;
+/// 5. con un cierre que no manda repetir, o con el fin sin votación, genera el
+///    acta y escribe su entrada;
 /// 6. cuando el acta tiene las firmas de quien la levanta y de quien la visa,
 ///    la sella (`acta_visada`).
 ///
@@ -207,20 +215,36 @@ async fn paso<A: Almacen, S: Sellador>(
                 avance.hecho.push("sello fin_procedimiento_escrito".into());
                 return Ok(true);
             }
-            // 3 y 4. Abrir y cerrar las rondas según el calendario
-            if let Some(escrito) = paso_por_escrito(
-                almacen,
-                config,
-                sellador,
-                organo,
-                asunto,
-                ahora,
-                &exportacion,
-                &leidas,
-                avance,
-            )
-            .await?
-            {
+            // 3 y 4. Abrir y cerrar las rondas según el calendario, o el fin
+            // sin votación de un asunto que no se vota (D46)
+            let escrito = if se_vota(reglas, leidas.apertura()?) {
+                paso_por_escrito(
+                    almacen,
+                    config,
+                    sellador,
+                    organo,
+                    asunto,
+                    ahora,
+                    &exportacion,
+                    &leidas,
+                    avance,
+                )
+                .await?
+            } else {
+                paso_sin_votacion_por_escrito(
+                    almacen,
+                    config,
+                    sellador,
+                    organo,
+                    asunto,
+                    ahora,
+                    &exportacion,
+                    &leidas,
+                    avance,
+                )
+                .await?
+            };
+            if let Some(escrito) = escrito {
                 return Ok(escrito);
             }
         }
@@ -305,23 +329,7 @@ async fn paso_por_escrito<A: Almacen, S: Sellador>(
 
     // 3. Abrir la primera votación
     let Some(ultima_votacion) = leidas.del_tipo("apertura_votacion").last() else {
-        let Some(desde) = calendario("deliberacion_hasta") else {
-            aviso(avance, "la apertura no dice deliberacion_hasta");
-            return Ok(Some(false));
-        };
-        // La deliberación dura, como poco, el mínimo de las reglas desde la
-        // fecha de la apertura en el registro, aunque el calendario diga menos.
-        let minima = exportacion
-            .pointer("/entradas/0/cabecera/fecha")
-            .and_then(Value::as_str)
-            .and_then(fecha_unix)
-            .zip(plazo_minimo(reglas, |p| &p.deliberacion))
-            .map(|(a, m)| a.saturating_add(m));
-        let Some(desde) = fecha_unix(&desde) else {
-            aviso(avance, "deliberacion_hasta no es una fecha RFC 3339");
-            return Ok(Some(false));
-        };
-        if ahora < desde.max(minima.unwrap_or(desde)) {
+        if fin_de_la_deliberacion(reglas, exportacion, apertura, avance).is_none_or(|fin| ahora < fin) {
             return Ok(Some(false));
         }
         let Some(hasta) = calendario("votacion_hasta") else {
@@ -413,8 +421,131 @@ async fn paso_por_escrito<A: Almacen, S: Sellador>(
     Ok(None)
 }
 
-/// El acta del último cierre, si no manda repetir, y su sello cuando la han
-/// firmado quien la levanta y quien la visa. Igual por escrito y en sesión.
+/// Cuándo termina la deliberación por escrito: en `deliberacion_hasta` y, como
+/// poco, el mínimo de las reglas desde la fecha de la apertura en el registro,
+/// aunque el calendario diga menos. `None`, con un aviso, si la apertura no lo
+/// dice bien.
+fn fin_de_la_deliberacion(reglas: &Reglas, exportacion: &Value, apertura: &Value, avance: &mut Avance) -> Option<i64> {
+    let Some(desde) = apertura
+        .pointer("/calendario/deliberacion_hasta")
+        .and_then(Value::as_str)
+    else {
+        aviso(avance, "la apertura no dice deliberacion_hasta");
+        return None;
+    };
+    let Some(desde) = fecha_unix(desde) else {
+        aviso(avance, "deliberacion_hasta no es una fecha RFC 3339");
+        return None;
+    };
+    let minima = exportacion
+        .pointer("/entradas/0/cabecera/fecha")
+        .and_then(Value::as_str)
+        .and_then(fecha_unix)
+        .zip(plazo_minimo(reglas, |p| &p.deliberacion))
+        .map(|(a, m)| a.saturating_add(m));
+    Some(desde.max(minima.unwrap_or(desde)))
+}
+
+/// El paso por escrito de un asunto que no se vota (D46): cuando termina la
+/// deliberación, el fin sin votación sobre la última versión. Devuelve `None`
+/// si ya está: toca el acta.
+#[allow(clippy::too_many_arguments)]
+async fn paso_sin_votacion_por_escrito<A: Almacen, S: Sellador>(
+    almacen: &A,
+    config: &Config,
+    sellador: &S,
+    organo: &str,
+    asunto: &str,
+    ahora: i64,
+    exportacion: &Value,
+    leidas: &Leidas<'_>,
+    avance: &mut Avance,
+) -> Result<Option<bool>, Rechazo> {
+    if leidas.del_tipo("fin_sin_votacion").next().is_some() {
+        return Ok(None);
+    }
+    let reglas = &organo_de(config, organo)?.reglas;
+    let apertura = leidas.apertura()?;
+    if fin_de_la_deliberacion(reglas, exportacion, apertura, avance).is_none_or(|fin| ahora < fin) {
+        return Ok(Some(false));
+    }
+    let Some(version) = leidas.del_tipo("version_propuesta").last() else {
+        aviso(
+            avance,
+            "termina la deliberación y no hay ninguna versión de la propuesta",
+        );
+        return Ok(Some(false));
+    };
+    let fecha = fecha_de(ahora)?;
+    terminar_sin_votacion(almacen, config, sellador, organo, asunto, &fecha, version, None, avance).await?;
+    Ok(Some(true))
+}
+
+/// Escribe el fin sin votación de un asunto que no se vota (D46), con la
+/// versión de la que se da cuenta y, en sesión, la convocatoria. Lo sella.
+/// Devuelve la cabecera.
+#[allow(clippy::too_many_arguments)]
+async fn terminar_sin_votacion<A: Almacen, S: Sellador>(
+    almacen: &A,
+    config: &Config,
+    sellador: &S,
+    organo: &str,
+    asunto: &str,
+    fecha: &str,
+    version: &Leida<'_>,
+    convocatoria: Option<&str>,
+    avance: &mut Avance,
+) -> Result<Value, Rechazo> {
+    let mut contenido = de_la_version(version)?;
+    if let Some(c) = convocatoria {
+        contenido["convocatoria"] = json!(c);
+    }
+    let cabecera = escribir(
+        almacen,
+        config,
+        organo,
+        asunto,
+        "fin_sin_votacion",
+        &contenido,
+        None,
+        fecha,
+    )
+    .await?;
+    avance.hecho.push(descripcion(&cabecera));
+    sellar(almacen, sellador, organo, Some(asunto), "fin_sin_votacion", fecha).await?;
+    avance.hecho.push("sello fin_sin_votacion".into());
+    Ok(cabecera)
+}
+
+/// La versión de la que se vota o se da cuenta: `version`, `entrada_version`
+/// y `sha256_texto`.
+fn de_la_version(version: &Leida<'_>) -> Result<Value, Rechazo> {
+    let v = version
+        .contenido
+        .ok_or_else(|| Rechazo::Peticion("el contenido de la versión está borrado".into()))?;
+    Ok(json!({
+        "version": v.get("version").cloned().unwrap_or(Value::Null),
+        "entrada_version": version.hash,
+        "sha256_texto": v.get("sha256_texto").cloned().unwrap_or(Value::Null),
+    }))
+}
+
+/// La entrada con la que termina la votación o el asunto: el último cierre, si
+/// no manda repetir, o el fin sin votación (D46).
+fn fin_del_asunto<'l, 'a>(leidas: &'l Leidas<'a>) -> Option<&'l Leida<'a>> {
+    if let Some(fin) = leidas.del_tipo("fin_sin_votacion").next() {
+        return Some(fin);
+    }
+    leidas
+        .del_tipo("apertura_votacion")
+        .last()
+        .and_then(|v| leidas.cierre_de(v))
+        .filter(|c| resultado(c.contenido) != Some("repetir"))
+}
+
+/// El acta del último cierre, si no manda repetir, o del fin sin votación, y
+/// su sello cuando la han firmado quien la levanta y quien la visa. Igual por
+/// escrito y en sesión.
 #[allow(clippy::too_many_arguments)]
 async fn paso_del_acta<A: Almacen, S: Sellador>(
     almacen: &A,
@@ -428,21 +559,14 @@ async fn paso_del_acta<A: Almacen, S: Sellador>(
     avance: &mut Avance,
 ) -> Result<bool, Rechazo> {
     let reglas = &organo_de(config, organo)?.reglas;
-    let Some(cierre) = leidas
-        .del_tipo("apertura_votacion")
-        .last()
-        .and_then(|v| leidas.cierre_de(v))
-    else {
+    let Some(fin) = fin_del_asunto(leidas) else {
         return Ok(false);
     };
-    if resultado(cierre.contenido) == Some("repetir") {
-        return Ok(false);
-    }
 
     // 5. El acta
     let Some(acta_e) = leidas.del_tipo("acta").last() else {
         let texto = acta_del_registro(exportacion, config, organo)?;
-        let cierre_cabeza = leidas.hashes.get(cierre.n).cloned().unwrap_or_default();
+        let cierre_cabeza = leidas.hashes.get(fin.n).cloned().unwrap_or_default();
         let contenido = json!({
             "sha256_acta": sha256_hex(texto.as_bytes()),
             "cierre_cabeza": cierre_cabeza,
@@ -509,6 +633,11 @@ pub async fn abrir_votacion_en_sesion<A: Almacen, S: Sellador>(
     let exportacion = almacen.exportar(organo, Some(asunto)).await?;
     let leidas = Leidas::de(&exportacion)?;
     en_sesion(&leidas, organo, asunto)?;
+    if !se_vota(&organo_de(config, organo)?.reglas, leidas.apertura()?) {
+        return Err(Rechazo::Conflicto(format!(
+            "el asunto {organo}/{asunto} no se vota: termina con el cierre de la sesión, sin votación"
+        )));
+    }
     if leidas.del_tipo("convocatoria").next().is_none() {
         return Err(Rechazo::Conflicto(format!(
             "el asunto {organo}/{asunto} no tiene convocatoria"
@@ -555,17 +684,65 @@ pub async fn abrir_votacion_en_sesion<A: Almacen, S: Sellador>(
 /// Cierra la ronda abierta en sesión, a petición de quien preside (D27), con
 /// el cierre que calcula el núcleo, y lo sella. Si el resultado es `repetir`,
 /// la ronda siguiente la abre quien preside. Devuelve la cabecera.
+///
+/// Si el asunto no se vota (D46), escribe en su lugar el fin sin votación
+/// sobre la última versión, en la convocatoria `convocatoria` (`primera` o
+/// `segunda`), y lo sella. El verificador rechaza un fin antes de la hora
+/// convocada. En un asunto que se vota, `convocatoria` no se usa.
 pub async fn cerrar_votacion_en_sesion<A: Almacen, S: Sellador>(
     almacen: &A,
     config: &Config,
     sellador: &S,
     organo: &str,
     asunto: &str,
+    convocatoria: Option<&str>,
     fecha: &str,
 ) -> Result<Value, Rechazo> {
     let exportacion = almacen.exportar(organo, Some(asunto)).await?;
     let leidas = Leidas::de(&exportacion)?;
     en_sesion(&leidas, organo, asunto)?;
+    if !se_vota(&organo_de(config, organo)?.reglas, leidas.apertura()?) {
+        let convocatoria = match convocatoria {
+            Some(c @ ("primera" | "segunda")) => c,
+            Some(otra) => {
+                return Err(Rechazo::Peticion(format!(
+                    "la convocatoria es «primera» o «segunda», no «{otra}»"
+                )));
+            }
+            None => {
+                return Err(Rechazo::Peticion(
+                    "el asunto no se vota: di en qué convocatoria se trata («primera» o «segunda»)".into(),
+                ));
+            }
+        };
+        if leidas.del_tipo("convocatoria").next().is_none() {
+            return Err(Rechazo::Conflicto(format!(
+                "el asunto {organo}/{asunto} no tiene convocatoria"
+            )));
+        }
+        if leidas.del_tipo("fin_sin_votacion").next().is_some() {
+            return Err(Rechazo::Conflicto(format!(
+                "el asunto {organo}/{asunto} ya terminó sin votación"
+            )));
+        }
+        let version = leidas
+            .del_tipo("version_propuesta")
+            .last()
+            .ok_or_else(|| Rechazo::Conflicto("no hay ninguna versión de la propuesta".into()))?;
+        let mut avance = Avance::default();
+        return terminar_sin_votacion(
+            almacen,
+            config,
+            sellador,
+            organo,
+            asunto,
+            fecha,
+            version,
+            Some(convocatoria),
+            &mut avance,
+        )
+        .await;
+    }
     let abierta = leidas
         .del_tipo("apertura_votacion")
         .last()
@@ -645,15 +822,8 @@ async fn abrir_votacion<A: Almacen, S: Sellador>(
     plazo: &Plazo,
     avance: &mut Avance,
 ) -> Result<Value, Rechazo> {
-    let v = version
-        .contenido
-        .ok_or_else(|| Rechazo::Peticion("el contenido de la versión está borrado".into()))?;
-    let mut contenido = json!({
-        "ronda": ronda,
-        "version": v.get("version").cloned().unwrap_or(Value::Null),
-        "entrada_version": version.hash,
-        "sha256_texto": v.get("sha256_texto").cloned().unwrap_or(Value::Null),
-    });
+    let mut contenido = de_la_version(version)?;
+    contenido["ronda"] = json!(ronda);
     match plazo {
         Plazo::PorEscrito { hasta, oposiciones } => {
             contenido["hasta"] = json!(hasta);
@@ -678,27 +848,28 @@ async fn abrir_votacion<A: Almacen, S: Sellador>(
     Ok(cabecera)
 }
 
-/// El acta del último cierre de la exportación: la genera con el registro
-/// hasta ese cierre y con el sello del cierre. La misma exportación da
-/// siempre la misma acta.
+/// El acta del último cierre de la exportación, o de su fin sin votación
+/// (D46): la genera con el registro hasta esa entrada y con su sello. La misma
+/// exportación da siempre la misma acta.
 pub fn acta_del_registro(exportacion: &Value, config: &Config, organo: &str) -> Result<String, Rechazo> {
     let org = organo_de(config, organo)?;
     let leidas = Leidas::de(exportacion)?;
-    let cierre = leidas
-        .del_tipo("cierre")
-        .last()
+    let fin = leidas
+        .entradas
+        .iter()
+        .rfind(|e| matches!(e.tipo, "cierre" | "fin_sin_votacion"))
         .ok_or_else(|| Rechazo::NoExiste("el cierre del asunto".into()))?;
-    let n = cierre.n;
+    let n = fin.n;
     let sello = exportacion
         .get("sellos")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .find(|s| {
-            s.get("fase").and_then(Value::as_str) == Some("cierre")
+            s.get("fase").and_then(Value::as_str) == Some(fin.tipo)
                 && s.get("hasta_n").and_then(Value::as_u64) == u64::try_from(n).ok()
         })
-        .ok_or_else(|| Rechazo::NoExiste("el sello del cierre".into()))?;
+        .ok_or_else(|| Rechazo::NoExiste(format!("el sello de {}", fin.tipo)))?;
     let mut hasta_el_cierre = exportacion.clone();
     if let Some(e) = hasta_el_cierre.get_mut("entradas").and_then(Value::as_array_mut) {
         e.truncate(n + 1);

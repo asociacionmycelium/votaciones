@@ -306,7 +306,13 @@ async fn permisos_de_cada_ruta() {
 }
 
 #[tokio::test]
-async fn asunto_que_no_se_vota() {
+async fn dar_cuenta_por_escrito() {
     let dir = Directorio::nuevo();
-    comun::extremo::asunto_que_no_se_vota(dir.sqlite()).await;
+    comun::extremo::dar_cuenta_por_escrito(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn dar_cuenta_pasa_a_sesion() {
+    let dir = Directorio::nuevo();
+    comun::extremo::dar_cuenta_pasa_a_sesion(dir.sqlite()).await;
 }

@@ -164,6 +164,7 @@ impl Categoria {
             "fin_procedimiento_escrito"
             | "apertura_votacion"
             | "cierre"
+            | "fin_sin_votacion"
             | "acta"
             | "asunto_abierto"
             | "asunto_cerrado" => Some(Categoria::Capa),

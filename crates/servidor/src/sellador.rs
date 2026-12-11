@@ -408,14 +408,15 @@ impl<T: Transporte> Sellador for OpenTimestamps<T> {
     }
 }
 
-/// Las fases que se sellan en un asunto (D13, D23): la apertura, el fin del
-/// procedimiento escrito, la apertura de cada votación, cada cierre y el acta
-/// visada.
+/// Las fases que se sellan en un asunto (D13, D23, D46): la apertura, el fin
+/// del procedimiento escrito, la apertura de cada votación, cada cierre, el fin
+/// sin votación de un asunto que no se vota y el acta visada.
 pub const FASES: &[&str] = &[
     "apertura",
     "fin_procedimiento_escrito",
     "apertura_votacion",
     "cierre",
+    "fin_sin_votacion",
     "acta_visada",
 ];
 

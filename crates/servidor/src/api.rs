@@ -24,7 +24,9 @@
 //!   votación en sesión, `{"convocatoria": "primera" | "segunda"}` (D27). La
 //!   ronda es la siguiente a la última del asunto, sobre la última versión.
 //! - `POST /v1/organos/{organo}/asuntos/{asunto}/sesion/cierre`: cierra la
-//!   ronda abierta en sesión con el cierre que calcula el núcleo (D27).
+//!   ronda abierta en sesión con el cierre que calcula el núcleo (D27). En un
+//!   asunto que no se vota, lo termina sin votación (D46), y el cuerpo dice en
+//!   qué convocatoria se trata: `{"convocatoria": "primera" | "segunda"}`.
 //!
 //! Las dos rutas de la sesión las pide quien firmó la última convocatoria del
 //! asunto: en sesión, quien convoca decide cuándo se vota (D27, D34). Son
@@ -529,11 +531,12 @@ async fn sesion_cierre<A: Almacen + 'static, S: Sellador + 'static>(
     State(estado): State<Arc<Estado<A, S>>>,
     Path((organo, asunto)): Path<(String, String)>,
     quien: Quien,
-    Cuerpo(_): Cuerpo,
+    Cuerpo(cuerpo): Cuerpo,
 ) -> Response {
     if let Err(r) = exigir_convocante(&estado, quien, &organo, &asunto).await {
         return r;
     }
+    let convocatoria = cuerpo.get("convocatoria").and_then(Value::as_str).map(str::to_string);
     escribir_de_la_capa(&estado, &organo, &asunto, async |fecha: &str| {
         cerrar_votacion_en_sesion(
             &estado.almacen,
@@ -541,6 +544,7 @@ async fn sesion_cierre<A: Almacen + 'static, S: Sellador + 'static>(
             &estado.sellador,
             &organo,
             &asunto,
+            convocatoria.as_deref(),
             fecha,
         )
         .await

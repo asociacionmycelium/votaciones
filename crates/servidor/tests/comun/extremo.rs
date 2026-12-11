@@ -234,18 +234,217 @@ pub async fn extremo_a_extremo<A: Almacen + 'static>(almacen: A) {
     assert_eq!(p.avanzar().await, 0);
 }
 
-/// Un asunto de un tipo que no se vota no se abre (D45): la capa todavía no
-/// sabe terminarlo sin votación (#33). Uno que se vota, sí.
-pub async fn asunto_que_no_se_vota<A: Almacen + 'static>(almacen: A) {
+/// Un asunto que no se vota, por escrito (D46). Su calendario no lleva
+/// `votacion_hasta`, y no admite votos. En `deliberacion_hasta`, la capa
+/// escribe el fin sin votación con la última versión y lo sella; después
+/// vienen el acta, que dice «se da cuenta», sus firmas, el acta visada y el
+/// asunto cerrado en el registro del órgano. Todo pasa el verificador.
+pub async fn dar_cuenta_por_escrito<A: Almacen + 'static>(almacen: A) {
     let p = Prueba::nueva(almacen);
     p.constituir_antes_de_t0().await;
     let (codigo, cuerpo) = p
-        .abrir_de_tipo("dar_cuenta", p.t0 + 3 * DIA, p.t0 + 5 * DIA, None)
+        .abrir_de_tipo("dar_cuenta", p.t0 + 3 * DIA, Some(p.t0 + 5 * DIA), None)
         .await;
     assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
-    assert!(cuerpo.to_string().contains("«dar_cuenta» no se vota"), "{cuerpo}");
-    let (codigo, cuerpo) = p.abrir().await;
+    assert!(cuerpo.to_string().contains("no lleva votacion_hasta"), "{cuerpo}");
+    let (codigo, cuerpo) = p.abrir_de_tipo("dar_cuenta", p.t0 + 3 * DIA, None, None).await;
     assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    p.a_las(5 * 60);
+    let (codigo, cuerpo) = p
+        .post("propuesta", &json!({ "texto": "Primer borrador del informe." }))
+        .await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(DIA);
+    let texto = "Informe de la Tesorería sobre las cuentas del primer trimestre (datos inventados).";
+    let (codigo, cuerpo) = p.post("propuesta", &json!({ "texto": texto })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    // No admite votos, ni se abre una votación en sesión.
+    let sha = sha256_hex(texto.as_bytes());
+    let (codigo, cuerpo) = p
+        .acto(
+            "voto",
+            "M1",
+            json!({ "ronda": 1, "sha256_texto": sha, "opcion": "a_favor" }),
+        )
+        .await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
+    assert!(cuerpo.to_string().contains("no se vota"), "{cuerpo}");
+    let (codigo, _) = p.post("sesion/cierre", &json!({ "convocatoria": "primera" })).await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "sigue por escrito");
+
+    // Antes de deliberacion_hasta, la capa no escribe nada.
+    p.a_las(3 * DIA - 60);
+    assert_eq!(p.avanzar().await, 0);
+    p.a_las(3 * DIA);
+    let avance = p.avance().await;
+    assert!(avance.avisos.is_empty(), "{avance:?}");
+    let exp = p.exportacion().await;
+    let fin = exp["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["cabecera"]["tipo"] == "fin_sin_votacion")
+        .unwrap();
+    assert_eq!(fin["contenido"]["version"], "v2");
+    assert_eq!(fin["contenido"]["sha256_texto"], sha);
+    assert!(fin["contenido"].get("convocatoria").is_none());
+    let (codigo, _) = p.post("propuesta", &json!({ "texto": "Tarde." })).await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "el texto ya no cambia");
+
+    let acta = p.firmar_acta(3 * DIA + HORA).await;
+    let texto_acta = String::from_utf8(acta.clone()).unwrap();
+    for linea in [
+        "Sistema seguido: procedimiento escrito y sin sesión.",
+        "Texto del que se da cuenta: versión v2 (entrada 2 del registro)",
+        "Votos: no aplica, porque el asunto no se vota.",
+        "Quórum: no aplica, porque el asunto no se vota.",
+        "Resultado: se da cuenta; el asunto no se vota.",
+        "Fecha del último voto: no aplica, porque el asunto no se vota.",
+    ] {
+        assert!(texto_acta.contains(linea), "falta «{linea}»:\n{texto_acta}");
+    }
+    assert_eq!(
+        p.tipos().await,
+        [
+            "apertura",
+            "version_propuesta",
+            "version_propuesta",
+            "fin_sin_votacion",
+            "acta",
+            "firma_acta",
+            "firma_acta"
+        ]
+    );
+    assert_eq!(p.fases().await, ["apertura", "fin_sin_votacion", "acta_visada"]);
+    let exp = p.exportacion().await;
+    assert_eq!(
+        exp["entradas"][4]["contenido"]["cierre_cabeza"],
+        json!(hash_entrada(&exp["entradas"][3]["cabecera"]).unwrap())
+    );
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    sin_fallos(&informe);
+    tiene(
+        &informe,
+        "entrada 3 (fin_sin_votacion): se da cuenta de la versión v2; el asunto termina sin votación",
+    );
+    p.volcar("dar_cuenta_por_escrito", &exp, &acta).await;
+    tiene(&informe, "acta: coincide con el registro y con el sello del cierre");
+    tiene(&informe, "acta firmada: levanta, visa");
+    tiene(
+        &informe,
+        "paso 10: el registro del órgano cierra el asunto en su último sello",
+    );
+    // La capa no vuelve a escribir.
+    p.a_las(30 * DIA);
+    assert_eq!(p.avanzar().await, 0);
+}
+
+/// Un asunto que no se vota pasa a sesión por oposición (D46). En
+/// `deliberacion_hasta` la capa ya no lo termina. Quien preside convoca y,
+/// desde la hora convocada, lo termina sin votación con la ruta del cierre,
+/// diciendo en qué convocatoria. El acta lleva a quienes firmaron su
+/// asistencia.
+pub async fn dar_cuenta_pasa_a_sesion<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    p.constituir_antes_de_t0().await;
+    let (codigo, cuerpo) = p.abrir_de_tipo("dar_cuenta", p.t0 + 3 * DIA, None, None).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(5 * 60);
+    let texto = "Informe de la Tesorería sobre las cuentas del primer trimestre (datos inventados).";
+    let (codigo, cuerpo) = p.post("propuesta", &json!({ "texto": texto })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    // La oposición de M3 lleva el asunto a sesión.
+    p.a_las(DIA);
+    let (codigo, cuerpo) = p.acto("oposicion", "M3", json!({})).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    assert_eq!(p.fases().await, ["apertura", "fin_procedimiento_escrito"]);
+    p.a_las(3 * DIA);
+    let avance = p.avance().await;
+    assert!(avance.hecho.is_empty() && avance.avisos.is_empty(), "{avance:?}");
+
+    // Sin convocatoria no se termina.
+    let (codigo, _) = p.post("sesion/cierre", &json!({ "convocatoria": "primera" })).await;
+    assert_eq!(codigo, StatusCode::CONFLICT);
+
+    p.a_las(DIA + HORA);
+    let (codigo, cuerpo) = p.convocar(4 * DIA + HORA).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    // Antes de la hora convocada, el verificador rechaza el fin y no se escribe nada.
+    p.a_las(2 * DIA);
+    let antes = p.tipos().await;
+    let (codigo, cuerpo) = p.post("sesion/cierre", &json!({ "convocatoria": "primera" })).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "antes de la hora: {cuerpo}");
+    assert!(cuerpo.to_string().contains("antes de la hora convocada"), "{cuerpo}");
+    assert_eq!(p.tipos().await, antes, "no se escribe nada");
+
+    p.a_las(4 * DIA + HORA);
+    for miembro in ["M1", "M2"] {
+        let (codigo, cuerpo) = p.asistir(miembro).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{miembro}: {cuerpo}");
+    }
+
+    // No se abre una votación, y el cierre pide la convocatoria.
+    p.a_las(4 * DIA + HORA + 10 * 60);
+    let (codigo, cuerpo) = p.post("sesion/votacion", &json!({ "convocatoria": "primera" })).await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "{cuerpo}");
+    assert!(cuerpo.to_string().contains("no se vota"), "{cuerpo}");
+    let (codigo, _) = p.post("sesion/cierre", &json!({})).await;
+    assert_eq!(codigo, StatusCode::BAD_REQUEST);
+    let (codigo, _) = p.post("sesion/cierre", &json!({ "convocatoria": "tercera" })).await;
+    assert_eq!(codigo, StatusCode::BAD_REQUEST);
+
+    p.a_las(4 * DIA + HORA + 20 * 60);
+    let (codigo, cuerpo) = p.post("sesion/cierre", &json!({ "convocatoria": "primera" })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    assert_eq!(cuerpo["cabecera"]["tipo"], "fin_sin_votacion");
+    let (codigo, _) = p.post("sesion/cierre", &json!({ "convocatoria": "primera" })).await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "ya terminó");
+
+    let acta = p.firmar_acta(4 * DIA + 3 * HORA).await;
+    let texto_acta = String::from_utf8(acta.clone()).unwrap();
+    for linea in [
+        "la oposición lo llevó a sesión",
+        "Texto del que se da cuenta: versión v1 (entrada 1 del registro)",
+        "Resultado: se da cuenta; el asunto no se vota.",
+    ] {
+        assert!(texto_acta.contains(linea), "falta «{linea}»:\n{texto_acta}");
+    }
+    assert_eq!(
+        p.tipos().await,
+        [
+            "apertura",
+            "version_propuesta",
+            "oposicion",
+            "fin_procedimiento_escrito",
+            "convocatoria",
+            "asistencia",
+            "asistencia",
+            "fin_sin_votacion",
+            "acta",
+            "firma_acta",
+            "firma_acta"
+        ]
+    );
+    assert_eq!(
+        p.fases().await,
+        [
+            "apertura",
+            "fin_procedimiento_escrito",
+            "fin_sin_votacion",
+            "acta_visada"
+        ]
+    );
+    let exp = p.exportacion().await;
+    assert_eq!(exp["entradas"][7]["contenido"]["convocatoria"], "primera");
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    sin_fallos(&informe);
+    tiene(&informe, "entrada 7 (fin_sin_votacion): se da cuenta de la versión v1");
+    p.volcar("dar_cuenta_pasa_a_sesion", &exp, &acta).await;
+    tiene(&informe, "acta firmada: levanta, visa");
 }
 
 /// El borrado por plazos (D19, D39): con todos los plazos vencidos, un asunto
@@ -658,6 +857,26 @@ impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
         )
         .await
         .unwrap()
+    }
+
+    /// Si se pide con `VOTACIONES_PRUEBA_SALIDA`, deja en `<salida>/<nombre>/`
+    /// la exportación, el acta, el registro del órgano y los recibos, para
+    /// pasarlos por `votaciones-verificar` o por el script de referencia.
+    async fn volcar(&self, nombre: &str, exportacion: &Value, acta: &[u8]) {
+        let Some(salida) = std::env::var_os("VOTACIONES_PRUEBA_SALIDA") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(salida).join(nombre);
+        std::fs::create_dir_all(&dir).unwrap();
+        let organo = self.registro_del_organo().await.unwrap();
+        for (fichero, valor) in [
+            ("exportacion.json", exportacion),
+            ("organo.json", &organo),
+            ("recibos.json", &self.recibos()),
+        ] {
+            std::fs::write(dir.join(fichero), serde_json::to_vec_pretty(valor).unwrap()).unwrap();
+        }
+        std::fs::write(dir.join("acta.txt"), acta).unwrap();
     }
 
     /// Quien levanta el acta y quien la visa la firman.
