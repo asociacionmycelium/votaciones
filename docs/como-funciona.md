@@ -83,6 +83,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - añadir, sustituir y dar de baja passkeys;
 - que alguien entre o salga del órgano, o cambie de cargo, y cambiar la clave con la que firma la instancia, también desde la página;
 - los justificantes, los sellos en el tiempo y la verificación sin conexión, en la página y en el programa;
+- el libro de actas de cada órgano: cada acta visada queda guardada con sus pruebas, con su propio plazo de conservación, y se descarga entero en JSON y en HTML. Lo leen los miembros del órgano y los de los órganos que digan sus reglas, por ejemplo la asamblea (D47);
 - una instancia que se despliega con una imagen de contenedor.
 
 **Falta:**
@@ -93,7 +94,8 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
 - entrar con la cuenta de la organización, además de con passkey ([#23](https://github.com/asociacionmycelium/votaciones/issues/23));
 - los avisos por correo de los cambios del órgano ([#24](https://github.com/asociacionmycelium/votaciones/issues/24));
-- el acta como documento del libro de actas ([#18](https://github.com/asociacionmycelium/votaciones/issues/18)) y la firma con certificado electrónico ([#14](https://github.com/asociacionmycelium/votaciones/issues/14)).
+- un enlace al libro de actas en la página que firma, y comprobar una copia del libro sin la instancia ([#18](https://github.com/asociacionmycelium/votaciones/issues/18));
+- la firma con certificado electrónico ([#14](https://github.com/asociacionmycelium/votaciones/issues/14)).
 
 ## Dónde seguir leyendo
 

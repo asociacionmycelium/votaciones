@@ -126,9 +126,11 @@ Qué se conserva (D19):
 - las cabeceras no se borran nunca: no llevan datos personales;
 - el nonce de cada sello va en la exportación y se guarda mientras se guarde el registro.
 
-Cuándo se borra (D39): una tarea del servidor, al arrancar y cada hora, borra lo vencido, pero solo en los asuntos que el registro del órgano da por cerrados. No borra nunca la apertura de un asunto, sin la que no se puede verificar, ni nada del registro del órgano, que da la composición vigente. Si se borra el contenido de la entrada del acta, el acta ya no se puede cotejar con el registro.
+Cuándo se borra (D39): una tarea del servidor, al arrancar y cada hora, borra lo vencido, pero solo en los asuntos que el registro del órgano da por cerrados. No borra nunca la apertura de un asunto, sin la que no se puede verificar, ni nada del registro del órgano, que da la composición vigente. Si se borra el contenido de la entrada del acta, el acta ya no se puede cotejar con el registro del asunto, y el verificador lo avisa.
 
-Los plazos de cada tipo de contenido (lecturas de la deliberación, actos, actas) son configuración de la instancia, sin valor por defecto: cada organización los fija según su base jurídica ([marco legal UE](../marco-legal/ue.md), §4).
+El libro de actas (D47) guarda aparte una copia de cada acta visada: su texto, la entrada `acta` y las firmas del acta, con su contenido y su nonce. Tiene su propio plazo, que cuenta desde el sello `acta_visada`, y el borrado del asunto no lo toca. Como las cabeceras se quedan, la copia se sigue cotejando con la cadena del asunto.
+
+Los plazos de cada tipo de contenido (lecturas de la deliberación, actos, entradas de la capa y el libro de actas) son configuración de la instancia, sin valor por defecto: cada organización los fija según su base jurídica ([marco legal UE](../marco-legal/ue.md), §4).
 
 ## Actos firmados
 
@@ -403,7 +405,7 @@ La exportación de un asunto es un fichero JSON con:
 - `entradas`: cada una con su cabecera, su contenido y su nonce, o `null` si se borraron;
 - `sellos`.
 
-El acta va aparte: es el documento que se guarda en el libro de actas (R13, R15).
+El acta va aparte: es el documento que se guarda en el libro de actas (R13, R15). El libro de un órgano se exporta entero (D47) en JSON, con el formato `votaciones/v1/libro`: `organo` y `actas`, cada una con `asunto`, `titulo`, `tipo_de_asunto`, `fecha` (la del sello `acta_visada`), `sha256_acta`, `acta` (el texto), `entradas` (la entrada `acta` y sus firmas, como en la exportación) y `sellos` (el del cierre o del fin sin votación y el de `acta_visada`). También en una página HTML sin scripts ni conexiones.
 
 El registro del órgano se exporta igual, con su formato `votaciones/v1/exportacion_organo`, sus entradas y sus sellos.
 
