@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import {
   ACTOS_DE_MIEMBRO,
   actosQueTocan,
+  seVotaElAsunto,
   votacionAbierta,
   loQueTeToca,
   papelEnElActa,
@@ -329,17 +330,13 @@ test("el formulario no prepara una apertura que las reglas o el órgano no admit
   assert.throws(con((f) => (f.titulo = "  ")), /título/);
   assert.throws(con((f) => (f.tipoDeAsunto = "")), /tipo de asunto/);
   assert.throws(con((f) => (f.tipoDeAsunto = "estatutos")), /por escrito/);
-  // D45: un asunto que no se vota, todavía no (#33).
-  assert.throws(con((f) => (f.tipoDeAsunto = "dar_cuenta")), /no se vota, y esta instancia todavía no sabe terminarlo/);
-  assert.equal(
-    mensajeDeRechazo(422, { fallos: ["un asunto de tipo «dar_cuenta» no se vota, y esta instancia todavía no sabe terminarlo sin votación"] }),
-    "Esta instancia todavía no puede llevar un asunto en el que solo se da cuenta, sin votación.",
-  );
   assert.throws(con((f) => (f.abre = "M9")), /composición del órgano/);
   assert.throws(con((f) => (f.deliberacionHasta = new Date(fecha.getTime() + 3600_000))), /deliberación dura menos.*3 días/);
   assert.throws(con((f) => (f.votacionHasta = new Date(f.deliberacionHasta.getTime() + 3600_000))), /votación dura menos.*2 días/);
   assert.throws(con((f) => (f.votacionHasta = f.deliberacionHasta)), /después de la deliberación/);
-  assert.throws(con((f) => (f.votacionHasta = new Date(NaN))), /faltan las fechas/);
+  assert.throws(con((f) => (f.votacionHasta = new Date(NaN))), /falta la fecha en que acaba la votación/);
+  assert.throws(con((f) => (f.votacionHasta = null)), /falta la fecha en que acaba la votación/);
+  assert.throws(con((f) => (f.deliberacionHasta = new Date(NaN))), /falta la fecha en que acaba la deliberación/);
   const sinEscrito = structuredClone(info);
   sinEscrito.reglas.procedimiento_escrito.permitido = false;
   assert.throws(() => aperturaDesdeFormulario(formularioDeV1(apertura), sinEscrito, "x", fecha), /no permiten el procedimiento escrito/);
@@ -787,6 +784,74 @@ test("lo que le toca a cada papel", () => {
   assert.equal(de({ miembro: "", operador: true, cargo: null, constituido: false }).split("\n")[0], "Como operas la instancia, preparas el borrador de la constitución con lo que te manda cada miembro.");
   assert.match(de({ miembro: "", operador: true, cargo: null }), /envías el texto de la propuesta[^]*No firmas en el órgano/);
   assert.doesNotMatch(de({ operador: true }), /No firmas/);
+});
+
+test("un asunto que no se vota se abre sin votación: solo la deliberación, con su mínimo (D46)", () => {
+  const { apertura, info } = infoDeV1();
+  const fecha = new Date(apertura.fecha);
+  const f = { ...formularioDeV1(apertura), tipoDeAsunto: "dar_cuenta", votacionHasta: null };
+  const armada = aperturaDesdeFormulario(f, info, apertura.reglas.sha256, fecha);
+  assert.deepEqual(armada.calendario, { deliberacion_hasta: apertura.calendario.deliberacion_hasta });
+  assert.equal(armada.asunto_detalle.tipo_de_asunto, "dar_cuenta");
+  // La fecha de la votación, si llega, no se usa.
+  const conVotacion = aperturaDesdeFormulario(formularioDeV1(apertura), info, apertura.reglas.sha256, fecha);
+  assert.ok(conVotacion.calendario.votacion_hasta);
+  assert.deepEqual(
+    aperturaDesdeFormulario({ ...formularioDeV1(apertura), tipoDeAsunto: "dar_cuenta" }, info, apertura.reglas.sha256, fecha).calendario,
+    armada.calendario,
+  );
+  // La deliberación mínima sigue valiendo.
+  assert.throws(
+    () => aperturaDesdeFormulario({ ...f, deliberacionHasta: new Date(fecha.getTime() + 3600_000) }, info, "x", fecha),
+    /deliberación dura menos.*3 días/,
+  );
+  // El resumen dice que no se vota.
+  const resumen = resumenDeActo(armada);
+  assert.ok(resumen.includes("No se vota: cuando acaba la deliberación, se da cuenta de la última versión del texto."), resumen.join("\n"));
+  assert.ok(!resumen.some((l) => l.startsWith("Se vota hasta")));
+  assert.ok(!resumenDeActo(conVotacion).some((l) => l.startsWith("No se vota")));
+  // Lo que rechaza la instancia en esos asuntos, en palabras sencillas.
+  const fallo = (t) => ({ error: "el acto no se acepta", fallos: [t] });
+  assert.equal(
+    mensajeDeRechazo(422, fallo("el asunto junta_de_prueba/A-8 no se vota: no admite votos")),
+    "En este asunto no se vota: se da cuenta del texto. Tu voto no entra.",
+  );
+  assert.match(mensajeDeRechazo(422, fallo("un asunto de tipo «dar_cuenta» no se vota: su calendario no lleva votacion_hasta")), /no lleva fecha de votación/);
+});
+
+test("en un asunto que no se vota, el voto queda plegado y la oposición vale hasta el fin (D46)", () => {
+  const v5 = (n) => hasta("v5-a1.json", n);
+  assert.equal(seVotaElAsunto(v5(1), REGLAS_CON_ACTA), false);
+  assert.equal(seVotaElAsunto(hasta("v1-a1.json", 1), REGLAS_CON_ACTA), true);
+  // Sin reglas o sin apertura, no se esconde nada.
+  assert.equal(seVotaElAsunto(v5(1), undefined), true);
+  assert.equal(seVotaElAsunto({ entradas: [] }, REGLAS_CON_ACTA), true);
+  // En la deliberación (V5: la entrada 4 es el fin sin votación).
+  const deliberando = actosQueTocan(v5(4), "tesoreria", REGLAS_CON_ACTA);
+  assert.deepEqual(deliberando.principales, ["oposicion"]);
+  assert.ok(deliberando.otros.includes("voto"));
+  // Con los dos plazos de la oposición: no hay votación que la corte antes.
+  const conPlazo = (plazo) => ({ ...REGLAS_CON_ACTA, procedimiento_escrito: { ...REGLAS_CON_ACTA.procedimiento_escrito, oposicion_hasta: plazo } });
+  for (const plazo of ["hasta_abrir_votacion", "hasta_cerrar_votacion"]) {
+    assert.deepEqual(actosQueTocan(v5(4), "tesoreria", conPlazo(plazo)).principales, ["oposicion"], plazo);
+    assert.deepEqual(actosQueTocan(v5(5), "tesoreria", conPlazo(plazo)).principales, [], plazo);
+  }
+  assert.deepEqual(actosQueTocan(v5(4), "tesoreria", conPlazo(null)).principales, []);
+  // Después del fin, nada; con el acta, su firma para quien la levanta y quien la visa.
+  assert.deepEqual(actosQueTocan(v5(5), "tesoreria", REGLAS_CON_ACTA).principales, []);
+  assert.deepEqual(actosQueTocan(v5(6), "secretaria", REGLAS_CON_ACTA).principales, ["firma_acta"]);
+  assert.deepEqual(actosQueTocan(v5(6), "presidencia", REGLAS_CON_ACTA).principales, ["firma_acta"]);
+  assert.deepEqual(actosQueTocan(v5(6), "tesoreria", REGLAS_CON_ACTA).principales, []);
+});
+
+test("lo que le toca en un asunto que no se vota (D46)", () => {
+  const base = { miembro: "M3", cargo: "tesoreria", vota: true, operador: false, reglas: REGLAS_CON_ACTA, constituido: true, faltaMiFirma: false, seVota: false };
+  const de = (cambios) => loQueTeToca({ ...base, ...cambios }).join("\n");
+  assert.match(de({}), /^En este asunto no se vota: se da cuenta de un texto\. Léelo\. Mientras dure la deliberación, puedes oponerte/);
+  assert.doesNotMatch(de({}), /Votar/);
+  assert.equal(de({ vota: false }), "En este asunto no se vota: se da cuenta de un texto. Léelo.");
+  assert.match(de({ cargo: "secretaria" }), /Levantar el acta/);
+  assert.match(de({ cargo: "presidencia" }), /Visar el acta/);
 });
 
 /**

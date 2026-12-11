@@ -124,6 +124,7 @@ details.guia[open] summary { margin-bottom: .5rem; }
 .censo-fila .fila { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
 .censo-fila .aviso-fila { color: var(--mal); font-size: .9375rem; margin: 0; }
 .plazos { display: grid; gap: .35rem; }
+.plazos > span { display: contents; }
 .lista-censo { margin: .25rem 0 .5rem; padding-left: 1.2rem; }
 input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 .tecnico { font-family: var(--mono); font-size: .8125rem; color: var(--tinta-suave); overflow-wrap: anywhere; }
@@ -220,13 +221,15 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
   <li>
     <label for="abrir-tipo">Tipo de asunto</label>
     <select id="abrir-tipo"></select>
-    <p class="dato">Se decide por procedimiento escrito, sin reunión. Las reglas del órgano dicen qué pasa si alguien se opone.</p>
+    <p class="dato" id="abrir-modo">Se decide por procedimiento escrito, sin reunión. Las reglas del órgano dicen qué pasa si alguien se opone.</p>
   </li>
   <li class="plazos">
     <label for="abrir-deliberacion">La deliberación acaba el</label>
     <input type="datetime-local" step="1" id="abrir-deliberacion">
+    <span id="abrir-campo-votacion">
     <label for="abrir-votacion">La votación acaba el</label>
     <input type="datetime-local" step="1" id="abrir-votacion">
+    </span>
     <p class="dato" id="abrir-minimos"></p>
   </li>
   <li>

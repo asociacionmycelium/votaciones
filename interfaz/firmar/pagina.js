@@ -86,6 +86,7 @@ import {
   recordarPasskey,
   resumenDeActo,
   textoDeVersion,
+  seVotaElAsunto,
   ultimaDeTipo,
   loQueTeToca,
   papelEnElActa,
@@ -128,6 +129,7 @@ const NOMBRES_DE_ENTRADA = /** @type {Record<string, string>} */ ({
   oposicion: "una oposición al procedimiento escrito",
   conflicto: "un conflicto de intereses",
   fin_procedimiento_escrito: "el asunto pasó a sesión",
+  fin_sin_votacion: "terminó la deliberación: se dio cuenta del texto",
   convocatoria: "la convocatoria de la sesión",
   asistencia: "una asistencia a la sesión",
   retirada: "alguien se fue de la sesión",
@@ -445,6 +447,7 @@ function pintarTeToca() {
     faltaMiFirma,
     salio: misAsuntosDeSalida(),
     claveNueva: claveNuevaSinFirmar(organoActual.info),
+    seVota: exportacionActual ? seVotaElAsunto(exportacionActual, organoActual.info.reglas) : true,
   });
   seccion.hidden = lineas.length === 0;
   elementoFirma("te-toca-lista", HTMLElement).replaceChildren(...lineas.map((l) => crear("li", l)));
@@ -772,7 +775,10 @@ async function pintarDetalle() {
     const v = ultimaDeTipo(exportacionActual, "apertura_votacion");
     const ronda = elementoFirma("ronda-voto", HTMLElement);
     const texto = elementoFirma("texto-voto", HTMLElement);
-    if (!v) {
+    if (!seVotaElAsunto(exportacionActual, organoActual?.info.reglas)) {
+      ronda.textContent = "En este asunto no se vota: se da cuenta del texto.";
+      texto.textContent = "";
+    } else if (!v) {
       ronda.textContent = "Todavía no hay ninguna votación abierta.";
       texto.textContent = "";
     } else {
@@ -987,9 +993,8 @@ function prepararFormulario() {
   const { info } = organoActual;
   const tipo = elementoFirma("abrir-tipo", HTMLSelectElement);
   tipo.replaceChildren(
-    // Los que no se votan, todavía no (D45, #33).
     ...Object.entries(info.reglas.tipos_de_asunto)
-      .filter(([, t]) => t.admite_procedimiento_escrito && t.se_vota)
+      .filter(([, t]) => t.admite_procedimiento_escrito)
       .map(([id]) => {
         const o = /** @type {HTMLOptionElement} */ (crear("option", id));
         o.value = id;
@@ -1009,10 +1014,37 @@ function prepararFormulario() {
     elementoFirma("abrir-deliberacion", HTMLInputElement).value = valorDeFechaLocal(new Date(delib));
     elementoFirma("abrir-votacion", HTMLInputElement).value = valorDeFechaLocal(new Date(vot));
   }
-  elementoFirma("abrir-minimos", HTMLElement).textContent = minimos
-    ? `Las reglas del órgano piden al menos ${duracionLegible(minimos.deliberacion)} de deliberación y ${duracionLegible(minimos.votacion)} de votación. Las fechas van en la hora de este ordenador.`
-    : "Las reglas del órgano no ponen plazos mínimos: elige las dos fechas. Van en la hora de este ordenador.";
+  pintarTipoDeApertura();
   pintarCensoDeApertura();
+}
+
+/** Si el tipo elegido en la apertura se vota (D46). */
+function aperturaSeVota() {
+  if (!organoActual) return true;
+  const elegido = elementoFirma("abrir-tipo", HTMLSelectElement).value;
+  return organoActual.info.reglas.tipos_de_asunto[elegido]?.se_vota !== false;
+}
+
+/**
+ * Lo del formulario de apertura que depende del tipo de asunto: un asunto que
+ * no se vota no tiene votación, y se da cuenta de él al acabar la
+ * deliberación (D46).
+ */
+function pintarTipoDeApertura() {
+  if (!organoActual) return;
+  const seVota = aperturaSeVota();
+  const minimos = plazosMinimosDe(organoActual.info);
+  elementoFirma("abrir-campo-votacion", HTMLElement).hidden = !seVota;
+  elementoFirma("abrir-modo", HTMLElement).textContent = seVota
+    ? "Se decide por procedimiento escrito, sin reunión. Las reglas del órgano dicen qué pasa si alguien se opone."
+    : "No se vota: se da cuenta por escrito, sin reunión. Cuando acaba la deliberación, la instancia da cuenta de la última versión del texto. Las reglas del órgano dicen qué pasa si alguien se opone.";
+  elementoFirma("abrir-minimos", HTMLElement).textContent = minimos
+    ? seVota
+      ? `Las reglas del órgano piden al menos ${duracionLegible(minimos.deliberacion)} de deliberación y ${duracionLegible(minimos.votacion)} de votación. Las fechas van en la hora de este ordenador.`
+      : `Las reglas del órgano piden al menos ${duracionLegible(minimos.deliberacion)} de deliberación. La fecha va en la hora de este ordenador.`
+    : seVota
+      ? "Las reglas del órgano no ponen plazos mínimos: elige las dos fechas. Van en la hora de este ordenador."
+      : "Las reglas del órgano no ponen plazos mínimos: elige la fecha. Va en la hora de este ordenador.";
 }
 
 /**
@@ -1069,7 +1101,7 @@ function prepararApertura() {
       titulo: elementoFirma("abrir-titulo", HTMLInputElement).value,
       tipoDeAsunto: elementoFirma("abrir-tipo", HTMLSelectElement).value,
       deliberacionHasta: new Date(elementoFirma("abrir-deliberacion", HTMLInputElement).value),
-      votacionHasta: new Date(elementoFirma("abrir-votacion", HTMLInputElement).value),
+      votacionHasta: aperturaSeVota() ? new Date(elementoFirma("abrir-votacion", HTMLInputElement).value) : null,
       abre: elementoFirma("abrir-quien", HTMLSelectElement).value,
     },
     organoActual.info,
@@ -2006,6 +2038,7 @@ async function empezar() {
   alPulsar("boton-rotacion", prepararRotacion);
   for (const radio of document.querySelectorAll('input[name="cambio"]')) radio.addEventListener("change", pintarTipoDeCambio);
   elementoFirma("baja-miembro", HTMLSelectElement).addEventListener("change", pintarPasskeysDeBaja);
+  elementoFirma("abrir-tipo", HTMLSelectElement).addEventListener("change", pintarTipoDeApertura);
   alPulsar("boton-anadir-miembro", () => {
     if (!organoActual) return;
     elementoFirma("constituir-composicion", HTMLElement).append(filaDeMiembro(organoActual.info));

@@ -801,7 +801,7 @@ export function constitucionDesdeFormulario(filas, info, ahora) {
  * @property {string} titulo
  * @property {string} tipoDeAsunto
  * @property {Date} deliberacionHasta
- * @property {Date} votacionHasta
+ * @property {Date | null} votacionHasta null si el tipo de asunto no se vota (D46)
  * @property {string} abre el seudónimo de quien abre
  */
 
@@ -812,6 +812,9 @@ export function constitucionDesdeFormulario(filas, info, ahora) {
  * (paso 9). Comprueba antes lo que se puede comprobar sin el servidor: el tipo
  * de asunto, quién abre y los plazos mínimos de las reglas. El SHA-256 de las
  * reglas lo calcula la página del YAML que le da la instancia.
+ *
+ * Un tipo de asunto que no se vota (D46) solo lleva `deliberacion_hasta`: en
+ * esa fecha, la instancia da cuenta de la última versión del texto.
  *
  * @param {FormularioApertura} f
  * @param {InfoOrgano} info
@@ -831,11 +834,6 @@ export function aperturaDesdeFormulario(f, info, sha256Reglas, ahora) {
   if (!tipo.admite_procedimiento_escrito) {
     throw new Error(`las reglas no dejan decidir un asunto de tipo «${f.tipoDeAsunto}» por escrito`);
   }
-  // D45: la instancia todavía no sabe terminar un asunto sin votación (#33).
-  if (!tipo.se_vota) {
-    throw new Error(`un asunto de tipo «${f.tipoDeAsunto}» no se vota, y esta instancia todavía no sabe terminarlo sin votación`);
-  }
-
   const registro = info.registro_organo;
   if (!registro) throw new Error("el órgano no está constituido: antes de abrir un asunto, sus miembros firman la constitución");
   if (!registro.composicion.some((m) => m.miembro === f.abre)) {
@@ -845,15 +843,21 @@ export function aperturaDesdeFormulario(f, info, sha256Reglas, ahora) {
   const fecha = fechaDeActo(ahora);
   const desde = Date.parse(fecha);
   const delib = f.deliberacionHasta.getTime();
-  const vot = f.votacionHasta.getTime();
-  if (Number.isNaN(delib) || Number.isNaN(vot)) throw new Error("faltan las fechas de la deliberación y de la votación");
+  if (Number.isNaN(delib)) throw new Error("falta la fecha en que acaba la deliberación");
   const minimos = plazosMinimosDe(info);
   if (minimos && delib - desde < minimos.deliberacion * 1000) {
     throw new Error(`la deliberación dura menos que el mínimo de las reglas (${duracionLegible(minimos.deliberacion)})`);
   }
-  if (vot <= delib) throw new Error("la votación tiene que acabar después de la deliberación");
-  if (minimos && vot - delib < minimos.votacion * 1000) {
-    throw new Error(`la votación dura menos que el mínimo de las reglas (${duracionLegible(minimos.votacion)})`);
+  /** @type {Record<string, Json>} */
+  const calendario = { deliberacion_hasta: fechaDeActo(f.deliberacionHasta) };
+  if (tipo.se_vota) {
+    const vot = f.votacionHasta ? f.votacionHasta.getTime() : Number.NaN;
+    if (Number.isNaN(vot)) throw new Error("falta la fecha en que acaba la votación");
+    if (vot <= delib) throw new Error("la votación tiene que acabar después de la deliberación");
+    if (minimos && vot - delib < minimos.votacion * 1000) {
+      throw new Error(`la votación dura menos que el mínimo de las reglas (${duracionLegible(minimos.votacion)})`);
+    }
+    calendario["votacion_hasta"] = fechaDeActo(/** @type {Date} */ (f.votacionHasta));
   }
 
   return {
@@ -865,10 +869,7 @@ export function aperturaDesdeFormulario(f, info, sha256Reglas, ahora) {
     fecha,
     asunto_detalle: { tipo_de_asunto: f.tipoDeAsunto, titulo },
     modalidad: "procedimiento_escrito",
-    calendario: {
-      deliberacion_hasta: fechaDeActo(f.deliberacionHasta),
-      votacion_hasta: fechaDeActo(f.votacionHasta),
-    },
+    calendario,
     reglas: { fichero: info.reglas.fichero, sha256: sha256Reglas, version_esquema: info.reglas.version_esquema },
     instancia: { origen: info.instancia.origen, rp_id: info.instancia.rp_id },
     deliberacion: { herramienta: "manual", hilo: null },
@@ -1426,10 +1427,12 @@ export function papelEnElActa(cargo, reglas) {
  * Los actos que la página ofrece a la vista y los que deja plegados, en
  * «Otros actos». Ninguno desaparece: solo cambia dónde está.
  *
- * - El voto, a la vista mientras hay una votación abierta.
+ * - El voto, a la vista mientras hay una votación abierta. En un asunto que
+ *   no se vota (D46), nunca.
  * - La oposición, a la vista mientras el asunto va por escrito y está en su
  *   plazo: hasta que se abre la votación o hasta que se cierra, según las
- *   reglas (hasta el cierre si no lo dicen).
+ *   reglas (hasta el cierre si no lo dicen). En un asunto que no se vota,
+ *   hasta el fin sin votación, con los dos plazos.
  * - La asistencia y la retirada, a la vista cuando hay una convocatoria.
  * - La firma del acta, a la vista cuando hay acta, para el cargo que la
  *   levanta o la visa (para todos si las reglas no lo dicen).
@@ -1448,10 +1451,18 @@ export function actosQueTocan(exportacion, cargo, reglas) {
   const hayVotacion = Boolean(ultimaDeTipo(exportacion, "apertura_votacion"));
   const hayCierre = Boolean(ultimaDeTipo(exportacion, "cierre"));
   const hasta = reglas?.procedimiento_escrito?.oposicion_hasta;
-  const enPlazoDeOposicion = hasta === "hasta_abrir_votacion" ? !hayVotacion : hasta === null ? false : !hayCierre;
+  const seVota = seVotaElAsunto(exportacion, reglas);
+  const enPlazoDeOposicion =
+    hasta === null
+      ? false
+      : !seVota
+        ? !ultimaDeTipo(exportacion, "fin_sin_votacion")
+        : hasta === "hasta_abrir_votacion"
+          ? !hayVotacion
+          : !hayCierre;
   /** @type {Record<ActoDeMiembro, boolean>} */
   const aLaVista = {
-    voto: votacionAbierta(exportacion),
+    voto: seVota && votacionAbierta(exportacion),
     oposicion: porEscrito && enPlazoDeOposicion,
     conflicto: false,
     asistencia: enSesion,
@@ -1462,6 +1473,26 @@ export function actosQueTocan(exportacion, cargo, reglas) {
     principales: ACTOS_DE_MIEMBRO.filter((t) => aLaVista[t]),
     otros: ACTOS_DE_MIEMBRO.filter((t) => !aLaVista[t]),
   };
+}
+
+/**
+ * Si el asunto se vota, según el tipo de asunto de su apertura y las reglas
+ * del órgano (`tipos_de_asunto`, D46). Si no se sabe (sin apertura, sin
+ * reglas o con un tipo que no está en ellas), true: la página no esconde nada
+ * que la instancia pueda aceptar.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @returns {boolean}
+ */
+export function seVotaElAsunto(exportacion, reglas) {
+  let tipo;
+  try {
+    tipo = aperturaDe(exportacion)?.asunto_detalle?.tipo_de_asunto;
+  } catch {
+    return true;
+  }
+  return typeof tipo !== "string" || reglas?.tipos_de_asunto?.[tipo]?.se_vota !== false;
 }
 
 /**
@@ -1488,12 +1519,13 @@ export function votacionAbierta(exportacion) {
  *
  * @param {{ miembro: string, cargo?: string | null, vota: boolean, operador: boolean,
  *   reglas?: InfoOrgano["reglas"], constituido: boolean, faltaMiFirma: boolean,
- *   salio?: string[] | null, claveNueva?: boolean }} p `salio`: los asuntos abiertos en
+ *   salio?: string[] | null, claveNueva?: boolean, seVota?: boolean }} p `salio`: los asuntos abiertos en
  *   cuyo censo sigue quien salió del órgano (D42); `claveNueva`: si la instancia tiene una
- *   clave que el órgano no ha autorizado (D43)
+ *   clave que el órgano no ha autorizado (D43); `seVota`: false dentro de un asunto que no
+ *   se vota (D46)
  * @returns {string[]}
  */
-export function loQueTeToca({ miembro, cargo, vota, operador, reglas, constituido, faltaMiFirma, salio = null, claveNueva = false }) {
+export function loQueTeToca({ miembro, cargo, vota, operador, reglas, constituido, faltaMiFirma, salio = null, claveNueva = false, seVota = true }) {
   /** @type {string[]} */
   const lineas = [];
   if (miembro && salio) {
@@ -1514,9 +1546,13 @@ export function loQueTeToca({ miembro, cargo, vota, operador, reglas, constituid
   }
   if (miembro && constituido) {
     lineas.push(
-      vota
-        ? "Votar en cada asunto abierto. Mientras se decide por escrito, también puedes oponerte a que se decida así."
-        : "Seguir los asuntos abiertos. En este órgano no votas.",
+      !seVota
+        ? vota
+          ? "En este asunto no se vota: se da cuenta de un texto. Léelo. Mientras dure la deliberación, puedes oponerte a que se trate por escrito."
+          : "En este asunto no se vota: se da cuenta de un texto. Léelo."
+        : vota
+          ? "Votar en cada asunto abierto. Mientras se decide por escrito, también puedes oponerte a que se decida así."
+          : "Seguir los asuntos abiertos. En este órgano no votas.",
     );
     const papel = papelEnElActa(cargo, reglas);
     if (papel === "levanta") lineas.push("Levantar el acta de cada asunto: cuando la instancia la escribe, la lees y la firmas.");
@@ -1595,6 +1631,9 @@ export function resumenDeActo(acto) {
       const lineas = [`${quien} abre el asunto «${acto.asunto_detalle?.titulo ?? acto.asunto}» (${acto.asunto_detalle?.tipo_de_asunto ?? "?"}) ${modalidad}.`];
       if (acto.calendario?.deliberacion_hasta) lineas.push(`Se delibera hasta el ${fechaLegible(acto.calendario.deliberacion_hasta)}.`);
       if (acto.calendario?.votacion_hasta) lineas.push(`Se vota hasta el ${fechaLegible(acto.calendario.votacion_hasta)}.`);
+      else if (acto.modalidad === "procedimiento_escrito" && acto.calendario?.deliberacion_hasta) {
+        lineas.push("No se vota: cuando acaba la deliberación, se da cuenta de la última versión del texto.");
+      }
       lineas.push(`Censo: ${censo.join("; ")}.`);
       if (acto.registro_organo) {
         lineas.push(`Cita el registro del órgano en su entrada ${acto.registro_organo.n}: el censo es la composición que hay en ella.`);
@@ -1681,8 +1720,9 @@ export function mensajeDeRechazo(estado, cuerpo) {
     if (/la opción de voto .* no es una de las que acepta/.test(primero)) {
       return "Esa opción de voto no está entre las que admite este órgano: elige otra.";
     }
-    if (/no se vota, y esta instancia todavía no sabe terminarlo/.test(primero)) {
-      return "Esta instancia todavía no puede llevar un asunto en el que solo se da cuenta, sin votación.";
+    if (/no se vota: no admite votos/.test(primero)) return "En este asunto no se vota: se da cuenta del texto. Tu voto no entra.";
+    if (/no se vota: su calendario no lleva votacion_hasta/.test(primero)) {
+      return "Un asunto de este tipo no se vota: la apertura no lleva fecha de votación. Prepárala otra vez desde el formulario.";
     }
     if (/para otra instancia|no cita las reglas del órgano/.test(primero)) {
       return "La apertura no es para esta instancia o no cita las reglas de este órgano: revísala antes de firmar otra vez.";
