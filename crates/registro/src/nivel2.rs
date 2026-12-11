@@ -13,9 +13,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use votaciones_reglas::{
-    ActoFechado, Calculo, Comprobacion, ConvocatoriaLeida, DelegacionDeVoto, Entrada, FinPorOposicion, FormaDeSesion,
-    MiembroDelCenso, Modalidad, NumeroDeConvocatoria, OpcionDeVoto, ProcedimientoEscritoLeido, Reglas, SesionLeida,
-    VotacionEnSesion, VotacionEscrita, calcular, comprobar_procedimiento_escrito, comprobar_sesion,
+    ActoFechado, Calculo, Comprobacion, ConvocatoriaLeida, DelegacionDeVoto, Entrada, FinPorOposicion,
+    FinSinVotacionEnSesion, FormaDeSesion, MiembroDelCenso, Modalidad, NumeroDeConvocatoria, OpcionDeVoto,
+    ProcedimientoEscritoLeido, Reglas, SesionLeida, VotacionEnSesion, VotacionEscrita, calcular,
+    comprobar_procedimiento_escrito, comprobar_sesion,
 };
 
 use crate::verificar::Informe;
@@ -91,6 +92,8 @@ pub(crate) struct Hechos<'a> {
     pub delegaciones: Vec<ActoDeSesion>,
     pub votaciones: Vec<AperturaLeida<'a>>,
     pub cierres: Vec<CierreLeido<'a>>,
+    /// Los fines sin votación de un asunto que no se vota (D46).
+    pub fines_sin_votacion: Vec<AperturaLeida<'a>>,
 }
 
 impl<'a> Hechos<'a> {
@@ -107,6 +110,7 @@ impl<'a> Hechos<'a> {
             delegaciones: Vec::new(),
             votaciones: Vec::new(),
             cierres: Vec::new(),
+            fines_sin_votacion: Vec::new(),
         }
     }
 
@@ -114,6 +118,7 @@ impl<'a> Hechos<'a> {
         !(self.cierres.is_empty()
             && self.votaciones.is_empty()
             && self.fines.is_empty()
+            && self.fines_sin_votacion.is_empty()
             && self.convocatorias.is_empty()
             && self.oposiciones.is_empty())
     }
@@ -401,6 +406,11 @@ pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'
             oposiciones: fechados(&h.oposiciones, limite),
             votaciones,
             fin: fin_motor,
+            fin_sin_votacion: h
+                .fines_sin_votacion
+                .iter()
+                .find(|x| x.i < limite)
+                .map(|x| x.fecha.clone()),
         };
         anotar(
             inf,
@@ -417,6 +427,13 @@ pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'
                 ronda_de(v).unwrap_or(0)
             ));
         }
+    }
+    if h.fines_sin_votacion
+        .iter()
+        .any(|x| en_sesion(x) && convocatoria_de(x).is_none())
+    {
+        inf.fallos
+            .push("nivel 2: el asunto termina sin votación en sesión sin convocatoria".into());
     }
     for c in &h.convocatorias {
         let mut votaciones = Vec::new();
@@ -437,6 +454,24 @@ pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'
                 convocatoria,
                 apertura: v.fecha.clone(),
             });
+        }
+        let mut fin_sin_votacion = None;
+        if let Some(x) = h
+            .fines_sin_votacion
+            .iter()
+            .find(|x| en_sesion(x) && convocatoria_de(x).is_some_and(|y| y.i == c.i))
+        {
+            match leer::<NumeroDeConvocatoria>(x.contenido.get("convocatoria")) {
+                Some(convocatoria) => {
+                    fin_sin_votacion = Some(FinSinVotacionEnSesion {
+                        convocatoria,
+                        fecha: x.fecha.clone(),
+                    });
+                }
+                None => inf.fallos.push(
+                    "nivel 2: el fin sin votación en sesión no dice en qué convocatoria se trata el asunto".into(),
+                ),
+            }
         }
         let forma: Option<FormaDeSesion> = leer(c.acto.get("forma"));
         let primera = c.acto.get("primera").and_then(Value::as_str);
@@ -470,6 +505,7 @@ pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'
                 })
                 .collect(),
             votaciones,
+            fin_sin_votacion,
         };
         anotar(
             inf,
@@ -1061,5 +1097,105 @@ mod tests {
         let inf = informe(ASAMBLEA, &h);
         assert!(inf.fallos.is_empty(), "{:?}", inf.fallos);
         assert!(inf.ok.iter().any(|m| m.contains("«adoptado» es el que dan las reglas")));
+    }
+
+    /// Un asunto `dar_cuenta` por escrito, con la oposición de M2: pasa a sesión,
+    /// se convoca y quien convocó lo termina sin votación (D46).
+    fn dar_cuenta_en_sesion<'a>(a: &'a Value, convocatoria: &'a Value, fin: &'a Value, fecha: &str) -> Hechos<'a> {
+        let mut h = Hechos::new(a, "2026-03-02T09:00:00Z".into());
+        h.oposiciones.push(fechado(2, "M2", "2026-03-03T10:00:00Z"));
+        h.fines.push(FinLeido {
+            i: 3,
+            efecto: "pasa_a_sesion".into(),
+            fecha: "2026-03-03T10:05:00Z".into(),
+        });
+        h.convocatorias.push(ConvocatoriaDelRegistro {
+            i: 4,
+            hash: CONVOCATORIA.into(),
+            acto: convocatoria,
+            fecha: "2026-03-03T11:00:00Z".into(),
+        });
+        h.asistencias.push(de_sesion(5, "M1", "2026-03-06T18:00:00Z"));
+        h.fines_sin_votacion.push(AperturaLeida {
+            i: 6,
+            contenido: fin,
+            fecha: fecha.into(),
+        });
+        h
+    }
+
+    fn apertura_dar_cuenta() -> Value {
+        let mut a = apertura("procedimiento_escrito");
+        a["asunto_detalle"]["tipo_de_asunto"] = json!("dar_cuenta");
+        a
+    }
+
+    #[test]
+    fn se_da_cuenta_en_sesion_sin_votacion() {
+        let (a, conv) = (apertura_dar_cuenta(), convocatoria("telematica"));
+        let fin = json!({ "version": "v1", "convocatoria": "primera" });
+        let inf = informe(JUNTA_A, &dar_cuenta_en_sesion(&a, &conv, &fin, "2026-03-06T18:20:00Z"));
+        assert!(inf.fallos.is_empty(), "{:?}", inf.fallos);
+        assert_eq!(
+            inf.ok,
+            [
+                "nivel 2: plazos del procedimiento escrito",
+                "nivel 2: plazos de la sesión convocada en la entrada 4"
+            ]
+        );
+    }
+
+    #[test]
+    fn se_da_cuenta_antes_de_la_hora_convocada() {
+        let (a, conv) = (apertura_dar_cuenta(), convocatoria("telematica"));
+        let fin = json!({ "version": "v1", "convocatoria": "primera" });
+        let inf = informe(JUNTA_A, &dar_cuenta_en_sesion(&a, &conv, &fin, "2026-03-06T17:50:00Z"));
+        assert_eq!(
+            inf.fallos,
+            ["nivel 2: plazos: el asunto termina sin votación antes de la hora convocada"]
+        );
+    }
+
+    #[test]
+    fn el_fin_en_sesion_dice_su_convocatoria() {
+        let (a, conv) = (apertura_dar_cuenta(), convocatoria("telematica"));
+        let fin = json!({ "version": "v1" });
+        let inf = informe(JUNTA_A, &dar_cuenta_en_sesion(&a, &conv, &fin, "2026-03-06T18:20:00Z"));
+        assert_eq!(
+            inf.fallos,
+            ["nivel 2: el fin sin votación en sesión no dice en qué convocatoria se trata el asunto"]
+        );
+    }
+
+    #[test]
+    fn un_acuerdo_no_termina_sin_votacion_en_sesion() {
+        let (a, conv) = (apertura("procedimiento_escrito"), convocatoria("telematica"));
+        let fin = json!({ "version": "v1", "convocatoria": "primera" });
+        let inf = informe(JUNTA_A, &dar_cuenta_en_sesion(&a, &conv, &fin, "2026-03-06T18:20:00Z"));
+        assert_eq!(
+            inf.fallos,
+            ["nivel 2: plazos: el tipo de asunto «acuerdo» se vota: no puede terminar sin votación"]
+        );
+    }
+
+    #[test]
+    fn sin_convocatoria_no_se_termina_en_sesion() {
+        let a = json!({
+            "modalidad": "sesion",
+            "asunto_detalle": { "tipo_de_asunto": "dar_cuenta" },
+            "censo": apertura("sesion")["censo"].clone()
+        });
+        let fin = json!({ "version": "v1", "convocatoria": "primera" });
+        let mut h = Hechos::new(&a, "2026-03-02T09:00:00Z".into());
+        h.fines_sin_votacion.push(AperturaLeida {
+            i: 2,
+            contenido: &fin,
+            fecha: "2026-03-06T18:20:00Z".into(),
+        });
+        let inf = informe(JUNTA_A, &h);
+        assert_eq!(
+            inf.fallos,
+            ["nivel 2: el asunto termina sin votación en sesión sin convocatoria"]
+        );
     }
 }

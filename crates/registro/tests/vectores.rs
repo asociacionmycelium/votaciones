@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` a `v4-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json` a `v5-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -133,7 +133,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 28);
+    assert_eq!(casos.len(), 32);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
@@ -293,6 +293,53 @@ fn v4_verifica_con_cambios_de_composicion_y_la_rotacion_de_la_clave() {
 }
 
 #[test]
+fn v5_termina_sin_votacion() {
+    // Un asunto que no se vota (D46): el fin sin votación fija la última versión,
+    // y el acta, sus firmas y el sello van detrás, como en uno que se vota.
+    let informe = con_sus_recibos("v5", &leer("v5-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        "entrada 4 (fin_sin_votacion): se da cuenta de la versión v2; el asunto termina sin votación",
+        "sello fin_sin_votacion: compromiso de la cabeza en la entrada 4",
+        "acta: coincide con el registro y con el sello del cierre",
+        "acta firmada: levanta, visa",
+        "paso 10: el registro del órgano cierra el asunto en su último sello",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m == esperado),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+    // Ni cierres ni nada que el nivel 2 no sepa leer
+    assert!(!informe.ok.iter().any(|m| m.starts_with("cierre")), "{:#?}", informe.ok);
+    assert!(
+        !informe.avisos.iter().any(|a| a.contains("nivel 2")),
+        "{:#?}",
+        informe.avisos
+    );
+}
+
+#[test]
+fn un_segundo_fin_sin_votacion_es_un_fallo() {
+    // Se repite el fin sin votación al final de V5: el asunto ya terminó.
+    let mut exp: Value = serde_json::from_slice(&leer("v5-a1.json")).unwrap();
+    let entradas = exp["entradas"].as_array_mut().unwrap();
+    let mut otro = entradas[4].clone();
+    let n = entradas.len();
+    otro["cabecera"]["n"] = n.into();
+    otro["cabecera"]["anterior"] = hash_entrada(&entradas[n - 1]["cabecera"]).unwrap().into();
+    entradas.push(otro);
+    let informe = verificar(&serde_json::to_vec(&exp).unwrap(), None, &confianza());
+    assert_eq!(
+        informe.fallos.first().map(String::as_str),
+        Some("entrada 8 (fin_sin_votacion): el asunto ya terminó sin votación"),
+        "{:#?}",
+        informe.fallos
+    );
+}
+
+#[test]
 fn v4_sin_el_registro_del_organo_avisa_de_quien_da_fe_fuera_del_censo() {
     let informe = verificar(&leer("v4-a1.json"), Some(&leer("v4-a1-acta.txt")), &confianza());
     assert!(informe.verifica(), "{:#?}", informe.fallos);
@@ -441,9 +488,9 @@ fn lo_que_no_es_una_exportacion() {
 
 #[test]
 fn los_ejemplos_verifican_con_sus_recibos() {
-    // Un recibo por cada acto firmado: 6 en V1, 9 en V2, 6 en V3 y 6 en V4. Las
-    // copias de las altas y bajas (D25) las escribe la capa: no tienen recibo.
-    for (variante, cuantos) in [("v1", 6), ("v2", 9), ("v3", 6), ("v4", 6)] {
+    // Un recibo por cada acto firmado: 6 en V1, 9 en V2, 6 en V3, 6 en V4 y 3 en
+    // V5. Las copias de las altas y bajas (D25) las escribe la capa: no tienen recibo.
+    for (variante, cuantos) in [("v1", 6), ("v2", 9), ("v3", 6), ("v4", 6), ("v5", 3)] {
         let informe = con_sus_recibos(variante, &leer(&format!("{variante}-a1-recibos.json")));
         assert!(informe.verifica(), "{variante}: {:#?}", informe.fallos);
         let paso_11: Vec<_> = informe.ok.iter().filter(|m| m.starts_with("paso 11")).collect();

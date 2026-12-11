@@ -281,6 +281,46 @@
       "recibos": null,
       "nivel": 1,
       "primer_fallo": "registro del órgano, entrada 6 (clave_instancia): firma de M1: no tiene el cargo que da fe (secretaria)"
+    },
+    {
+      "fichero": "29-v5-votacion-colada.json",
+      "descripcion": "abrir una votación después del fin sin votación de un asunto que no se vota",
+      "original": "v5-a1.json",
+      "acta": "v5-a1-acta.txt",
+      "organo": null,
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 8 (apertura_votacion): el asunto termina sin votación"
+    },
+    {
+      "fichero": "30-v5-texto-de-otra-version.json",
+      "descripcion": "el fin sin votación fija la primera versión del informe, y no la última",
+      "original": "v5-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 4 (fin_sin_votacion): el texto no es el de la última versión de la propuesta"
+    },
+    {
+      "fichero": "31-votacion-en-un-asunto-que-no-se-vota.json",
+      "descripcion": "abrir como «dar_cuenta», que no se vota, un asunto que se vota y se cierra con un resultado",
+      "original": "v1-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "nivel": 2,
+      "primer_fallo": "nivel 2: plazos: el tipo de asunto «dar_cuenta» no se vota: no se abre ninguna votación"
+    },
+    {
+      "fichero": "32-v5-fin-antes-de-tiempo.json",
+      "descripcion": "terminar sin votación antes de que acabe la deliberación mínima",
+      "original": "v5-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "nivel": 2,
+      "primer_fallo": "nivel 2: plazos: el asunto termina sin votación antes de que acabe la deliberación mínima (P3D)"
     }
   ]
 }

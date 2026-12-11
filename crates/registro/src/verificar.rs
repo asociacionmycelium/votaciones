@@ -620,6 +620,58 @@ fn verificar_en(
         });
     }
 
+    // El fin sin votación de un asunto que no se vota (D46): uno solo, sin
+    // votaciones, votos ni cierres, con el texto de la última versión anterior.
+    let termina_sin_votacion = tipos.contains(&"fin_sin_votacion");
+    let mut primer_fin_sin_votacion = None;
+    for (i, e) in entradas.iter().enumerate() {
+        let tipo = tipos[i];
+        if termina_sin_votacion && matches!(tipo, "apertura_votacion" | "voto" | "cierre") {
+            inf.fallos
+                .push(format!("entrada {i} ({tipo}): el asunto termina sin votación"));
+        }
+        if tipo != "fin_sin_votacion" {
+            continue;
+        }
+        if primer_fin_sin_votacion.is_some() {
+            inf.fallos.push(format!(
+                "entrada {i} (fin_sin_votacion): el asunto ya terminó sin votación"
+            ));
+            continue;
+        }
+        primer_fin_sin_votacion = Some(i);
+        let Some(fin) = e.get("contenido").filter(|c| !c.is_null()) else {
+            continue;
+        };
+        // La última versión de la propuesta anterior al fin
+        let version = (0..i).rev().find(|j| tipos[*j] == "version_propuesta");
+        let de_la_version = version
+            .and_then(|j| entradas[j].get("contenido"))
+            .filter(|c| !c.is_null());
+        let es_la_ultima = version
+            .is_some_and(|j| fin.get("entrada_version").and_then(Value::as_str) == Some(cabezas[j].as_str()))
+            && de_la_version.is_none_or(|v| {
+                ["version", "sha256_texto"]
+                    .iter()
+                    .all(|k| v.get(k).is_some() && v.get(k) == fin.get(k))
+            });
+        if es_la_ultima {
+            inf.ok.push(format!(
+                "entrada {i} (fin_sin_votacion): se da cuenta de la versión {}; el asunto termina sin votación",
+                fin.get("version").and_then(Value::as_str).unwrap_or("?")
+            ));
+        } else {
+            inf.fallos.push(format!(
+                "entrada {i} (fin_sin_votacion): el texto no es el de la última versión de la propuesta"
+            ));
+        }
+        hechos.fines_sin_votacion.push(AperturaLeida {
+            i,
+            contenido: fin,
+            fecha: fecha_de(i),
+        });
+    }
+
     // 6. Recuento del cierre
     let mut cierres: Vec<CierreLeido<'_>> = Vec::new();
     for (i, e) in entradas.iter().enumerate() {

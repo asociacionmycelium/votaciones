@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Ejemplo del registro de un asunto (docs/registro/README.md).
 
-Genera y comprueba la exportación del asunto A-1 en cuatro variantes del
-escenario de referencia (docs/escenarios/acuerdo-de-referencia.md):
+Genera y comprueba la exportación del asunto A-1 en cinco variantes, las cuatro
+primeras del escenario de referencia (docs/escenarios/acuerdo-de-referencia.md):
 - V1: por escrito, sin oposición;
 - V2: M2 se opone, el asunto pasa a sesión y se vota en ella (D23);
 - V3: por escrito, como V1, con altas y bajas de credenciales (D25, D37): M3 da
@@ -10,7 +10,9 @@ escenario de referencia (docs/escenarios/acuerdo-de-referencia.md):
   asunto abierto;
 - V4: como V3, con cambios de composición (D42) y la rotación de la clave de la
   instancia (D43): entra M4 antes de abrir, M5 sustituye a M2 en la Secretaría
-  con el asunto abierto, y la instancia rota su clave.
+  con el asunto abierto, y la instancia rota su clave;
+- V5: un asunto del que solo se da cuenta (`dar_cuenta`, que no se vota), por
+  escrito y sin oposición: termina sin votación (D46).
 
 Cada variante tiene también el registro del órgano (D15): la constitución, con
 la clave de la instancia, las altas y bajas de credenciales de V3 y V4, los
@@ -23,14 +25,14 @@ de semillas de prueba publicadas aquí, para que el ejemplo se pueda
 reproducir byte a byte. NO SON SECRETOS: nunca se usan fuera de este ejemplo.
 
 Uso:
-  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v4-a1.json,
+  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v5-a1.json,
                                                 sus actas, sus registros del órgano
                                                 (vN-organo.json), sus recibos
                                                 (vN-a1-recibos.json) y confianza-de-prueba.json
   registro_ejemplo.py comprobar [EXPORTACION] [--acta FICHERO] [--organo FICHERO]
                                 [--recibos FICHERO]
                                                 verificador de nivel 1; sin argumentos,
-                                                comprueba los cuatro ejemplos con su acta,
+                                                comprueba los cinco ejemplos con su acta,
                                                 su registro del órgano y sus recibos
   registro_ejemplo.py manipular [--salida DIR]  cambia el ejemplo de varias formas
                                                 y comprueba que cada cambio se detecta;
@@ -306,6 +308,12 @@ TEXTO_V1 = ("Contratar un servicio de alojamiento web gestionado para la web de 
 TEXTO_V2 = TEXTO_V1[:-1] + (", con copias de seguridad diarias y servidores en la Unión Europea.")
 COMENTARIO_M2 = ("Propongo una enmienda: exigir copias de seguridad diarias y que los "
                  "servidores estén en la Unión Europea.")
+# V5: un asunto del que solo se da cuenta (D46)
+TITULO_INFORME = "Informe de la Tesorería sobre las cuentas del primer trimestre"
+INFORME_V1 = ("La Tesorería informa de que en el primer trimestre la asociación ingresó 420 euros "
+              "en cuotas y gastó 95 euros en el dominio y el alojamiento de la web.")
+INFORME_V2 = INFORME_V1[:-1] + ". El saldo a 31 de marzo es de 1.210 euros."
+COMENTARIO_INFORME = "¿Podéis añadir el saldo a final del trimestre?"
 
 
 class Material:
@@ -620,6 +628,21 @@ class Asunto:
         self.sellar("acta_visada", desplazar(cuando, horas=3, minutos=1))
         return acta
 
+    def terminar_sin_votacion(self, h_version: str, version: str, texto: str, cuando: str, plantilla: str,
+                              **datos_acta) -> str:
+        """El fin sin votación de un asunto que no se vota (D46), el acta y sus dos firmas. Devuelve el acta."""
+        self.anadir("fin_sin_votacion", cuando, {
+            "version": version, "entrada_version": h_version, "sha256_texto": sha256_hex(texto.encode())})
+        sello_fin = self.sellar("fin_sin_votacion", desplazar(cuando, minutos=1))
+        acta = plantilla.format(cabeza=sello_fin["cabeza"], compromiso=sello_fin["compromiso"], **datos_acta)
+        sha_acta = sha256_hex(acta.encode())
+        self.anadir("acta", desplazar(cuando, horas=1), {"sha256_acta": sha_acta, "cierre_cabeza": sello_fin["cabeza"]})
+        for m, papel, horas in (("M2", "levanta", 2), ("M1", "visa", 3)):
+            self.acto("firma_acta", desplazar(cuando, horas=horas),
+                      {"sha256_acta": sha_acta, "papel": papel, "miembro": m})
+        self.sellar("acta_visada", desplazar(cuando, horas=3, minutos=1))
+        return acta
+
     def exportacion(self) -> dict:
         return {
             "formato": "votaciones/v1/exportacion",
@@ -653,15 +676,18 @@ def constituido(mat: Material, prefijo: str = "") -> Organo:
 
 
 def variante_v1(mat: Material, censo: list[dict] | None = None,
-                registro_organo: dict | None = None) -> tuple[dict, str, dict, dict]:
+                registro_organo: dict | None = None, tipo_de_asunto: str = "acuerdo") -> tuple[dict, str, dict, dict]:
     """V1: sin oposición, por escrito; el acuerdo se adopta.
 
-    `censo` y `registro_organo` cambian lo que cita la apertura, para las manipulaciones.
+    `censo`, `registro_organo` y `tipo_de_asunto` cambian lo que cita la apertura, para las manipulaciones.
     """
     o = constituido(mat)
     a = Asunto(mat)
     # 0. Apertura, en la posición del registro del órgano después de su constitución
-    a.abrir(fecha(0), registro_organo or o.posicion(), censo, modalidad="procedimiento_escrito",
+    detalle = {} if tipo_de_asunto == "acuerdo" else {"asunto_detalle": {
+        "tipo_de_asunto": tipo_de_asunto,
+        "titulo": "Contratar un servicio de alojamiento para la web de la asociación"}}
+    a.abrir(fecha(0), registro_organo or o.posicion(), censo, **detalle, modalidad="procedimiento_escrito",
             calendario={"deliberacion_hasta": fecha(3), "votacion_hasta": fecha(5)})
     a.sellar("apertura", fecha(0, minutos=1))
     o.asunto_abierto("A-1", a.h_apertura, fecha(0, minutos=2))
@@ -883,11 +909,44 @@ def variante_v4(mat: Material, da_fe_de_la_entrada: str = "M2", firma_de_quien_e
     return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
 
 
+def variante_v5(mat: Material, version_del_fin: str = "v2",
+                fin: str | None = None) -> tuple[dict, str, dict, dict]:
+    """V5: un asunto del que solo se da cuenta (`dar_cuenta`, que no se vota), por escrito y sin oposición (D46).
+
+    La capa lee dos versiones del informe y, en `deliberacion_hasta`, termina el
+    asunto sin votación con la última; después, el acta y sus firmas.
+    `version_del_fin` y `fin` cambian la versión que fija el fin y su fecha, para
+    las manipulaciones.
+    """
+    o = constituido(mat, prefijo="v5/")
+    a = Asunto(mat, prefijo="v5/")
+    # 0. Apertura: el calendario solo lleva el fin de la deliberación
+    a.abrir(fecha(0), o.posicion(), asunto_detalle={"tipo_de_asunto": "dar_cuenta", "titulo": TITULO_INFORME},
+            modalidad="procedimiento_escrito", calendario={"deliberacion_hasta": fecha(3)})
+    a.sellar("apertura", fecha(0, minutos=1))
+    o.asunto_abierto("A-1", a.h_apertura, fecha(0, minutos=2))
+
+    # 1-3. Lo que la capa lee de la deliberación (D10)
+    h_v1 = a.version("v1", INFORME_V1, fecha(0, minutos=5))
+    a.anadir("lectura_deliberacion", fecha(1, horas=1), {
+        "origen": {"herramienta": "loomio", "recurso": "threads/41/items", "leido": fecha(1, horas=1)},
+        "elementos": [{"id": "comments/5", "tipo": "comentario", "autor": "M2", "fecha": fecha(1, minutos=30),
+                       "texto": COMENTARIO_INFORME, "sha256_texto": sha256_hex(COMENTARIO_INFORME.encode())}]})
+    h_v2 = a.version("v2", INFORME_V2, fecha(2, horas=1))
+
+    # 4-7. El fin sin votación, con la última versión; el acta y sus firmas
+    h, texto = (h_v2, INFORME_V2) if version_del_fin == "v2" else (h_v1, INFORME_V1)
+    acta = a.terminar_sin_votacion(h, version_del_fin, texto, fin or fecha(3), ACTA_PLANTILLA_V5)
+    o.asunto_cerrado("A-1", a.sellos[-1]["cabeza"], desplazar(a.sellos[-1]["fecha"], minutos=1))
+    return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
+
+
 VARIANTES = {
     "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json", "v1-a1-recibos.json"),
     "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", "v2-a1-recibos.json"),
     "v3": (variante_v3, "v3-a1.json", "v3-a1-acta.txt", "v3-organo.json", "v3-a1-recibos.json"),
     "v4": (variante_v4, "v4-a1.json", "v4-a1-acta.txt", "v4-organo.json", "v4-a1-recibos.json"),
+    "v5": (variante_v5, "v5-a1.json", "v5-a1-acta.txt", "v5-organo.json", "v5-a1-recibos.json"),
 }
 
 
@@ -950,6 +1009,23 @@ Quórum: 3 de 3 miembros con derecho a voto.
 Resultado: acuerdo adoptado por mayoría (2 a favor, 1 en contra).
 Fecha del último voto: {ultimo_voto}.
 Levanta el acta: la Secretaría del censo de la apertura (M2). Visto bueno: la Presidencia (M1).
+Integridad: registro {cabeza} · sello {compromiso}
+"""
+
+ACTA_PLANTILLA_V5 = """\
+Acta del asunto A-1 · Junta de prueba · Asociación de Ejemplo
+(Ejemplo con datos inventados.)
+
+Sistema seguido: procedimiento escrito y sin sesión. Ningún miembro se opuso
+  al procedimiento dentro del plazo (días 0 a 3).
+Asunto: informe de la Tesorería sobre las cuentas del primer trimestre.
+Texto del que se da cuenta: versión v2 (entrada 3 del registro).
+Votos: no aplica, porque el asunto no se vota.
+Exclusiones por conflicto de intereses: ninguna.
+Quórum: no aplica, porque el asunto no se vota.
+Resultado: se da cuenta; el asunto no se vota.
+Fecha del último voto: no aplica, porque el asunto no se vota.
+Levanta el acta: la Secretaría (M2). Visto bueno: la Presidencia (M1).
 Integridad: registro {cabeza} · sello {compromiso}
 """
 
@@ -1460,6 +1536,36 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
         else:
             ok(f"entrada {i} (fin_procedimiento_escrito): {e['contenido']['efecto']}; "
                "cita oposiciones firmadas y anteriores")
+
+    # El fin sin votación de un asunto que no se vota (D46): uno solo, sin
+    # votaciones, votos ni cierres, con el texto de la última versión anterior.
+    tipos = [e["cabecera"]["tipo"] for e in entradas]
+    termina_sin_votacion = "fin_sin_votacion" in tipos
+    primer_fin_sin_votacion = None
+    for i, e in enumerate(entradas):
+        tipo = tipos[i]
+        if termina_sin_votacion and tipo in ("apertura_votacion", "voto", "cierre"):
+            falla(f"entrada {i} ({tipo}): el asunto termina sin votación")
+        if tipo != "fin_sin_votacion":
+            continue
+        if primer_fin_sin_votacion is not None:
+            falla(f"entrada {i} (fin_sin_votacion): el asunto ya terminó sin votación")
+            continue
+        primer_fin_sin_votacion = i
+        fin = e["contenido"]
+        if fin is None:
+            continue
+        version = next((j for j in range(i - 1, -1, -1) if tipos[j] == "version_propuesta"), None)
+        de_la_version = entradas[version]["contenido"] if version is not None else None
+        es_la_ultima = (version is not None and fin.get("entrada_version") == cabezas[version]
+                        and (de_la_version is None
+                             or all(k in de_la_version and de_la_version[k] == fin.get(k)
+                                    for k in ("version", "sha256_texto"))))
+        if es_la_ultima:
+            ok(f"entrada {i} (fin_sin_votacion): se da cuenta de la versión {fin.get('version')}; "
+               "el asunto termina sin votación")
+        else:
+            falla(f"entrada {i} (fin_sin_votacion): el texto no es el de la última versión de la propuesta")
 
     # 6. Recuento del cierre
     for i, e in enumerate(entradas):
@@ -2166,6 +2272,44 @@ def manipular(salida: Path | None = None) -> int:
         exp.clear()
         exp.update(nuevo)
         return {"sin_acta": True, "organo": org}
+
+    @caso("v5-votacion-colada", "abrir una votación después del fin sin votación de un asunto que no se vota", "v5")
+    def _(exp):
+        v = idx(exp, "version_propuesta", 1)
+        contenido = {"ronda": 1, "version": "v2", "entrada_version": hash_entrada(exp["entradas"][v]["cabecera"]),
+                     "sha256_texto": sha256_hex(INFORME_V2.encode()), "hasta": fecha(6), "oposiciones_en_plazo": 0}
+        n = len(exp["entradas"])
+        nonce = bytes_de(f"v5/manipulacion/nonce/entrada/{n}", 32)
+        exp["entradas"].append({"cabecera": {
+            "organo": "junta_de_prueba", "asunto": "A-1", "n": n, "tipo": "apertura_votacion", "fecha": fecha(4),
+            "anterior": hash_entrada(exp["entradas"][-1]["cabecera"]),
+            "contenido": compromiso_contenido(nonce, contenido)}, "contenido": contenido, "nonce": nonce.hex()})
+
+    @caso("v5-texto-de-otra-version", "el fin sin votación fija la primera versión del informe, y no la última", "v5")
+    def _(exp):
+        nuevo, _, _, _ = variante_v5(mat(), version_del_fin="v1")
+        exp.clear()
+        exp.update(nuevo)
+        return {"sin_acta": True}
+
+    @caso("votacion-en-un-asunto-que-no-se-vota", "abrir como «dar_cuenta», que no se vota, un asunto que se "
+          "vota y se cierra con un resultado")
+    def _(exp):
+        nuevo, _, _, _ = variante_v1(mat(), tipo_de_asunto="dar_cuenta")
+        exp.clear()
+        exp.update(nuevo)
+        return {"sin_acta": True, "nivel": 2,
+                "primer_fallo": "nivel 2: plazos: el tipo de asunto «dar_cuenta» no se vota: "
+                                "no se abre ninguna votación"}
+
+    @caso("v5-fin-antes-de-tiempo", "terminar sin votación antes de que acabe la deliberación mínima", "v5")
+    def _(exp):
+        nuevo, _, _, _ = variante_v5(mat(), fin=fecha(2, horas=12))
+        exp.clear()
+        exp.update(nuevo)
+        return {"sin_acta": True, "nivel": 2,
+                "primer_fallo": "nivel 2: plazos: el asunto termina sin votación antes de que acabe "
+                                "la deliberación mínima (P3D)"}
 
     errores = 0
     print("Comprobación de los originales:")
