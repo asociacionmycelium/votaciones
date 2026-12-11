@@ -28,7 +28,7 @@ La página que firma está en la instancia, en una dirección como `https://<ins
 
 - **Votar:** en «Qué quieres firmar», elige «Votar». Lee el texto de la propuesta, elige tu voto y sigue los pasos de arriba. Solo se puede votar mientras la votación está abierta.
 - **Oponerte al procedimiento escrito**, si las reglas de tu órgano lo permiten: elige «Oponerme al procedimiento escrito». Si se oponen bastantes miembros, el asunto pasa a una reunión.
-- **En una reunión**, si la hay: la página te ofrece firmar tu asistencia y, si te vas antes, tu salida.
+- **En una reunión**, si la hay: a la hora convocada, la página te ofrece firmar tu asistencia y, si te vas antes, tu salida.
 - **Si el asunto no se vota** (por ejemplo, un informe del que se da cuenta), la página lo dice en «Lo que te toca». Lee el texto. Mientras dure la deliberación, puedes oponerte igual que en un asunto que se vota. Cuando acaba la deliberación, la instancia da cuenta de la última versión del texto y escribe el acta.
 - Lo demás está en «Otros actos», plegado.
 
@@ -64,6 +64,17 @@ Sigues entrando con tu passkey mientras haya asuntos abiertos en los que estabas
 ## Si entras en el órgano
 
 Crea tu passkey en «¿Es tu primera vez? Crea tu passkey» y manda el enlace a quien da fe de las passkeys. Te devolverá otro enlace con el cambio de composición: ábrelo en el mismo dispositivo, sin entrar, pulsa «Preparar mi firma» y firma con tu passkey nueva. Devuelve el enlace que te da a quien da fe, que lo envía. Desde entonces entras con esa passkey.
+
+## Convocar la reunión
+
+Si las reglas dicen que tu cargo convoca (normalmente, quien preside), cuando un asunto pasa a una reunión la página te enseña «La sesión»:
+
+1. **Convocar:** elige la forma de la reunión, la hora (la página propone la antelación mínima de las reglas), la segunda convocatoria si las reglas la tienen y por dónde se envía. Pulsa «Preparar la convocatoria» y fírmala. La plataforma no la envía por correo: si ese canal está marcado, envíala tú.
+2. **A la hora convocada**, cuando los asistentes hayan firmado su asistencia, pulsa «Abrir la votación». Si han llegado las dos horas, elige en qué convocatoria se vota.
+3. **Cuando hayan votado**, pulsa «Cerrar la votación». La instancia hace el recuento con las reglas y escribe el acta. Si hay empate y las reglas dicen que se repite, vuelve a abrir la votación.
+4. **Si el asunto no se vota**, en lugar de abrir y cerrar la votación pulsa «Terminar el punto»: la instancia da cuenta de la última versión del texto y escribe el acta.
+
+Abre y cierra solo quien firmó la convocatoria.
 
 ## Abrir un asunto
 

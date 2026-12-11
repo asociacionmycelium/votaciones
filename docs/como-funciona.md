@@ -79,14 +79,14 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - crear passkeys y constituir el órgano desde la página;
 - decidir por escrito de principio a fin: abrir el asunto, la propuesta, votar, el cierre, el recuento con las reglas y el acta firmada;
 - dar cuenta por escrito de un asunto que no se vota, como un informe: se abre desde la página, sin votación, y al acabar la deliberación la instancia da cuenta del texto y escribe el acta (D46);
-- la oposición al procedimiento escrito, que lleva el asunto a una reunión, y la votación en la reunión;
+- la oposición al procedimiento escrito, que lleva el asunto a una reunión, y la reunión desde la página: quien la convoca según las reglas firma la convocatoria y, llegada la hora, abre y cierra la votación o termina el punto si no se vota;
 - añadir, sustituir y dar de baja passkeys;
 - que alguien entre o salga del órgano, o cambie de cargo, y cambiar la clave con la que firma la instancia, también desde la página;
 - los justificantes, los sellos en el tiempo y la verificación sin conexión, en la página y en el programa;
 - una instancia que se despliega con una imagen de contenedor.
 
 **Falta:**
-- que la página tenga los botones de quien preside para convocar y para abrir y cerrar la votación en una reunión ([#31](https://github.com/asociacionmycelium/votaciones/issues/31)), y para terminar en la reunión un asunto que no se vota ([#33](https://github.com/asociacionmycelium/votaciones/issues/33)). Hoy se hace por la API;
+- la prueba en navegador de un asunto que pasa a una reunión hasta el acta, y volver a convocar una reunión desde la página ([#31](https://github.com/asociacionmycelium/votaciones/issues/31)). Hoy, volver a convocar se hace pegando la convocatoria;
 - que cada miembro firme que ha leído un asunto del que se da cuenta, si las reglas lo piden ([#33](https://github.com/asociacionmycelium/votaciones/issues/33));
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
 - los votos en papel o a mano alzada ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));
