@@ -32,7 +32,7 @@ imagen/probar.sh votaciones-servidor:prueba   # la prueba de humo, la misma que 
 
 Todo lo demás puede ser de solo lectura, sin capacidades (`--cap-drop ALL`) y sin escalar privilegios.
 
-Antes de desplegar, `votaciones-servidor --comprobar /config/instancia.yaml` comprueba la configuración sin arrancar el servidor. Lee las reglas de cada órgano y que cada órgano superior esté en la instancia, la clave y, si se sirve, el hash de la página que firma. No abre las bases de datos ni sale a la red. Escribe el SHA-256 de cada fichero de reglas, que es el que cita la apertura de cada asunto. Sirve para comprobar que el fichero montado es el que se acordó. Sale con 1 si algo falla.
+Antes de desplegar, `votaciones-servidor --comprobar /config/instancia.yaml` comprueba la configuración sin arrancar el servidor. Lee las reglas de cada órgano y que cada órgano superior esté en la instancia, la clave y, si se sirve, el hash de la página que firma. No abre las bases de datos ni sale a la red. Escribe el SHA-256 de cada fichero de reglas, que es el que cita la apertura de cada asunto. Sirve para comprobar que el fichero montado es el que se acordó. Sale con 1 si algo falla. Un fichero de reglas nuevo vale para los asuntos que se abran después; los abiertos siguen con las reglas que citaron al abrirse, y la instancia avisa de ellos al arrancar (D48).
 
 ## La clave de la instancia
 

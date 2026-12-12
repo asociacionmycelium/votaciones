@@ -19,7 +19,7 @@ Tu passkey de quien opera está en `operadores`, en la configuración. Con ella 
 
 - **El texto de la propuesta.** Queda fijado en el registro tal cual: lo que se vota es exactamente eso. Tiene que ser el texto acordado para ese asunto, sin datos personales que no deban quedar en el registro.
 - **El borrador de la constitución.** Cada seudónimo, con su cargo y si vota, tiene que ser el que te dijo esa persona. Compruébalo por otra vía: después, la constitución solo cambia con un cambio de composición.
-- **Las reglas.** Un cambio en un fichero de reglas cambia su SHA-256; lo decide la organización, no tú. Cámbialas cuando el órgano no tenga asuntos abiertos: la instancia aplica las de su configuración, y cada asunto se verifica con las que citó al abrirse.
+- **Las reglas.** Un cambio en un fichero de reglas cambia su SHA-256; lo decide la organización, no tú. Las nuevas valen para los asuntos que se abran después: cada asunto abierto sigue con las que citó al abrirse, hasta el acta (D48). Al arrancar, la instancia escribe en su registro un aviso por cada asunto que sigue con otras reglas. Mientras tanto, la página que firma enseña en esos asuntos lo de las reglas nuevas, y la instancia rechaza lo que las del asunto no admiten. Una excepción: el cargo que da fe (`credenciales.da_fe`) cámbialo solo cuando el órgano no tenga asuntos abiertos.
 
 ## Lo que no te toca, y lo que ves
 
