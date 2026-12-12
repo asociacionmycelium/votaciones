@@ -1,0 +1,34 @@
+# Guía de quien opera la instancia
+
+Esta guía es para quien pone en marcha y mantiene la instancia de una organización: el servidor, su configuración y las reglas de cada órgano. Dice qué te toca en la vida de un órgano y de cada asunto, y qué no te toca. Cómo se despliega está en [Desplegar una instancia](../despliegue.md). Los botones de la página están en la [guía de los miembros](../guia-de-miembros.md#quien-opera-la-instancia).
+
+Tu passkey de quien opera está en `operadores`, en la configuración. Con ella preparas y lees, pero no firmas en el órgano: votan y firman sus miembros. Si además eres miembro, firmas con tu passkey de miembro.
+
+## Cuándo te toca
+
+| Cuándo | Qué haces |
+|---|---|
+| Antes de nada | Despliegas la instancia con la configuración, las reglas de cada órgano y la clave de la instancia. `votaciones-servidor --comprobar` comprueba la configuración sin arrancar y da el SHA-256 de cada fichero de reglas. Da ese SHA-256 a los miembros: es el que cita cada asunto |
+| La constitución del órgano | Cada miembro te manda el enlace de su passkey. Lo pones en «Preparar el borrador» con su cargo y si vota, y pulsas «Preparar la constitución». No la firmas: la firma cada miembro |
+| Cada asunto, en la deliberación | En «Enviar la propuesta», envías el texto. Si cambia, envía la versión nueva antes de que se abra la votación: se abre sobre la última |
+| Siempre | Lees los asuntos y el libro de actas de cada órgano. Si la instancia sella, vigilas que los sellos lleguen a sus calendarios. Haces las copias de seguridad |
+| Cuando cambias la clave de la instancia | Sigues los pasos de [la guía de despliegue](../despliegue.md#la-clave-de-la-instancia). Después, quien da fe de cada órgano firma la clave nueva: le das su id por otra vía |
+| Una versión nueva | Despliegas por digest y compruebas la instancia ([la guía de despliegue](../despliegue.md#comprobar-la-instancia)) |
+
+## Antes de enviar, comprueba
+
+- **El texto de la propuesta.** Queda fijado en el registro tal cual: lo que se vota es exactamente eso. Tiene que ser el texto acordado para ese asunto, sin datos personales que no deban quedar en el registro.
+- **El borrador de la constitución.** Cada seudónimo, con su cargo y si vota, tiene que ser el que te dijo esa persona. Compruébalo por otra vía: después, la constitución solo cambia con un cambio de composición.
+- **Las reglas.** Un cambio en un fichero de reglas cambia su SHA-256; lo decide la organización, no tú. Cámbialas cuando el órgano no tenga asuntos abiertos: la instancia aplica las de su configuración, y cada asunto se verifica con las que citó al abrirse.
+
+## Lo que no te toca, y lo que ves
+
+- **No puedes votar ni firmar por nadie.** Cada acto lo firma la passkey de quien lo hace. Si cambias o quitas algo del registro, la verificación lo detecta, y los justificantes y los sellos lo prueban.
+- **Ves lo que guarda la instancia:** la base de datos, con lo que firma cada seudónimo. Quien termina el cifrado (TLS) delante de la instancia ve también el tráfico. La comprobación de los acuerdos no depende de ti, pero la confidencialidad del voto frente a ti sí. Trata lo que ves como confidencial, y que los miembros sepan quién lo ve.
+- **El plazo de conservación** de cada dato lo fija la configuración (`conservacion`), sin valor por defecto: lo decide la organización, no tú. Lo que se borra por su plazo no se recupera.
+
+## Si algo no cuadra
+
+- Si la instancia rechaza algo, la página da el motivo en palabras sencillas. Si un miembro te manda una captura, el motivo está ahí.
+- Si un miembro dice que la página no es la publicada, no le pidas que firme: compara el hash que sirve la instancia con `interfaz/SHA256SUMS` de la versión desplegada.
+- Si la verificación de un asunto dice que algo no cuadra, no lo arregles a mano en la base de datos: cualquier cambio rompe la cadena. Guarda las copias de seguridad y avisa al órgano.

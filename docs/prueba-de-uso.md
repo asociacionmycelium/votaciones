@@ -21,7 +21,7 @@ Lo que se busca es dónde se atasca, qué no entiende y qué entiende mal. Cada 
 
 A la persona que prueba solo se le da esto:
 - el enlace a la página que firma, `https://<instancia>/firmar?organo=<órgano>`;
-- la [guía de los miembros](guia-de-miembros.md);
+- la [guía de los miembros](guia-de-miembros.md) y las guías cortas de sus papeles: [quien vota](papeles/vota.md), [el acta](papeles/acta.md) y [quien da fe](papeles/da-fe.md);
 - cada tarea, cuando le toca, con la frase de la tabla de abajo.
 
 Si pregunta, se le contesta «haz lo que harías si no estuviera yo». Solo se le ayuda si lleva varios minutos atascada, y entonces se apunta como «con ayuda».
@@ -68,6 +68,7 @@ Al final, tres preguntas:
 1. «¿Qué crees que dice el resultado de la verificación?»
 2. «¿Qué harías si dijera que algo no cuadra?»
 3. «¿Qué te ha sobrado o te ha faltado?»
+4. «¿Las guías de tus papeles te han servido? ¿Qué no has entendido?»
 
 ## Después
 

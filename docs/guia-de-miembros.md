@@ -1,6 +1,6 @@
 # Guía de los miembros: firmar en el órgano
 
-Esta guía es para quien forma parte de un órgano que usa una instancia de votaciones. Dice qué hace cada papel, paso a paso, con los nombres de los botones tal como salen en la página. Es genérica: las reglas de tu órgano dicen qué cargo tiene cada papel. Tu organización te manda con ella el enlace a su instancia. Para probar las páginas con alguien que no las conoce, está el [guion de la prueba de uso](prueba-de-uso.md).
+Esta guía es para quien forma parte de un órgano que usa una instancia de votaciones. Dice qué hace cada papel, paso a paso, con los nombres de los botones tal como salen en la página. Es genérica: las reglas de tu órgano dicen qué cargo tiene cada papel. Tu organización te manda con ella el enlace a su instancia. Lo que te toca en cada momento de un asunto, qué firmas y qué comprobar está en la guía corta de tu papel: [quien vota](papeles/vota.md), [quien convoca](papeles/convoca.md), [quien levanta o visa el acta](papeles/acta.md), [quien da fe de las passkeys](papeles/da-fe.md) y [quien opera la instancia](papeles/opera.md). Para probar las páginas con alguien que no las conoce, está el [guion de la prueba de uso](prueba-de-uso.md).
 
 La página que firma está en la instancia, en una dirección como `https://<instancia>/firmar?organo=<órgano>`. Cuando entras, «Lo que te toca» te dice qué te toca hacer a ti.
 
@@ -72,7 +72,7 @@ Si las reglas dicen que tu cargo convoca (normalmente, quien preside), cuando un
 1. **Convocar:** elige la forma de la reunión, la hora (la página propone la antelación mínima de las reglas), la segunda convocatoria si las reglas la tienen y por dónde se envía. Pulsa «Preparar la convocatoria» y fírmala. La plataforma no la envía por correo: si ese canal está marcado, envíala tú.
 2. **A la hora convocada**, cuando los asistentes hayan firmado su asistencia, pulsa «Abrir la votación». Si han llegado las dos horas, elige en qué convocatoria se vota.
 3. **Cuando hayan votado**, pulsa «Cerrar la votación». La instancia hace el recuento con las reglas y escribe el acta. Si hay empate y las reglas dicen que se repite, vuelve a abrir la votación.
-4. **Si el asunto no se vota**, en lugar de abrir y cerrar la votación pulsa «Terminar el punto»: la instancia da cuenta de la última versión del texto y escribe el acta.
+4. **Si el asunto no se vota**, en lugar de abrir y cerrar la votación pulsa «Terminar el punto: se da cuenta del texto»: la instancia da cuenta de la última versión del texto y escribe el acta.
 
 Abre y cierra solo quien firmó la convocatoria.
 

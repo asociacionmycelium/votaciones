@@ -1,0 +1,41 @@
+# Guía de quien vota
+
+Esta guía es para cada miembro de un órgano que tiene voto. Dice qué te toca en cada momento de un asunto, qué firmas y qué conviene comprobar. Los botones, paso a paso, están en la [guía de los miembros](../guia-de-miembros.md#votar-u-oponerse). Es genérica: las reglas de tu órgano dicen quién vota, los plazos, el quórum y la mayoría.
+
+Cuando entras en la página que firma, «Lo que te toca» te dice qué hacer en ese asunto.
+
+## Cuándo te toca
+
+| Momento del asunto | Qué haces | Qué firmas |
+|---|---|---|
+| Antes | Creas tu passkey y firmas la constitución del órgano. Cualquier miembro puede abrir un asunto | La constitución. Si abres un asunto, su apertura |
+| La deliberación | Lees la propuesta. Puede cambiar: lo que se vota es su última versión | Si tienes un conflicto de intereses, lo declaras. Si las reglas lo permiten y no quieres decidir por escrito, te opones |
+| La votación | Votas mientras está abierta. Si votas otra vez, cuenta tu último voto | Tu voto |
+| Una reunión, si el asunto pasa a sesión | A la hora convocada, entras y firmas tu asistencia. Votas cuando quien convocó abre la votación | Tu asistencia, tu voto y, si te vas antes, tu salida |
+| Después | Guardas una copia y la compruebas | Nada. Si tu cargo levanta o visa el acta, mira la [guía del acta](acta.md) |
+
+**Si el asunto no se vota** (por ejemplo, un informe del que se da cuenta), «Lo que te toca» lo dice. Lees el texto y, mientras dure la deliberación, te puedes oponer igual que en un asunto que se vota. No hay votación.
+
+**El conflicto de intereses** está en «Otros actos», «Declarar un conflicto de intereses». Decláralo antes de que se cierre la votación. Las reglas de tu órgano dicen qué pasa después: por ejemplo, que no votas en ese asunto o que no cuentas para el quórum.
+
+## Antes de firmar, comprueba
+
+- **La frase de «Revisa antes de firmar».** Tiene que decir tu seudónimo y lo que haces: en un voto, la opción que has elegido y la ronda. Si no lo dice, no firmes.
+- **El texto que votas.** Es el que enseña la página encima de tu voto. Si no es el que se ha deliberado, no votes y avisa.
+- **Las fechas.** La página las da en tu hora y en UTC. Fuera de su plazo, la instancia rechaza el voto o la oposición y la página explica por qué.
+
+## Después
+
+1. En «Guardar una copia», descarga el asunto, el acta, quién forma el órgano y tus justificantes.
+2. Ábrelos en la página de verificación (`verificar.html`), sin conexión. Tiene que dar el asunto por bueno y decir que tus justificantes coinciden.
+3. Guarda los ficheros. Tus justificantes prueban que la instancia aceptó lo que firmaste, aunque después lo quitara.
+
+Cada vez que entras, «Desde tu última visita» te dice qué ha cambiado en el órgano: passkeys nuevas o dadas de baja, quién entra y quién sale.
+
+## Si algo no cuadra
+
+- Si la verificación no encuentra tu voto o dice que algo no cuadra, avisa a los demás miembros y guarda los ficheros.
+- Si «Desde tu última visita» enseña una passkey tuya que no has creado, avisa en seguida a quien da fe de las passkeys: alguien puede firmar en tu nombre.
+- Si pierdes la passkey o te la roban, mira [qué hacer](../guia-de-miembros.md#añadir-o-sustituir-tu-passkey).
+
+Votar en asuntos abiertos a personas que no son del órgano todavía no se puede ([#10](https://github.com/asociacionmycelium/votaciones/issues/10)).

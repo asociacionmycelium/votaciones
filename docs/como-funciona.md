@@ -101,9 +101,13 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 | Si eres… | Lee |
 |---|---|
 | Miembro de un órgano | [La guía de los miembros](guia-de-miembros.md): qué hace cada papel, paso a paso, con los nombres de los botones. |
-| Quien opera una instancia | [Desplegar una instancia](despliegue.md). |
+| Quien vota | [La guía de quien vota](papeles/vota.md): qué te toca en cada momento de un asunto, qué firmas y qué comprobar. |
+| Quien convoca y preside las reuniones | [La guía de quien convoca](papeles/convoca.md). |
+| Quien levanta o visa el acta | [La guía del acta](papeles/acta.md). |
+| Quien da fe de las passkeys | [La guía de quien da fe](papeles/da-fe.md). |
+| Quien opera una instancia | [La guía de quien opera](papeles/opera.md) y [Desplegar una instancia](despliegue.md). |
 | Quien quiere saber por qué es así | [Los requisitos](requisitos.md) y [las decisiones](decisiones.md). |
 | Quien quiere el detalle técnico | [El registro](registro/README.md) y [el modelo de amenazas](modelo-de-amenazas.md). |
 | Quien pregunta por la legalidad | [El marco legal](marco-legal/README.md). No es asesoramiento jurídico. |
 
-**Las guías por papel se irán añadiendo** ([#32](https://github.com/asociacionmycelium/votaciones/issues/32)). En este repositorio van las de cada papel genérico (quien preside, quien levanta el acta, quien da fe, quien vota). Las que usan el nombre de los cargos de una organización concreta van con la configuración de su instancia, porque cada organización llama a sus cargos a su manera.
+**Las guías por papel** están en [`papeles/`](papeles/) y son genéricas: hablan de papeles, no de cargos. Las reglas de cada órgano dicen qué cargo hace cada papel. Las guías que usan el nombre de los cargos de una organización concreta van con la configuración de su instancia, porque cada organización llama a sus cargos a su manera.
