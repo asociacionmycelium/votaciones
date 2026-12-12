@@ -7,7 +7,7 @@ members = ["crates/reglas", "crates/registro", "crates/servidor", "crates/verifi
 [workspace.package]
 # La versión de la release (D36): la dicen las páginas y los programas, y
 # release-dev comprueba que es la de la etiqueta vX.Y.Z.
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.100"
 license = "AGPL-3.0-or-later"
