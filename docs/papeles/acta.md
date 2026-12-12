@@ -28,7 +28,7 @@ Da igual quién firme primero. Si las reglas no piden visto bueno, basta con la 
 
 **Que las cuentas salen.** Lo más seguro es comprobarlo antes de firmar: en «Guardar una copia», descarga el asunto, el acta y quién forma el órgano, y ábrelos en la página de verificación (`verificar.html`), sin conexión. Comprueba el recuento con las reglas y que el acta es la del registro. Si dice que algo no cuadra, no firmes.
 
-**Que eliges tu papel.** Marca el de tu cargo. La plataforma no comprueba hoy que el cargo de quien firma sea el que piden las reglas: si marcas el otro, el acta queda con una firma que no vale según tus reglas.
+**Que eliges tu papel.** La página marca de entrada el de tu cargo: no lo cambies. La plataforma no comprueba hoy que el cargo de quien firma sea el que piden las reglas: si marcas el otro, el acta queda con una firma que no vale según tus reglas.
 
 ## Después
 
