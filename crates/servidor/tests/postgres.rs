@@ -108,6 +108,7 @@ con_postgres!(la_deliberacion_dura_el_minimo, |a| {
     comun::extremo::la_deliberacion_dura_el_minimo(a)
 });
 con_postgres!(oposicion_pasa_a_sesion, |a| comun::extremo::oposicion_pasa_a_sesion(a));
+con_postgres!(volver_a_convocar, |a| comun::extremo::volver_a_convocar(a));
 con_postgres!(oposicion_con_la_votacion_abierta, |a| {
     comun::extremo::oposicion_con_la_votacion_abierta(a)
 });

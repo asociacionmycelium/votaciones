@@ -91,11 +91,41 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
 
     // Sin votación (D46), los puntos de la votación no aplican, y el texto del
     // que se da cuenta es el del fin.
-    let sin_votacion = entradas
-        .iter()
-        .find(|e| e.tipo == "fin_sin_votacion")
+    let fin_e = entradas.iter().find(|e| e.tipo == "fin_sin_votacion");
+    let sin_votacion = fin_e
         .map(|e| e.contenido.ok_or("el contenido del fin sin votación está borrado"))
         .transpose()?;
+    // La entrada que abre la última ronda, o el fin sin votación: en sesión,
+    // su convocatoria es la última anterior a ella, como en el nivel 2.
+    let n_votacion = match fin_e {
+        Some(e) => e.n,
+        None => entradas
+            .iter()
+            .rfind(|e| e.tipo == "apertura_votacion")
+            .map_or(entradas.len(), |e| e.n),
+    };
+    let convocatoria = entradas
+        .iter()
+        .rfind(|e| e.tipo == "convocatoria" && e.n < n_votacion)
+        .map(|e| (hashes[e.n].as_str(), e.contenido.and_then(|c| c.get("acto"))));
+    // Quienes firmaron su asistencia a esa convocatoria: la de una anterior
+    // no vale para la siguiente (#34).
+    let asistentes_de_la_sesion = || -> String {
+        let Some((hash, _)) = convocatoria else {
+            return "ninguna".into();
+        };
+        let quienes: BTreeSet<String> = actos_de("asistencia")
+            .iter()
+            .filter(|a| a.get("convocatoria").and_then(Value::as_str) == Some(hash))
+            .filter_map(|a| a.get("miembro").and_then(Value::as_str))
+            .map(cargo_de)
+            .collect();
+        if quienes.is_empty() {
+            "ninguna".into()
+        } else {
+            quienes.into_iter().collect::<Vec<_>>().join("; ")
+        }
+    };
     let (cierre, ronda, votacion) = match sin_votacion {
         Some(fin) => (&Value::Null, 0, fin),
         None => {
@@ -158,9 +188,8 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
                     }
                     (false, _) => "sesión".into(),
                 };
-                let forma = actos_de("convocatoria")
-                    .last()
-                    .and_then(|c| c.get("forma").and_then(Value::as_str))
+                let forma = convocatoria
+                    .and_then(|(_, c)| c?.get("forma").and_then(Value::as_str))
                     .map(|f| format!(" ({f})"))
                     .unwrap_or_default();
                 let _ = writeln!(t, "Sistema seguido: {sistema}{forma}.");
@@ -177,7 +206,7 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
                         lista_de(votos.keys().copied().map(cargo_de))
                     )
                 } else {
-                    miembros_de("asistencia")
+                    asistentes_de_la_sesion()
                 };
                 let _ = writeln!(t, "Asistentes: {asistentes}.");
             }

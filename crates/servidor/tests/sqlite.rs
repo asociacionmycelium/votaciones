@@ -213,6 +213,12 @@ async fn oposicion_pasa_a_sesion() {
 }
 
 #[tokio::test]
+async fn volver_a_convocar() {
+    let dir = Directorio::nuevo();
+    comun::extremo::volver_a_convocar(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn oposicion_con_la_votacion_abierta() {
     let dir = Directorio::nuevo();
     comun::extremo::oposicion_con_la_votacion_abierta(dir.sqlite()).await;

@@ -1279,6 +1279,92 @@ pub async fn oposicion_pasa_a_sesion<A: Almacen + 'static>(almacen: A) {
     tiene(&informe, "acta firmada: levanta, visa");
 }
 
+/// Volver a convocar (#34): a la primera convocatoria solo asiste M3, sin
+/// quórum, y M1 vuelve a convocar. La votación espera a la hora de la nueva,
+/// la abre y la cierra quien la firmó, y el acta cuenta solo la asistencia
+/// a ella: la de M3 a la anterior no vale.
+pub async fn volver_a_convocar<A: Almacen + 'static>(almacen: A) {
+    // El acta tiene que decir quién asiste.
+    let mut config = config();
+    let org = config.organos.iter_mut().find(|o| o.id == ORGANO).unwrap();
+    assert!(org.yaml.contains("    - sistema_seguido\n"));
+    org.yaml = org
+        .yaml
+        .replace("    - sistema_seguido\n", "    - sistema_seguido\n    - asistentes\n");
+    org.reglas = votaciones_reglas::cargar(&org.yaml).unwrap();
+    let p = Prueba::con_config(almacen, config);
+    assert_eq!(p.abrir().await.0, StatusCode::CREATED);
+    p.a_las(5 * 60);
+    let (codigo, cuerpo) = p.post("propuesta", &json!({ "texto": "Propuesta de prueba." })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(DIA);
+    let (codigo, cuerpo) = p.acto("oposicion", "M3", json!({})).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    // La primera convocatoria: solo asiste M3.
+    p.a_las(DIA + HORA);
+    let (codigo, cuerpo) = p.convocar(4 * DIA + HORA).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(4 * DIA + HORA);
+    let (codigo, cuerpo) = p.asistir("M3").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    // M1 vuelve a convocar, con la antelación mínima desde ahora.
+    p.a_las(4 * DIA + 2 * HORA);
+    let (codigo, cuerpo) = p.convocar(4 * DIA + 2 * HORA + 2 * DIA).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "menos de 72 horas: {cuerpo}");
+    let (codigo, cuerpo) = p.convocar(7 * DIA + 3 * HORA).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    // La hora de la primera ya ha pasado, pero la votación es en la nueva.
+    p.a_las(4 * DIA + 3 * HORA);
+    let (codigo, cuerpo) = p.post("sesion/votacion", &json!({ "convocatoria": "primera" })).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "antes de la hora: {cuerpo}");
+
+    p.a_las(7 * DIA + 3 * HORA);
+    for miembro in ["M1", "M2"] {
+        let (codigo, cuerpo) = p.asistir(miembro).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{miembro}: {cuerpo}");
+    }
+    p.a_las(7 * DIA + 3 * HORA + 10 * 60);
+    let (codigo, cuerpo) = p.post("sesion/votacion", &json!({ "convocatoria": "primera" })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    for (miembro, minutos) in [("M1", 15), ("M2", 16)] {
+        p.a_las(7 * DIA + 3 * HORA + minutos * 60);
+        let (codigo, cuerpo) = p.votar(miembro, "a_favor").await;
+        assert_eq!(codigo, StatusCode::CREATED, "{miembro}: {cuerpo}");
+    }
+    p.a_las(7 * DIA + 3 * HORA + 30 * 60);
+    let (codigo, cuerpo) = p.post("sesion/cierre", &json!({})).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    let exp = p.exportacion().await;
+    let cierre = &exp["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rfind(|e| e["cabecera"]["tipo"] == "cierre")
+        .unwrap()["contenido"];
+    assert_eq!(cierre["quorum"], json!({ "base": 3, "asistentes": 2, "cumple": true }));
+    assert_eq!(cierre["resultado"], "adoptado");
+
+    let acta = p.firmar_acta(7 * DIA + 4 * HORA).await;
+    let texto = String::from_utf8(acta.clone()).unwrap();
+    let asistentes = texto
+        .lines()
+        .find(|l| l.starts_with("Asistentes:"))
+        .unwrap_or_else(|| panic!("{texto}"));
+    assert!(asistentes.contains("M1") && asistentes.contains("M2"), "{asistentes}");
+    assert!(
+        !asistentes.contains("M3"),
+        "la asistencia a la convocatoria anterior no cuenta: {asistentes}"
+    );
+
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    sin_fallos(&informe);
+    tiene(&informe, "acta: coincide con el registro y con el sello del cierre");
+}
+
 /// Con el plazo de oposición hasta cerrar la votación, una oposición con la
 /// ronda por escrito abierta termina el procedimiento escrito. La ronda se
 /// queda sin cierre, y la capa no intenta cerrarla. La votación en sesión es
