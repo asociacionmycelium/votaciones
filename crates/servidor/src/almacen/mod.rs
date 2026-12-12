@@ -59,6 +59,20 @@ pub struct ReglasExportadas {
     pub yaml: String,
 }
 
+impl ReglasExportadas {
+    /// Las reglas de la exportación de un asunto: las que citó su apertura
+    /// (D9, D48).
+    pub fn de(exportacion: &Value) -> Resultado<ReglasExportadas> {
+        let r = exportacion
+            .get("reglas")
+            .ok_or_else(|| Error::Cadena("la exportación no tiene reglas".into()))?;
+        Ok(ReglasExportadas {
+            fichero: texto(r, "fichero")?.to_string(),
+            yaml: texto(r, "yaml")?.to_string(),
+        })
+    }
+}
+
 /// Una entrada con su contenido todavía guardado: lo que mira el borrado por
 /// plazos.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -328,13 +342,7 @@ pub async fn importar<A: Almacen>(almacen: &A, exportacion: &Value) -> Resultado
     let formato = texto(exportacion, "formato")?;
     let (asunto, reglas) = match formato {
         "votaciones/v1/exportacion" => {
-            let r = exportacion
-                .get("reglas")
-                .ok_or_else(|| Error::Cadena("la exportación no tiene reglas".into()))?;
-            let reglas = ReglasExportadas {
-                fichero: texto(r, "fichero")?.to_string(),
-                yaml: texto(r, "yaml")?.to_string(),
-            };
+            let reglas = ReglasExportadas::de(exportacion)?;
             (Some(texto(exportacion, "asunto")?), Some(reglas))
         }
         "votaciones/v1/exportacion_organo" => (None, None),

@@ -20,7 +20,9 @@ use votaciones_servidor::api::{Estado, avanzar_todos, borrar_vencidos, completar
 use votaciones_servidor::config::{Almacenamiento, Sellado};
 use votaciones_servidor::interfaz::{self, Pagina};
 use votaciones_servidor::sellador::{Http, OpenTimestamps};
-use votaciones_servidor::{Almacen, ClaveInstancia, Claves, Config, Postgres, Sellador, SinPrueba, Sqlite};
+use votaciones_servidor::{
+    Almacen, ClaveInstancia, Claves, Config, Postgres, Sellador, SinPrueba, Sqlite, con_otras_reglas,
+};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -174,6 +176,10 @@ async fn servir<A: Almacen + 'static, S: Sellador + 'static>(
         "votaciones-servidor: escucha en http://{escucha}, con {} operadores",
         config.operadores.len()
     );
+    // Los asuntos abiertos con otras reglas siguen con las suyas (D48).
+    for linea in con_otras_reglas(&almacen, &config).await {
+        eprintln!("votaciones-servidor: aviso: {linea}");
+    }
     let estado = Arc::new(Estado::con_claves(almacen, config, clave, sellador));
     let del_reloj = Arc::clone(&estado);
     tokio::spawn(async move {

@@ -30,7 +30,7 @@ pub const FORMATO: &str = "votaciones/v1/libro";
 /// `acta_visada`. `None` si el asunto no tiene el acta visada, o si el
 /// contenido de su entrada `acta` ya está borrado y el acta no se puede
 /// cotejar.
-pub fn copia(exportacion: &Value, config: &Config, organo: &str) -> Result<Option<(String, Value)>, Rechazo> {
+pub fn copia(exportacion: &Value) -> Result<Option<(String, Value)>, Rechazo> {
     let Some(visada) = sellos(exportacion)
         .into_iter()
         .rfind(|s| s.get("fase").and_then(Value::as_str) == Some("acta_visada"))
@@ -51,7 +51,7 @@ pub fn copia(exportacion: &Value, config: &Config, organo: &str) -> Result<Optio
     };
     // Si se ha borrado algo que el acta necesita (el cierre, el fin), ya no
     // se puede generar: no se coteja, y no entra.
-    let texto = match acta_del_registro(exportacion, config, organo) {
+    let texto = match acta_del_registro(exportacion) {
         Ok(t) => t,
         Err(_) if entradas.iter().any(|e| e.get("contenido").is_none_or(Value::is_null)) => return Ok(None),
         Err(r) => return Err(r),
@@ -101,7 +101,7 @@ pub async fn al_libro<A: Almacen>(
     if almacen.en_el_libro(organo, asunto).await?.is_some() {
         return Ok(false);
     }
-    let Some((fecha, acta)) = copia(exportacion, config, organo)? else {
+    let Some((fecha, acta)) = copia(exportacion)? else {
         return Ok(false);
     };
     if let Plazo::Segundos(plazo) = config.conservacion.plazo(Categoria::LibroDeActas)

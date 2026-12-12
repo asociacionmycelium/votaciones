@@ -28,7 +28,7 @@ use votaciones_registro::cierre_propuesto;
 use votaciones_registro::formato::{hash_entrada, sha256_hex};
 use votaciones_reglas::{EfectoOposicion, PlazosMinimos, Reglas, duracion_segundos, fecha_unix};
 
-use crate::aceptar::{Rechazo, anadir_de_la_capa, organo_de, se_vota};
+use crate::aceptar::{Rechazo, anadir_de_la_capa, organo_de, reglas_del_asunto, se_vota};
 use crate::acta;
 use crate::almacen::{self, Almacen, Error, fecha_de, nonce_nuevo};
 use crate::config::Config;
@@ -153,11 +153,12 @@ async fn paso<A: Almacen, S: Sellador>(
     ahora: i64,
     avance: &mut Avance,
 ) -> Result<bool, Rechazo> {
-    let org = organo_de(config, organo)?;
-    let reglas = &org.reglas;
+    organo_de(config, organo)?;
     let fecha = fecha_de(ahora)?;
     let exportacion = almacen.exportar(organo, Some(asunto)).await?;
     let leidas = Leidas::de(&exportacion)?;
+    // Las reglas que citó el asunto al abrirse, no las de la configuración (D48).
+    let reglas = &reglas_del_asunto(&exportacion)?;
 
     // 1. El sello de la apertura
     if !leidas.sellado("apertura") {
@@ -324,7 +325,7 @@ async fn paso_por_escrito<A: Almacen, S: Sellador>(
     leidas: &Leidas<'_>,
     avance: &mut Avance,
 ) -> Result<Option<bool>, Rechazo> {
-    let reglas = &organo_de(config, organo)?.reglas;
+    let reglas = &reglas_del_asunto(exportacion)?;
     let fecha = fecha_de(ahora)?;
     let apertura = leidas.apertura()?;
     let calendario = |k: &str| {
@@ -473,7 +474,7 @@ async fn paso_sin_votacion_por_escrito<A: Almacen, S: Sellador>(
     if leidas.del_tipo("fin_sin_votacion").next().is_some() {
         return Ok(None);
     }
-    let reglas = &organo_de(config, organo)?.reglas;
+    let reglas = &reglas_del_asunto(exportacion)?;
     let apertura = leidas.apertura()?;
     if fin_de_la_deliberacion(reglas, exportacion, apertura, avance).is_none_or(|fin| ahora < fin) {
         return Ok(Some(false));
@@ -567,14 +568,14 @@ async fn paso_del_acta<A: Almacen, S: Sellador>(
     leidas: &Leidas<'_>,
     avance: &mut Avance,
 ) -> Result<bool, Rechazo> {
-    let reglas = &organo_de(config, organo)?.reglas;
+    let reglas = &reglas_del_asunto(exportacion)?;
     let Some(fin) = fin_del_asunto(leidas) else {
         return Ok(false);
     };
 
     // 5. El acta
     let Some(acta_e) = leidas.del_tipo("acta").last() else {
-        let texto = acta_del_registro(exportacion, config, organo)?;
+        let texto = acta_del_registro(exportacion)?;
         let cierre_cabeza = leidas.hashes.get(fin.n).cloned().unwrap_or_default();
         let contenido = json!({
             "sha256_acta": sha256_hex(texto.as_bytes()),
@@ -642,7 +643,7 @@ pub async fn abrir_votacion_en_sesion<A: Almacen, S: Sellador>(
     let exportacion = almacen.exportar(organo, Some(asunto)).await?;
     let leidas = Leidas::de(&exportacion)?;
     en_sesion(&leidas, organo, asunto)?;
-    if !se_vota(&organo_de(config, organo)?.reglas, leidas.apertura()?) {
+    if !se_vota(&reglas_del_asunto(&exportacion)?, leidas.apertura()?) {
         return Err(Rechazo::Conflicto(format!(
             "el asunto {organo}/{asunto} no se vota: termina con el cierre de la sesión, sin votación"
         )));
@@ -710,7 +711,7 @@ pub async fn cerrar_votacion_en_sesion<A: Almacen, S: Sellador>(
     let exportacion = almacen.exportar(organo, Some(asunto)).await?;
     let leidas = Leidas::de(&exportacion)?;
     en_sesion(&leidas, organo, asunto)?;
-    if !se_vota(&organo_de(config, organo)?.reglas, leidas.apertura()?) {
+    if !se_vota(&reglas_del_asunto(&exportacion)?, leidas.apertura()?) {
         let convocatoria = match convocatoria {
             Some(c @ ("primera" | "segunda")) => c,
             Some(otra) => {
@@ -860,8 +861,9 @@ async fn abrir_votacion<A: Almacen, S: Sellador>(
 /// El acta del último cierre de la exportación, o de su fin sin votación
 /// (D46): la genera con el registro hasta esa entrada y con su sello. La misma
 /// exportación da siempre la misma acta.
-pub fn acta_del_registro(exportacion: &Value, config: &Config, organo: &str) -> Result<String, Rechazo> {
-    let org = organo_de(config, organo)?;
+/// Con las reglas del asunto (D48).
+pub fn acta_del_registro(exportacion: &Value) -> Result<String, Rechazo> {
+    let reglas = reglas_del_asunto(exportacion)?;
     let leidas = Leidas::de(exportacion)?;
     let fin = leidas
         .entradas
@@ -883,7 +885,7 @@ pub fn acta_del_registro(exportacion: &Value, config: &Config, organo: &str) -> 
     if let Some(e) = hasta_el_cierre.get_mut("entradas").and_then(Value::as_array_mut) {
         e.truncate(n + 1);
     }
-    acta::generar(&hasta_el_cierre, &org.reglas, sello).map_err(|m| Rechazo::Acto(vec![m]))
+    acta::generar(&hasta_el_cierre, &reglas, sello).map_err(|m| Rechazo::Acto(vec![m]))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1063,6 +1065,41 @@ impl<'a> Leidas<'a> {
     fn terminado(&self) -> Result<bool, Rechazo> {
         Ok(self.sellado("acta_visada") || self.fase()? == Fase::Decae)
     }
+}
+
+/// Los asuntos sin terminar que siguen con otras reglas que las de la
+/// configuración (D48), cada uno en una línea para el arranque. No es un fallo:
+/// cada asunto sigue con las que citó al abrirse, y la configuración vale
+/// para los que se abran.
+pub async fn con_otras_reglas<A: Almacen>(almacen: &A, config: &Config) -> Vec<String> {
+    let mut lineas = Vec::new();
+    for org in &config.organos {
+        let de_la_config = sha256_hex(org.yaml.as_bytes());
+        let asuntos = match almacen.asuntos(&org.id).await {
+            Ok(a) => a,
+            Err(e) => {
+                lineas.push(format!("{}: no se pueden leer sus asuntos: {e}", org.id));
+                continue;
+            }
+        };
+        for asunto in asuntos {
+            let Ok(exportacion) = almacen.exportar(&org.id, Some(&asunto)).await else {
+                continue;
+            };
+            let Ok(reglas) = almacen::ReglasExportadas::de(&exportacion) else {
+                continue;
+            };
+            let del_asunto = sha256_hex(reglas.yaml.as_bytes());
+            if del_asunto != de_la_config && !terminado(&exportacion).unwrap_or(false) {
+                lineas.push(format!(
+                    "el asunto {}/{asunto} sigue con sus reglas ({}, SHA-256 {del_asunto}); \
+                     las de la configuración ({}, SHA-256 {de_la_config}) valen para los asuntos que se abran (D48)",
+                    org.id, reglas.fichero, org.fichero_reglas
+                ));
+            }
+        }
+    }
+    lineas
 }
 
 /// Si el asunto de esta exportación ha terminado: con el acta visada, o porque

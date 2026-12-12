@@ -104,15 +104,20 @@ pub async fn aceptar_acto<A: Almacen>(
     if asunto.is_empty() {
         return Err(Rechazo::Peticion("el identificador del asunto está vacío".into()));
     }
-    let reglas = ReglasExportadas {
-        fichero: org.fichero_reglas.clone(),
-        yaml: org.yaml.clone(),
-    };
 
     let actual = match almacen.exportar(organo, Some(asunto)).await {
         Ok(e) => Some(e),
         Err(Error::NoExiste(_)) => None,
         Err(e) => return Err(Rechazo::Almacen(e)),
+    };
+    // Una apertura cita las reglas de la configuración; el resto del asunto
+    // sigue con las que citó al abrirse (D48).
+    let reglas = match &actual {
+        Some(e) => ReglasExportadas::de(e)?,
+        None => ReglasExportadas {
+            fichero: org.fichero_reglas.clone(),
+            yaml: org.yaml.clone(),
+        },
     };
     let entradas_actuales = actual
         .as_ref()
@@ -136,12 +141,13 @@ pub async fn aceptar_acto<A: Almacen>(
             .first()
             .and_then(|e| e.pointer("/contenido/acto"))
             .unwrap_or(&Value::Null);
-        if !se_vota(&org.reglas, apertura) {
+        let del_asunto = reglas_del_asunto(actual.as_ref().unwrap_or(&Value::Null))?;
+        if !se_vota(&del_asunto, apertura) {
             return Err(Rechazo::Acto(vec![format!(
                 "el asunto {organo}/{asunto} no se vota: no admite votos"
             )]));
         }
-        opcion_admitida(&org.reglas, contenido)?;
+        opcion_admitida(&del_asunto, contenido)?;
         ronda_abierta(&entradas_actuales, contenido, fecha)?;
     }
 
@@ -230,12 +236,9 @@ pub async fn anadir_de_la_capa<A: Almacen>(
             "una entrada «acta» se comprueba con su acta, y solo ella".into(),
         ));
     }
-    let org = organo_de(config, organo)?;
-    let reglas = ReglasExportadas {
-        fichero: org.fichero_reglas.clone(),
-        yaml: org.yaml.clone(),
-    };
+    organo_de(config, organo)?;
     let actual = almacen.exportar(organo, Some(asunto)).await?;
+    let reglas = ReglasExportadas::de(&actual)?;
     let registro = registro_organo::registro(almacen, organo).await?;
     escribir_comprobado(
         almacen,
@@ -401,6 +404,21 @@ pub(crate) fn organo_de<'c>(config: &'c Config, organo: &str) -> Result<&'c Orga
         .iter()
         .find(|o| o.id == organo)
         .ok_or_else(|| Rechazo::NoExiste(format!("el órgano {organo}")))
+}
+
+/// Las reglas de un asunto: las que citó su apertura y guarda el almacén con
+/// él, no las de la configuración de hoy (D9, D48). La configuración solo vale
+/// para los asuntos que se abren.
+pub(crate) fn reglas_del_asunto(exportacion: &Value) -> Result<Reglas, Rechazo> {
+    let r = ReglasExportadas::de(exportacion)?;
+    votaciones_reglas::cargar(&r.yaml).map_err(|errores| {
+        Rechazo::Acto(
+            errores
+                .iter()
+                .map(|e| format!("las reglas del asunto ({}): {e}", r.fichero))
+                .collect(),
+        )
+    })
 }
 
 /// Comprueba la forma `{acto, firma}` y devuelve el tipo del acto.

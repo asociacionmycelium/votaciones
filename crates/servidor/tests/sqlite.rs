@@ -300,6 +300,12 @@ async fn rotacion_de_la_clave() {
 }
 
 #[tokio::test]
+async fn reglas_que_cambian_con_el_asunto_abierto() {
+    let dir = Directorio::nuevo();
+    comun::extremo::reglas_que_cambian_con_el_asunto_abierto(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn organo_sin_constituir() {
     let dir = Directorio::nuevo();
     comun::extremo::organo_sin_constituir(dir.sqlite()).await;

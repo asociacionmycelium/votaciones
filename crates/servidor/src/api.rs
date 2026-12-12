@@ -731,7 +731,7 @@ async fn acta<A: Almacen + 'static, S: Sellador + 'static>(
             Err(r) => rechazo(&r),
         };
     };
-    match acta_del_registro(&exportacion, &estado.config, &organo) {
+    match acta_del_registro(&exportacion) {
         Ok(texto) if sha256_hex(texto.as_bytes()) == sha => texto_plano(texto),
         Ok(_) => interno("el acta generada no es la del registro"),
         Err(r) => rechazo(&r),

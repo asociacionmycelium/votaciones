@@ -17,7 +17,7 @@ use votaciones_registro::formato::{hash_entrada, sha256_hex};
 use votaciones_reglas::{fecha_rfc3339, fecha_unix};
 use votaciones_servidor::api::{Estado, avanzar_todos, borrar_vencidos, rutas};
 use votaciones_servidor::config::Conservacion;
-use votaciones_servidor::{Almacen, ClaveInstancia, Claves, Config, Sellador, SinPrueba, avanzar};
+use votaciones_servidor::{Almacen, ClaveInstancia, Claves, Config, Sellador, SinPrueba, avanzar, con_otras_reglas};
 
 use super::cliente::{ASUNTO, Cliente, OPERADOR, ORGANO, Transporte, fases};
 use super::config;
@@ -58,7 +58,12 @@ impl<A: Almacen + Clone + 'static> Prueba<A> {
     /// almacén, el mismo reloj y los mismos miembros con sus recibos, sin
     /// sesiones.
     pub fn reiniciada(&self, claves: Claves) -> Prueba<A> {
-        let config = self.config.clone();
+        self.reiniciada_con(self.config.clone(), claves)
+    }
+
+    /// La misma instancia, reiniciada con otra configuración y otras claves
+    /// (D43, D48).
+    pub fn reiniciada_con(&self, config: Config, claves: Claves) -> Prueba<A> {
         let mut estado = Estado::con_claves(self.estado.almacen.clone(), config.clone(), claves, SinPrueba);
         let r = Arc::clone(&self.reloj);
         estado.reloj = Arc::new(move || Ok(r.load(Ordering::SeqCst)));
@@ -2155,4 +2160,79 @@ pub async fn rotacion_de_la_clave<A: Almacen + Clone + 'static>(almacen: A) {
         tipos_del_registro(&q).await,
         ["constitucion", "asunto_abierto", "clave_instancia", "asunto_cerrado"]
     );
+}
+
+/// Las reglas del órgano cambian con un asunto abierto (D48, #38): la instancia
+/// reinicia con otras, y el asunto sigue con las que citó al abrirse hasta el
+/// acta visada. Con las nuevas («más de 2/3») no se adoptaría; con las suyas
+/// («más de 1/2»), sí. Las nuevas añaden `acta.lectores`, el caso de D47.
+pub async fn reglas_que_cambian_con_el_asunto_abierto<A: Almacen + Clone + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    let (codigo, cuerpo) = p.abrir().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(5 * 60);
+    let texto = "Se acuerda comprar seis sillas para la sala de reuniones, por un máximo de 600 euros.";
+    let (codigo, cuerpo) = p.post("propuesta", &json!({ "texto": texto })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    let citadas = p.exportacion().await["reglas"]["yaml"].clone();
+
+    let mut otra = config();
+    let org = otra.organos.iter_mut().find(|o| o.id == ORGANO).unwrap();
+    assert!(org.yaml.contains("  minimo: { mas_de: \"1/2\" }\n"));
+    assert!(org.yaml.contains("  visa: { cargo: presidencia }\n"));
+    org.yaml = org
+        .yaml
+        .replace("  minimo: { mas_de: \"1/2\" }\n", "  minimo: { mas_de: \"2/3\" }\n")
+        .replace(
+            "  visa: { cargo: presidencia }\n",
+            "  visa: { cargo: presidencia }\n  lectores: [asamblea_de_prueba]\n",
+        );
+    org.reglas = votaciones_reglas::cargar(&org.yaml).unwrap();
+    let nuevas = org.yaml.clone();
+    assert_ne!(json!(nuevas), citadas);
+
+    p.a_las(DIA);
+    let avisos = con_otras_reglas(&p.estado.almacen, &otra).await;
+    assert_eq!(avisos.len(), 1, "{avisos:#?}");
+    assert!(
+        avisos[0].starts_with(&format!("el asunto {ORGANO}/{ASUNTO} sigue con sus reglas")),
+        "{avisos:#?}"
+    );
+    let q = p.reiniciada_con(otra.clone(), Claves::solo(super::clave()));
+    q.a_las(3 * DIA);
+    q.avanzar().await;
+    assert_eq!(q.tipos().await.last().map(String::as_str), Some("apertura_votacion"));
+    for (miembro, opcion, cuando) in [
+        ("M1", "a_favor", 3 * DIA + 2 * HORA),
+        ("M2", "a_favor", 4 * DIA),
+        ("M3", "en_contra", 4 * DIA + 5 * HORA),
+    ] {
+        q.a_las(cuando);
+        let (codigo, cuerpo) = q.votar(miembro, opcion).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{miembro}: {cuerpo}");
+    }
+    q.a_las(5 * DIA);
+    q.avanzar().await;
+    let exp = q.exportacion().await;
+    let cierre = exp["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["cabecera"]["tipo"] == "cierre")
+        .expect("el cierre");
+    assert_eq!(cierre["contenido"]["resultado"], "adoptado");
+    assert_eq!(exp["reglas"]["yaml"], citadas);
+
+    let (codigo, acta) = q.acta().await;
+    assert_eq!(codigo, StatusCode::OK);
+    q.a_las(5 * DIA + 2 * HORA);
+    q.firmar_acta_como("M2", "levanta", &acta).await;
+    q.a_las(5 * DIA + 3 * HORA);
+    q.firmar_acta_como("M1", "visa", &acta).await;
+    let exp = q.exportacion().await;
+    let informe = q.verificar(&exp, Some(&acta)).await;
+    sin_fallos(&informe);
+    assert!(fases(&exp).contains(&"acta_visada".to_string()), "{:?}", fases(&exp));
+    // Terminado, ya no se avisa de él.
+    assert_eq!(con_otras_reglas(&q.estado.almacen, &otra).await, Vec::<String>::new());
 }
