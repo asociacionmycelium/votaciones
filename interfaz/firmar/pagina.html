@@ -262,8 +262,9 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 
 <section id="sesion-asunto" hidden>
 <h2>La sesión</h2>
+<p id="sesion-reconvocar" hidden><button type="button" id="boton-reconvocar">Volver a convocar</button></p>
 <div id="sesion-convocar" hidden>
-<p class="entrada">El asunto pasa a sesión. Convócala: cada miembro firmará su asistencia a la hora convocada, y tú abrirás y cerrarás la votación.</p>
+<p class="entrada" id="convocar-entrada">El asunto pasa a sesión. Convócala: cada miembro firmará su asistencia a la hora convocada, y tú abrirás y cerrarás la votación.</p>
 <ol class="pasos">
   <li>
     <label for="convocar-forma">Forma de la sesión</label>
@@ -365,6 +366,12 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 <h2>Guardar una copia</h2>
 <p class="entrada">Con estos ficheros, cualquiera puede comprobar el asunto en la página de verificación, sin esta instancia: todo lo que pasó en el asunto (la exportación), el acta si la hay, y quién forma el órgano (el registro del órgano). Tus justificantes (recibos) los da la instancia cada vez que guarda algo que firmas, y prueban que lo aceptó. Esta página los guarda en este navegador, pero descárgalos y guárdalos tú.</p>
 <p><button type="button" id="boton-descargar-exportacion" hidden>Descargar el asunto (exportación)</button> <button type="button" id="boton-descargar-acta" hidden>Descargar el acta</button> <button type="button" id="boton-descargar-recibos" hidden>Descargar mis justificantes (recibos)</button> <button type="button" id="boton-descargar-organo" hidden>Descargar quién forma el órgano (registro del órgano)</button></p>
+</section>
+
+<section id="libro" hidden>
+<h2>El libro de actas</h2>
+<p class="entrada">Cada acta visada queda en el libro de actas de su órgano, con su SHA-256 y las firmas de quien la levanta y quien la visa. Lo leen los miembros del órgano, los de los órganos que dicen sus reglas y quien opera la instancia. Su SHA-256 es el del acta que descargas del asunto: así compruebas que es la misma.</p>
+<ul class="lista-censo" id="libro-lista"></ul>
 </section>
 
 <h2 id="otras-cosas">Otras cosas</h2>

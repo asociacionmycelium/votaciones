@@ -54,6 +54,7 @@ import {
   armarActo,
   camposDe,
   laSesion,
+  librosParaEnlazar,
   constitucionDesdeFormulario,
   convocaElCargo,
   convocatoriaDesdeFormulario,
@@ -107,7 +108,8 @@ import {
  * @typedef {import("./firma.js").ClaveDeEnlace} ClaveDeEnlace
  * @typedef {import("./firma.js").Cambio} Cambio
  * @typedef {{ credencial: string, operador: boolean,
- *   organos: { organo: string, miembro: string, constituido: boolean, salio?: boolean, asuntos?: string[] }[] }} Sesion
+ *   organos: { organo: string, miembro: string, constituido: boolean, salio?: boolean, asuntos?: string[] }[],
+ *   libros?: string[] }} Sesion
  */
 
 const nucleoFirma = { huellaActo, hashEntrada };
@@ -373,7 +375,7 @@ function pintarPasskeysParaEntrar() {
 
 /** Esconde lo que no se puede ver sin sesión. */
 function esconderSinSesion() {
-  for (const id of ["te-toca", "asunto", "constituir", "ir", "abrir", "propuesta", "sesion-asunto", "preparar", "revisar", "descargas", "novedades", "passkeys"]) {
+  for (const id of ["te-toca", "asunto", "constituir", "ir", "abrir", "propuesta", "sesion-asunto", "preparar", "revisar", "descargas", "libro", "novedades", "passkeys"]) {
     elementoFirma(id, HTMLElement).hidden = true;
   }
 }
@@ -385,6 +387,7 @@ function pintarSesion() {
   elementoFirma("boton-salir", HTMLButtonElement).hidden = !sesionActual;
   // Quien ha entrado ya tiene passkey: para otra, «Añadir una passkey mía».
   elementoFirma("alta", HTMLDetailsElement).hidden = Boolean(sesionActual);
+  pintarLibros();
   if (!sesionActual) {
     texto.textContent =
       "Para ver el órgano y firmar en él, entra con tu passkey. Entrar no firma nada en el órgano.";
@@ -582,6 +585,21 @@ async function enviarPropuesta() {
 
 /** El temporizador que vuelve a pintar la sesión cuando llega su hora. @type {ReturnType<typeof setTimeout> | undefined} */
 let horaDeLaSesion;
+/**
+ * Cuántas convocatorias tenía el asunto cuando se pulsó «Volver a convocar»,
+ * o -1. Con una convocatoria nueva registrada, el formulario se esconde.
+ */
+let reconvocandoTras = -1;
+
+/** Las convocatorias del asunto abierto. */
+function convocatoriasDelAsunto() {
+  /** @type {Json[]} */
+  const entradas = exportacionActual?.entradas ?? [];
+  return entradas.filter((e) => e?.cabecera?.tipo === "convocatoria").length;
+}
+
+const AVISO_RECONVOCAR =
+  "Vuelves a convocar la sesión: la nueva sustituye a la anterior. Las asistencias, salidas y delegaciones firmadas para la anterior no valen para la nueva: cada asistente las vuelve a firmar a la hora nueva.";
 
 /** Lo de la sesión que toca a quien ha entrado, según el momento del asunto. */
 function pintarSesionDelAsunto() {
@@ -591,11 +609,18 @@ function pintarSesionDelAsunto() {
   const s = exportacionActual && enElCenso() ? laSesion(exportacionActual, miMiembro(), quienSoy().cargo, reglas, new Date()) : null;
   const convocatorias = s ? (s.abrir.length ? s.abrir : s.terminar) : [];
   const votacion = Boolean(s && (convocatorias.length || s.cerrar || s.desde));
-  seccion.hidden = !s || (!s.convocar && !votacion);
+  seccion.hidden = !s || (!s.convocar && !s.reconvocar && !votacion);
   if (!s) return;
+  const reconvocando = s.reconvocar && reconvocandoTras === convocatoriasDelAsunto();
+  if (!reconvocando) reconvocandoTras = -1;
+  elementoFirma("sesion-reconvocar", HTMLElement).hidden = !s.reconvocar || reconvocando;
+  elementoFirma("convocar-entrada", HTMLElement).textContent = reconvocando
+    ? AVISO_RECONVOCAR
+    : "El asunto pasa a sesión. Convócala: cada miembro firmará su asistencia a la hora convocada, y tú abrirás y cerrarás la votación.";
   const convocar = elementoFirma("sesion-convocar", HTMLElement);
-  if (s.convocar && convocar.hidden) prepararConvocatoria();
-  convocar.hidden = !s.convocar;
+  const conFormulario = s.convocar || reconvocando;
+  if (conFormulario && convocar.hidden) prepararConvocatoria();
+  convocar.hidden = !conFormulario;
   elementoFirma("sesion-votacion", HTMLElement).hidden = !votacion;
   elementoFirma("boton-sesion-abrir", HTMLButtonElement).hidden = s.abrir.length === 0;
   elementoFirma("boton-sesion-cerrar", HTMLButtonElement).hidden = !s.cerrar;
@@ -680,6 +705,15 @@ function prepararConvocatoriaParaFirmar() {
     new Date(),
   );
   mostrarParaFirmar(acto, aperturaDe(exportacionActual));
+  if (convocatoriasDelAsunto() > 0) elementoFirma("resumen-acto", HTMLElement).append(crear("p", AVISO_RECONVOCAR));
+}
+
+/** «Volver a convocar»: el formulario de la convocatoria, con su aviso (#34). */
+function volverAConvocar() {
+  if (!exportacionActual) throw new Error("el asunto no está abierto");
+  reconvocandoTras = convocatoriasDelAsunto();
+  pintarSesionDelAsunto();
+  elementoFirma("sesion-convocar", HTMLElement).scrollIntoView({ block: "start" });
 }
 
 /**
@@ -1945,6 +1979,51 @@ async function descargarOrgano() {
   avisar("Registro del órgano descargado. Va con la exportación del asunto para verificarla entera.");
 }
 
+/**
+ * Los libros de actas que lee quien ha entrado (D47): el del órgano y los de
+ * otros que lo nombran entre sus lectores. Sale también si quien ha entrado
+ * no es del órgano de la página y solo lee su libro.
+ */
+function pintarLibros() {
+  const libros = sesionActual ? librosParaEnlazar(sesionActual.libros, organo) : [];
+  elementoFirma("libro", HTMLElement).hidden = libros.length === 0;
+  elementoFirma("libro-lista", HTMLElement).replaceChildren(
+    ...libros.map((l) => {
+      const li = crear("li");
+      const enlace = /** @type {HTMLAnchorElement} */ (crear("a", "Leer el libro de actas"));
+      enlace.href = l.html;
+      enlace.target = "_blank";
+      enlace.rel = "noopener";
+      enlace.dataset.organo = l.organo;
+      const boton = /** @type {HTMLButtonElement} */ (crear("button", "Descargar el libro (JSON)"));
+      boton.type = "button";
+      boton.dataset.organo = l.organo;
+      boton.addEventListener("click", () => {
+        boton.disabled = true;
+        descargarLibro(l.organo, l.json)
+          .catch((e) => avisar(`No se ha podido: ${mensajeDe(e)}`))
+          .finally(() => {
+            boton.disabled = false;
+          });
+      });
+      li.append(`Órgano ${l.organo}: `, enlace, " ", boton);
+      return li;
+    }),
+  );
+}
+
+/**
+ * Descarga el libro de actas de un órgano, tal como lo da la instancia.
+ * @param {string} de el órgano
+ * @param {string} ruta
+ */
+async function descargarLibro(de, ruta) {
+  const r = await api(ruta);
+  if (!r.ok) throw new Error(mensajeDeRechazo(r.status, await r.json().catch(() => null)));
+  descargar(new Uint8Array(await r.arrayBuffer()), `${de}-libro-de-actas.json`, "application/json");
+  avisar("Libro de actas descargado. El SHA-256 de cada acta es el del acta que descargas de su asunto.");
+}
+
 function irAlAsunto() {
   const elegido = elementoFirma("ir-asunto", HTMLInputElement).value.trim();
   if (!elegido) throw new Error("escribe el identificador del asunto");
@@ -2165,6 +2244,7 @@ async function empezar() {
   alPulsar("boton-salir", salir);
   alPulsar("boton-propuesta", enviarPropuesta);
   alPulsar("boton-convocar", prepararConvocatoriaParaFirmar);
+  alPulsar("boton-reconvocar", volverAConvocar);
   alPulsar("boton-sesion-abrir", () => pedirALaSesion("votacion", true, "Votación abierta"));
   alPulsar("boton-sesion-cerrar", () => pedirALaSesion("cierre", false, "Votación cerrada"));
   alPulsar("boton-sesion-terminar", () => pedirALaSesion("cierre", true, "Punto terminado: se ha dado cuenta del texto"));
@@ -2244,7 +2324,11 @@ async function cargar() {
             : "Listo. El asunto no está abierto: quien lo abre rellena «Abrir el asunto».",
     );
   } catch (e) {
-    avisar(`No se ha podido leer el órgano o el asunto: ${mensajeDe(e)}`);
+    avisar(
+      !miMiembro() && !sesionActual?.operador && sesionActual?.libros?.includes(organo)
+        ? `No eres miembro del órgano ${organo}, pero puedes leer su libro de actas: está abajo, en «El libro de actas».`
+        : `No se ha podido leer el órgano o el asunto: ${mensajeDe(e)}`,
+    );
     return;
   }
   usarLoLlegado();

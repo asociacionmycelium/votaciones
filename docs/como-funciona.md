@@ -73,28 +73,27 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 
 ## Qué funciona hoy y qué falta
 
-*Estado a 11/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, y la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas.
+*Estado a 12/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, y la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas.
 
 **Funciona:**
 - crear passkeys y constituir el órgano desde la página;
 - decidir por escrito de principio a fin: abrir el asunto, la propuesta, votar, el cierre, el recuento con las reglas y el acta firmada;
 - dar cuenta por escrito de un asunto que no se vota, como un informe: se abre desde la página, sin votación, y al acabar la deliberación la instancia da cuenta del texto y escribe el acta (D46);
-- la oposición al procedimiento escrito, que lleva el asunto a una reunión, y la reunión desde la página: quien la convoca según las reglas firma la convocatoria y, llegada la hora, abre y cierra la votación o termina el punto si no se vota;
+- la oposición al procedimiento escrito, que lleva el asunto a una reunión, y la reunión desde la página: quien la convoca según las reglas firma la convocatoria (y la vuelve a convocar si hace falta) y, llegada la hora, abre y cierra la votación o termina el punto si no se vota;
 - añadir, sustituir y dar de baja passkeys;
 - que alguien entre o salga del órgano, o cambie de cargo, y cambiar la clave con la que firma la instancia, también desde la página;
 - los justificantes, los sellos en el tiempo y la verificación sin conexión, en la página y en el programa;
-- el libro de actas de cada órgano: cada acta visada queda guardada con sus pruebas, con su propio plazo de conservación, y se descarga entero en JSON y en HTML. Lo leen los miembros del órgano y los de los órganos que digan sus reglas, por ejemplo la asamblea (D47);
+- el libro de actas de cada órgano: cada acta visada queda guardada con sus pruebas, con su propio plazo de conservación, y se lee y se descarga entero desde la página, en JSON y en HTML. Lo leen los miembros del órgano y los de los órganos que digan sus reglas, por ejemplo la asamblea (D47);
 - una instancia que se despliega con una imagen de contenedor.
 
 **Falta:**
-- volver a convocar una reunión desde la página ([#34](https://github.com/asociacionmycelium/votaciones/issues/34)). Hoy se hace pegando la convocatoria;
 - que cada miembro firme que ha leído un asunto del que se da cuenta, si las reglas lo piden ([#35](https://github.com/asociacionmycelium/votaciones/issues/35));
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
 - los votos en papel o a mano alzada ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
 - entrar con la cuenta de la organización, además de con passkey ([#23](https://github.com/asociacionmycelium/votaciones/issues/23));
 - los avisos por correo de los cambios del órgano ([#24](https://github.com/asociacionmycelium/votaciones/issues/24));
-- un enlace al libro de actas en la página que firma, y comprobar una copia del libro sin la instancia ([#18](https://github.com/asociacionmycelium/votaciones/issues/18));
+- comprobar una copia del libro de actas sin la instancia, cuando el asunto ya se ha borrado ([#37](https://github.com/asociacionmycelium/votaciones/issues/37));
 - la firma con certificado electrónico ([#14](https://github.com/asociacionmycelium/votaciones/issues/14)).
 
 ## Dónde seguir leyendo

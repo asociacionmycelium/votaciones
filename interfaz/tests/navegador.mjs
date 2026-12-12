@@ -12,9 +12,10 @@
 // Secretaría y entra M4, que firma sin entrar (D42), la instancia se reinicia
 // con una clave nueva y M4 firma su rotación (D43). M2, que salió, sigue en el
 // asunto y levanta el acta, y M1 la visa con su passkey nueva. Esto último
-// solo en local, no en el modo remoto. Al final, la
-// página de verificación sin conexión, abierta como fichero, da el registro
-// por bueno.
+// solo en local, no en el modo remoto. Con el acta visada, la página enlaza
+// el libro de actas del órgano y lo descarga, con el acta dentro (D47). Al
+// final, la página de verificación sin conexión, abierta como fichero, da el
+// registro por bueno.
 //
 // A la vez lleva otro asunto, de un tipo que no se vota (D46, #33): M1 lo
 // abre sin fecha de votación, la instancia da cuenta del texto al acabar la
@@ -23,8 +24,9 @@
 //
 // Y un tercero que pasa a sesión (D23, D27, #31), solo en local: M3 se opone
 // al procedimiento escrito, M1, que preside, convoca la sesión desde la
-// página, y a la hora convocada los tres firman su asistencia, M1 abre la
-// votación, votan, M1 la cierra, y M2 y M1 firman el acta. Las reglas rápidas
+// página y la vuelve a convocar (#34), y a la hora convocada los tres firman
+// su asistencia, M1 abre la votación, votan, M1 la cierra, y M2 y M1 firman
+// el acta. Las reglas rápidas
 // piden 72 horas de antelación para convocar, como las del modelo, y dev las
 // usa así: la instancia local lleva una copia con un minuto
 // (`junta-de-prueba-sesion.yaml`, en el directorio temporal).
@@ -1162,7 +1164,7 @@ async function principal() {
         { seccion: false, convocar: false, formas: ["telematica"], canales: [["plataforma", true], ["correo_electronico", true]] },
       );
       // La primera convocatoria, con el minuto de antelación de estas reglas y un margen.
-      const primera = new Date(Math.ceil((Date.now() + 80_000) / 1000) * 1000);
+      let primera = new Date(Math.ceil((Date.now() + 80_000) / 1000) * 1000);
       await pestana.evaluar(`document.getElementById("convocar-primera").value = ${JSON.stringify(fechaLocal(primera))}`);
       const { acto: convocatoria } = await prepararYFirmar(pestana, `convocatoria de ${SESION} (M1)`, { boton: "#boton-convocar" });
       assert.equal(convocatoria.tipo, "convocatoria");
@@ -1178,6 +1180,23 @@ async function principal() {
       assert.match(await pestana.texto("sesion-estado"), /^La sesión está convocada para el .+\. A esa hora podrás abrir la votación aquí\.$/);
       assert.equal(await pestana.evaluar(`document.getElementById("boton-sesion-abrir").hidden`), true);
       paso(`${SESION}: M3 se opone, pasa a sesión y M1 la convoca desde la página`);
+      // Antes de la hora, M1 vuelve a convocar desde la página (#34): la
+      // nueva sustituye a la anterior, y la página avisa de las asistencias.
+      assert.equal(await pestana.evaluar(`document.getElementById("sesion-reconvocar").hidden`), false);
+      assert.equal(await pestana.evaluar(`document.getElementById("sesion-convocar").hidden`), true);
+      await pestana.clic("#boton-reconvocar");
+      assert.match(await pestana.texto("convocar-entrada"), /no valen para la nueva/);
+      primera = new Date(Math.ceil((Date.now() + 80_000) / 1000) * 1000);
+      await pestana.evaluar(`document.getElementById("convocar-primera").value = ${JSON.stringify(fechaLocal(primera))}`);
+      const { acto: otra } = await prepararYFirmar(pestana, `nueva convocatoria de ${SESION} (M1)`, { boton: "#boton-convocar" });
+      assert.equal(otra.tipo, "convocatoria");
+      assert.equal(otra.primera, fechaDeActo(primera));
+      assert.match(await pestana.texto("resumen-acto"), /no valen para la nueva/);
+      await pestana.navegar(urlSesion);
+      await pestana.esperarEstado("la página lista", (e) => e.startsWith("Listo"));
+      assert.equal(await pestana.evaluar(`document.getElementById("sesion-convocar").hidden`), true);
+      assert.equal(await pestana.evaluar(`document.getElementById("sesion-reconvocar").hidden`), false);
+      paso(`${SESION}: M1 vuelve a convocar desde la página`);
       await esperar("«Abrir la votación» a la hora convocada", ESPERA_CAPA, () =>
         pestana.evaluar(`!document.getElementById("boton-sesion-abrir").hidden`),
       1000);
@@ -1245,6 +1264,7 @@ async function principal() {
         "oposicion",
         "fin_procedimiento_escrito",
         "convocatoria",
+        "convocatoria",
         "asistencia",
         "asistencia",
         "asistencia",
@@ -1257,10 +1277,10 @@ async function principal() {
         "firma_acta",
         "firma_acta",
       ]);
-      // Un recibo por acto firmado: la apertura, la oposición, la convocatoria,
+      // Un recibo por acto firmado: la apertura, la oposición, las dos convocatorias,
       // tres asistencias, tres votos y dos firmas del acta.
       const recibosSesion = await descargarAsunto(SESION, "sesion", sesion);
-      assert.equal(recibosSesion.recibos.length, 11);
+      assert.equal(recibosSesion.recibos.length, 12);
       paso(`${SESION}: el acta firmada, el asunto cerrado y sus ficheros descargados`);
     }
 
@@ -1558,6 +1578,38 @@ async function principal() {
     assert.deepEqual(recibos.recibos.map((r) => r.recibo.n), conActo);
     assert.equal(conActo.length, 6);
     paso("la exportación, el acta, el registro del órgano y los recibos, descargados desde la página");
+
+    // El libro de actas (D47, #36): la página lo enlaza, y el acta visada está
+    // en él con el SHA-256 del acta descargada. No se comparan los bytes con
+    // los de la instancia: los sellos se completan entre una lectura y otra.
+    const shaActa = sha256(descargado.acta).toString("hex");
+    const enlaceLibro = await pestana.evaluar(`(() => {
+      const s = document.getElementById("libro");
+      const a = document.querySelector('#libro-lista a[data-organo=${JSON.stringify(ORGANO)}]');
+      return s && !s.hidden && a ? a.getAttribute("href") : "";
+    })()`);
+    assert.equal(enlaceLibro, `/v1/organos/${ORGANO}/libro.html`);
+    await pestana.clic(`#libro-lista button[data-organo=${JSON.stringify(ORGANO)}]`);
+    const libro = JSON.parse(
+      (
+        await esperar("la descarga del libro de actas", ESPERA_PAGINA, () => {
+          try {
+            return readFileSync(join(descargas, `${ORGANO}-libro-de-actas.json`));
+          } catch {
+            return false;
+          }
+        })
+      ).toString("utf8"),
+    );
+    assert.equal(libro.formato, "votaciones/v1/libro");
+    assert.equal(libro.organo, ORGANO);
+    const enElLibro = libro.actas.find((a) => a.sha256_acta === shaActa);
+    assert.ok(enElLibro, "el acta visada no está en el libro descargado");
+    assert.equal(enElLibro.asunto, ASUNTO);
+    assert.equal(enElLibro.acta, acta);
+    const libroHtml = await pestana.evaluar(`fetch(${JSON.stringify(enlaceLibro)}).then((r) => r.ok ? r.text() : "")`);
+    assert.ok(libroHtml.includes(shaActa), "el libro en HTML no lleva el SHA-256 del acta");
+    paso("el libro de actas, enlazado y descargado desde la página, con el acta visada");
 
     writeFileSync(join(dirFicheros, "exportacion.json"), descargado.exportacion);
     writeFileSync(join(dirFicheros, "acta.txt"), descargado.acta);

@@ -1547,6 +1547,26 @@ export function convocaElCargo(cargo, reglas) {
 }
 
 /**
+ * Por qué no se puede convocar (o volver a convocar) la sesión del asunto, o
+ * "" si se puede: en sesión, sin acta, sin una votación abierta, sin fin sin
+ * votación (D46) y sin un cierre con resultado, salvo `repetir` (R6). Una
+ * convocatoria nueva sustituye a la anterior: la votación en sesión y las
+ * asistencias son las de la última (D23).
+ *
+ * @param {Json} exportacion
+ * @returns {string}
+ */
+export function motivoParaNoConvocar(exportacion) {
+  if (!enSesion(exportacion)) return "el asunto no está en sesión: va por procedimiento escrito";
+  if (ultimaDeTipo(exportacion, "acta")) return "el asunto ya tiene acta";
+  if (ultimaDeTipo(exportacion, "fin_sin_votacion")) return "ya se ha dado cuenta del texto en la sesión";
+  if (votacionAbierta(exportacion)) return "la votación de la sesión está abierta: ciérrala antes";
+  const cierre = ultimaDeTipo(exportacion, "cierre");
+  if (cierre && cierre.contenido?.resultado !== "repetir") return "la votación ya está cerrada, con su resultado";
+  return "";
+}
+
+/**
  * Lo que se rellena en el formulario de la convocatoria.
  * @typedef {object} FormularioConvocatoria
  * @property {string} forma `presencial`, `telematica` o `mixta`
@@ -1573,8 +1593,8 @@ export function convocaElCargo(cargo, reglas) {
 export function convocatoriaDesdeFormulario(f, exportacion, nucleo, info, yo, ahora) {
   const reglas = info.reglas.convocatoria;
   if (!reglas) throw new Error("la instancia no da las reglas de la convocatoria: pega la convocatoria en «Otros actos»");
-  if (!enSesion(exportacion)) throw new Error("el asunto no está en sesión: va por procedimiento escrito");
-  if (ultimaDeTipo(exportacion, "convocatoria")) throw new Error("la sesión ya está convocada");
+  const motivo = motivoParaNoConvocar(exportacion);
+  if (motivo) throw new Error(motivo);
   const yoEn = (aperturaDe(exportacion)?.censo ?? []).find((/** @type {Json} */ m) => m?.miembro === yo);
   if (!yoEn) throw new Error("quien convoca tiene que estar en el censo del asunto");
   if (!convocaElCargo(yoEn.cargo, info.reglas)) {
@@ -1614,6 +1634,9 @@ export function convocatoriaDesdeFormulario(f, exportacion, nucleo, info, yo, ah
  *
  * - `convocar`, a quien tiene un cargo que convoca, si el asunto está en
  *   sesión y no tiene convocatoria ni acta;
+ * - `reconvocar`, a quien tiene un cargo que convoca, con una convocatoria
+ *   registrada, mientras se pueda volver a convocar (`motivoParaNoConvocar`):
+ *   antes de abrir la votación, o tras una ronda que se repite (#34);
  * - a quien firmó la última convocatoria, como pide la instancia (D34):
  *   - en un asunto que se vota, `abrir`, con las convocatorias cuya hora ha
  *     llegado, mientras no haya una votación abierta ni un cierre con
@@ -1628,27 +1651,29 @@ export function convocatoriaDesdeFormulario(f, exportacion, nucleo, info, yo, ah
  * @param {string | null | undefined} cargo
  * @param {InfoOrgano["reglas"] | undefined} reglas
  * @param {Date} ahora
- * @returns {{ convocar: boolean, abrir: NumeroDeConvocatoria[], cerrar: boolean, terminar: NumeroDeConvocatoria[], desde: string | null }}
+ * @returns {{ convocar: boolean, reconvocar: boolean, abrir: NumeroDeConvocatoria[], cerrar: boolean, terminar: NumeroDeConvocatoria[], desde: string | null }}
  */
 export function laSesion(exportacion, yo, cargo, reglas, ahora) {
-  const nada = { convocar: false, abrir: [], cerrar: false, terminar: [], desde: null };
+  const nada = { convocar: false, reconvocar: false, abrir: [], cerrar: false, terminar: [], desde: null };
   if (!yo || !enSesion(exportacion) || ultimaDeTipo(exportacion, "acta")) return nada;
   const convocatoria = ultimaDeTipo(exportacion, "convocatoria");
   if (!convocatoria) return { ...nada, convocar: convocaElCargo(cargo, reglas) };
+  // Vuelve a convocar cualquier cargo que convoca, no solo quien firmó la última.
+  const reconvocar = convocaElCargo(cargo, reglas) && motivoParaNoConvocar(exportacion) === "";
   const acto = convocatoria.contenido?.acto;
-  if (acto?.miembro !== yo) return nada;
+  if (acto?.miembro !== yo) return { ...nada, reconvocar };
   const t = ahora.getTime();
   /** @type {NumeroDeConvocatoria[]} */
   const llegadas = CONVOCATORIAS.filter((n) => typeof acto[n] === "string" && Date.parse(acto[n]) <= t);
   const desde = llegadas.length === 0 && typeof acto.primera === "string" ? acto.primera : null;
   if (!seVotaElAsunto(exportacion, reglas)) {
-    return { ...nada, terminar: ultimaDeTipo(exportacion, "fin_sin_votacion") ? [] : llegadas, desde };
+    return { ...nada, reconvocar, terminar: ultimaDeTipo(exportacion, "fin_sin_votacion") ? [] : llegadas, desde };
   }
   const abierta = votacionAbierta(exportacion);
   const enLaSesion = abierta && typeof ultimaDeTipo(exportacion, "apertura_votacion")?.contenido?.convocatoria === "string";
   const cierre = ultimaDeTipo(exportacion, "cierre");
   const conResultado = Boolean(cierre) && cierre.contenido?.resultado !== "repetir";
-  return { ...nada, abrir: abierta || conResultado ? [] : llegadas, cerrar: enLaSesion, desde };
+  return { ...nada, reconvocar, abrir: abierta || conResultado ? [] : llegadas, cerrar: enLaSesion, desde };
 }
 
 /**
@@ -1697,8 +1722,8 @@ export function loQueTeToca({ miembro, cargo, vota, operador, reglas, constituid
     if (convoca) {
       lineas.push(
         seVota
-          ? "Convocar la sesión cuando un asunto pasa a sesión, en «La sesión». Llegada la hora, abres la votación y, cuando han votado, la cierras."
-          : "Convocar la sesión cuando un asunto pasa a sesión, en «La sesión». Llegada la hora, terminas el punto: se da cuenta del texto.",
+          ? "Convocar la sesión cuando un asunto pasa a sesión, en «La sesión». Llegada la hora, abres la votación y, cuando han votado, la cierras. Antes de abrirla, puedes volver a convocar."
+          : "Convocar la sesión cuando un asunto pasa a sesión, en «La sesión». Llegada la hora, terminas el punto: se da cuenta del texto. Antes, puedes volver a convocar.",
       );
     }
     if (cargo && reglas?.credenciales.da_fe === cargo) {
@@ -1973,4 +1998,21 @@ export function mensajeDePasskey(e) {
     default:
       return `La passkey no ha podido firmar: ${e instanceof Error ? e.message : String(e)}`;
   }
+}
+
+/**
+ * Los libros de actas que lee quien ha entrado (`libros` de la sesión, D47),
+ * con el del órgano de la página primero, y sus direcciones en la instancia.
+ *
+ * @param {string[] | undefined} libros
+ * @param {string} organo el órgano de la página
+ * @returns {{ organo: string, html: string, json: string }[]}
+ */
+export function librosParaEnlazar(libros, organo) {
+  const lista = [...new Set(libros ?? [])];
+  lista.sort((a, b) => Number(b === organo) - Number(a === organo));
+  return lista.map((o) => {
+    const base = `/v1/organos/${encodeURIComponent(o)}/libro`;
+    return { organo: o, html: `${base}.html`, json: base };
+  });
 }

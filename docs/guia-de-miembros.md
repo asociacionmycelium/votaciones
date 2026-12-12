@@ -76,6 +76,8 @@ Si las reglas dicen que tu cargo convoca (normalmente, quien preside), cuando un
 
 Abre y cierra solo quien firmó la convocatoria.
 
+**Volver a convocar.** Para cambiar la hora o la forma, o si a la hora convocada no hay quórum, pulsa «Volver a convocar» en «La sesión». Puedes hacerlo hasta que se abra la votación, o después de una votación que se repite. Lo puede hacer cualquier cargo que convoca según las reglas, y desde entonces abre y cierra quien firmó la nueva. La nueva sustituye a la anterior: las asistencias firmadas para la anterior no valen, y cada asistente firma la suya otra vez a la hora nueva.
+
 ## Abrir un asunto
 
 Quien abre un asunto entra, escribe su identificador en «Abrir un asunto o firmar en él» y pulsa «Ir al asunto». En «Abrir el asunto» pone el título, el tipo y las fechas (la página propone los plazos mínimos de las reglas) y pulsa «Preparar la apertura». Si el tipo de asunto no se vota, solo hay una fecha: cuándo acaba la deliberación. La lista de quien vota es la composición del órgano en ese momento.
@@ -84,10 +86,21 @@ Quien abre un asunto entra, escribe su identificador en «Abrir un asunto o firm
 
 - **El borrador de la constitución:** cada miembro te manda un enlace. Al abrirlo con tu sesión, la página lo pone en una fila de «Preparar el borrador». Elige su cargo y si vota, y pulsa «Preparar la constitución». No lo firmas tú: lo firma cada miembro.
 - **La propuesta de cada asunto:** en «Enviar la propuesta», pega el texto y envíalo.
+- **El libro de actas:** lees el de cada órgano de la instancia, en «El libro de actas».
 
 ## Guardar una copia y comprobarla
 
 En «Guardar una copia» descarga el asunto, el acta, quién forma el órgano y tus justificantes. Con ellos, cualquiera puede comprobar el asunto sin la instancia en la página de verificación (`verificar.html`), que se abre en el navegador sin conexión. Avisa si dice que algo no cuadra.
+
+## El libro de actas
+
+Cada acta visada queda en el libro de actas de su órgano. Lo leen los miembros del órgano, los de los órganos que dicen sus reglas (por ejemplo, la asamblea puede leer el libro de la junta) y quien opera la instancia.
+
+- Cuando entras, la sección «El libro de actas» enseña los libros que puedes leer, primero el de tu órgano.
+- «Leer el libro de actas» lo abre en otra pestaña: cada acta con su asunto, la fecha en que se visó, su SHA-256 y su texto.
+- «Descargar el libro (JSON)» lo guarda entero, con las firmas del acta y los sellos.
+- Si lees el libro de otro órgano sin ser miembro, la página de ese órgano te lo dice: no ves sus asuntos, solo su libro.
+- Para comprobar un acta del libro, compara su SHA-256 con el del acta que descargas del asunto.
 
 ## Si algo no cuadra
 
@@ -103,3 +116,4 @@ En «Guardar una copia» descarga el asunto, el acta, quién forma el órgano y 
 - **Huella:** un resumen del acto. Si cambia una letra del acto, cambia la huella.
 - **Registro del órgano:** quién forma el órgano y con qué passkeys.
 - **Justificante (recibo):** la prueba de que la instancia aceptó lo que firmaste.
+- **Libro de actas:** las actas visadas de un órgano, cada una con su SHA-256 y sus firmas.
