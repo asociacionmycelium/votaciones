@@ -558,6 +558,7 @@ export function entradaConHuella(exportacion, nucleo, huellaHex) {
  *   procedimiento_escrito: { permitido: boolean, plazos_minimos: { deliberacion: string, votacion: string } | null,
  *     oposicion_hasta?: "hasta_abrir_votacion" | "hasta_cerrar_votacion" | null },
  *   voto?: { opciones: OpcionDeVoto[] },
+ *   conflicto_de_intereses?: { excluye_de: string[] },
  *   credenciales: { da_fe: string },
  *   acta?: { levanta: string, visa: string | null },
  *   convocatoria?: { quien_convoca: string[], antelacion_minima: string, segunda: string | null,
@@ -1772,13 +1773,34 @@ export function fechaLegible(iso) {
 }
 
 /**
+ * El efecto de declarar un conflicto de intereses según las reglas del órgano
+ * (`conflicto_de_intereses.excluye_de`, R5), como final de la frase. Sin las
+ * reglas, no afirma ningún efecto.
+ *
+ * @param {InfoOrgano["reglas"]} [reglas]
+ * @returns {string}
+ */
+export function efectoDelConflicto(reglas) {
+  const excluye = reglas?.conflicto_de_intereses?.excluye_de;
+  if (!Array.isArray(excluye)) return ". Lo que supone lo dicen las reglas del órgano.";
+  const delibera = excluye.includes("deliberacion");
+  const vota = excluye.includes("votacion");
+  if (delibera && vota) return ": no delibera ni vota en él.";
+  if (vota) return ": no vota en él, pero puede deliberar.";
+  if (delibera) return ": no delibera en él, pero puede votar.";
+  return ": sigue deliberando y votando; la declaración queda en el registro y en el acta.";
+}
+
+/**
  * Lo que firma quien firma, en una o varias frases. Sale del mismo acto que se
- * firma: no se fía de nada más.
+ * firma; las reglas del órgano solo dicen el efecto de un conflicto de
+ * intereses (R5). Sin ellas, la frase no dice ningún efecto.
  *
  * @param {Json} acto
+ * @param {InfoOrgano["reglas"]} [reglas]
  * @returns {string[]}
  */
-export function resumenDeActo(acto) {
+export function resumenDeActo(acto, reglas) {
   const quien = String(acto?.miembro ?? "?");
   switch (acto?.tipo) {
     case "constitucion": {
@@ -1815,7 +1837,7 @@ export function resumenDeActo(acto) {
     case "oposicion":
       return [`${quien} se opone a que el asunto se decida por procedimiento escrito.`];
     case "conflicto":
-      return [`${quien} declara un conflicto de intereses en este asunto: no delibera ni vota en él.`];
+      return [`${quien} declara un conflicto de intereses en este asunto${efectoDelConflicto(reglas)}`];
     case "convocatoria": {
       const formas = /** @type {Record<string, string>} */ ({ presencial: "presencial", telematica: "telemática", mixta: "mixta (presencial y telemática)" });
       const canales = /** @type {Record<string, string>} */ ({ plataforma: "la plataforma", correo_electronico: "correo electrónico", correo_postal: "correo postal" });

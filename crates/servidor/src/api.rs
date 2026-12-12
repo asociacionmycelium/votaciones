@@ -650,6 +650,9 @@ async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
             // Quién da fe de las altas y bajas de credenciales (D37): la página
             // que firma lo necesita para saber qué firma falta.
             "credenciales": { "da_fe": reglas.credenciales.da_fe.cargo },
+            // De qué queda fuera quien declara un conflicto de intereses (R5):
+            // la página que firma lo dice antes de firmar la declaración.
+            "conflicto_de_intereses": { "excluye_de": reglas.conflicto_de_intereses.excluye_de },
             // Las opciones de voto que acepta la instancia (R7): la página que
             // firma ofrece solo estas.
             "voto": { "opciones": crate::aceptar::opciones_admitidas(reglas) },

@@ -406,6 +406,25 @@ test("los recibos se guardan sin repetir y van en el fichero del verificador", (
   assert.throws(() => anadirRecibo(lista, { recibo: { formato: "otro" }, firma: "x" }), /recibo válido/);
 });
 
+test("la frase del conflicto de intereses sale de las reglas del órgano (R5, #40)", () => {
+  const conflicto = { formato: "votaciones/v1/acto", tipo: "conflicto", miembro: "M3" };
+  const con = (/** @type {string[]} */ excluye_de) => /** @type {any} */ ({ conflicto_de_intereses: { excluye_de } });
+  assert.deepEqual(resumenDeActo(conflicto, con(["deliberacion", "votacion"])), [
+    "M3 declara un conflicto de intereses en este asunto: no delibera ni vota en él.",
+  ]);
+  assert.deepEqual(resumenDeActo(conflicto, con(["votacion"])), [
+    "M3 declara un conflicto de intereses en este asunto: no vota en él, pero puede deliberar.",
+  ]);
+  assert.deepEqual(resumenDeActo(conflicto, con(["deliberacion"])), [
+    "M3 declara un conflicto de intereses en este asunto: no delibera en él, pero puede votar.",
+  ]);
+  assert.match(resumenDeActo(conflicto, con([]))[0], /: sigue deliberando y votando; la declaración queda en el registro y en el acta\.$/);
+  // Sin las reglas, no afirma ningún efecto.
+  const [sin] = resumenDeActo(conflicto);
+  assert.equal(sin, "M3 declara un conflicto de intereses en este asunto. Lo que supone lo dicen las reglas del órgano.");
+  assert.doesNotMatch(sin, /delibera|vota/);
+});
+
 test("lo que se firma, en una frase, sale del acto", () => {
   const exp = exportacion("v1-a1.json");
   const [abre, ...resto] = resumenDeActo(aperturaDe(exp));

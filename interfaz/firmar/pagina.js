@@ -1005,7 +1005,7 @@ function mostrarParaFirmar(acto, referencia, accion = "acto", miembro = acto.mie
   elementoFirma("resumen-acto", HTMLElement).replaceChildren(
     ...(accion === "constitucion" ? [crear("p", `Firmas como ${miembro}.`)] : []),
     ...(credencial ? [crear("p", `Firmas ${nombreDePapel(credencial.papel)} (${miembro}).`)] : []),
-    ...resumenDeActo(acto).map((l) => crear("p", l)),
+    ...resumenDeActo(acto, organoActual?.info.reglas).map((l) => crear("p", l)),
   );
   elementoFirma("acto-json", HTMLElement).textContent = JSON.stringify(acto, null, 2);
   elementoFirma("huella", HTMLElement).textContent = agrupar(huella.hex);
