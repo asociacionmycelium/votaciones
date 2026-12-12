@@ -832,6 +832,10 @@ pub async fn libro_de_actas<A: Almacen + 'static>(almacen: A) {
         StatusCode::FORBIDDEN,
         "el borrador de la asamblea no da permiso"
     );
+    // La sesión dice qué libros lee: con el borrador, solo el de la asamblea.
+    let (codigo, sesion) = p.enviar(Some("A1"), "GET", "/v1/sesion", None).await;
+    assert_eq!(codigo, StatusCode::OK, "{sesion}");
+    assert_eq!(sesion["libros"], json!([ASAMBLEA]));
     let instancia = &p.config.instancia;
     let firma = a1.firmar(&constitucion, &instancia.origen, &instancia.rp_id);
     let (codigo, cuerpo) = p
@@ -846,6 +850,19 @@ pub async fn libro_de_actas<A: Almacen + 'static>(almacen: A) {
     let (codigo, desde_la_asamblea) = p.enviar(Some("A1"), "GET", &ruta_libro, None).await;
     assert_eq!(codigo, StatusCode::OK, "{desde_la_asamblea}");
     assert_eq!(desde_la_asamblea, libro);
+    // Con la asamblea constituida, la sesión de A1 da también el libro del
+    // órgano, que la nombra entre sus lectores; la de M3, solo el suyo.
+    let (_, sesion) = p.enviar(Some("A1"), "GET", "/v1/sesion", None).await;
+    let mut libros: Vec<&str> = sesion["libros"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap())
+        .collect();
+    libros.sort_unstable();
+    assert_eq!(libros, [ASAMBLEA, ORGANO]);
+    let (_, sesion) = p.enviar(Some("M3"), "GET", "/v1/sesion", None).await;
+    assert_eq!(sesion["libros"], json!([ORGANO]));
     // Pero A1 no lee el asunto: el libro no abre el registro.
     let (codigo, _) = p
         .enviar(

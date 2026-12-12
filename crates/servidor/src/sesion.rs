@@ -359,25 +359,20 @@ pub async fn exigir_lector_del_organo<A: Almacen, S>(
     }
 }
 
-/// Quien lee el libro de actas del órgano (R15, D47): quien opera, un miembro
-/// del órgano o un miembro de un órgano de `acta.lectores` en sus reglas. Un
-/// órgano lector cuenta solo si está constituido: su borrador no da permiso.
-pub async fn exigir_lector_del_libro<A: Almacen, S>(
+/// Si `identidad` lee el libro de actas del órgano (R15, D47): quien opera,
+/// un miembro del órgano o un miembro de un órgano de `acta.lectores` en sus
+/// reglas. Un órgano lector cuenta solo si está constituido: su borrador no
+/// da permiso.
+async fn lee_el_libro<A: Almacen, S>(
     estado: &Estado<A, S>,
-    quien: Quien,
+    identidad: &Identidad,
     organo: &str,
-) -> Result<(), Response> {
-    let id = quien.exigir()?;
-    existe(estado, organo)?;
-    if es_operador(estado, &id) {
-        return Ok(());
+) -> Result<bool, Rechazo> {
+    if es_operador(estado, identidad) {
+        return Ok(true);
     }
-    if miembro_del_organo(&estado.almacen, organo, &id)
-        .await
-        .map_err(|r| rechazo(&r))?
-        .is_some()
-    {
-        return Ok(());
+    if miembro_del_organo(&estado.almacen, organo, identidad).await?.is_some() {
+        return Ok(true);
     }
     let lectores = estado
         .config
@@ -387,11 +382,25 @@ pub async fn exigir_lector_del_libro<A: Almacen, S>(
         .map(|o| o.reglas.acta.lectores.clone())
         .unwrap_or_default();
     for lector in &lectores {
-        if let Some((c, true)) = composicion(&estado.almacen, lector).await.map_err(|r| rechazo(&r))?
-            && miembro_con(&c, id.credencial()).is_some()
+        if let Some((c, true)) = composicion(&estado.almacen, lector).await?
+            && miembro_con(&c, identidad.credencial()).is_some()
         {
-            return Ok(());
+            return Ok(true);
         }
+    }
+    Ok(false)
+}
+
+/// Quien lee el libro de actas del órgano (`lee_el_libro`), o 401 o 403.
+pub async fn exigir_lector_del_libro<A: Almacen, S>(
+    estado: &Estado<A, S>,
+    quien: Quien,
+    organo: &str,
+) -> Result<(), Response> {
+    let id = quien.exigir()?;
+    existe(estado, organo)?;
+    if lee_el_libro(estado, &id, organo).await.map_err(|r| rechazo(&r))? {
+        return Ok(());
     }
     Err(prohibido(&format!(
         "solo los miembros del órgano {organo}, los de los órganos que leen su libro de actas y quien opera la instancia"
@@ -618,7 +627,7 @@ pub async fn entrar<A: Almacen + 'static, S: Sellador + 'static>(
     respuesta
 }
 
-/// Quién es y de qué órganos es miembro.
+/// Quién es, de qué órganos es miembro y qué libros de actas lee.
 async fn quien_es<A: Almacen, S>(estado: &Estado<A, S>, identidad: &Identidad) -> Result<Value, Response> {
     let mut organos = Vec::new();
     for o in &estado.config.organos {
@@ -639,10 +648,19 @@ async fn quien_es<A: Almacen, S>(estado: &Estado<A, S>, identidad: &Identidad) -
             }));
         }
     }
+    // Los libros de actas que lee (D47): la página los enlaza, también los
+    // de otros órganos que la nombran entre sus lectores.
+    let mut libros = Vec::new();
+    for o in &estado.config.organos {
+        if lee_el_libro(estado, identidad, &o.id).await.map_err(|r| rechazo(&r))? {
+            libros.push(o.id.clone());
+        }
+    }
     Ok(json!({
         "credencial": identidad.credencial(),
         "operador": es_operador(estado, identidad),
         "organos": organos,
+        "libros": libros,
     }))
 }
 
