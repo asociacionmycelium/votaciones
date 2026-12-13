@@ -34,17 +34,18 @@
  * @param {string | null} [confianza]
  * @param {Uint8Array | null} [organo] la exportación del registro del órgano
  * @param {Uint8Array | null} [recibos] los recibos de la instancia (`votaciones/v1/recibos`)
+ * @param {Uint8Array | null} [libro] el libro de actas del órgano (`votaciones/v1/libro`, D52)
  * @returns {InformeNucleo}
  */
 
 /** Qué es cada fichero que se da a la página. */
-export const TIPOS_DE_FICHERO = /** @type {const} */ (["exportacion", "acta", "confianza", "organo", "recibos"]);
+export const TIPOS_DE_FICHERO = /** @type {const} */ (["exportacion", "acta", "confianza", "organo", "recibos", "libro"]);
 
 /** @typedef {typeof TIPOS_DE_FICHERO[number]} TipoDeFichero */
 
 /**
  * Verifica una exportación con su acta, su fichero de confianza, el registro
- * del órgano y los recibos, si se dan. El informe del núcleo se copia y se
+ * del órgano, los recibos y el libro de actas, si se dan. El informe del núcleo se copia y se
  * libera. Si el fichero de confianza no vale, el núcleo lanza un error, que
  * sale tal cual.
  *
@@ -54,11 +55,12 @@ export const TIPOS_DE_FICHERO = /** @type {const} */ (["exportacion", "acta", "c
  * @param {Uint8Array | null} confianza
  * @param {Uint8Array | null} [organo] la exportación del registro del órgano
  * @param {Uint8Array | null} [recibos] los recibos (necesitan el registro del órgano)
+ * @param {Uint8Array | null} [libro] el libro de actas del órgano (D52)
  * @returns {ResultadoVerificacion}
  */
-export function informeDe(verificarFn, exportacion, acta, confianza, organo = null, recibos = null) {
+export function informeDe(verificarFn, exportacion, acta, confianza, organo = null, recibos = null, libro = null) {
   const textoConfianza = confianza === null ? null : new TextDecoder("utf-8", { fatal: true }).decode(confianza);
-  const informe = verificarFn(exportacion, acta, textoConfianza, organo, recibos);
+  const informe = verificarFn(exportacion, acta, textoConfianza, organo, recibos, libro);
   try {
     return {
       verifica: informe.verifica,
@@ -115,7 +117,7 @@ export const CLASES_DE_AVISO = [
     grupo: "atencion",
     patron: /^el acta no se puede cotejar: el contenido de su entrada está borrado$/,
     explicacion:
-      "El contenido de la entrada del acta se borró al acabar su plazo de conservación, así que el acta que has dado no se ha comparado con el registro: no se confirma ni se descarta. El resto del registro se ha comprobado. Para comprobar el acta hace falta una copia del registro descargada antes del borrado.",
+      "El contenido de la entrada del acta se borró al acabar su plazo de conservación, así que el acta que has dado no se ha comparado con el registro: no se confirma ni se descarta. El resto del registro se ha comprobado. Para comprobar el acta, da también el libro de actas del órgano, que guarda una copia del acta con sus firmas, o una copia del registro descargada antes del borrado.",
   },
   {
     clave: "sin_registro_del_organo",
@@ -260,7 +262,7 @@ export function gruposDeAvisos(avisos) {
 
 /**
  * Qué ficheros se dieron además de la exportación.
- * @typedef {{ conActa: boolean, conConfianza: boolean, conOrgano?: boolean, conRecibos?: boolean }} FicherosDados
+ * @typedef {{ conActa: boolean, conConfianza: boolean, conOrgano?: boolean, conRecibos?: boolean, conLibro?: boolean }} FicherosDados
  */
 
 /**
@@ -282,6 +284,10 @@ export function resumenDeInforme(informe, dados) {
       pasos.push(
         "Un recibo no coincide con el registro. El recibo lo firmó la instancia: prueba que aceptó un acto que este registro no tiene, o que tiene distinto. Guárdalo.",
       );
+    } else if (/^libro de actas/.test(primero)) {
+      pasos.push(
+        "La copia del libro de actas no cuadra con este asunto: no es la suya, le falta algo o alguien la ha cambiado. Comprueba que el libro es el de este órgano y que lo has descargado entero.",
+      );
     } else if (/^(paso 9|paso 10|registro del órgano)/.test(primero)) {
       pasos.push(
         "El asunto no cuadra con el registro del órgano. Comprueba que el registro del órgano es el de este órgano y que lo has descargado entero.",
@@ -297,7 +303,8 @@ export function resumenDeInforme(informe, dados) {
   }
   const atencion = gruposDeAvisos(informe.avisos).filter((g) => g.grupo === "atencion");
   if (atencion.length) pasos.push("Lee los avisos que piden atención, abajo.");
-  if (!dados.conActa) pasos.push("Si tienes el acta, dala también: así se comprueba que es la del registro y quién la firmó.");
+  const conElLibro = informe.ok.some((o) => /^libro de actas: /.test(o));
+  if (!dados.conActa && !conElLibro) pasos.push("Si tienes el acta, dala también: así se comprueba que es la del registro y quién la firmó.");
   if (!dados.conOrgano) {
     pasos.push(
       "Si tienes el registro del órgano, dalo también: así se comprueba que el censo es el del órgano y que el asunto está en su lista.",
@@ -308,7 +315,8 @@ export function resumenDeInforme(informe, dados) {
     titular: "El acuerdo verifica.",
     detalle:
       "Nadie ha cambiado, quitado ni añadido nada desde que se registró. Cada firma es de quien dice el censo, y el resultado es el que dan las reglas del órgano." +
-      (recibos ? ` Los ${recibos} recibos coinciden con el registro: la instancia no ha quitado ni cambiado ninguno de esos actos.` : ""),
+      (recibos ? ` Los ${recibos} recibos coinciden con el registro: la instancia no ha quitado ni cambiado ninguno de esos actos.` : "") +
+      (conElLibro ? " El acta y sus firmas se han comprobado con la copia del libro de actas." : ""),
     pasos,
   };
 }
@@ -318,11 +326,12 @@ const FORMATOS = /** @type {Record<string, TipoDeFichero>} */ ({
   "votaciones/v1/confianza": "confianza",
   "votaciones/v1/exportacion_organo": "organo",
   "votaciones/v1/recibos": "recibos",
+  "votaciones/v1/libro": "libro",
 });
 
 /**
  * Dice qué es un fichero por su contenido: el registro del órgano, los
- * recibos o un fichero de confianza por su `formato`; cualquier otro JSON, una
+ * recibos, el libro de actas o un fichero de confianza por su `formato`; cualquier otro JSON, una
  * exportación; cualquier otro texto, un acta.
  *
  * @param {Uint8Array} datos

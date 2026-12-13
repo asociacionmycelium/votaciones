@@ -40,7 +40,7 @@ test("los dos ejemplos verifican con su acta y la confianza de prueba", () => {
 
 test("cada manipulación da el primer fallo del índice", () => {
   const { casos } = JSON.parse(readFileSync(join(ejemplos, "manipulaciones/indice.json"), "utf8"));
-  assert.equal(casos.length, 41);
+  assert.equal(casos.length, 46);
   for (const caso of casos) {
     // Los del registro del órgano y los de los recibos se verifican con los
     // suyos: la página todavía no los pide, así que se llama al núcleo directamente.
@@ -50,6 +50,7 @@ test("cada manipulación da el primer fallo del índice", () => {
       new TextDecoder().decode(confianza),
       caso.organo ? leer(`manipulaciones/${caso.organo}`) : null,
       caso.recibos ? leer(`manipulaciones/${caso.recibos}`) : null,
+      caso.libro ? leer(`manipulaciones/${caso.libro}`) : null,
     );
     const [verifica, primero] = [i.verifica, i.fallos[0]];
     i.free();
@@ -221,6 +222,25 @@ test("V7: el cargo que da fe cambia en el registro del órgano con el asunto abi
   const sin = informeDe(verificar, leer("v7-a1.json"), leer("v7-a1-acta.txt"), confianza);
   assert.equal(sin.verifica, true, sin.fallos.join("\n"));
   assert.equal(gruposDeAvisos(sin.avisos).find((g) => g.clave === "da_fe_con_otro_cargo")?.grupo, "atencion");
+});
+
+test("con el libro de actas, el acta borrada se coteja y el resumen lo dice (D52)", () => {
+  const libro = leer("v1-libro.json");
+  assert.equal(clasificarFichero(libro), "libro");
+  const r = informeDe(verificar, leer("v1-a1-borrado.json"), null, confianza, leer("v1-organo.json"), null, libro);
+  assert.equal(r.verifica, true, r.fallos.join("; "));
+  assert.ok(!gruposDeAvisos(r.avisos).some((g) => g.clave === "acta_borrada"));
+  const resumen = resumenDeInforme(r, { conActa: false, conConfianza: true, conOrgano: true, conLibro: true });
+  assert.match(resumen.detalle, /con la copia del libro de actas/);
+  assert.ok(!resumen.pasos.some((p) => /Si tienes el acta/.test(p)));
+  // Sin el libro, el acta no se coteja, y el aviso lo pide.
+  const sin = informeDe(verificar, leer("v1-a1-borrado.json"), leer("v1-a1-acta.txt"), confianza, leer("v1-organo.json"));
+  const borrada = gruposDeAvisos(sin.avisos).find((g) => g.clave === "acta_borrada");
+  assert.match(borrada?.explicacion ?? "", /libro de actas/);
+  // Un libro que no cuadra: el resumen dice qué hacer.
+  const malo = informeDe(verificar, leer("manipulaciones/45-libro-sin-una-firma.json"), null, confianza, null, null, leer("manipulaciones/45-libro-sin-una-firma-libro.json"));
+  assert.equal(malo.verifica, false);
+  assert.match(resumenDeInforme(malo, { conActa: false, conConfianza: true, conLibro: true }).pasos.join(" "), /libro de actas no cuadra/);
 });
 
 test("los avisos de los ejemplos y de las manipulaciones son todos de un tipo conocido", () => {

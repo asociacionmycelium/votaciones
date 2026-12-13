@@ -133,7 +133,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 41);
+    assert_eq!(casos.len(), 46);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
@@ -143,10 +143,12 @@ fn cada_manipulacion_se_detecta() {
         // también sus recibos; los demás van sin ellos.
         let organo = caso["organo"].as_str().map(|o| leer(&format!("manipulaciones/{o}")));
         let recibos = caso["recibos"].as_str().map(|r| leer(&format!("manipulaciones/{r}")));
+        let libro = caso["libro"].as_str().map(|l| leer(&format!("manipulaciones/{l}")));
         let aportado = Aportado {
             acta: acta.as_deref(),
             organo: organo.as_deref(),
             recibos: recibos.as_deref(),
+            libro: libro.as_deref(),
         };
         let informe = verificar_con(&leer(&format!("manipulaciones/{fichero}")), &aportado, &confianza);
         assert!(
@@ -173,6 +175,7 @@ fn con_su_organo(variante: &str) -> votaciones_registro::Informe {
         acta: Some(&acta),
         organo: Some(&organo),
         recibos: None,
+        libro: None,
     };
     verificar_con(&leer(&format!("{variante}-a1.json")), &aportado, &confianza())
 }
@@ -184,6 +187,7 @@ fn con_sus_recibos(variante: &str, recibos: &[u8]) -> votaciones_registro::Infor
         acta: Some(&acta),
         organo: Some(&organo),
         recibos: Some(recibos),
+        libro: None,
     };
     verificar_con(&leer(&format!("{variante}-a1.json")), &aportado, &confianza())
 }
@@ -578,6 +582,7 @@ fn el_registro_del_organo_de_otra_variante_no_vale() {
         acta: None,
         organo: Some(&organo),
         recibos: None,
+        libro: None,
     };
     let informe = verificar_con(&leer("v1-a1.json"), &aportado, &confianza());
     assert_eq!(
@@ -600,6 +605,7 @@ fn una_entrada_de_un_tipo_desconocido_del_registro_del_organo_es_un_fallo() {
         acta: None,
         organo: Some(&organo),
         recibos: None,
+        libro: None,
     };
     let informe = verificar_con(&leer("v1-a1.json"), &aportado, &confianza());
     assert_eq!(
@@ -687,6 +693,7 @@ fn recibos_sin_registro_del_organo_se_avisa() {
         acta: None,
         organo: None,
         recibos: Some(&recibos),
+        libro: None,
     };
     let informe = verificar_con(&leer("v1-a1.json"), &aportado, &confianza());
     assert!(informe.verifica(), "{:#?}", informe.fallos);
@@ -720,6 +727,7 @@ fn un_recibo_de_una_entrada_borrada_solo_comprueba_su_numero_y_su_cabeza() {
         acta: None,
         organo: Some(&organo),
         recibos: Some(&recibos),
+        libro: None,
     };
     let informe = verificar_con(&exp, &aportado, &confianza());
     assert!(
@@ -747,6 +755,7 @@ fn la_constitucion_sin_clave_de_la_instancia_es_un_fallo() {
         acta: None,
         organo: Some(&organo),
         recibos: Some(&recibos),
+        libro: None,
     };
     let informe = verificar_con(&leer("v1-a1.json"), &aportado, &confianza());
     // Cambia el contenido, así que falla primero su compromiso; y sin clave, el paso 11.
@@ -848,4 +857,85 @@ fn con_el_contenido_del_acta_borrado_el_acta_no_se_coteja_y_se_avisa() {
     // Sin el acta no se avisa del paso 7.
     let informe = verificar(&exp, None, &confianza());
     assert!(!informe.avisos.iter().any(|a| a == AVISO_ACTA_BORRADA));
+}
+
+/// V1 con el contenido borrado por sus plazos (D39) y el libro de actas del
+/// órgano (D52): con el libro, el acta y sus firmas se cotejan sin avisar,
+/// también los recibos de las firmas; sin él, se avisa como antes (#28).
+#[test]
+fn el_libro_de_actas_coteja_el_acta_borrada() {
+    let exp = leer("v1-a1-borrado.json");
+    let libro = leer("v1-libro.json");
+    let organo = leer("v1-organo.json");
+    let recibos = leer("v1-a1-recibos.json");
+    let acta = leer("v1-a1-acta.txt");
+    let con = |acta: Option<&[u8]>, libro: Option<&[u8]>| {
+        verificar_con(
+            &exp,
+            &Aportado {
+                acta,
+                organo: Some(&organo),
+                recibos: Some(&recibos),
+                libro,
+            },
+            &confianza(),
+        )
+    };
+    // Sin acta aparte: el texto sale del libro.
+    let informe = con(None, Some(&libro));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    assert!(
+        !informe.avisos.iter().any(|a| a == AVISO_ACTA_BORRADA),
+        "{:#?}",
+        informe.avisos
+    );
+    for esperado in [
+        "libro de actas: el acta de A-1 y sus 2 firmas coinciden con la exportación",
+        "entrada 10 (firma_acta): firma de M2 con webauthn",
+        "acta: coincide con el registro y con el sello del cierre",
+        "acta firmada: levanta, visa",
+    ] {
+        assert!(
+            informe.ok.iter().any(|o| o.starts_with(esperado)),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+    // Los recibos de las firmas del acta se comprueban enteros.
+    assert!(
+        !informe
+            .avisos
+            .iter()
+            .any(|a| a.contains("entrada 10 (firma_acta) tiene el contenido borrado")),
+        "{:#?}",
+        informe.avisos
+    );
+    // Con el acta aparte, la misma; con otra, falla.
+    assert!(con(Some(&acta), Some(&libro)).verifica());
+    let otra = con(Some(b"otra acta"), Some(&libro));
+    assert_eq!(otra.fallos[0], "libro de actas: el texto no es el del acta dada");
+    // Sin el libro, como antes: se avisa y no se coteja.
+    let sin = con(Some(&acta), None);
+    assert!(sin.verifica(), "{:#?}", sin.fallos);
+    assert!(sin.avisos.iter().any(|a| a == AVISO_ACTA_BORRADA));
+    // Con el asunto entero, el libro también cuadra.
+    let entero = verificar_con(
+        &leer("v1-a1.json"),
+        &Aportado {
+            libro: Some(&libro),
+            ..Aportado::default()
+        },
+        &confianza(),
+    );
+    assert!(entero.verifica(), "{:#?}", entero.fallos);
+    // Un fichero que no es un libro.
+    let malo = verificar_con(
+        &exp,
+        &Aportado {
+            libro: Some(&organo),
+            ..Aportado::default()
+        },
+        &confianza(),
+    );
+    assert_eq!(malo.fallos[0], "libro de actas: formato desconocido");
 }

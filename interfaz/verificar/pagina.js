@@ -24,7 +24,7 @@ import {
  */
 
 /** @type {Record<TipoDeFichero, FicheroCargado | null>} */
-const cargados = { exportacion: null, acta: null, confianza: null, organo: null, recibos: null };
+const cargados = { exportacion: null, acta: null, confianza: null, organo: null, recibos: null, libro: null };
 let nucleoListo = false;
 
 /**
@@ -118,6 +118,7 @@ function pintarInforme(r) {
     conConfianza: cargados.confianza !== null,
     conOrgano: cargados.organo !== null,
     conRecibos: cargados.recibos !== null,
+    conLibro: cargados.libro !== null,
   });
   /** @type {HTMLElement[]} */
   const partes = [
@@ -178,7 +179,7 @@ function pintarError(mensaje) {
 
 function comprobar() {
   const resultado = elemento("resultado", HTMLElement);
-  const { exportacion, acta, confianza, organo, recibos } = cargados;
+  const { exportacion, acta, confianza, organo, recibos, libro } = cargados;
   if (!nucleoListo) return;
   if (!exportacion) {
     resultado.hidden = true;
@@ -194,6 +195,7 @@ function comprobar() {
         confianza?.datos ?? null,
         organo?.datos ?? null,
         recibos?.datos ?? null,
+        libro?.datos ?? null,
       ),
     );
   } catch (e) {

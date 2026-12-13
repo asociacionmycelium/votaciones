@@ -155,6 +155,12 @@ footer .huella { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
     <div class="fila"><input type="file" id="fichero-recibos" accept=".json,application/json"><button type="button" id="quitar-recibos" hidden>Quitar los recibos</button></div>
     <div class="info" id="info-recibos" aria-live="polite"></div>
   </li>
+  <li>
+    <label for="fichero-libro">El libro de actas</label>
+    <span class="para">Opcional. Hace falta si el contenido del asunto ya se borró al acabar su plazo de conservación: el libro guarda una copia de cada acta visada con sus firmas, y con ella se comprueba el acta. Se descarga en la página que firma, en «El libro de actas».</span>
+    <div class="fila"><input type="file" id="fichero-libro" accept=".json,application/json"><button type="button" id="quitar-libro" hidden>Quitar el libro de actas</button></div>
+    <div class="info" id="info-libro" aria-live="polite"></div>
+  </li>
 </ul>
 <p id="estado" role="status">Cargando el verificador…</p>
 

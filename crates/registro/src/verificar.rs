@@ -54,6 +54,9 @@ pub struct Aportado<'a> {
     /// Los recibos de la instancia (`votaciones/v1/recibos`), para el paso 11.
     /// Necesita el registro del órgano, que tiene la clave de la instancia.
     pub recibos: Option<&'a [u8]>,
+    /// El libro de actas del órgano (`votaciones/v1/libro`, D52): coteja el
+    /// acta del asunto aunque su contenido esté borrado.
+    pub libro: Option<&'a [u8]>,
 }
 
 pub(crate) fn campo<'a>(v: &'a Value, clave: &str) -> Result<&'a Value, Fallo> {
@@ -252,11 +255,17 @@ fn verificar_en(
     confianza: &Confianza,
     propuesta: Option<&mut Propuesta>,
 ) -> Result<(), Fallo> {
-    let acta = aportado.acta;
-    let exp: Value = serde_json::from_slice(bytes).map_err(|_| Fallo::new("la exportación no es JSON"))?;
+    let mut exp: Value = serde_json::from_slice(bytes).map_err(|_| Fallo::new("la exportación no es JSON"))?;
     if exp.get("formato").and_then(Value::as_str) != Some("votaciones/v1/exportacion") {
         return Err(Fallo::new("formato de exportación desconocido"));
     }
+    // El libro de actas (D52): devuelve el contenido borrado del acta y sus
+    // firmas, y da el texto del acta si no se da aparte.
+    let texto_libro = aportado
+        .libro
+        .and_then(|libro| crate::libro::aplicar(inf, &mut exp, libro, aportado.acta));
+    let exp = exp;
+    let acta = aportado.acta.or(texto_libro.as_deref());
     let organo = texto(&exp, "organo")?;
     let asunto = texto(&exp, "asunto")?;
     let entradas = lista(&exp, "entradas")?;

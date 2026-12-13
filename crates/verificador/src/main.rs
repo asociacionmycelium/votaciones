@@ -1,7 +1,7 @@
 //! `votaciones-verificar`: comprueba una exportación sin la plataforma (R14).
 //!
 //! Uso: votaciones-verificar EXPORTACION [--acta FICHERO] [--confianza FICHERO] [--organo FICHERO]
-//!                           [--recibos FICHERO]
+//!                           [--recibos FICHERO] [--libro FICHERO]
 //!
 //! Sale con 0 si verifica, 1 si no, y 2 si los argumentos o los ficheros no valen.
 
@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use votaciones_registro::{Aportado, Confianza, verificar_con};
 
 const USO: &str = "Uso: votaciones-verificar EXPORTACION [--acta FICHERO] [--confianza FICHERO] [--organo FICHERO]
-                            [--recibos FICHERO]
+                            [--recibos FICHERO] [--libro FICHERO]
 
 Verificador de la exportación de un asunto: nivel 1 (integridad) y
 nivel 2 (el resultado de cada cierre, recalculado con las reglas del órgano).
@@ -23,7 +23,10 @@ nivel 2 (el resultado de cada cierre, recalculado con las reglas del órgano).
                 censo es el suyo y que el asunto está en él (pasos 9 y 10)
   --recibos     los recibos que dio la instancia (formato votaciones/v1/recibos),
                 para comprobar que los firmó y que coinciden con el registro
-                (paso 11); necesita --organo, que tiene la clave de la instancia";
+                (paso 11); necesita --organo, que tiene la clave de la instancia
+  --libro       el libro de actas del órgano (formato votaciones/v1/libro), para
+                cotejar el acta del asunto aunque su contenido esté borrado por
+                su plazo de conservación; sin --acta, el texto sale del libro";
 
 struct Argumentos {
     exportacion: PathBuf,
@@ -31,11 +34,13 @@ struct Argumentos {
     confianza: Option<PathBuf>,
     organo: Option<PathBuf>,
     recibos: Option<PathBuf>,
+    libro: Option<PathBuf>,
 }
 
 fn argumentos() -> Result<Argumentos, String> {
     let mut args = std::env::args_os().skip(1);
-    let (mut exportacion, mut acta, mut confianza, mut organo, mut recibos) = (None, None, None, None, None);
+    let (mut exportacion, mut acta, mut confianza, mut organo, mut recibos, mut libro) =
+        (None, None, None, None, None, None);
     while let Some(a) = args.next() {
         match a.to_str() {
             Some("-h" | "--help") => return Err(String::new()),
@@ -43,6 +48,7 @@ fn argumentos() -> Result<Argumentos, String> {
             Some("--confianza") => confianza = Some(args.next().ok_or("falta el fichero de --confianza")?.into()),
             Some("--organo") => organo = Some(args.next().ok_or("falta el fichero de --organo")?.into()),
             Some("--recibos") => recibos = Some(args.next().ok_or("falta el fichero de --recibos")?.into()),
+            Some("--libro") => libro = Some(args.next().ok_or("falta el fichero de --libro")?.into()),
             Some(s) if s.starts_with("--") => return Err(format!("opción desconocida: {s}")),
             _ if exportacion.is_none() => exportacion = Some(PathBuf::from(a)),
             _ => return Err("sobra un argumento".into()),
@@ -54,6 +60,7 @@ fn argumentos() -> Result<Argumentos, String> {
         confianza,
         organo,
         recibos,
+        libro,
     })
 }
 
@@ -77,6 +84,7 @@ fn main() -> ExitCode {
         let acta = a.acta.as_ref().map(leer).transpose()?;
         let organo = a.organo.as_ref().map(leer).transpose()?;
         let recibos = a.recibos.as_ref().map(leer).transpose()?;
+        let libro = a.libro.as_ref().map(leer).transpose()?;
         let confianza = match &a.confianza {
             None => Confianza::vacia(),
             Some(r) => {
@@ -84,9 +92,9 @@ fn main() -> ExitCode {
                 Confianza::desde_json(&texto).map_err(|e| format!("{}: {e}", r.display()))?
             }
         };
-        Ok((exportacion, acta, confianza, organo, recibos))
+        Ok((exportacion, acta, confianza, organo, recibos, libro))
     })();
-    let (exportacion, acta, confianza, organo, recibos) = match preparado {
+    let (exportacion, acta, confianza, organo, recibos, libro) = match preparado {
         Ok(p) => p,
         Err(m) => {
             eprintln!("error: {m}");
@@ -98,6 +106,7 @@ fn main() -> ExitCode {
         acta: acta.as_deref(),
         organo: organo.as_deref(),
         recibos: recibos.as_deref(),
+        libro: libro.as_deref(),
     };
     let informe = verificar_con(&exportacion, &aportado, &confianza);
     for m in &informe.ok {

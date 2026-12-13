@@ -23,13 +23,14 @@ const leer = (nombre) => readFileSync(join(ejemplos, nombre));
 const texto = (nombre) => leer(nombre).toString("utf8");
 const confianza = texto("confianza-de-prueba.json");
 
-function informe(exportacion, acta, conConfianza = true, organo = null, recibos = null) {
+function informe(exportacion, acta, conConfianza = true, organo = null, recibos = null, libro = null) {
   const i = verificar(
     leer(exportacion),
     acta ? leer(acta) : null,
     conConfianza ? confianza : null,
     organo ? leer(organo) : null,
     recibos ? leer(recibos) : null,
+    libro ? leer(libro) : null,
   );
   const r = { verifica: i.verifica, ok: i.ok, fallos: i.fallos, avisos: i.avisos };
   i.free();
@@ -74,7 +75,7 @@ test("sin ancla de confianza la firma con certificado no vale", () => {
 
 test("cada manipulación se detecta con su primer fallo", () => {
   const { casos } = JSON.parse(texto("manipulaciones/indice.json"));
-  assert.equal(casos.length, 41);
+  assert.equal(casos.length, 46);
   for (const caso of casos) {
     const i = informe(
       `manipulaciones/${caso.fichero}`,
@@ -82,10 +83,21 @@ test("cada manipulación se detecta con su primer fallo", () => {
       true,
       caso.organo && `manipulaciones/${caso.organo}`,
       caso.recibos && `manipulaciones/${caso.recibos}`,
+      caso.libro && `manipulaciones/${caso.libro}`,
     );
     assert.equal(i.verifica, false, `NO se detecta: ${caso.descripcion} (${caso.fichero})`);
     assert.equal(i.fallos[0], caso.primer_fallo, caso.fichero);
   }
+});
+
+test("con el libro de actas, el acta borrada se coteja (D52)", () => {
+  const con = informe("v1-a1-borrado.json", null, true, "v1-organo.json", "v1-a1-recibos.json", "v1-libro.json");
+  assert.equal(con.verifica, true, con.fallos.join("; "));
+  assert.ok(con.ok.includes("libro de actas: el acta de A-1 y sus 2 firmas coinciden con la exportación"));
+  assert.ok(con.ok.includes("acta firmada: levanta, visa"));
+  const sin = informe("v1-a1-borrado.json", "v1-a1-acta.txt", true, "v1-organo.json");
+  assert.equal(sin.verifica, true);
+  assert.ok(sin.avisos.includes("el acta no se puede cotejar: el contenido de su entrada está borrado"));
 });
 
 test("la huella del acto es el challenge que firmó la passkey (A7)", () => {
@@ -152,18 +164,22 @@ test("el mismo informe que el programa nativo", { skip: !process.env.VOTACIONES_
     ["v7-a1.json", "v7-a1-acta.txt", null, null],
     ["v7-a1.json", "v7-a1-acta.txt", "v7-organo.json", "v7-a1-recibos.json"],
     ["v1-a1.json", null, null, "v1-a1-recibos.json"],
+    ["v1-a1-borrado.json", null, "v1-organo.json", "v1-a1-recibos.json", "v1-libro.json"],
+    ["v1-a1-borrado.json", "v1-a1-acta.txt", "v1-organo.json", null, null],
     ...JSON.parse(texto("manipulaciones/indice.json")).casos.map((c) => [
       `manipulaciones/${c.fichero}`,
       c.acta,
       c.organo && `manipulaciones/${c.organo}`,
       c.recibos && `manipulaciones/${c.recibos}`,
+      c.libro && `manipulaciones/${c.libro}`,
     ]),
   ];
-  for (const [exportacion, acta, organo, recibos] of casos) {
+  for (const [exportacion, acta, organo, recibos, libro] of casos) {
     const args = [join(ejemplos, exportacion), "--confianza", join(ejemplos, "confianza-de-prueba.json")];
     if (acta) args.push("--acta", join(ejemplos, acta));
     if (organo) args.push("--organo", join(ejemplos, organo));
     if (recibos) args.push("--recibos", join(ejemplos, recibos));
+    if (libro) args.push("--libro", join(ejemplos, libro));
     let salida;
     try {
       salida = execFileSync(process.env.VOTACIONES_VERIFICAR, args, { encoding: "utf8" });
@@ -172,7 +188,7 @@ test("el mismo informe que el programa nativo", { skip: !process.env.VOTACIONES_
     }
     const lineas = salida.split("\n");
     const con = (prefijo) => lineas.filter((l) => l.startsWith(prefijo)).map((l) => l.slice(prefijo.length));
-    const i = informe(exportacion, acta, true, organo, recibos);
+    const i = informe(exportacion, acta, true, organo, recibos, libro);
     assert.deepEqual(i.ok, con("  ok  "), `${exportacion}: ok`);
     assert.deepEqual(i.fallos, con("  MAL "), `${exportacion}: fallos`);
     assert.deepEqual(i.avisos, con("  --  "), `${exportacion}: avisos`);

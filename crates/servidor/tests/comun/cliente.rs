@@ -652,6 +652,7 @@ impl Cliente {
             acta,
             organo: registro.as_deref(),
             recibos: recibos.as_deref(),
+            libro: None,
         };
         verificar_con(
             &serde_json::to_vec(exportacion).unwrap(),

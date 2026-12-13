@@ -687,6 +687,7 @@ pub(crate) fn informe(
         acta,
         organo: registro.as_deref(),
         recibos: None,
+        libro: None,
     };
     Ok(verificar_con(&bytes, &aportado, &config.confianza))
 }

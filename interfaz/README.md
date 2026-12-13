@@ -77,7 +77,7 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/r" -w /r/interfaz 
 
 1. Comprueba que el fichero es el publicado: `sha256sum verificar.html`, y compáralo con `interfaz/SHA256SUMS` de la versión que quieres.
 2. Ábrelo en el navegador, sin servidor (`file://`). No necesita conexión.
-3. Elige, o suelta en la página, la exportación del asunto. Si quieres, también el acta y el fichero de las autoridades de confianza.
+3. Elige, o suelta en la página, la exportación del asunto. Si quieres, también el acta, el fichero de las autoridades de confianza, el registro del órgano, tus recibos y el libro de actas del órgano. Cada fichero va a su sitio por su `formato`. Con el libro, el acta de un asunto cuyo contenido se ha borrado se coteja igual (D52, `--libro`).
 
 La página da el mismo informe que el programa `votaciones-verificar`. Lo que necesita la red (comparar la raíz de Merkle de un sello con su bloque) queda como aviso.
 

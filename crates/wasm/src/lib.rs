@@ -67,7 +67,8 @@ pub fn reto_de_sesion_b64u(nonce_b64u: &str) -> Result<String, String> {
 }
 
 /// Verifica una exportación con su acta, el fichero de confianza, la
-/// exportación del registro del órgano y los recibos, si se dan.
+/// exportación del registro del órgano, los recibos y el libro de actas del
+/// órgano (D52), si se dan.
 ///
 /// Sin fichero de confianza no vale ninguna firma con certificado, como en el
 /// programa. Solo da error si el fichero de confianza no vale: lo que falla en
@@ -78,6 +79,7 @@ pub fn verificar_exportacion(
     confianza_json: Option<&str>,
     organo: Option<&[u8]>,
     recibos: Option<&[u8]>,
+    libro: Option<&[u8]>,
 ) -> Result<Informe, String> {
     let confianza = match confianza_json {
         None => Confianza::vacia(),
@@ -85,7 +87,12 @@ pub fn verificar_exportacion(
     };
     Ok(verificar_con(
         exportacion,
-        &Aportado { acta, organo, recibos },
+        &Aportado {
+            acta,
+            organo,
+            recibos,
+            libro,
+        },
         &confianza,
     ))
 }
@@ -162,8 +169,9 @@ impl HuellaJs {
 
 /// Verifica una exportación (`votaciones/v1/exportacion`) y, si se dan, su
 /// acta, el fichero de confianza (`votaciones/v1/confianza`), la exportación
-/// del registro del órgano (`votaciones/v1/exportacion_organo`) y los recibos
-/// (`votaciones/v1/recibos`).
+/// del registro del órgano (`votaciones/v1/exportacion_organo`), los recibos
+/// (`votaciones/v1/recibos`) y el libro de actas del órgano
+/// (`votaciones/v1/libro`, D52).
 #[wasm_bindgen(js_name = verificar)]
 pub fn verificar_js(
     exportacion: &[u8],
@@ -171,6 +179,7 @@ pub fn verificar_js(
     confianza: Option<String>,
     organo: Option<Vec<u8>>,
     recibos: Option<Vec<u8>>,
+    libro: Option<Vec<u8>>,
 ) -> Result<InformeJs, JsError> {
     verificar_exportacion(
         exportacion,
@@ -178,6 +187,7 @@ pub fn verificar_js(
         confianza.as_deref(),
         organo.as_deref(),
         recibos.as_deref(),
+        libro.as_deref(),
     )
     .map(InformeJs)
     .map_err(|e| JsError::new(&e))
