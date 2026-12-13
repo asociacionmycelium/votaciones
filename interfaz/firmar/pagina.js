@@ -95,6 +95,7 @@ import {
   ultimaDeTipo,
   loQueTeToca,
   papelesDelActa,
+  reglasParaElAsunto,
 } from "./firma.js";
 
 /**
@@ -155,6 +156,11 @@ const asunto = parametros.get("asunto") ?? "";
 let sesionActual = null;
 /** @type {Json | null} */
 let exportacionActual = null;
+/**
+ * Las reglas que citó el asunto al abrirse (D48, #41).
+ * @type {InfoOrgano["reglas"] | null}
+ */
+let reglasDelAsuntoActual = null;
 /** @type {{ texto: string, sha: string, bytes: Uint8Array } | null} */
 let actaActual = null;
 /** @type {{ info: InfoOrgano, sha256Reglas: string } | null} */
@@ -259,6 +265,26 @@ async function leerExportacion() {
   return { json: JSON.parse(new TextDecoder().decode(bytes)), bytes };
 }
 
+/**
+ * Las reglas que citó el asunto al abrirse (D48, #41), o null si no está
+ * abierto o si la instancia no las da (una anterior).
+ * @returns {Promise<InfoOrgano["reglas"] | null>}
+ */
+async function leerReglasDelAsunto() {
+  const r = await api(rutaApi("reglas"));
+  if (!r.ok) return null;
+  const cuerpo = await r.json().catch(() => null);
+  return cuerpo?.reglas ?? null;
+}
+
+/**
+ * Las reglas con las que se trabaja en la página: dentro de un asunto, las
+ * suyas; fuera, las del órgano.
+ */
+function reglasEnUso() {
+  return reglasParaElAsunto(organoActual?.info.reglas, reglasDelAsuntoActual);
+}
+
 /** El acta del asunto, si la hay, con su SHA-256 calculado aquí. */
 async function leerActa() {
   const r = await api(rutaApi("acta"));
@@ -304,6 +330,7 @@ async function recargar() {
   organoActual = await leerOrgano();
   constitucionActual = organoActual.info.registro_organo ? null : await leerConstitucion();
   exportacionActual = asunto ? ((await leerExportacion())?.json ?? null) : null;
+  reglasDelAsuntoActual = exportacionActual ? await leerReglasDelAsunto() : null;
   if (asunto && !exportacionActual && organoActual.info.registro_organo) prepararFormulario();
   pintarConstitucion();
   pintarAsunto();
@@ -445,18 +472,19 @@ function pintarTeToca() {
     return;
   }
   const { yo, cargo, vota, constituido, faltaMiFirma } = quienSoy();
+  const reglas = reglasEnUso() ?? organoActual.info.reglas;
   const lineas = loQueTeToca({
     miembro: yo,
     cargo,
     vota,
     operador: sesionActual.operador,
-    reglas: organoActual.info.reglas,
+    reglas,
     constituido,
     faltaMiFirma,
     salio: misAsuntosDeSalida(),
     claveNueva: claveNuevaSinFirmar(organoActual.info),
-    seVota: exportacionActual ? seVotaElAsunto(exportacionActual, organoActual.info.reglas) : true,
-    convoca: convocaElCargo(cargo, organoActual.info.reglas),
+    seVota: exportacionActual ? seVotaElAsunto(exportacionActual, reglas) : true,
+    convoca: convocaElCargo(cargo, reglas),
   });
   seccion.hidden = lineas.length === 0;
   elementoFirma("te-toca-lista", HTMLElement).replaceChildren(...lineas.map((l) => crear("li", l)));
@@ -605,7 +633,7 @@ const AVISO_RECONVOCAR =
 function pintarSesionDelAsunto() {
   const seccion = elementoFirma("sesion-asunto", HTMLElement);
   clearTimeout(horaDeLaSesion);
-  const reglas = organoActual?.info.reglas;
+  const reglas = reglasEnUso();
   const s = exportacionActual && enElCenso() ? laSesion(exportacionActual, miMiembro(), quienSoy().cargo, reglas, new Date()) : null;
   const convocatorias = s ? (s.abrir.length ? s.abrir : s.terminar) : [];
   const votacion = Boolean(s && (convocatorias.length || s.cerrar || s.desde));
@@ -653,7 +681,7 @@ function pintarSesionDelAsunto() {
 
 /** El formulario de la convocatoria, con lo que dicen las reglas del órgano. */
 function prepararConvocatoria() {
-  const reglas = organoActual?.info.reglas.convocatoria;
+  const reglas = reglasEnUso()?.convocatoria;
   if (!reglas) return;
   elementoFirma("convocar-forma", HTMLSelectElement).replaceChildren(
     ...reglas.formas.map((f) => {
@@ -901,7 +929,7 @@ function pintarConstitucion() {
 function pintarTipos() {
   const elegido = tipoElegido();
   const { principales, otros } = exportacionActual
-    ? actosQueTocan(exportacionActual, quienSoy().cargo, organoActual?.info.reglas)
+    ? actosQueTocan(exportacionActual, quienSoy().cargo, reglasEnUso())
     : { principales: [], otros: [] };
   const opcion = (/** @type {string} */ t) => {
     const etiqueta = crear("label");
@@ -921,7 +949,7 @@ function pintarTipos() {
   const opciones = elementoFirma("opciones-voto", HTMLElement);
   // Las opciones que acepta la instancia para el órgano: las de sus reglas
   // que el cierre sabe contar.
-  const admitidas = organoActual?.info.reglas.voto?.opciones ?? [];
+  const admitidas = reglasEnUso()?.voto?.opciones ?? [];
   opciones.replaceChildren(
     ...OPCIONES_DE_VOTO.filter((o) => admitidas.includes(o)).map((o) => {
       const etiqueta = crear("label");
@@ -948,7 +976,7 @@ async function pintarDetalle() {
     const v = ultimaDeTipo(exportacionActual, "apertura_votacion");
     const ronda = elementoFirma("ronda-voto", HTMLElement);
     const texto = elementoFirma("texto-voto", HTMLElement);
-    if (!seVotaElAsunto(exportacionActual, organoActual?.info.reglas)) {
+    if (!seVotaElAsunto(exportacionActual, reglasEnUso())) {
       ronda.textContent = "En este asunto no se vota: se da cuenta del texto.";
       texto.textContent = "";
     } else if (!v) {
@@ -965,7 +993,7 @@ async function pintarDetalle() {
   if (tipo === "firma_acta") {
     // Solo los papeles que las reglas dan al cargo de quien firma (R9): la
     // instancia rechaza los demás.
-    const papeles = papelesDelActa(quienSoy().cargo, organoActual?.info.reglas);
+    const papeles = papelesDelActa(quienSoy().cargo, reglasEnUso());
     for (const opcion of document.querySelectorAll('input[name="papel"]')) {
       if (!(opcion instanceof HTMLInputElement)) continue;
       const vale = papeles.some((p) => p === opcion.value);
@@ -1015,7 +1043,7 @@ function mostrarParaFirmar(acto, referencia, accion = "acto", miembro = acto.mie
   elementoFirma("resumen-acto", HTMLElement).replaceChildren(
     ...(accion === "constitucion" ? [crear("p", `Firmas como ${miembro}.`)] : []),
     ...(credencial ? [crear("p", `Firmas ${nombreDePapel(credencial.papel)} (${miembro}).`)] : []),
-    ...resumenDeActo(acto, organoActual?.info.reglas).map((l) => crear("p", l)),
+    ...resumenDeActo(acto, reglasEnUso()).map((l) => crear("p", l)),
   );
   elementoFirma("acto-json", HTMLElement).textContent = JSON.stringify(acto, null, 2);
   elementoFirma("huella", HTMLElement).textContent = agrupar(huella.hex);

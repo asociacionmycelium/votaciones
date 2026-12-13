@@ -17,6 +17,7 @@ import {
   loQueTeToca,
   papelEnElActa,
   papelesDelActa,
+  reglasParaElAsunto,
   actoDeAlta,
   actoDeBaja,
   actoDeComposicion,
@@ -757,6 +758,32 @@ function hasta(ejemplo, n) {
   exp.entradas = exp.entradas.slice(0, n);
   return exp;
 }
+
+test("dentro de un asunto, la página usa las reglas que citó al abrirse (D48, #41)", () => {
+  // El órgano tiene hoy otras reglas: la tesorería levanta el acta, solo se
+  // vota a favor o en contra, y da fe la presidencia.
+  const hoy = {
+    ...REGLAS_CON_ACTA,
+    credenciales: { da_fe: "presidencia" },
+    acta: { levanta: "tesoreria", visa: "presidencia" },
+    voto: { opciones: ["a_favor", "en_contra"] },
+  };
+  const delAsunto = { ...REGLAS_CON_ACTA, voto: { opciones: ["a_favor", "en_contra", "abstencion"] } };
+  const enUso = reglasParaElAsunto(hoy, delAsunto);
+  assert.deepEqual(enUso?.acta, REGLAS_CON_ACTA.acta);
+  assert.deepEqual(enUso?.voto?.opciones, ["a_favor", "en_contra", "abstencion"]);
+  // Quién da fe de las passkeys es del registro del órgano: el de hoy.
+  assert.equal(enUso?.credenciales.da_fe, "presidencia");
+  // El acta la ofrece al cargo de las reglas del asunto, no al de hoy.
+  const conActa = exportacion("v1-a1.json");
+  assert.ok(actosQueTocan(conActa, "secretaria", enUso).principales.includes("firma_acta"));
+  assert.ok(!actosQueTocan(conActa, "tesoreria", enUso).principales.includes("firma_acta"));
+  assert.deepEqual(papelesDelActa("secretaria", enUso), ["levanta"]);
+  assert.deepEqual(papelesDelActa("tesoreria", enUso), []);
+  // Fuera de un asunto, o sin las reglas del asunto, las del órgano.
+  assert.equal(reglasParaElAsunto(hoy, null), hoy);
+  assert.equal(reglasParaElAsunto(undefined, delAsunto), delAsunto);
+});
 
 test("por escrito, la oposición está a la vista y la sesión plegada", () => {
   // Con la votación abierta (v1: la entrada 4 la abre).

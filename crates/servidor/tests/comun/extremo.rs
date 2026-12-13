@@ -2223,6 +2223,33 @@ pub async fn reglas_que_cambian_con_el_asunto_abierto<A: Almacen + Clone + 'stat
         "{avisos:#?}"
     );
     let q = p.reiniciada_con(otra.clone(), Claves::solo(super::clave()));
+    // La página lee las reglas del asunto, que son las que citó (#41), y las
+    // del órgano, que son las de la configuración. Un miembro del censo las lee.
+    let (codigo, del_asunto) = q
+        .al_organo_como("M3", "GET", &format!("asuntos/{ASUNTO}/reglas"), None)
+        .await;
+    assert_eq!(codigo, StatusCode::OK, "{del_asunto}");
+    assert_eq!(del_asunto["reglas"]["yaml"], citadas);
+    assert_eq!(del_asunto["reglas"]["acta"]["lectores"], json!([]));
+    let (codigo, del_organo) = q.al_organo_como("M3", "GET", "", None).await;
+    assert_eq!(codigo, StatusCode::OK, "{del_organo}");
+    assert_eq!(del_organo["reglas"]["yaml"], json!(nuevas));
+    assert_eq!(del_organo["reglas"]["acta"]["lectores"], json!(["asamblea_de_prueba"]));
+    // Las dos con la misma forma.
+    let claves = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(claves(&del_asunto["reglas"]), claves(&del_organo["reglas"]));
+    // Sin sesión, 401; un asunto que no existe, 404.
+    let (codigo, _) = q
+        .enviar(
+            None,
+            "GET",
+            &format!("/v1/organos/{ORGANO}/asuntos/{ASUNTO}/reglas"),
+            None,
+        )
+        .await;
+    assert_eq!(codigo, StatusCode::UNAUTHORIZED);
+    let (codigo, _) = q.al_organo_como("M3", "GET", "asuntos/NO-EXISTE/reglas", None).await;
+    assert_eq!(codigo, StatusCode::NOT_FOUND);
     q.a_las(3 * DIA);
     q.avanzar().await;
     assert_eq!(q.tipos().await.last().map(String::as_str), Some("apertura_votacion"));

@@ -20,6 +20,9 @@
 //!   que está en el registro, en texto. Es el que firman quien la levanta y
 //!   quien la visa. Si el contenido del asunto ya está borrado por sus plazos,
 //!   da la copia del libro de actas, si la hay (D47).
+//! - `GET /v1/organos/{organo}/asuntos/{asunto}/reglas`: las reglas que citó
+//!   el asunto al abrirse, con la forma de las de `GET /v1/organos/{organo}`
+//!   (D48, D49, #41). La página que firma las usa dentro del asunto.
 //!
 //! - `GET /v1/organos/{organo}/libro`: el libro de actas del órgano en JSON
 //!   (R15, R16, D47), cada acta visada con su texto, sus pruebas y sus sellos.
@@ -70,7 +73,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use crate::aceptar::{Rechazo, aceptar_acto, comprobar_sello};
-use crate::almacen::{self, Almacen, Error, fecha_de, nonce_nuevo};
+use crate::almacen::{self, Almacen, Error, ReglasExportadas, fecha_de, nonce_nuevo};
 use crate::capa::{abrir_votacion_en_sesion, acta_del_registro, avanzar, cerrar_votacion_en_sesion, proponer_version};
 use crate::clave::{ClaveInstancia, Claves};
 use crate::config::Config;
@@ -78,7 +81,7 @@ use crate::libro;
 use crate::registro_organo;
 use crate::sellador::{Sellador, SinPrueba};
 use votaciones_registro::formato::sha256_hex;
-use votaciones_reglas::{Convocante, FormaDeSesion};
+use votaciones_reglas::{Convocante, FormaDeSesion, Reglas};
 
 /// El tamaño máximo del cuerpo de una petición. Un acto con una firma con
 /// certificado ocupa unos pocos KiB.
@@ -172,6 +175,10 @@ pub fn rutas<A: Almacen + 'static, S: Sellador + 'static>(estado: Arc<Estado<A, 
             post(propuesta::<A, S>),
         )
         .route("/v1/organos/{organo}/asuntos/{asunto}/acta", get(acta::<A, S>))
+        .route(
+            "/v1/organos/{organo}/asuntos/{asunto}/reglas",
+            get(reglas_del_asunto::<A, S>),
+        )
         .route("/v1/organos/{organo}/libro", get(libro_json::<A, S>))
         .route("/v1/organos/{organo}/libro.html", get(libro_html::<A, S>))
         .route(
@@ -587,18 +594,10 @@ async fn escribir_de_la_capa<A: Almacen, S: Sellador>(
     }
 }
 
-async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
-    State(estado): State<Arc<Estado<A, S>>>,
-    Path(organo): Path<String>,
-    quien: Quien,
-) -> Response {
-    if let Err(r) = exigir_lector_del_organo(&estado, quien, &organo).await {
-        return r;
-    }
-    let Some(o) = estado.config.organos.iter().find(|o| o.id == organo) else {
-        return error(StatusCode::NOT_FOUND, &format!("no existe: el órgano {organo}"));
-    };
-    let reglas = &o.reglas;
+/// Las reglas de un órgano tal como las necesita la página que firma: las de
+/// la configuración para `GET /v1/organos/{organo}` y, dentro de un asunto, las
+/// que citó al abrirse (D48, #41).
+fn reglas_para_la_pagina(fichero: &str, yaml: &str, reglas: &Reglas) -> Value {
     let tipos: serde_json::Map<String, Value> = reglas
         .tipos_de_asunto
         .iter()
@@ -617,6 +616,95 @@ async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
         .plazos_minimos
         .as_ref()
         .map(|p| json!({ "deliberacion": p.deliberacion, "votacion": p.votacion }));
+    json!({
+        "fichero": fichero,
+        "yaml": yaml,
+        "version_esquema": reglas.version,
+        "cargos": reglas.cargos,
+        "tipos_de_asunto": tipos,
+        // Hasta cuándo se puede oponer (R1): la página que firma deja la
+        // oposición a la vista mientras se puede.
+        "procedimiento_escrito": {
+            "permitido": escrito.permitido,
+            "plazos_minimos": plazos,
+            "oposicion_hasta": escrito.oposicion.as_ref().map(|o| o.plazo),
+        },
+        // Quién da fe de las altas y bajas de credenciales (D37): la página
+        // que firma lo necesita para saber qué firma falta.
+        "credenciales": { "da_fe": reglas.credenciales.da_fe.cargo },
+        // De qué queda fuera quien declara un conflicto de intereses (R5):
+        // la página que firma lo dice antes de firmar la declaración.
+        "conflicto_de_intereses": { "excluye_de": reglas.conflicto_de_intereses.excluye_de },
+        // Las opciones de voto que acepta la instancia (R7): la página que
+        // firma ofrece solo estas.
+        "voto": { "opciones": crate::aceptar::opciones_admitidas(reglas) },
+        // Quién levanta y quién visa el acta (R9): la página que firma
+        // ofrece la firma del acta a esos cargos.
+        "acta": {
+            "levanta": reglas.acta.levanta.cargo,
+            "visa": reglas.acta.visa.as_ref().map(|v| &v.cargo),
+            // Los órganos cuyos miembros también leen el libro (D47).
+            "lectores": reglas.acta.lectores,
+        },
+        // La convocatoria de una sesión (R2): la página que firma la arma
+        // para quien convoca. Solo los cargos: otro órgano o una petición
+        // de miembros no convocan desde la página.
+        "convocatoria": {
+            "quien_convoca": reglas.convocatoria.quien_convoca.iter().filter_map(|q| match q {
+                Convocante::Cargo(c) => Some(c),
+                _ => None,
+            }).collect::<Vec<_>>(),
+            "antelacion_minima": reglas.convocatoria.antelacion_minima,
+            "segunda": reglas.convocatoria.segunda_convocatoria.as_ref().map(|s| &s.separacion_minima),
+            "canales": reglas.convocatoria.canales,
+            "formas": reglas.modalidades.sesion.iter().map(|f| match f {
+                FormaDeSesion::Presencial => "presencial",
+                FormaDeSesion::Telematica => "telematica",
+                FormaDeSesion::Mixta => "mixta",
+            }).collect::<Vec<_>>(),
+        },
+    })
+}
+
+/// Las reglas que citó un asunto al abrirse, con la forma de las de
+/// `GET /v1/organos/{organo}` (D48, #41). Las leen quienes leen el asunto.
+async fn reglas_del_asunto<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    Path((organo, asunto)): Path<(String, String)>,
+    quien: Quien,
+) -> Response {
+    if let Err(r) = exigir_lector_del_asunto(&estado, quien, &organo, &asunto).await {
+        return r;
+    }
+    let exportacion = match estado.almacen.exportar(&organo, Some(&asunto)).await {
+        Ok(v) => v,
+        Err(e) => return rechazo(&Rechazo::from(e)),
+    };
+    let citadas = match ReglasExportadas::de(&exportacion) {
+        Ok(r) => r,
+        Err(e) => return rechazo(&Rechazo::from(e)),
+    };
+    match crate::aceptar::reglas_del_asunto(&exportacion) {
+        Ok(reglas) => Json(json!({
+            "reglas": reglas_para_la_pagina(&citadas.fichero, &citadas.yaml, &reglas)
+        }))
+        .into_response(),
+        Err(r) => rechazo(&r),
+    }
+}
+
+async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    Path(organo): Path<String>,
+    quien: Quien,
+) -> Response {
+    if let Err(r) = exigir_lector_del_organo(&estado, quien, &organo).await {
+        return r;
+    }
+    let Some(o) = estado.config.organos.iter().find(|o| o.id == organo) else {
+        return error(StatusCode::NOT_FOUND, &format!("no existe: el órgano {organo}"));
+    };
+    let reglas = &o.reglas;
     // La posición que cita la apertura de un asunto, con la composición (D15).
     let (posicion, clave_vigente) = match registro_organo::registro(&estado.almacen, &organo).await {
         Ok(r) => (
@@ -634,54 +722,7 @@ async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
         // es la actual, quien da fe tiene que firmar la rotación.
         "clave_vigente": clave_vigente,
         "registro_organo": posicion,
-        "reglas": {
-            "fichero": o.fichero_reglas,
-            "yaml": o.yaml,
-            "version_esquema": reglas.version,
-            "cargos": reglas.cargos,
-            "tipos_de_asunto": tipos,
-            // Hasta cuándo se puede oponer (R1): la página que firma deja la
-            // oposición a la vista mientras se puede.
-            "procedimiento_escrito": {
-                "permitido": escrito.permitido,
-                "plazos_minimos": plazos,
-                "oposicion_hasta": escrito.oposicion.as_ref().map(|o| o.plazo),
-            },
-            // Quién da fe de las altas y bajas de credenciales (D37): la página
-            // que firma lo necesita para saber qué firma falta.
-            "credenciales": { "da_fe": reglas.credenciales.da_fe.cargo },
-            // De qué queda fuera quien declara un conflicto de intereses (R5):
-            // la página que firma lo dice antes de firmar la declaración.
-            "conflicto_de_intereses": { "excluye_de": reglas.conflicto_de_intereses.excluye_de },
-            // Las opciones de voto que acepta la instancia (R7): la página que
-            // firma ofrece solo estas.
-            "voto": { "opciones": crate::aceptar::opciones_admitidas(reglas) },
-            // Quién levanta y quién visa el acta (R9): la página que firma
-            // ofrece la firma del acta a esos cargos.
-            "acta": {
-                "levanta": reglas.acta.levanta.cargo,
-                "visa": reglas.acta.visa.as_ref().map(|v| &v.cargo),
-                // Los órganos cuyos miembros también leen el libro (D47).
-                "lectores": reglas.acta.lectores,
-            },
-            // La convocatoria de una sesión (R2): la página que firma la arma
-            // para quien convoca. Solo los cargos: otro órgano o una petición
-            // de miembros no convocan desde la página.
-            "convocatoria": {
-                "quien_convoca": reglas.convocatoria.quien_convoca.iter().filter_map(|q| match q {
-                    Convocante::Cargo(c) => Some(c),
-                    _ => None,
-                }).collect::<Vec<_>>(),
-                "antelacion_minima": reglas.convocatoria.antelacion_minima,
-                "segunda": reglas.convocatoria.segunda_convocatoria.as_ref().map(|s| &s.separacion_minima),
-                "canales": reglas.convocatoria.canales,
-                "formas": reglas.modalidades.sesion.iter().map(|f| match f {
-                    FormaDeSesion::Presencial => "presencial",
-                    FormaDeSesion::Telematica => "telematica",
-                    FormaDeSesion::Mixta => "mixta",
-                }).collect::<Vec<_>>(),
-            },
-        },
+        "reglas": reglas_para_la_pagina(&o.fichero_reglas, &o.yaml, reglas),
     }))
     .into_response()
 }

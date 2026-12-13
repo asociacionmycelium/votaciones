@@ -1427,6 +1427,24 @@ export function papelEnElActa(cargo, reglas) {
 }
 
 /**
+ * Las reglas con las que la página trabaja dentro de un asunto (D48, #41):
+ * las que citó al abrirse, que son con las que la instancia lo juzga. Sin
+ * ellas (fuera de un asunto, o una instancia anterior que no las da), las del
+ * órgano. Quién da fe de las passkeys sigue con las del órgano: las altas y
+ * las bajas van al registro del órgano, que las comprueba con su
+ * configuración.
+ *
+ * @param {InfoOrgano["reglas"] | undefined} delOrgano
+ * @param {InfoOrgano["reglas"] | null | undefined} delAsunto
+ * @returns {InfoOrgano["reglas"] | undefined}
+ */
+export function reglasParaElAsunto(delOrgano, delAsunto) {
+  if (!delAsunto) return delOrgano;
+  if (!delOrgano) return delAsunto;
+  return { ...delAsunto, credenciales: delOrgano.credenciales };
+}
+
+/**
  * Los papeles con los que puede firmar el acta quien tiene este cargo (R9):
  * los que las reglas dan a su cargo. Ninguno, uno, o los dos si las reglas
  * dan los dos al mismo cargo. Sin `reglas.acta` (una instancia anterior), los
