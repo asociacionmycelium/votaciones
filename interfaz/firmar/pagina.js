@@ -94,7 +94,9 @@ import {
   segundosDeDuracion,
   ultimaDeTipo,
   loQueTeToca,
-  papelesDelActa,
+  papelesDelActaEnElAsunto,
+  papelEnElActa,
+  citaParaElActa,
   reglasParaElAsunto,
 } from "./firma.js";
 
@@ -926,10 +928,27 @@ function pintarConstitucion() {
       : "";
 }
 
+/**
+ * El cargo con el que quien ha entrado firma el acta del asunto: el del censo
+ * o, si ese no firma el acta y el del registro del órgano de hoy sí, este
+ * (D50). Solo decide si la firma del acta va a la vista.
+ *
+ * @returns {string | null}
+ */
+function cargoParaElActa() {
+  const { yo, cargo } = quienSoy();
+  const reglas = reglasEnUso();
+  if (!exportacionActual || papelEnElActa(cargo, reglas) !== null) return cargo;
+  const hoy = organoActual?.info.registro_organo?.composicion;
+  const cargoHoy = Array.isArray(hoy) ? hoy.find((m) => m?.miembro === yo)?.cargo : null;
+  const censo = aperturaDe(exportacionActual)?.censo;
+  return papelesDelActaEnElAsunto(yo, censo, organoActual?.info.registro_organo, reglas).length > 0 && typeof cargoHoy === "string" ? cargoHoy : cargo;
+}
+
 function pintarTipos() {
   const elegido = tipoElegido();
   const { principales, otros } = exportacionActual
-    ? actosQueTocan(exportacionActual, quienSoy().cargo, reglasEnUso())
+    ? actosQueTocan(exportacionActual, cargoParaElActa(), reglasEnUso())
     : { principales: [], otros: [] };
   const opcion = (/** @type {string} */ t) => {
     const etiqueta = crear("label");
@@ -991,9 +1010,10 @@ async function pintarDetalle() {
     }
   }
   if (tipo === "firma_acta") {
-    // Solo los papeles que las reglas dan al cargo de quien firma (R9): la
-    // instancia rechaza los demás.
-    const papeles = papelesDelActa(quienSoy().cargo, reglasEnUso());
+    // Solo los papeles que las reglas dan al cargo de quien firma (R9), en el
+    // censo o en el registro del órgano de hoy (D50): la instancia rechaza los demás.
+    const censo = exportacionActual ? aperturaDe(exportacionActual)?.censo : null;
+    const papeles = papelesDelActaEnElAsunto(quienSoy().yo, censo, organoActual?.info.registro_organo, reglasEnUso());
     for (const opcion of document.querySelectorAll('input[name="papel"]')) {
       if (!(opcion instanceof HTMLInputElement)) continue;
       const vale = papeles.some((p) => p === opcion.value);
@@ -1070,7 +1090,12 @@ function prepararActo() {
     return;
   }
   const miembro = elementoFirma("miembro", HTMLSelectElement).value;
-  const eleccion = { opcion: radioElegido("opcion"), papel: radioElegido("papel"), sha256Acta: actaActual?.sha };
+  const papel = radioElegido("papel");
+  const cita =
+    tipo === "firma_acta" && (papel === "levanta" || papel === "visa")
+      ? citaParaElActa(papel, miembro, apertura?.censo, organoActual?.info.registro_organo, reglasEnUso())
+      : null;
+  const eleccion = { opcion: radioElegido("opcion"), papel, sha256Acta: actaActual?.sha, registroOrgano: cita };
   const tipoMiembro = /** @type {ActoDeMiembro} */ (tipo);
   const campos = camposDe(exportacionActual, nucleoFirma, tipoMiembro, /** @type {any} */ (eleccion));
   mostrarParaFirmar(armarActo(exportacionActual, nucleoFirma, tipoMiembro, miembro, campos, fechaDeActo()), apertura);

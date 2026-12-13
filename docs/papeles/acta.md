@@ -30,6 +30,15 @@ Da igual quién firme primero. Si las reglas no piden visto bueno, basta con la 
 
 **Tu papel.** La página solo ofrece el papel que las reglas dan a tu cargo. Si ofrece otro, o si no ofrece ninguno y tu cargo es el que levanta o visa el acta, no firmes y avisa a quien opera la instancia. La instancia rechaza una firma con un papel que no es el de tu cargo, y la verificación da esa firma como fallo.
 
+## Si sustituyes a quien levanta o visa
+
+Tu cargo es el que tenías cuando se abrió el asunto. Si quien levanta o visa el acta no puede hacerlo (por ausencia, enfermedad o vacante), su sustituto según las reglas de la organización puede firmar el acta de un asunto que ya estaba abierto (D50):
+1. Quien da fe registra la sustitución en el órgano: un cambio de composición que te da ese cargo. Lo ven todos los miembros en «Desde tu última visita».
+2. Vuelve a cargar la página del asunto. Si estabas en el asunto cuando se abrió, la página te ofrece el papel de ese cargo, y tu firma cita el registro del órgano en el que lo tienes.
+3. Si la instancia contesta que el registro del órgano ha cambiado, vuelve a cargar la página y firma otra vez.
+
+Quien entró en el órgano después de abrirse el asunto no puede firmar su acta. Quien tenía el cargo al abrirse el asunto puede firmarla igualmente. La página de verificación solo comprueba el cargo de un sustituto con el registro del órgano: sin él, lo avisa.
+
 ## Después
 
 1. Cuando el acta está visada, aparece en «El libro de actas», con su SHA-256. Compáralo con el del acta que descargaste del asunto: tiene que ser el mismo.

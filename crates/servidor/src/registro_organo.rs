@@ -72,13 +72,25 @@ pub fn posicion(registro: &Value) -> Option<Value> {
 /// entrada pasó por el verificador antes de escribirse. `None` si no se puede
 /// leer.
 pub fn composicion_vigente(registro: &Value) -> Option<Value> {
+    let ultima = registro.get("entradas")?.as_array()?.len().checked_sub(1)?;
+    composicion_en(registro, ultima)
+}
+
+/// La composición del órgano en la posición `n` de su registro, como
+/// `composicion_vigente` pero solo hasta esa entrada, incluida: la que cita una
+/// firma del acta de quien sustituye a un cargo (D50). `None` si no se puede
+/// leer o si la posición no existe.
+pub fn composicion_en(registro: &Value, n: usize) -> Option<Value> {
     let entradas = registro.get("entradas")?.as_array()?;
+    if n >= entradas.len() {
+        return None;
+    }
     let mut composicion = entradas
         .first()?
         .pointer("/contenido/acto/composicion")?
         .as_array()?
         .clone();
-    for e in entradas.iter().skip(1) {
+    for e in entradas.iter().take(n + 1).skip(1) {
         let tipo = e.pointer("/cabecera/tipo").and_then(Value::as_str);
         if tipo == Some("composicion") {
             for cambio in e.pointer("/contenido/acto/cambios")?.as_array()? {

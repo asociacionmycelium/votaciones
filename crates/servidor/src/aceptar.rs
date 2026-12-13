@@ -151,6 +151,32 @@ pub async fn aceptar_acto<A: Almacen>(
         ronda_abierta(&entradas_actuales, contenido, fecha)?;
     }
 
+    // D50: una firma del acta que cita el registro del órgano cita su última
+    // posición, en un asunto que lo cita. El verificador comprueba después que
+    // en ella quien firma tiene el cargo de su papel (paso 9).
+    if tipo == "firma_acta"
+        && let Some(cita) = contenido.pointer("/acto/registro_organo").filter(|c| !c.is_null())
+    {
+        let registro = registro_organo::registro(almacen, organo).await?;
+        let ultima = match &registro {
+            Some(r) if actual.as_ref().is_some_and(registro_organo::cita_el_registro) => registro_organo::posicion(r),
+            _ => {
+                return Err(Rechazo::Acto(vec![format!(
+                    "el asunto {organo}/{asunto} no cita el registro del órgano: una firma del acta no puede citarlo"
+                )]));
+            }
+        };
+        let es_la_ultima = ultima
+            .as_ref()
+            .is_some_and(|u| cita.get("n") == u.get("n") && cita.get("cabeza") == u.get("cabeza"));
+        if !es_la_ultima {
+            return Err(Rechazo::Conflicto(format!(
+                "la firma del acta cita una posición del registro del órgano {organo} que no es la última: \
+                 vuelve a leerlo y firma otra vez"
+            )));
+        }
+    }
+
     // El registro del órgano (D15, D33): un asunto solo se abre en un órgano
     // constituido. La apertura lo cita, y se verifica con el asunto_abierto
     // que escribirá la capa. Los actos siguientes de un asunto que lo cita se

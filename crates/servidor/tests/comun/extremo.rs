@@ -2287,3 +2287,96 @@ pub async fn reglas_que_cambian_con_el_asunto_abierto<A: Almacen + Clone + 'stat
     // Terminado, ya no se avisa de él.
     assert_eq!(con_otras_reglas(&q.estado.almacen, &otra).await, Vec::<String>::new());
 }
+
+/// Quien sustituye a un cargo firma el acta de un asunto abierto (D50): con el
+/// acta escrita, un cambio de composición da la Presidencia a M3, que visa
+/// citando la última posición del registro del órgano. Sin citarla, o citando
+/// otra, no entra.
+pub async fn sustitucion_en_el_acta<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    let (codigo, cuerpo) = p.abrir().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(5 * 60);
+    let texto = "Se acuerda comprar seis sillas para la sala de reuniones, por un máximo de 600 euros.";
+    let (codigo, cuerpo) = p.post("propuesta", &json!({ "texto": texto })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(3 * DIA);
+    p.avanzar().await;
+    for (miembro, cuando) in [("M1", 3 * DIA + 2 * HORA), ("M2", 4 * DIA), ("M3", 4 * DIA + 5 * HORA)] {
+        p.a_las(cuando);
+        let (codigo, cuerpo) = p.votar(miembro, "a_favor").await;
+        assert_eq!(codigo, StatusCode::CREATED, "{miembro}: {cuerpo}");
+    }
+    p.a_las(5 * DIA);
+    p.avanzar().await;
+    let (codigo, acta) = p.acta().await;
+    assert_eq!(codigo, StatusCode::OK);
+    p.a_las(5 * DIA + HORA);
+    p.firmar_acta_como("M2", "levanta", &acta).await;
+
+    // La posición antes del cambio, y el cambio: M3 pasa a la Presidencia y M1 a la Tesorería.
+    let (_, info) = p.al_organo("GET", "", None).await;
+    let antes = json!({ "n": info["registro_organo"]["n"], "cabeza": info["registro_organo"]["cabeza"] });
+    p.a_las(5 * DIA + 2 * HORA);
+    let cambio = p
+        .acto_del_registro(
+            "composicion",
+            json!({ "cambios": [
+                { "cambia": "M3", "cargo": "presidencia", "voto": true },
+                { "cambia": "M1", "cargo": "tesoreria", "voto": true },
+            ] }),
+        )
+        .await;
+    let firmas = [p.firma_con("M2", &p.passkey("M2"), &cambio)];
+    let (codigo, r) = p.enviar_al_registro("M2", &cambio, &firmas).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    let (_, info) = p.al_organo("GET", "", None).await;
+    let ultima = json!({ "n": info["registro_organo"]["n"], "cabeza": info["registro_organo"]["cabeza"] });
+    assert_ne!(antes, ultima);
+
+    p.a_las(5 * DIA + 3 * HORA);
+    let visa = |cita: Option<&Value>| {
+        let mut campos = json!({ "sha256_acta": sha256_hex(&acta), "papel": "visa" });
+        if let Some(c) = cita {
+            campos["registro_organo"] = c.clone();
+        }
+        campos
+    };
+    // Sin citar el registro del órgano, M3 no tiene el cargo en el censo: 422.
+    let (codigo, r) = p.acto("firma_acta", "M3", visa(None)).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    assert!(r.to_string().contains("sin el cargo que piden las reglas"), "{r}");
+    // Citando una posición que no es la última: 409.
+    let (codigo, r) = p.acto("firma_acta", "M3", visa(Some(&antes))).await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "{r}");
+    // M2 tampoco tiene la Presidencia en la última posición: 422.
+    let (codigo, r) = p.acto("firma_acta", "M2", visa(Some(&ultima))).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    assert!(r.to_string().contains("no tiene el cargo «presidencia»"), "{r}");
+    // Citando la última, sí.
+    let (codigo, r) = p.acto("firma_acta", "M3", visa(Some(&ultima))).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+
+    p.avanzar().await;
+    let exp = p.exportacion().await;
+    assert!(fases(&exp).contains(&"acta_visada".to_string()), "{:?}", fases(&exp));
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    sin_fallos(&informe);
+    let firma_m3 = exp["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rposition(|e| e["cabecera"]["tipo"] == "firma_acta")
+        .unwrap();
+    tiene(
+        &informe,
+        &format!(
+            "paso 9: en la posición {} del registro del órgano, M3 tiene el cargo con el que firma la entrada {firma_m3} (firma_acta)",
+            ultima["n"]
+        ),
+    );
+    tiene(
+        &informe,
+        "paso 10: el registro del órgano cierra el asunto en su último sello",
+    );
+}

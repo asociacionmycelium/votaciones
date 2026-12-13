@@ -17,6 +17,8 @@ import {
   loQueTeToca,
   papelEnElActa,
   papelesDelActa,
+  papelesDelActaEnElAsunto,
+  citaParaElActa,
   reglasParaElAsunto,
   actoDeAlta,
   actoDeBaja,
@@ -88,13 +90,13 @@ test("arma cada acto de miembro de los ejemplos igual que el script de referenci
   // challenge que firmó la passkey del ejemplo.
   let comprobados = 0;
   const tipos = new Set();
-  for (const ejemplo of ["v1-a1.json", "v2-a1.json"]) {
+  for (const ejemplo of ["v1-a1.json", "v2-a1.json", "v6-a1.json"]) {
     const exp = exportacion(ejemplo);
     exp.entradas.forEach((entrada, n) => {
       const { acto, firma } = entrada.contenido ?? {};
       if (!acto || firma?.metodo !== "webauthn" || !ACTOS_DE_MIEMBRO.includes(acto.tipo)) return;
       const antes = { ...exp, entradas: exp.entradas.slice(0, n) };
-      const eleccion = { opcion: acto.opcion, papel: acto.papel, sha256Acta: acto.sha256_acta };
+      const eleccion = { opcion: acto.opcion, papel: acto.papel, sha256Acta: acto.sha256_acta, registroOrgano: acto.registro_organo };
       const campos = camposDe(antes, nucleo, acto.tipo, eleccion);
       const armado = armarActo(antes, nucleo, acto.tipo, acto.miembro, campos, acto.fecha);
       assert.deepEqual(armado, acto, `${ejemplo}, entrada ${n} (${acto.tipo})`);
@@ -749,6 +751,54 @@ test("el rechazo de una firma del acta con otro cargo se explica (R9, #39)", () 
   assert.match(
     fallo("entrada 11 (firma_acta): nivel 2: M1 firma el acta como quien la visa, y las reglas no piden visto bueno"),
     /no piden visto bueno/,
+  );
+});
+
+test("quien sustituye a un cargo firma el acta citando el registro del órgano (D50)", () => {
+  // V6: con el asunto abierto, M3 pasa a la Presidencia y M1 a la Tesorería.
+  const exp = exportacion("v6-a1.json");
+  const censo = aperturaDe(exp).censo;
+  const organo = JSON.parse(readFileSync(join(ejemplos, "v6-organo.json"), "utf8"));
+  const cambio = organo.entradas.findIndex((e) => e.cabecera.tipo === "composicion");
+  const composicion = censo.map((m) =>
+    m.miembro === "M3" ? { ...m, cargo: "presidencia" } : m.miembro === "M1" ? { ...m, cargo: "tesoreria" } : m,
+  );
+  const posicion = { n: cambio, cabeza: nucleo.hashEntrada(JSON.stringify(organo.entradas[cambio].cabecera)), composicion };
+  // M3 visa con el cargo de hoy; M1, con el del censo; M2 levanta con el del censo.
+  assert.deepEqual(papelesDelActaEnElAsunto("M3", censo, posicion, REGLAS_CON_ACTA), ["visa"]);
+  assert.deepEqual(papelesDelActaEnElAsunto("M1", censo, posicion, REGLAS_CON_ACTA), ["visa"]);
+  assert.deepEqual(papelesDelActaEnElAsunto("M2", censo, posicion, REGLAS_CON_ACTA), ["levanta"]);
+  // Sin el registro del órgano, solo el censo.
+  assert.deepEqual(papelesDelActaEnElAsunto("M3", censo, null, REGLAS_CON_ACTA), []);
+  // Quien no está en el censo no firma, aunque hoy tenga el cargo.
+  const conM9 = { ...posicion, composicion: [...composicion, { miembro: "M9", cargo: "secretaria", voto: true, credenciales: [] }] };
+  assert.deepEqual(papelesDelActaEnElAsunto("M9", censo, conM9, REGLAS_CON_ACTA), []);
+  // Solo cita el registro del órgano quien no tiene el cargo en el censo, y con la posición que tiene la página.
+  const cita = citaParaElActa("visa", "M3", censo, posicion, REGLAS_CON_ACTA);
+  assert.deepEqual(cita, { n: posicion.n, cabeza: posicion.cabeza });
+  assert.deepEqual(cita, exp.entradas.at(-1).contenido.acto.registro_organo);
+  assert.equal(citaParaElActa("visa", "M1", censo, posicion, REGLAS_CON_ACTA), null);
+  assert.equal(citaParaElActa("levanta", "M3", censo, posicion, REGLAS_CON_ACTA), null);
+  // La firma del acta la lleva.
+  const campos = camposDe(exp, nucleo, "firma_acta", { papel: "visa", sha256Acta: "ab".repeat(32), registroOrgano: cita });
+  assert.deepEqual(campos.registro_organo, cita);
+  assert.equal(camposDe(exp, nucleo, "firma_acta", { papel: "levanta", sha256Acta: "ab".repeat(32) }).registro_organo, undefined);
+  // Y los rechazos se explican.
+  assert.match(
+    mensajeDeRechazo(422, {
+      fallos: ["paso 9: en la posición 2 del registro del órgano, M2 no tiene el cargo «presidencia» con el que firma la entrada 11 (firma_acta)"],
+    }),
+    /no tienes el cargo «presidencia»/,
+  );
+  assert.match(
+    mensajeDeRechazo(409, {
+      error: "la firma del acta cita una posición del registro del órgano junta_de_prueba que no es la última: vuelve a leerlo y firma otra vez",
+    }),
+    /ha cambiado desde que cargaste la página/,
+  );
+  assert.match(
+    mensajeDeRechazo(422, { fallos: ["el asunto junta_de_prueba/A-1 no cita el registro del órgano: una firma del acta no puede citarlo"] }),
+    /no cita el registro del órgano/,
   );
 });
 

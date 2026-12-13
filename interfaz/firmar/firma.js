@@ -210,12 +210,14 @@ export function textoDeVersion(exportacion, sha256Texto) {
  * - voto: la ronda y el texto de la última `apertura_votacion`, y la opción;
  * - asistencia y retirada: la última `convocatoria`;
  * - firma_acta: el SHA-256 del acta, que la página calcula del texto que
- *   enseña, y el papel.
+ *   enseña, y el papel. Si quien firma tiene el cargo del papel en el
+ *   registro del órgano y no en el censo, la posición que cita (D50,
+ *   `citaParaElActa`).
  *
  * @param {Json} exportacion
  * @param {Nucleo} nucleo
  * @param {ActoDeMiembro} tipo
- * @param {{ opcion?: string, papel?: string, sha256Acta?: string }} eleccion
+ * @param {{ opcion?: string, papel?: string, sha256Acta?: string, registroOrgano?: { n: number, cabeza: string } | null }} eleccion
  * @returns {Record<string, Json>}
  */
 export function camposDe(exportacion, nucleo, tipo, eleccion) {
@@ -236,7 +238,11 @@ export function camposDe(exportacion, nucleo, tipo, eleccion) {
       if (!ultimaDeTipo(exportacion, "acta")) throw new Error("todavía no hay acta");
       if (eleccion.papel !== "levanta" && eleccion.papel !== "visa") throw new Error("falta el papel: levanta o visa");
       if (!eleccion.sha256Acta) throw new Error("falta el acta");
-      return { sha256_acta: eleccion.sha256Acta, papel: eleccion.papel };
+      return {
+        sha256_acta: eleccion.sha256Acta,
+        papel: eleccion.papel,
+        ...(eleccion.registroOrgano ? { registro_organo: { n: eleccion.registroOrgano.n, cabeza: eleccion.registroOrgano.cabeza } } : {}),
+      };
     }
     case "oposicion":
     case "conflicto":
@@ -1464,6 +1470,59 @@ export function papelesDelActa(cargo, reglas) {
 }
 
 /**
+ * El cargo de un miembro en una lista de miembros (un censo o una composición).
+ *
+ * @param {Json} lista
+ * @param {string} miembro
+ * @returns {string | null}
+ */
+function cargoEn(lista, miembro) {
+  const m = Array.isArray(lista) ? lista.find((x) => x?.miembro === miembro) : undefined;
+  return typeof m?.cargo === "string" ? m.cargo : null;
+}
+
+/**
+ * Los papeles con los que puede firmar el acta de un asunto un miembro de su
+ * censo (R9, D50): los de su cargo en el censo y los de su cargo en el
+ * registro del órgano de hoy, por ejemplo porque sustituye a quien lo tenía.
+ * Quien no está en el censo, ninguno: el asunto no conoce sus passkeys.
+ *
+ * @param {string} miembro
+ * @param {Json} censo el censo de la apertura
+ * @param {{ composicion?: Json } | null | undefined} posicion la del registro del órgano, de `GET /v1/organos/{organo}`
+ * @param {InfoOrgano["reglas"] | undefined} reglas las del asunto
+ * @returns {("levanta" | "visa")[]}
+ */
+export function papelesDelActaEnElAsunto(miembro, censo, posicion, reglas) {
+  if (!Array.isArray(censo) || !censo.some((m) => m?.miembro === miembro)) return [];
+  const delCenso = papelesDelActa(cargoEn(censo, miembro), reglas);
+  const cargoHoy = posicion ? cargoEn(posicion.composicion ?? null, miembro) : null;
+  const delRegistro = cargoHoy ? papelesDelActa(cargoHoy, reglas) : [];
+  return /** @type {("levanta" | "visa")[]} */ (["levanta", "visa"].filter((p) => delCenso.some((q) => q === p) || delRegistro.some((q) => q === p)));
+}
+
+/**
+ * La posición del registro del órgano que cita una firma del acta (D50):
+ * solo si quien firma no tiene el cargo del papel en el censo de la apertura
+ * y sí en el registro del órgano de hoy. La instancia exige su última
+ * posición. `null` si no hace falta citarla.
+ *
+ * @param {"levanta" | "visa"} papel
+ * @param {string} miembro
+ * @param {Json} censo el censo de la apertura
+ * @param {{ n?: Json, cabeza?: Json, composicion?: Json } | null | undefined} posicion
+ * @param {InfoOrgano["reglas"] | undefined} reglas las del asunto
+ * @returns {{ n: number, cabeza: string } | null}
+ */
+export function citaParaElActa(papel, miembro, censo, posicion, reglas) {
+  if (papelesDelActa(cargoEn(censo, miembro), reglas).includes(papel)) return null;
+  if (!posicion || typeof posicion.n !== "number" || typeof posicion.cabeza !== "string") return null;
+  const cargoHoy = cargoEn(posicion.composicion ?? null, miembro);
+  if (!cargoHoy || !papelesDelActa(cargoHoy, reglas).includes(papel)) return null;
+  return { n: posicion.n, cabeza: posicion.cabeza };
+}
+
+/**
  * Los actos que la página ofrece a la vista y los que deja plegados, en
  * «Otros actos». Ninguno desaparece: solo cambia dónde está.
  *
@@ -1972,6 +2031,11 @@ export function mensajeDeRechazo(estado, cuerpo) {
     if (/firma el acta como quien la visa, y las reglas no piden visto bueno/.test(primero)) {
       return "Las reglas de este órgano no piden visto bueno del acta: nadie la firma como quien la visa.";
     }
+    const sustituto = /no tiene el cargo «([^»]+)» con el que firma la entrada \d+ \(firma_acta\)/.exec(primero);
+    if (sustituto) return `En el registro del órgano no tienes el cargo «${sustituto[1]}»: tu firma del acta no entra.`;
+    if (/no cita el registro del órgano: una firma del acta no puede citarlo/.test(primero)) {
+      return "Este asunto no cita el registro del órgano: su acta solo la firma quien tenía el cargo al abrirlo.";
+    }
     if (/no se vota: su calendario no lleva votacion_hasta/.test(primero)) {
       return "Un asunto de este tipo no se vota: la apertura no lleva fecha de votación. Prepárala otra vez desde el formulario.";
     }
@@ -2014,6 +2078,9 @@ export function mensajeDeRechazo(estado, cuerpo) {
   if (estado === 409) {
     if (/ya ha firmado la constitución/.test(error)) return "Ya habías firmado la constitución: no hace falta otra vez.";
     if (/ya está constituido/.test(error)) return "El órgano ya está constituido. Vuelve a cargar la página.";
+    if (/la firma del acta cita una posición del registro del órgano .* que no es la última/.test(error)) {
+      return "El registro del órgano ha cambiado desde que cargaste la página: vuelve a cargarla y firma el acta otra vez.";
+    }
     if (/asuntos terminados que todavía no están cerrados/.test(error)) {
       return "Un asunto del órgano acaba de terminar y la instancia todavía no lo ha cerrado. Espera un par de minutos y envíalo otra vez.";
     }

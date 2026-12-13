@@ -597,29 +597,50 @@ async fn paso_del_acta<A: Almacen, S: Sellador>(
     };
 
     // 6. El acta visada: firmada con cada papel por el cargo que piden las
-    // reglas (R9), en el censo de la apertura.
+    // reglas (R9), en el censo de la apertura o en la posición del registro
+    // del órgano que cita la firma (D50). El verificador ya comprobó la
+    // posición al aceptarla.
     if !leidas.sellado("acta_visada") {
         let sha_acta = acta_e
             .contenido
             .and_then(|c| c.get("sha256_acta"))
             .and_then(Value::as_str);
         let censo = leidas.apertura()?.get("censo").and_then(Value::as_array);
-        let cargo_de = |miembro: &str| {
-            censo?
+        let cargo_en = |lista: Option<&Vec<Value>>, miembro: &str| -> Option<String> {
+            lista?
                 .iter()
                 .find(|m| m.get("miembro").and_then(Value::as_str) == Some(miembro))?
                 .get("cargo")?
                 .as_str()
+                .map(str::to_string)
         };
-        let papeles: BTreeSet<&str> = leidas
+        let firmas: Vec<&Value> = leidas
             .del_tipo("firma_acta")
             .filter_map(|e| e.contenido?.get("acto"))
             .filter(|a| a.get("sha256_acta").and_then(Value::as_str) == sha_acta)
+            .collect();
+        let cita_de = |a: &Value| {
+            a.pointer("/registro_organo/n")
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+        };
+        let registro = if firmas.iter().any(|a| cita_de(a).is_some()) {
+            registro_organo::registro(almacen, organo).await?
+        } else {
+            None
+        };
+        let papeles: BTreeSet<&str> = firmas
+            .iter()
             .filter_map(|a| {
                 let papel = a.get("papel").and_then(Value::as_str)?;
                 let miembro = a.get("miembro").and_then(Value::as_str)?;
                 let pedido = reglas.acta.cargo_del_papel(papel)?;
-                (cargo_de(miembro) == Some(pedido)).then_some(papel)
+                let en_el_registro = || {
+                    let composicion = registro_organo::composicion_en(registro.as_ref()?, cita_de(a)?)?;
+                    cargo_en(composicion.as_array(), miembro)
+                };
+                (cargo_en(censo, miembro).as_deref() == Some(pedido) || en_el_registro().as_deref() == Some(pedido))
+                    .then_some(papel)
             })
             .collect();
         let firmada = papeles.contains("levanta") && (reglas.acta.visa.is_none() || papeles.contains("visa"));

@@ -294,6 +294,12 @@ async fn cambios_de_composicion() {
 }
 
 #[tokio::test]
+async fn sustitucion_en_el_acta() {
+    let dir = Directorio::nuevo();
+    comun::extremo::sustitucion_en_el_acta(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn rotacion_de_la_clave() {
     let dir = Directorio::nuevo();
     comun::extremo::rotacion_de_la_clave(dir.sqlite()).await;

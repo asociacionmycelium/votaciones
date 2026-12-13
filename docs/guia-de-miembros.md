@@ -34,7 +34,7 @@ La página que firma está en la instancia, en una dirección como `https://<ins
 
 ## Levantar o visar el acta
 
-Cuando termina la votación, o la deliberación de un asunto que no se vota, la instancia escribe el acta. Si tu cargo la levanta o la visa, elige «Firmar el acta» y lee el texto. La página marca tu papel, «quien la levanta» o «quien la visa», según tu cargo y las reglas. No ofrece el otro: la instancia no lo acepta.
+Cuando termina la votación, o la deliberación de un asunto que no se vota, la instancia escribe el acta. Si tu cargo la levanta o la visa, elige «Firmar el acta» y lee el texto. La página marca tu papel, «quien la levanta» o «quien la visa», según tu cargo y las reglas. No ofrece el otro: la instancia no lo acepta. Si sustituyes a quien lo tenía y quien da fe ya te ha dado ese cargo en el órgano, la página te ofrece el papel en los asuntos en los que estabas al abrirse (ver la [guía del acta](papeles/acta.md#si-sustituyes-a-quien-levanta-o-visa)).
 
 ## Añadir o sustituir tu passkey
 

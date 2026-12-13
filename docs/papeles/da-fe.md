@@ -29,6 +29,7 @@ Si sale quien da fe, en el mismo cambio alguien tiene que entrar en ese cargo o 
 
 - Un alta o una baja de un miembro del censo de un asunto abierto se copia a ese asunto: desde entonces, su passkey nueva firma en él y la dada de baja ya no.
 - Un cambio de composición no cambia los asuntos ya abiertos: siguen con quien estaba al abrirlos. Vale desde el siguiente asunto. Quien sale sigue votando y firmando en los abiertos en los que estaba.
+- La excepción es el acta (D50). Si quien levanta o visa el acta no puede hacerlo, registra que otro miembro pasa a ese cargo, como dicen las reglas de sustitución de la organización. Con eso, firma el acta de los asuntos abiertos, si estaba en ellos al abrirse. Quien tenía el cargo también puede firmarla. Cuando vuelva, otro cambio lo deja como estaba.
 
 ## Después y si algo no cuadra
 
