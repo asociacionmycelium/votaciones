@@ -1,6 +1,6 @@
 {
   "formato": "votaciones/v1/vectores_manipulacion",
-  "nota": "Cada fichero es la exportación «original» manipulada. Un verificador tiene que rechazarlos todos, y el primer fallo que da tiene que ser «primer_fallo». Los de nivel 1 los detecta la integridad; los de nivel 2, el motor de reglas (el resultado y los plazos), y el script de referencia, que solo hace el nivel 1, no los comprueba. Si «organo» no es null, el caso se verifica con ese registro del órgano (pasos 9 y 10), que está en este mismo directorio; si es null, sin registro del órgano. Si «recibos» no es null, también con esos recibos (paso 11).",
+  "nota": "Cada fichero es la exportación «original» manipulada. Un verificador tiene que rechazarlos todos, y el primer fallo que da tiene que ser «primer_fallo». Los de nivel 1 los detecta la integridad; los de nivel 2, el motor de reglas (el resultado y los plazos), y el script de referencia, que solo hace el nivel 1, no los comprueba. Si «organo» no es null, el caso se verifica con ese registro del órgano (pasos 9 y 10), que está en este mismo directorio; si es null, sin registro del órgano. Si «recibos» no es null, también con esos recibos (paso 11). Si «libro» no es null, con ese libro de actas (D52).",
   "casos": [
     {
       "fichero": "01-voto-cambiado.json",
@@ -9,6 +9,7 @@
       "acta": "v1-a1-acta.txt",
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 7 (voto): el contenido no coincide con su compromiso"
     },
@@ -19,6 +20,7 @@
       "acta": "v1-a1-acta.txt",
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 5 (voto): el challenge no es la huella del acto"
     },
@@ -29,6 +31,7 @@
       "acta": "v1-a1-acta.txt",
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 7 (voto): firma con certificado no válida"
     },
@@ -39,6 +42,7 @@
       "acta": "v1-a1-acta.txt",
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 7: no se encadena con la anterior"
     },
@@ -49,6 +53,7 @@
       "acta": "v1-a1-acta.txt",
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 10 (firma_acta): la cabeza que vio quien firma no es la de una entrada anterior del registro"
     },
@@ -59,6 +64,7 @@
       "acta": "v1-a1-acta.txt",
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 5 (voto): la cabeza que vio quien firma no es la de una entrada anterior del registro"
     },
@@ -69,6 +75,7 @@
       "acta": "v1-a1-acta.txt",
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "las reglas de la exportación no son las de la apertura"
     },
@@ -79,6 +86,7 @@
       "acta": "v1-a1-acta.txt",
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 5 (voto): la cabeza que vio quien firma no es la de una entrada anterior del registro"
     },
@@ -89,6 +97,7 @@
       "acta": null,
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 5 (voto): la cabeza que vio quien firma no es la de una entrada anterior del registro"
     },
@@ -99,6 +108,7 @@
       "acta": "v2-a1-acta.txt",
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 7 (asistencia): credencial que no está en el censo"
     },
@@ -109,6 +119,7 @@
       "acta": null,
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 2,
       "primer_fallo": "cierre 10: nivel 2: según las reglas, el quórum es 2 de 3 y se cumple"
     },
@@ -119,6 +130,7 @@
       "acta": null,
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 2,
       "primer_fallo": "nivel 2: plazos: la ronda 1 se abre antes de la hora convocada"
     },
@@ -129,6 +141,7 @@
       "acta": null,
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 2,
       "primer_fallo": "nivel 2: plazos: las oposiciones en plazo (1) llegan al mínimo (1): no se puede abrir la votación"
     },
@@ -139,6 +152,7 @@
       "acta": "v1-a1-acta.txt",
       "organo": "14-asunto-oculto-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "paso 10: el asunto no está en el registro del órgano"
     },
@@ -149,6 +163,7 @@
       "acta": null,
       "organo": "15-censo-con-credencial-colada-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "paso 9: el censo de la apertura no es la composición del registro del órgano en esa posición"
     },
@@ -159,6 +174,7 @@
       "acta": null,
       "organo": "16-posicion-falsa-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "paso 9: la cabeza que cita la apertura no es la de esa posición del registro del órgano"
     },
@@ -169,6 +185,7 @@
       "acta": "v1-a1-acta.txt",
       "organo": "17-constitucion-sin-una-firma-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "registro del órgano, entrada 0 (constitucion): falta la firma de M3"
     },
@@ -179,6 +196,7 @@
       "acta": "v1-a1-acta.txt",
       "organo": "18-recibo-de-otra-historia-organo.json",
       "recibos": "18-recibo-de-otra-historia-recibos.json",
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "paso 11, recibo 3: la cabeza de la entrada 7 no es la del recibo"
     },
@@ -189,6 +207,7 @@
       "acta": "v2-a1-acta.txt",
       "organo": "19-recibo-alterado-organo.json",
       "recibos": "19-recibo-alterado-recibos.json",
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "paso 11, recibo 1: la firma no vale"
     },
@@ -199,6 +218,7 @@
       "acta": "v3-a1-acta.txt",
       "organo": "20-v3-credencial-colada-sin-alta-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "paso 9: la entrada 4 (credencial) copia un acto que no está en el registro del órgano en la posición que cita"
     },
@@ -209,6 +229,7 @@
       "acta": null,
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 7 (voto): credencial dada de baja"
     },
@@ -219,6 +240,7 @@
       "acta": null,
       "organo": "22-v3-alta-sin-quien-da-fe-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "registro del órgano, entrada 3 (alta_credencial): firma de M3: no tiene el cargo que da fe (secretaria)"
     },
@@ -229,6 +251,7 @@
       "acta": null,
       "organo": "23-v3-baja-ocultada-al-asunto-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "paso 9: al asunto le falta la copia de la entrada 4 (baja_credencial) del registro del órgano"
     },
@@ -239,6 +262,7 @@
       "acta": null,
       "organo": "24-v4-composicion-sin-quien-da-fe-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "registro del órgano, entrada 1 (composicion): firma de M1: no tiene el cargo que da fe (secretaria)"
     },
@@ -249,6 +273,7 @@
       "acta": null,
       "organo": "25-v4-entra-sin-firmar-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "registro del órgano, entrada 1 (composicion): un cambio de composición lleva la firma de cada miembro que entra y la de quien da fe"
     },
@@ -259,6 +284,7 @@
       "acta": null,
       "organo": "26-v4-queda-sin-quien-da-fe-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "registro del órgano, entrada 3 (composicion): después del cambio no queda ningún miembro con el cargo que da fe (secretaria)"
     },
@@ -269,6 +295,7 @@
       "acta": "v4-a1-acta.txt",
       "organo": "27-v4-recibo-con-la-clave-rotada-organo.json",
       "recibos": "27-v4-recibo-con-la-clave-rotada-recibos.json",
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "paso 11, recibo 3: su fecha es posterior a la rotación de su clave"
     },
@@ -279,6 +306,7 @@
       "acta": null,
       "organo": "28-v4-rotacion-sin-quien-da-fe-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "registro del órgano, entrada 6 (clave_instancia): firma de M1: no tiene el cargo que da fe (secretaria)"
     },
@@ -289,6 +317,7 @@
       "acta": "v5-a1-acta.txt",
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 8 (apertura_votacion): el asunto termina sin votación"
     },
@@ -299,6 +328,7 @@
       "acta": null,
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 4 (fin_sin_votacion): el texto no es el de la última versión de la propuesta"
     },
@@ -309,6 +339,7 @@
       "acta": null,
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 2,
       "primer_fallo": "nivel 2: plazos: el tipo de asunto «dar_cuenta» no se vota: no se abre ninguna votación"
     },
@@ -319,6 +350,7 @@
       "acta": null,
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 2,
       "primer_fallo": "nivel 2: plazos: el asunto termina sin votación antes de que acabe la deliberación mínima (P3D)"
     },
@@ -329,6 +361,7 @@
       "acta": "v1-a1-acta.txt",
       "organo": null,
       "recibos": null,
+      "libro": null,
       "nivel": 2,
       "primer_fallo": "entrada 10 (firma_acta): nivel 2: M3 firma el acta como quien la levanta sin el cargo que piden las reglas («secretaria»)"
     },
@@ -339,6 +372,7 @@
       "acta": null,
       "organo": "34-v6-cita-sin-el-cargo-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "paso 9: en la posición 1 del registro del órgano, M3 no tiene el cargo «presidencia» con el que firma la entrada 11 (firma_acta)"
     },
@@ -349,6 +383,7 @@
       "acta": null,
       "organo": "35-v6-cita-otra-cabeza-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "paso 9: la cabeza que cita la entrada 11 (firma_acta) no es la de esa posición del registro del órgano"
     },
@@ -359,6 +394,7 @@
       "acta": null,
       "organo": "36-v6-cita-fuera-del-registro-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "paso 9: la entrada 11 (firma_acta) cita una posición que no está en el registro del órgano"
     },
@@ -369,6 +405,7 @@
       "acta": null,
       "organo": "37-v7-cambio-sin-quien-da-fe-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "registro del órgano, entrada 2 (composicion): firma de M1: no tiene el cargo que da fe (secretaria)"
     },
@@ -379,6 +416,7 @@
       "acta": null,
       "organo": "38-v7-cambio-desde-otro-cargo-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "registro del órgano, entrada 2 (composicion): firma de M2: no tiene el cargo que da fe (tesoreria)"
     },
@@ -389,6 +427,7 @@
       "acta": null,
       "organo": "39-v7-alta-con-el-cargo-anterior-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "registro del órgano, entrada 3 (alta_credencial): firma de M2: no tiene el cargo que da fe (presidencia)"
     },
@@ -399,6 +438,7 @@
       "acta": null,
       "organo": "40-v7-cargo-nuevo-sin-nadie-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "registro del órgano, entrada 2 (composicion): después del cambio no queda ningún miembro con el cargo que da fe (vicepresidencia)"
     },
@@ -409,8 +449,64 @@
       "acta": null,
       "organo": "41-v7-reglas-sin-el-cambio-organo.json",
       "recibos": null,
+      "libro": null,
       "nivel": 1,
       "primer_fallo": "registro del órgano, entrada 1: el cargo que da fe es presidencia, y en las reglas es secretaria"
+    },
+    {
+      "fichero": "42-libro-texto-cambiado.json",
+      "descripcion": "el libro de actas trae el acta con una línea cambiada",
+      "original": "v1-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": "42-libro-texto-cambiado-libro.json",
+      "nivel": 1,
+      "primer_fallo": "libro de actas: el texto del acta no es el de su entrada acta"
+    },
+    {
+      "fichero": "43-libro-acta-rehecha.json",
+      "descripcion": "el libro de actas trae otra acta, con su entrada rehecha y su compromiso también (como haría el administrador)",
+      "original": "v1-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": "43-libro-acta-rehecha-libro.json",
+      "nivel": 1,
+      "primer_fallo": "libro de actas: la entrada 9 no es la de la exportación"
+    },
+    {
+      "fichero": "44-libro-contenido-cambiado.json",
+      "descripcion": "en el libro de actas, una firma del acta dice otro papel",
+      "original": "v1-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": "44-libro-contenido-cambiado-libro.json",
+      "nivel": 1,
+      "primer_fallo": "libro de actas, entrada 10 (firma_acta): el contenido no coincide con su compromiso"
+    },
+    {
+      "fichero": "45-libro-sin-una-firma.json",
+      "descripcion": "al libro de actas le falta una firma del acta",
+      "original": "v1-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": "45-libro-sin-una-firma-libro.json",
+      "nivel": 1,
+      "primer_fallo": "libro de actas: falta la entrada 11 (firma_acta)"
+    },
+    {
+      "fichero": "46-libro-de-otro-asunto.json",
+      "descripcion": "el libro de actas trae el acta de otro asunto",
+      "original": "v1-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": "46-libro-de-otro-asunto-libro.json",
+      "nivel": 1,
+      "primer_fallo": "libro de actas: no tiene el acta del asunto A-1"
     }
   ]
 }

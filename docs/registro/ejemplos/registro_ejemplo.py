@@ -1099,6 +1099,11 @@ def generar(salida: Path) -> None:
         escribir_json(salida / fichero_recibos, recibos)
         print(f"escrito {salida / fichero}, {salida / fichero_acta}, {salida / fichero_organo} "
               f"y {salida / fichero_recibos}")
+        if fichero == "v1-a1.json":
+            # V1 después de borrar lo vencido, y el libro de actas con su acta (D47, D52).
+            escribir_json(salida / LIBRO_V1, libro_de(exportacion, acta))
+            escribir_json(salida / BORRADO_V1, borrar_contenidos(copy.deepcopy(exportacion)))
+            print(f"escrito {salida / BORRADO_V1} y {salida / LIBRO_V1}")
     # El ancla de confianza va aparte de la exportación: quien verifica no la toma
     # de lo que le da el servidor. En producción es la Lista de confianza de la UE.
     confianza = {
@@ -1553,20 +1558,142 @@ def comprobar_rotacion(acto, firmas, organo: str, miembros: dict[str, dict], act
 
 
 def comprobar(ruta: Path, acta: Path | None, organo: Path | None = None, recibos: Path | None = None,
-              silencioso: bool = False) -> list[str]:
+              silencioso: bool = False, libro: Path | None = None) -> list[str]:
     exp = json.loads(ruta.read_text(encoding="utf-8"))
     org = json.loads(organo.read_text(encoding="utf-8")) if organo else None
     rec = json.loads(recibos.read_text(encoding="utf-8")) if recibos else None
-    return comprobar_exportacion(exp, acta.read_bytes() if acta else None, org, rec, silencioso)
+    lib = json.loads(libro.read_text(encoding="utf-8")) if libro else None
+    return comprobar_exportacion(exp, acta.read_bytes() if acta else None, org, rec, silencioso, libro=lib)
 
 
 AVISO_ACTA_BORRADA = "el acta no se puede cotejar: el contenido de su entrada está borrado"
 
+FORMATO_LIBRO = "votaciones/v1/libro"
+BORRADO_V1 = "v1-a1-borrado.json"
+LIBRO_V1 = "v1-libro.json"
+
+
+def libro_de(exp: dict, acta: str) -> dict:
+    """El libro de actas del órgano con el acta visada del asunto (D47), como lo
+    da la instancia (`crates/servidor/src/libro.rs`, `copia` y `con_sellos`): el
+    texto, la entrada `acta` y las firmas de esa acta, con su contenido y su
+    nonce, y los sellos del cierre (o del fin sin votación) y de `acta_visada`."""
+    entradas = exp["entradas"]
+    tipos = [e["cabecera"]["tipo"] for e in entradas]
+    n_acta = max(i for i, t in enumerate(tipos) if t == "acta")
+    sha = entradas[n_acta]["contenido"]["sha256_acta"]
+    firmas = [e for e in entradas[n_acta + 1:]
+              if e["cabecera"]["tipo"] == "firma_acta" and e["contenido"]["acto"]["sha256_acta"] == sha]
+    n_fin = max(i for i, t in enumerate(tipos[:n_acta]) if t in ("cierre", "fin_sin_votacion"))
+    sellos = [s for s in exp["sellos"]
+              if (s["fase"] == "acta_visada" and s["hasta_n"] > n_acta)
+              or (s["fase"] in ("cierre", "fin_sin_votacion") and s["hasta_n"] == n_fin)]
+    visada = [s for s in sellos if s["fase"] == "acta_visada"][-1]
+    detalle = entradas[0]["contenido"]["acto"].get("asunto_detalle") or {}
+    return {
+        "formato": FORMATO_LIBRO,
+        "organo": exp["organo"],
+        "actas": [{
+            "asunto": exp["asunto"],
+            "titulo": detalle.get("titulo"),
+            "tipo_de_asunto": detalle.get("tipo_de_asunto"),
+            "fecha": visada["fecha"],
+            "sha256_acta": sha,
+            "acta": acta,
+            "entradas": copy.deepcopy([entradas[n_acta], *firmas]),
+            "sellos": copy.deepcopy(sellos),
+        }],
+    }
+
+
+def borrar_contenidos(exp: dict) -> dict:
+    """El asunto después de borrar lo vencido (D39): todo el contenido, menos la
+    apertura, que no se borra nunca. Las cabeceras y los sellos se quedan."""
+    for e in exp["entradas"][1:]:
+        e["contenido"] = None
+        e["nonce"] = None
+    return exp
+
+
+def aplicar_libro(exp: dict, libro, acta: bytes | None, falla, ok) -> bytes | None:
+    """El libro de actas (D52), antes del paso 1: coteja la copia del acta del
+    asunto con las cabeceras de la exportación y, si cuadra, devuelve a la
+    exportación el contenido borrado de sus entradas. Devuelve el texto del acta
+    del libro si se puede usar en el paso 7."""
+    if not isinstance(libro, dict) or libro.get("formato") != FORMATO_LIBRO:
+        falla("libro de actas: formato desconocido")
+        return None
+    if libro.get("organo") != exp["organo"]:
+        falla("libro de actas: es de otro órgano")
+        return None
+    actas = libro.get("actas")
+    copia = next((c for c in actas if isinstance(c, dict) and c.get("asunto") == exp["asunto"]), None) \
+        if isinstance(actas, list) else None
+    if copia is None:
+        falla(f"libro de actas: no tiene el acta del asunto {exp['asunto']}")
+        return None
+    entradas = exp["entradas"]
+    propios: list[str] = []
+
+    def mal(m):
+        propios.append(m)
+        falla(m)
+
+    validas: dict[int, dict] = {}
+    presentes: set[int] = set()
+    for e in copia.get("entradas") if isinstance(copia.get("entradas"), list) else []:
+        c = e.get("cabecera") if isinstance(e, dict) else None
+        n = c.get("n") if isinstance(c, dict) else None
+        if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n < len(entradas) \
+                or entradas[n]["cabecera"] != c:
+            mal(f"libro de actas: la entrada {n if isinstance(n, int) else '?'} no es la de la exportación")
+            continue
+        presentes.add(n)
+        contenido, nonce = e.get("contenido"), e.get("nonce")
+        try:
+            bien = contenido is not None and isinstance(nonce, str) \
+                and compromiso_contenido(bytes.fromhex(nonce), contenido) == c["contenido"]
+        except ValueError:
+            bien = False
+        if not bien:
+            mal(f"libro de actas, entrada {n} ({c['tipo']}): el contenido no coincide con su compromiso")
+            continue
+        validas[n] = e
+    tipos = [e["cabecera"]["tipo"] for e in entradas]
+    actas_n = [i for i, t in enumerate(tipos) if t == "acta"]
+    visadas = [s for s in exp["sellos"] if s.get("fase") == "acta_visada"]
+    if not actas_n or not visadas or visadas[-1]["hasta_n"] <= actas_n[-1]:
+        mal("libro de actas: el asunto no tiene el acta visada")
+        return None
+    n_acta, hasta = actas_n[-1], min(visadas[-1]["hasta_n"], len(entradas) - 1)
+    hace_falta = [n_acta] + [j for j in range(n_acta + 1, hasta + 1) if tipos[j] == "firma_acta"]
+    for j in hace_falta:
+        if j not in presentes:
+            mal(f"libro de actas: falta la entrada {j} ({tipos[j]})")
+    texto = copia.get("acta")
+    usable = None
+    if n_acta in validas:
+        sha = sha256_hex(texto.encode("utf-8")) if isinstance(texto, str) else None
+        if sha is None or sha != copia.get("sha256_acta") or sha != validas[n_acta]["contenido"]["sha256_acta"]:
+            mal("libro de actas: el texto del acta no es el de su entrada acta")
+        else:
+            usable = texto.encode("utf-8")
+            if acta is not None and acta != usable:
+                mal("libro de actas: el texto no es el del acta dada")
+    for n, e in validas.items():
+        if entradas[n]["contenido"] is None:
+            entradas[n]["contenido"] = copy.deepcopy(e["contenido"])
+            entradas[n]["nonce"] = e["nonce"]
+    if not propios:
+        ok(f"libro de actas: el acta de {exp['asunto']} y sus {len(hace_falta) - 1} firmas coinciden con la exportación")
+    return usable
+
 
 def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = None,
                           recibos: dict | None = None, silencioso: bool = False,
-                          avisos: list[str] | None = None) -> list[str]:
-    """Devuelve los fallos. Si se da `avisos`, deja en ella los avisos."""
+                          avisos: list[str] | None = None, libro: dict | None = None) -> list[str]:
+    """Devuelve los fallos. Si se da `avisos`, deja en ella los avisos. Si se da
+    `libro`, el libro de actas del órgano (D52)."""
     fallos: list[str] = []
     avisos = [] if avisos is None else avisos
     ok = (lambda m: None) if silencioso else (lambda m: print(f"  ok  {m}"))
@@ -1579,6 +1706,13 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
     if exp.get("formato") != "votaciones/v1/exportacion":
         falla("formato de exportación desconocido")
         return fallos
+    # El libro de actas (D52): devuelve el contenido borrado del acta y sus
+    # firmas, y da el texto del acta si no se da aparte.
+    if libro is not None:
+        exp = copy.deepcopy(exp)
+        texto_libro = aplicar_libro(exp, libro, acta, falla, ok)
+        if acta is None:
+            acta = texto_libro
     entradas = exp["entradas"]
     ac_pem = ac_de_prueba()[0].public_bytes(serialization.Encoding.PEM)
 
@@ -1846,6 +1980,26 @@ def acta_borrada_solo_avisa() -> bool:
     fallos = comprobar_exportacion(exp, (AQUI / fichero_acta).read_bytes(), silencioso=True, avisos=avisos)
     bien = not fallos and AVISO_ACTA_BORRADA in avisos
     print(f"{fichero} con el contenido del acta borrado: {'avisa y no falla' if bien else f'MAL: {fallos}'}")
+    return bien
+
+
+def libro_coteja_el_acta_borrada() -> bool:
+    """V1 con el contenido borrado y el libro de actas del órgano (D52): con el
+    libro, el acta se coteja sin avisar; sin él, se avisa. El de Rust da lo
+    mismo (crates/registro/tests/vectores.rs)."""
+    _, _, _, fichero_organo, fichero_recibos = VARIANTES["v1"]
+    exp = json.loads((AQUI / BORRADO_V1).read_text(encoding="utf-8"))
+    libro = json.loads((AQUI / LIBRO_V1).read_text(encoding="utf-8"))
+    organo = json.loads((AQUI / fichero_organo).read_text(encoding="utf-8"))
+    recibos = json.loads((AQUI / fichero_recibos).read_text(encoding="utf-8"))
+    avisos: list[str] = []
+    fallos = comprobar_exportacion(exp, None, organo, recibos, silencioso=True, avisos=avisos, libro=libro)
+    sin_libro: list[str] = []
+    fallos_sin_libro = comprobar_exportacion(exp, (AQUI / VARIANTES["v1"][2]).read_bytes(), organo, recibos,
+                                             silencioso=True, avisos=sin_libro)
+    bien = (not fallos and AVISO_ACTA_BORRADA not in avisos
+            and not fallos_sin_libro and AVISO_ACTA_BORRADA in sin_libro)
+    print(f"{BORRADO_V1} con {LIBRO_V1}: {'coteja el acta' if bien else f'MAL: {fallos or fallos_sin_libro}'}")
     return bien
 
 
@@ -2638,6 +2792,48 @@ def manipular(salida: Path | None = None) -> int:
     def _(exp):
         return v7_con(exp, cambio_antes_de_abrir=True)
 
+    # El libro de actas (D52): el asunto con el contenido borrado y una copia del
+    # libro manipulada. Sin acta aparte: el texto sale del libro.
+    def con_libro(exp, cambiar):
+        libro = libro_de(exp, actas["v1"].decode("utf-8"))
+        cambiar(libro["actas"][0])
+        borrar_contenidos(exp)
+        return {"sin_acta": True, "libro": libro}
+
+    @caso("libro-texto-cambiado", "el libro de actas trae el acta con una línea cambiada")
+    def _(exp):
+        def cambiar(copia):
+            copia["acta"] = copia["acta"].replace("Resultado", "Resultado (corregido)", 1)
+        return con_libro(exp, cambiar)
+
+    @caso("libro-acta-rehecha", "el libro de actas trae otra acta, con su entrada rehecha y su compromiso "
+          "también (como haría el administrador)")
+    def _(exp):
+        def cambiar(copia):
+            copia["acta"] = copia["acta"].replace("Resultado", "Resultado (corregido)", 1)
+            copia["sha256_acta"] = sha256_hex(copia["acta"].encode("utf-8"))
+            e = copia["entradas"][0]
+            e["contenido"]["sha256_acta"] = copia["sha256_acta"]
+            e["cabecera"]["contenido"] = compromiso_contenido(bytes.fromhex(e["nonce"]), e["contenido"])
+        return con_libro(exp, cambiar)
+
+    @caso("libro-contenido-cambiado", "en el libro de actas, una firma del acta dice otro papel")
+    def _(exp):
+        def cambiar(copia):
+            acto = copia["entradas"][1]["contenido"]["acto"]
+            acto["papel"] = "visa" if acto["papel"] == "levanta" else "levanta"
+        return con_libro(exp, cambiar)
+
+    @caso("libro-sin-una-firma", "al libro de actas le falta una firma del acta")
+    def _(exp):
+        return con_libro(exp, lambda copia: copia["entradas"].pop())
+
+    @caso("libro-de-otro-asunto", "el libro de actas trae el acta de otro asunto")
+    def _(exp):
+        def cambiar(copia):
+            copia["asunto"] = "A-2"
+        return con_libro(exp, cambiar)
+
     errores = 0
     print("Comprobación de los originales:")
     for v, exp in originales.items():
@@ -2656,7 +2852,9 @@ def manipular(salida: Path | None = None) -> int:
         nivel = meta.get("nivel", 1)
         organo = meta.get("organo")
         rec = meta.get("recibos")
-        fallos = comprobar_exportacion(exp, None if sin_acta else actas[original], organo, rec, silencioso=True)
+        libro = meta.get("libro")
+        fallos = comprobar_exportacion(exp, None if sin_acta else actas[original], organo, rec, silencioso=True,
+                                       libro=libro)
         if nivel == 1:
             # El primer fallo, sin el detalle de openssl: otra implementación tiene que dar el mismo.
             primero = re.sub(r"^(.*firma con certificado no válida): .*$", r"\1", fallos[0]) if fallos else None
@@ -2683,9 +2881,14 @@ def manipular(salida: Path | None = None) -> int:
             if rec is not None:
                 fichero_recibos = f"{k:02d}-{clave}-recibos.json"
                 escribir_json(salida / fichero_recibos, rec)
+            fichero_libro = None
+            if libro is not None:
+                fichero_libro = f"{k:02d}-{clave}-libro.json"
+                escribir_json(salida / fichero_libro, libro)
             indice.append({"fichero": fichero, "descripcion": nombre, "original": VARIANTES[original][1],
                            "acta": None if sin_acta else VARIANTES[original][2], "organo": fichero_organo,
-                           "recibos": fichero_recibos, "nivel": nivel, "primer_fallo": primero})
+                           "recibos": fichero_recibos, "libro": fichero_libro, "nivel": nivel,
+                           "primer_fallo": primero})
     if salida is not None:
         escribir_json(salida / "indice.json", {
             "formato": "votaciones/v1/vectores_manipulacion",
@@ -2694,7 +2897,8 @@ def manipular(salida: Path | None = None) -> int:
                     "integridad; los de nivel 2, el motor de reglas (el resultado y los plazos), y el script de "
                     "referencia, que solo hace el nivel 1, no los comprueba. Si «organo» no es null, el caso se "
                     "verifica con ese registro del órgano (pasos 9 y 10), que está en este mismo directorio; si "
-                    "es null, sin registro del órgano. Si «recibos» no es null, también con esos recibos (paso 11).",
+                    "es null, sin registro del órgano. Si «recibos» no es null, también con esos recibos (paso 11). "
+                    "Si «libro» no es null, con ese libro de actas (D52).",
             "casos": indice,
         })
         print(f"escritos {len(indice)} casos en {salida}")
@@ -2712,6 +2916,7 @@ def main() -> int:
     c.add_argument("--acta", type=Path, default=None)
     c.add_argument("--organo", type=Path, default=None)
     c.add_argument("--recibos", type=Path, default=None)
+    c.add_argument("--libro", type=Path, default=None)
     m = sub.add_parser("manipular")
     m.add_argument("--salida", type=Path, default=None)
     a = p.parse_args()
@@ -2720,7 +2925,7 @@ def main() -> int:
         return 0
     if a.orden == "comprobar":
         if a.exportacion is not None:
-            return 1 if comprobar(a.exportacion, a.acta, a.organo, a.recibos) else 0
+            return 1 if comprobar(a.exportacion, a.acta, a.organo, a.recibos, libro=a.libro) else 0
         # Sin exportación: los ejemplos, cada uno con su acta, su registro del órgano y sus recibos.
         mal = False
         for _, fichero, fichero_acta, fichero_organo, fichero_recibos in VARIANTES.values():
@@ -2728,6 +2933,7 @@ def main() -> int:
             mal |= bool(comprobar(AQUI / fichero, AQUI / fichero_acta, AQUI / fichero_organo,
                                   AQUI / fichero_recibos))
         mal |= not acta_borrada_solo_avisa()
+        mal |= not libro_coteja_el_acta_borrada()
         return 1 if mal else 0
     return manipular(a.salida)
 
