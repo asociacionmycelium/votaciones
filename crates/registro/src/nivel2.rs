@@ -5,7 +5,9 @@
 //! con firma válida y los votos que cuenta cada cierre), el motor comprueba:
 //! - los plazos del procedimiento escrito y de cada sesión;
 //! - el quórum, la mayoría y el resultado de cada cierre. En sesión, con quienes
-//!   firmaron su asistencia y las delegaciones.
+//!   firmaron su asistencia y las delegaciones;
+//! - que quien firma el acta tiene el cargo que piden las reglas para su papel
+//!   (R9), en el censo de la apertura.
 //!
 //! Las fechas son las de las cabeceras del registro.
 
@@ -78,6 +80,14 @@ pub(crate) struct CierreLeido<'a> {
     pub fechas_votos: BTreeMap<String, String>,
 }
 
+/// Una firma del acta válida (R9): número de entrada, quién y con qué papel.
+pub(crate) struct FirmaDelActa {
+    pub i: usize,
+    pub miembro: String,
+    /// `levanta` o `visa`, tal como lo dice el acto.
+    pub papel: String,
+}
+
 /// Lo que pasó en el asunto, según el nivel 1.
 pub(crate) struct Hechos<'a> {
     /// El acto de apertura.
@@ -94,6 +104,8 @@ pub(crate) struct Hechos<'a> {
     pub cierres: Vec<CierreLeido<'a>>,
     /// Los fines sin votación de un asunto que no se vota (D46).
     pub fines_sin_votacion: Vec<AperturaLeida<'a>>,
+    /// Las firmas del acta (R9).
+    pub firmas_acta: Vec<FirmaDelActa>,
 }
 
 impl<'a> Hechos<'a> {
@@ -111,6 +123,7 @@ impl<'a> Hechos<'a> {
             votaciones: Vec::new(),
             cierres: Vec::new(),
             fines_sin_votacion: Vec::new(),
+            firmas_acta: Vec::new(),
         }
     }
 
@@ -120,7 +133,8 @@ impl<'a> Hechos<'a> {
             && self.fines.is_empty()
             && self.fines_sin_votacion.is_empty()
             && self.convocatorias.is_empty()
-            && self.oposiciones.is_empty())
+            && self.oposiciones.is_empty()
+            && self.firmas_acta.is_empty())
     }
 }
 
@@ -605,6 +619,36 @@ pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'
                 "cierre {i}: nivel 2: según las reglas, {}",
                 distinto.join("; ")
             ));
+        }
+    }
+
+    // Quien firma el acta tiene el cargo que piden las reglas para su papel
+    // (R9), en el censo de la apertura.
+    for f in &h.firmas_acta {
+        let m = &f.miembro;
+        let fallo = match reglas.acta.cargo_del_papel(&f.papel) {
+            None if f.papel == "visa" => Some(format!(
+                "{m} firma el acta como quien la visa, y las reglas no piden visto bueno"
+            )),
+            None => Some(format!("el papel «{}» del acta no existe", f.papel)),
+            Some(pedido) => {
+                let cargo = censo.iter().find(|x| &x.miembro == m).and_then(|x| x.cargo.as_deref());
+                (cargo != Some(pedido)).then(|| {
+                    format!(
+                        "{m} firma el acta como quien la {} sin el cargo que piden las reglas («{pedido}»)",
+                        f.papel
+                    )
+                })
+            }
+        };
+        match fallo {
+            Some(texto) => inf
+                .fallos
+                .push(format!("entrada {} (firma_acta): nivel 2: {texto}", f.i)),
+            None => inf.ok.push(format!(
+                "entrada {} (firma_acta): nivel 2: {m} tiene el cargo que piden las reglas para su papel",
+                f.i
+            )),
         }
     }
 }
@@ -1196,6 +1240,77 @@ mod tests {
         assert_eq!(
             inf.fallos,
             ["nivel 2: el asunto termina sin votación en sesión sin convocatoria"]
+        );
+    }
+
+    /// V1 con su cierre en la entrada 8 y estas firmas del acta, desde la 10.
+    fn acta_firmada(yaml: &str, firmas: &[(&str, &str)]) -> Informe {
+        let a = apertura("procedimiento_escrito");
+        let rondas = [ronda_escrita(1, "2026-03-05T09:00:00Z", "2026-03-07T09:00:00Z")];
+        let c = cierre(3, 3, true, true, "adoptado");
+        let mut h = escrito_v1(&a, &rondas, vec![leido(8, 1, &c, V1)]);
+        h.firmas_acta = firmas
+            .iter()
+            .enumerate()
+            .map(|(k, (miembro, papel))| FirmaDelActa {
+                i: 10 + k,
+                miembro: (*miembro).into(),
+                papel: (*papel).into(),
+            })
+            .collect();
+        informe(yaml, &h)
+    }
+
+    #[test]
+    fn el_acta_la_firman_los_cargos_de_las_reglas() {
+        let inf = acta_firmada(JUNTA_A, &[("M2", "levanta"), ("M1", "visa")]);
+        assert!(inf.fallos.is_empty(), "{:?}", inf.fallos);
+        assert!(inf.ok.contains(
+            &"entrada 10 (firma_acta): nivel 2: M2 tiene el cargo que piden las reglas para su papel".to_string()
+        ));
+    }
+
+    #[test]
+    fn otro_cargo_no_levanta_el_acta() {
+        let inf = acta_firmada(JUNTA_A, &[("M3", "levanta"), ("M1", "visa")]);
+        assert_eq!(
+            inf.fallos,
+            [
+                "entrada 10 (firma_acta): nivel 2: M3 firma el acta como quien la levanta sin el cargo que piden las reglas («secretaria»)"
+            ]
+        );
+    }
+
+    #[test]
+    fn quien_levanta_no_visa() {
+        let inf = acta_firmada(JUNTA_A, &[("M2", "levanta"), ("M2", "visa")]);
+        assert_eq!(
+            inf.fallos,
+            [
+                "entrada 11 (firma_acta): nivel 2: M2 firma el acta como quien la visa sin el cargo que piden las reglas («presidencia»)"
+            ]
+        );
+    }
+
+    #[test]
+    fn sin_visto_bueno_en_las_reglas_nadie_visa() {
+        let sin_visa = JUNTA_A.replace("  visa: { cargo: presidencia }\n", "");
+        assert_ne!(sin_visa, JUNTA_A);
+        let inf = acta_firmada(&sin_visa, &[("M2", "levanta"), ("M1", "visa")]);
+        assert_eq!(
+            inf.fallos,
+            [
+                "entrada 11 (firma_acta): nivel 2: M1 firma el acta como quien la visa, y las reglas no piden visto bueno"
+            ]
+        );
+    }
+
+    #[test]
+    fn un_papel_que_no_existe() {
+        let inf = acta_firmada(JUNTA_A, &[("M2", "redacta")]);
+        assert_eq!(
+            inf.fallos,
+            ["entrada 10 (firma_acta): nivel 2: el papel «redacta» del acta no existe"]
         );
     }
 }

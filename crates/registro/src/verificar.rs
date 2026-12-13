@@ -19,7 +19,8 @@ use crate::credenciales::{self, Contexto, Estado};
 use crate::firmas::{ALGORITMOS_EN_CUESTION, Confianza, Fallo, Instancia, verificar_firma_de_miembro};
 use crate::formato::{ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, de_hex, hash_entrada, hex, sha256_hex};
 use crate::nivel2::{
-    self, ActoDeSesion, AperturaLeida, CierreLeido, ConvocatoriaDelRegistro, Fechado, FinLeido, Hechos, NoCalculado,
+    self, ActoDeSesion, AperturaLeida, CierreLeido, ConvocatoriaDelRegistro, Fechado, FinLeido, FirmaDelActa, Hechos,
+    NoCalculado,
 };
 use crate::{organo, ots};
 use votaciones_reglas::Reglas;
@@ -577,6 +578,15 @@ fn verificar_en(
                     "asistencia" => hechos.asistencias.push(de_sesion()?),
                     "retirada" => hechos.retiradas.push(de_sesion()?),
                     "delegacion" => hechos.delegaciones.push(de_sesion()?),
+                    "firma_acta" => hechos.firmas_acta.push(FirmaDelActa {
+                        i,
+                        miembro,
+                        papel: acto
+                            .get("papel")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                    }),
                     _ => {}
                 }
             }

@@ -515,6 +515,19 @@ pub struct Acta {
     pub lectores: Vec<String>,
 }
 
+impl Acta {
+    /// El cargo que firma el acta con un papel (R9): `levanta` o `visa`.
+    /// `None` si el papel no existe o si las reglas no piden visto bueno.
+    #[must_use]
+    pub fn cargo_del_papel(&self, papel: &str) -> Option<&str> {
+        match papel {
+            "levanta" => Some(self.levanta.cargo.as_str()),
+            "visa" => self.visa.as_ref().map(|v| v.cargo.as_str()),
+            _ => None,
+        }
+    }
+}
+
 /// R10.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]

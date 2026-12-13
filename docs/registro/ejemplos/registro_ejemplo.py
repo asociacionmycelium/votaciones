@@ -615,14 +615,15 @@ class Asunto:
             "version": version, "texto": texto, "sha256_texto": sha256_hex(texto.encode()),
             "origen": {"herramienta": "loomio", "recurso": "polls/7", "leido": cuando}})
 
-    def cerrar_con_acta(self, cierre: dict, cuando: str, plantilla: str, **datos_acta) -> str:
+    def cerrar_con_acta(self, cierre: dict, cuando: str, plantilla: str,
+                        firmas_acta: tuple = (("M2", "levanta", 2), ("M1", "visa", 3)), **datos_acta) -> str:
         """El cierre, el acta y sus dos firmas: la levanta M2 y la visa M1. Devuelve el acta."""
         self.anadir("cierre", cuando, cierre)
         sello_cierre = self.sellar("cierre", desplazar(cuando, minutos=1))
         acta = plantilla.format(cabeza=sello_cierre["cabeza"], compromiso=sello_cierre["compromiso"], **datos_acta)
         sha_acta = sha256_hex(acta.encode())
         self.anadir("acta", desplazar(cuando, horas=1), {"sha256_acta": sha_acta, "cierre_cabeza": sello_cierre["cabeza"]})
-        for m, papel, horas in (("M2", "levanta", 2), ("M1", "visa", 3)):
+        for m, papel, horas in firmas_acta:
             self.acto("firma_acta", desplazar(cuando, horas=horas),
                       {"sha256_acta": sha_acta, "papel": papel, "miembro": m})
         self.sellar("acta_visada", desplazar(cuando, horas=3, minutos=1))
@@ -676,10 +677,12 @@ def constituido(mat: Material, prefijo: str = "") -> Organo:
 
 
 def variante_v1(mat: Material, censo: list[dict] | None = None,
-                registro_organo: dict | None = None, tipo_de_asunto: str = "acuerdo") -> tuple[dict, str, dict, dict]:
+                registro_organo: dict | None = None, tipo_de_asunto: str = "acuerdo",
+                firmas_acta: tuple | None = None) -> tuple[dict, str, dict, dict]:
     """V1: sin oposición, por escrito; el acuerdo se adopta.
 
-    `censo`, `registro_organo` y `tipo_de_asunto` cambian lo que cita la apertura, para las manipulaciones.
+    `censo`, `registro_organo` y `tipo_de_asunto` cambian lo que cita la apertura, y `firmas_acta` quién firma el
+    acta y con qué papel, para las manipulaciones.
     """
     o = constituido(mat)
     a = Asunto(mat)
@@ -719,7 +722,8 @@ def variante_v1(mat: Material, censo: list[dict] | None = None,
         "recuento": {"a_favor": 2, "en_contra": 1, "abstencion": 0},
         "quorum": {"base": 3, "asistentes": 3, "cumple": True},
         "mayoria": {"cumple": True},
-        "resultado": "adoptado"}, fecha(5), ACTA_PLANTILLA, ultimo_voto=fecha(4, horas=5))
+        "resultado": "adoptado"}, fecha(5), ACTA_PLANTILLA, ultimo_voto=fecha(4, horas=5),
+        **({} if firmas_acta is None else {"firmas_acta": firmas_acta}))
     o.asunto_cerrado("A-1", a.sellos[-1]["cabeza"], desplazar(a.sellos[-1]["fecha"], minutos=1))
     return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
 
@@ -2310,6 +2314,16 @@ def manipular(salida: Path | None = None) -> int:
         return {"sin_acta": True, "nivel": 2,
                 "primer_fallo": "nivel 2: plazos: el asunto termina sin votación antes de que acabe "
                                 "la deliberación mínima (P3D)"}
+
+    @caso("acta-levantada-por-otro-cargo", "M3, que tiene la tesorería, levanta el acta en lugar de quien tiene la "
+          "secretaría, que es el cargo que piden las reglas (R9)")
+    def _(exp):
+        nuevo, _, _, _ = variante_v1(mat(), firmas_acta=(("M3", "levanta", 2), ("M1", "visa", 3)))
+        exp.clear()
+        exp.update(nuevo)
+        n = idx(exp, "firma_acta", 0)
+        return {"nivel": 2, "primer_fallo": f"entrada {n} (firma_acta): nivel 2: M3 firma el acta como quien la "
+                                            "levanta sin el cargo que piden las reglas («secretaria»)"}
 
     errores = 0
     print("Comprobación de los originales:")

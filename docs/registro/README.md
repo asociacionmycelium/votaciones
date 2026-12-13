@@ -469,6 +469,7 @@ Los dos verificadores hacen el registro del órgano entero: la constitución con
     - en sesión, la forma, quien convoca, la antelación, la segunda convocatoria, y que nadie firma su asistencia ni se abre una votación antes de la hora convocada.
 
     Las fechas son las de las cabeceras. Las pone el servidor, y las acotan los sellos y los recibos ([modelo de amenazas](../modelo-de-amenazas.md), A13).
+16. Quien firma el acta tiene el cargo que piden las reglas para su papel (R9): con `levanta`, el de `acta.levanta`; con `visa`, el de `acta.visa`. El cargo es el que tiene en el censo de la apertura, aunque haya salido del órgano después (D42). Si las reglas no piden visto bueno, una firma con `visa` es un fallo.
 
 **Lo que la verificación no prueba** está en el [modelo de amenazas](../modelo-de-amenazas.md), con lo que lo mitiga. Lo principal: con una passkey, el navegador no enseña el acto que se firma, lo enseña la interfaz de la capa (A7); y lo que la capa no leyó de la deliberación no queda probado (H2).
 
@@ -486,7 +487,7 @@ Hay cinco exportaciones del asunto A-1, una por variante, cada una con su regist
 ```bash
 pip install cryptography==50.0.2 dilithium-py==1.5.1   # y el programa openssl
 python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los cinco ejemplos con su registro del órgano y sus recibos, y V1 con el acta borrada (avisa, #28)
-python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 32 manipulaciones; todas se detectan
+python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 33 manipulaciones; todas se detectan
 python3 docs/registro/ejemplos/registro_ejemplo.py generar     # los regenera, igual byte a byte
 ```
 
@@ -533,7 +534,7 @@ cargo run -p votaciones-verificador -- docs/registro/ejemplos/v1-a1.json \
   --organo docs/registro/ejemplos/v1-organo.json --recibos docs/registro/ejemplos/v1-a1-recibos.json
 ```
 
-Además de lo que hace el script, valida las reglas de la apertura contra el esquema y con la comprobación semántica del motor de reglas (paso 3), y avisa de las firmas con un algoritmo en cuestión (D21). También hace el nivel 2 (pasos 12 a 15), después del nivel 1, para que el primer fallo de cada manipulación sea el mismo en las dos implementaciones.
+Además de lo que hace el script, valida las reglas de la apertura contra el esquema y con la comprobación semántica del motor de reglas (paso 3), y avisa de las firmas con un algoritmo en cuestión (D21). También hace el nivel 2 (pasos 12 a 16), después del nivel 1, para que el primer fallo de cada manipulación sea el mismo en las dos implementaciones.
 
 **El mismo verificador en WebAssembly** (`crates/wasm`), para el navegador: una página de verificación sin conexión y la interfaz (A7). Exporta dos funciones:
 - `verificar(exportacion, acta?, confianza?, organo?, recibos?)`, que da el mismo informe que el programa. La página de verificación sin conexión los pide todos; la página que firma verifica cada acto con el registro del órgano y su recibo;
@@ -546,7 +547,7 @@ node --test crates/wasm/tests/node.mjs
 ```
 
 La prueba de Node carga el mismo pegamento que el navegador (`wasm-bindgen --target web`). Comprueba tres cosas:
-- los cinco ejemplos, sin y con su registro del órgano y sus recibos, y las 32 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
+- los cinco ejemplos, sin y con su registro del órgano y sus recibos, y las 33 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
 - la huella de cada acto firmado con passkey es el `challenge` que escribió el script de Python;
 - una entrada que no vale da un error de JavaScript, no un pánico.
 
@@ -563,7 +564,7 @@ La aleatoriedad que piden las dependencias del esquema la da `crypto.getRandomVa
 - El script no tiene un lector de YAML. El cargo que da fe lo saca de las reglas con una expresión que solo entiende la forma `da_fe: { cargo: … }`; el verificador en Rust las lee con el motor de reglas.
 - La clave de la instancia sale de una semilla publicada, y los recibos se firman sin aleatoriedad (rnd = 0 en FIPS 204) para que salgan igual byte a byte. En producción, la instancia firma con aleatoriedad (D32).
 - No usa la retirada ni la delegación: la Junta del escenario no admite la delegación. Las prueban los tests del verificador y los casos del motor.
-- El script no valida el YAML contra el esquema (paso 3); el verificador en Rust sí. Ninguno de los dos comprueba que quien levanta y quien visa el acta tengan el cargo que piden las reglas (R9). El script no lee las pruebas de sello (paso 8); el verificador en Rust las comprueba sin conexión, sin la cabecera del bloque. El script no tiene nivel 2; para él están los casos de [`casos/resultado.json`](../modelo-de-reglas/casos/resultado.json) y [`casos/plazos.json`](../modelo-de-reglas/casos/plazos.json).
+- El script no valida el YAML contra el esquema (paso 3); el verificador en Rust sí. Que quien levanta y quien visa el acta tengan el cargo que piden las reglas (R9) es del nivel 2, así que solo lo comprueba el verificador en Rust. El script no lee las pruebas de sello (paso 8); el verificador en Rust las comprueba sin conexión, sin la cabecera del bloque. El script no tiene nivel 2; para él están los casos de [`casos/resultado.json`](../modelo-de-reglas/casos/resultado.json) y [`casos/plazos.json`](../modelo-de-reglas/casos/plazos.json).
 
 Son los **vectores de test** de cualquier implementación: tiene que verificar los cinco ejemplos y detectar las mismas manipulaciones.
 
