@@ -18,7 +18,7 @@ Tu papel no sigue los momentos de un asunto: te toca cuando cambia quién firma 
 
 Si sale quien da fe, en el mismo cambio alguien tiene que entrar en ese cargo o pasar a él: el órgano no puede quedar sin nadie que dé fe. Quien sale puede firmar el cambio para entregar el puesto.
 
-Si la organización cambia en sus reglas **qué cargo** da fe, por ejemplo tras una reforma de los estatutos, el cambio se registra en el órgano firmado por quien da fe hasta entonces (D51). Hasta que lo registras, la instancia no abre asuntos en el órgano, y la página te sigue tratando como quien da fe. La página todavía no prepara ese cambio ([#42](https://github.com/asociacionmycelium/votaciones/issues/42)): hasta entonces, la organización no cambia ese cargo en la instancia.
+Si la organización cambia en sus reglas **qué cargo** da fe, por ejemplo tras una reforma de los estatutos, el cambio se registra en el órgano firmado por quien da fe hasta entonces (D51). Primero quien opera pone las reglas nuevas en la instancia. Desde entonces, «Lo que te toca» te lo dice, y hasta que lo registras la instancia no abre asuntos en el órgano: la página te sigue tratando como quien da fe. Prepáralo en «Cambiar la composición del órgano»: añade el cambio del cargo que da fe y, si nadie tiene el cargo nuevo, en el mismo cambio quién entra en él o pasa a él. Lo firmas tú y lo envías. Desde entonces da fe quien tiene el cargo nuevo.
 
 ## Antes de firmar, comprueba
 

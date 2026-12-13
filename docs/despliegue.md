@@ -74,9 +74,7 @@ Si la clave se ha filtrado, el motivo es `compromiso`, y conviene que cada órga
 Si la organización cambia en sus reglas qué cargo da fe de las passkeys (`credenciales.da_fe`), el cambio se registra en cada órgano, firmado por quien tiene el cargo de antes. El orden es el de la rotación:
 
 1. Las reglas nuevas van en la configuración, y se reinicia el servidor. Al arrancar, avisa de cada órgano cuyo registro sigue con el cargo anterior (`da_fe_vigente` en `GET /v1/organos/{organo}`). Hasta que se registra el cambio, ese órgano no abre asuntos (409). Los asuntos abiertos siguen con sus reglas (D48).
-2. Quien tiene el cargo de antes firma un cambio de composición con `{"da_fe": "<nuevo>", "antes": "<anterior>"}` y lo envía por `POST /v1/organos/{organo}/registro`. El nuevo tiene que ser el de la configuración, y después del cambio alguien tiene que tener ese cargo. Si no, se rechaza (422).
-
-La página que firma todavía no arma este cambio ([#42](https://github.com/asociacionmycelium/votaciones/issues/42)): hasta entonces, no cambies ese cargo en la configuración.
+2. Quien tiene el cargo de antes prepara el cambio en la página que firma, en «Cambiar la composición del órgano», donde «Lo que te toca» se lo indica. Es un cambio de composición con `{"da_fe": "<nuevo>", "antes": "<anterior>"}`: lo firma y lo envía (`POST /v1/organos/{organo}/registro`). El nuevo tiene que ser el de la configuración, y después del cambio alguien tiene que tener ese cargo: si nadie lo tiene, en el mismo cambio alguien entra en él o pasa a él. Si no, se rechaza (422).
 
 ## Una sola réplica
 

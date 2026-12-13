@@ -55,7 +55,8 @@ Las reglas del órgano dicen qué cargo da fe de las altas y bajas de passkeys.
    - Firma tú con «Preparar mi firma». Si alguien entra, mándale el enlace: lo firma con su passkey nueva, sin entrar, y te lo devuelve. Ábrelo y pulsa «Enviar a la instancia».
    - Si sale quien da fe, en el mismo cambio alguien tiene que entrar en ese cargo o pasar a él. Quien sale puede firmar el cambio: así entrega el puesto.
    - Los asuntos que ya están abiertos siguen con quien estaba al abrirlos. El cambio vale desde el siguiente asunto.
-5. **La clave nueva de la instancia:** cuando quien opera la instancia la cambia, «Lo que te toca» te lo dice. **Comprueba con quien opera, por otra vía, que el id que enseña la página es el de su clave nueva.** En «Firmar la clave nueva de la instancia», elige por qué cambia y firma. Después, pulsa «Enviar a la instancia».
+5. **Si cambia qué cargo da fe** (por ejemplo, tras una reforma de los estatutos): cuando quien opera pone las reglas nuevas en la instancia, «Lo que te toca» te lo dice, y el órgano no abre asuntos hasta que lo registras. En «Cambiar la composición del órgano», elige «El cargo que da fe pasa de … a …» y pulsa «Añadir el cambio». Si nadie tiene el cargo nuevo, añade también quién entra en él o pasa a él. Pulsa «Preparar el cambio», firma y pulsa «Enviar a la instancia». Desde entonces da fe quien tiene el cargo nuevo.
+6. **La clave nueva de la instancia:** cuando quien opera la instancia la cambia, «Lo que te toca» te lo dice. **Comprueba con quien opera, por otra vía, que el id que enseña la página es el de su clave nueva.** En «Firmar la clave nueva de la instancia», elige por qué cambia y firma. Después, pulsa «Enviar a la instancia».
 
 ## Si sales del órgano
 

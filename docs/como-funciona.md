@@ -81,7 +81,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - dar cuenta por escrito de un asunto que no se vota, como un informe: se abre desde la página, sin votación, y al acabar la deliberación la instancia da cuenta del texto y escribe el acta (D46);
 - la oposición al procedimiento escrito, que lleva el asunto a una reunión, y la reunión desde la página: quien la convoca según las reglas firma la convocatoria (y la vuelve a convocar si hace falta) y, llegada la hora, abre y cierra la votación o termina el punto si no se vota;
 - añadir, sustituir y dar de baja passkeys;
-- que alguien entre o salga del órgano, o cambie de cargo, y cambiar la clave con la que firma la instancia, también desde la página;
+- que alguien entre o salga del órgano, o cambie de cargo, cambiar la clave con la que firma la instancia y cambiar qué cargo da fe de las passkeys, también desde la página (D42, D43, D51);
 - los justificantes, los sellos en el tiempo y la verificación sin conexión, en la página y en el programa;
 - el libro de actas de cada órgano: cada acta visada queda guardada con sus pruebas, con su propio plazo de conservación, y se lee y se descarga entero desde la página, en JSON y en HTML. Lo leen los miembros del órgano y los de los órganos que digan sus reglas, por ejemplo la asamblea (D47);
 - cambiar las reglas de un órgano sin esperar a que se cierren sus asuntos: cada asunto sigue hasta el final con las reglas que citó al abrirse, también en la página, y las nuevas valen para los que se abran después (D48, D49);
@@ -95,7 +95,6 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - entrar con la cuenta de la organización, además de con passkey ([#23](https://github.com/asociacionmycelium/votaciones/issues/23));
 - los avisos por correo de los cambios del órgano ([#24](https://github.com/asociacionmycelium/votaciones/issues/24));
 - comprobar una copia del libro de actas sin la instancia, cuando el asunto ya se ha borrado ([#37](https://github.com/asociacionmycelium/votaciones/issues/37));
-- cambiar qué cargo da fe de las passkeys desde la página: la verificación y la instancia ya siguen el cambio (D51), pero la página todavía no lo prepara, y hasta entonces ese cargo no se cambia ([#42](https://github.com/asociacionmycelium/votaciones/issues/42));
 - la firma con certificado electrónico ([#14](https://github.com/asociacionmycelium/votaciones/issues/14)).
 
 ## Dónde seguir leyendo
