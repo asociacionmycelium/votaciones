@@ -40,7 +40,7 @@ test("los dos ejemplos verifican con su acta y la confianza de prueba", () => {
 
 test("cada manipulación da el primer fallo del índice", () => {
   const { casos } = JSON.parse(readFileSync(join(ejemplos, "manipulaciones/indice.json"), "utf8"));
-  assert.equal(casos.length, 36);
+  assert.equal(casos.length, 41);
   for (const caso of casos) {
     // Los del registro del órgano y los de los recibos se verifican con los
     // suyos: la página todavía no los pide, así que se llama al núcleo directamente.
@@ -116,6 +116,8 @@ const AVISOS_DEL_NUCLEO = {
     "paso 9: el asunto no tiene la copia de la entrada 4 (baja_credencial) del registro del órgano; su exportación puede ser anterior",
   da_fe_fuera_del_censo:
     "entrada 4 (credencial): firma de M5: no está en el censo del asunto; sin el registro del órgano no se comprueba",
+  da_fe_con_otro_cargo:
+    "entrada 4 (credencial): firma de M1: no tiene en el censo el cargo que da fe en las reglas del asunto (secretaria); sin el registro del órgano no se comprueba",
   clave_rotada_por_compromiso: "paso 11, recibo 0: su clave se rotó por compromiso; quien la tenía pudo firmarlo",
   cargo_del_acta_sin_comprobar:
     "entrada 11 (firma_acta): M3 firma el acta como quien la visa con el cargo «presidencia» del registro del órgano; sin el registro del órgano no se comprueba (D50)",
@@ -210,9 +212,20 @@ test("V6: quien sustituye visa el acta con el cargo del registro del órgano (D5
   assert.equal(gruposDeAvisos(sin.avisos).find((g) => g.clave === "cargo_del_acta_sin_comprobar")?.grupo, "atencion");
 });
 
+test("V7: el cargo que da fe cambia en el registro del órgano con el asunto abierto (D51)", () => {
+  const r = informeDe(verificar, leer("v7-a1.json"), leer("v7-a1-acta.txt"), confianza, leer("v7-organo.json"));
+  assert.equal(r.verifica, true, r.fallos.join("\n"));
+  assert.ok(r.ok.some((o) => o.includes("(composicion): el cargo que da fe pasa de secretaria a presidencia")), r.ok.join("\n"));
+  for (const g of gruposDeAvisos(r.avisos)) assert.ok(!g.clave.startsWith("otro:"), g.avisos[0]);
+  // Sin el registro del órgano, el cargo de quien da fe en la copia pide atención.
+  const sin = informeDe(verificar, leer("v7-a1.json"), leer("v7-a1-acta.txt"), confianza);
+  assert.equal(sin.verifica, true, sin.fallos.join("\n"));
+  assert.equal(gruposDeAvisos(sin.avisos).find((g) => g.clave === "da_fe_con_otro_cargo")?.grupo, "atencion");
+});
+
 test("los avisos de los ejemplos y de las manipulaciones son todos de un tipo conocido", () => {
   const { casos } = JSON.parse(readFileSync(join(ejemplos, "manipulaciones/indice.json"), "utf8"));
-  const ficheros = ["v1-a1.json", "v2-a1.json", "v3-a1.json", "v4-a1.json", "v5-a1.json", "v6-a1.json", ...casos.map((c) => `manipulaciones/${c.fichero}`)];
+  const ficheros = ["v1-a1.json", "v2-a1.json", "v3-a1.json", "v4-a1.json", "v5-a1.json", "v6-a1.json", "v7-a1.json", ...casos.map((c) => `manipulaciones/${c.fichero}`)];
   for (const f of ficheros) {
     const r = informeDe(verificar, leer(f), null, confianza);
     for (const g of gruposDeAvisos(r.avisos)) assert.ok(!g.clave.startsWith("otro:"), `${f}: ${g.avisos[0]}`);

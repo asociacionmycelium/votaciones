@@ -220,7 +220,7 @@
       "organo": "22-v3-alta-sin-quien-da-fe-organo.json",
       "recibos": null,
       "nivel": 1,
-      "primer_fallo": "entrada 4 (credencial): firma de M3: no tiene el cargo que da fe (secretaria)"
+      "primer_fallo": "registro del órgano, entrada 3 (alta_credencial): firma de M3: no tiene el cargo que da fe (secretaria)"
     },
     {
       "fichero": "23-v3-baja-ocultada-al-asunto.json",
@@ -361,6 +361,56 @@
       "recibos": null,
       "nivel": 1,
       "primer_fallo": "paso 9: la entrada 11 (firma_acta) cita una posición que no está en el registro del órgano"
+    },
+    {
+      "fichero": "37-v7-cambio-sin-quien-da-fe.json",
+      "descripcion": "el cambio del cargo que da fe lo firma M1, de la Presidencia, y no la Secretaría, que es la que da fe",
+      "original": "v7-a1.json",
+      "acta": null,
+      "organo": "37-v7-cambio-sin-quien-da-fe-organo.json",
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 2 (composicion): firma de M1: no tiene el cargo que da fe (secretaria)"
+    },
+    {
+      "fichero": "38-v7-cambio-desde-otro-cargo.json",
+      "descripcion": "el cambio dice que antes daba fe la Tesorería, y lo firma M2, de la Secretaría",
+      "original": "v7-a1.json",
+      "acta": null,
+      "organo": "38-v7-cambio-desde-otro-cargo-organo.json",
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 2 (composicion): firma de M2: no tiene el cargo que da fe (tesoreria)"
+    },
+    {
+      "fichero": "39-v7-alta-con-el-cargo-anterior.json",
+      "descripcion": "después del cambio, el alta de la passkey de M3 la firma M2, de la Secretaría, que ya no da fe",
+      "original": "v7-a1.json",
+      "acta": null,
+      "organo": "39-v7-alta-con-el-cargo-anterior-organo.json",
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 3 (alta_credencial): firma de M2: no tiene el cargo que da fe (presidencia)"
+    },
+    {
+      "fichero": "40-v7-cargo-nuevo-sin-nadie.json",
+      "descripcion": "el cargo que da fe pasa a la Vicepresidencia, que no tiene nadie",
+      "original": "v7-a1.json",
+      "acta": null,
+      "organo": "40-v7-cargo-nuevo-sin-nadie-organo.json",
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 2 (composicion): después del cambio no queda ningún miembro con el cargo que da fe (vicepresidencia)"
+    },
+    {
+      "fichero": "41-v7-reglas-sin-el-cambio.json",
+      "descripcion": "el cambio va antes de la apertura, y las reglas del asunto siguen diciendo la Secretaría: no cuadran con el registro del órgano en la posición que cita",
+      "original": "v7-a1.json",
+      "acta": null,
+      "organo": "41-v7-reglas-sin-el-cambio-organo.json",
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 1: el cargo que da fe es presidencia, y en las reglas es secretaria"
     }
   ]
 }

@@ -47,7 +47,8 @@ pub(crate) struct AsuntoLeido<'a> {
     pub h_apertura: &'a str,
     /// La cabeza del último sello de la exportación del asunto.
     pub ultimo_sello: Option<&'a str>,
-    /// El cargo que da fe de las credenciales, de las reglas del asunto (D37).
+    /// El cargo que da fe de las credenciales, de las reglas del asunto (D37):
+    /// el de la posición que cita la apertura, el ancla de sus cambios (D51).
     pub da_fe: Option<&'a str>,
     /// Quién levanta y quién visa el acta, de las reglas del asunto (R9, D50).
     pub acta: Option<&'a votaciones_reglas::Acta>,
@@ -73,13 +74,20 @@ pub(crate) fn comprobar(
         inf.fallos.push("registro del órgano: es de otro órgano".into());
         return Ok(());
     }
+    // El ancla del cargo que da fe (D51): la posición que cita la apertura
+    let ancla = asunto
+        .apertura
+        .get("registro_organo")
+        .and_then(|p| p.get("n"))
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok());
     let Some(Leido {
         entradas,
         cabezas,
         tipos,
         claves,
         estados,
-    }) = comprobar_propio(inf, &org, confianza, asunto.da_fe)?
+    }) = comprobar_propio(inf, &org, confianza, asunto.da_fe, ancla)?
     else {
         return Ok(());
     };
@@ -363,11 +371,16 @@ struct Leido<'a> {
 /// por todos con su clave de la instancia, la numeración de los asuntos y los
 /// sellos. `None` si no hay una constitución que se pueda leer (y entonces ya
 /// hay un fallo).
+///
+/// `da_fe` es el cargo de `credenciales.da_fe` de las reglas en la posición
+/// `ancla` (la última si es `None` o no está en el registro). Con los cambios
+/// de ese cargo en el registro, da el cargo que da fe en cada posición (D51).
 fn comprobar_propio<'a>(
     inf: &mut Informe,
     org: &'a Value,
     confianza: &Confianza,
     da_fe: Option<&str>,
+    ancla: Option<usize>,
 ) -> Result<Option<Leido<'a>>, Fallo> {
     let id_organo = texto(org, "organo")?;
     let entradas = lista(org, "entradas")?;
@@ -520,10 +533,31 @@ fn comprobar_propio<'a>(
     let mut estado = Estado::desde(composicion_lista);
     let mut estuvieron: BTreeSet<String> = composicion.keys().map(|m| m.to_string()).collect();
     let mut estados: Vec<Vec<u8>> = vec![estado.jcs()?];
+    // El cargo que da fe en cada posición (D51): al principio, el de antes del
+    // primer cambio, o el de las reglas si no hay ninguno; sin reglas, no se comprueba.
+    let mut vigente: Option<String> = da_fe.map(|d| {
+        entradas
+            .iter()
+            .zip(&tipos)
+            .skip(1)
+            .filter(|(_, t)| **t == "composicion")
+            .filter_map(|(e, _)| e.get("contenido")?.get("acto")?.get("cambios")?.as_array())
+            .find_map(|cambios| {
+                cambios
+                    .iter()
+                    .find(|c| c.get("da_fe").is_some())
+                    .and_then(|c| c.get("antes"))
+                    .and_then(Value::as_str)
+            })
+            .unwrap_or(d)
+            .to_string()
+    });
+    let mut da_fe_en: Vec<Option<String>> = vec![vigente.clone()];
     let mut abiertos: i64 = 0;
     for (i, e) in entradas.iter().enumerate().skip(1) {
         let Some(contenido) = e.get("contenido").filter(|c| !c.is_null()) else {
             estados.push(estados[i - 1].clone());
+            da_fe_en.push(vigente.clone());
             continue;
         };
         match tipos[i] {
@@ -549,7 +583,7 @@ fn comprobar_propio<'a>(
                         &Contexto {
                             organo: id_organo,
                             instancia,
-                            da_fe,
+                            da_fe: vigente.as_deref(),
                             confianza,
                         },
                     ),
@@ -569,11 +603,18 @@ fn comprobar_propio<'a>(
                         &Contexto {
                             organo: id_organo,
                             instancia,
-                            da_fe,
+                            da_fe: vigente.as_deref(),
                             confianza,
                         },
                     ),
                 };
+                // El cargo que da fe cambia desde esta entrada (D51)
+                if let Ok(hecho) = &resultado
+                    && let Some(nuevo) = &hecho.da_fe_nuevo
+                    && vigente.is_some()
+                {
+                    vigente = Some(nuevo.clone());
+                }
                 anotar(inf, &mut en_cuestion, &prefijo, resultado);
             }
             "clave_instancia" => {
@@ -590,7 +631,7 @@ fn comprobar_propio<'a>(
                         &Contexto {
                             organo: id_organo,
                             instancia,
-                            da_fe,
+                            da_fe: vigente.as_deref(),
                             confianza,
                         },
                     ),
@@ -621,6 +662,19 @@ fn comprobar_propio<'a>(
             )),
         }
         estados.push(estado.jcs()?);
+        da_fe_en.push(vigente.clone());
+    }
+    // El ancla (D51): en esa posición, el cargo que da fe es el de las reglas
+    let ancla = ancla
+        .filter(|n| *n < entradas.len())
+        .unwrap_or(entradas.len().saturating_sub(1));
+    if let Some(da_fe) = da_fe
+        && let Some(Some(en_el_registro)) = da_fe_en.get(ancla)
+        && en_el_registro != da_fe
+    {
+        inf.fallos.push(format!(
+            "registro del órgano, entrada {ancla}: el cargo que da fe es {en_el_registro}, y en las reglas es {da_fe}"
+        ));
     }
     for ((m, alg), n) in en_cuestion {
         inf.avisos.push(format!(
@@ -710,9 +764,10 @@ fn anotar(
 /// quien escribe en él (el servidor) antes de guardar una entrada; los pasos 9
 /// a 11 necesitan un asunto.
 ///
-/// `da_fe` es el cargo de `credenciales.da_fe` de las reglas del órgano (D37).
-/// Sin él, las firmas de las altas y bajas se comprueban, y se avisa de que no
-/// se comprueba el cargo de quien da fe.
+/// `da_fe` es el cargo de `credenciales.da_fe` de las reglas del órgano (D37),
+/// el de su última posición: el ancla de los cambios de ese cargo (D51). Sin
+/// él, las firmas de las altas y bajas se comprueban, y se avisa de que no se
+/// comprueba el cargo de quien da fe.
 pub fn verificar_organo(bytes: &[u8], confianza: &Confianza, da_fe: Option<&str>) -> Informe {
     let mut inf = Informe::default();
     let resultado = (|| -> Result<(), Fallo> {
@@ -721,7 +776,7 @@ pub fn verificar_organo(bytes: &[u8], confianza: &Confianza, da_fe: Option<&str>
             inf.fallos.push("registro del órgano: formato desconocido".into());
             return Ok(());
         }
-        comprobar_propio(&mut inf, &org, confianza, da_fe).map(|_| ())
+        comprobar_propio(&mut inf, &org, confianza, da_fe, None).map(|_| ())
     })();
     if let Err(f) = resultado {
         inf.fallos.push(format!("registro del órgano: {}", f.0));

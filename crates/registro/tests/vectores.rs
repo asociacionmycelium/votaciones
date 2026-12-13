@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` a `v6-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json` a `v7-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -133,7 +133,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 36);
+    assert_eq!(casos.len(), 41);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
@@ -356,6 +356,126 @@ fn v6_visa_quien_sustituye_a_la_presidencia() {
 }
 
 #[test]
+fn v7_el_cargo_que_da_fe_cambia_con_el_asunto_abierto() {
+    // Con el asunto abierto, el cargo que da fe pasa de la Secretaría a la
+    // Presidencia en el registro del órgano, y M1, de la Presidencia, da fe del
+    // alta de M3, que se copia al asunto (D51).
+    let informe = con_sus_recibos("v7", &leer("v7-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        "registro del órgano, entrada 2 (composicion): el cargo que da fe pasa de secretaria a presidencia; firmado por M2",
+        "registro del órgano, entrada 3 (alta_credencial): alta de una credencial de M3, firmada con ella y por M1",
+        "paso 9: la entrada 4 (credencial) copia la entrada 3 del registro del órgano",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m == esperado),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+    assert!(
+        !informe.avisos.iter().any(|a| a.contains("cargo que da fe")),
+        "{:#?}",
+        informe.avisos
+    );
+    // Sin el registro del órgano, el cargo de M1 no se comprueba: se avisa.
+    let sin = verificar(&leer("v7-a1.json"), Some(&leer("v7-a1-acta.txt")), &confianza());
+    assert!(sin.verifica(), "{:#?}", sin.fallos);
+    assert!(
+        sin.avisos.contains(
+            &"entrada 4 (credencial): firma de M1: no tiene en el censo el cargo que da fe en las reglas del asunto (secretaria); sin el registro del órgano no se comprueba"
+                .to_string()
+        ),
+        "{:#?}",
+        sin.avisos
+    );
+}
+
+#[test]
+fn el_registro_del_organo_solo_con_el_cargo_de_hoy() {
+    // El registro del órgano solo se ancla en su última posición: con el cargo de
+    // hoy (la Presidencia) vale, y con el de antes del cambio, no (D51).
+    let organo = leer("v7-organo.json");
+    let hoy = votaciones_registro::verificar_organo(&organo, &confianza(), Some("presidencia"));
+    assert!(hoy.verifica(), "{:#?}", hoy.fallos);
+    let antes = votaciones_registro::verificar_organo(&organo, &confianza(), Some("secretaria"));
+    assert_eq!(
+        antes.fallos,
+        ["registro del órgano, entrada 4: el cargo que da fe es presidencia, y en las reglas es secretaria"]
+    );
+    // Sin reglas, como antes de D51: no se comprueba el cargo, y se avisa.
+    let sin = votaciones_registro::verificar_organo(&organo, &confianza(), None);
+    assert!(sin.verifica(), "{:#?}", sin.fallos);
+    assert!(
+        sin.avisos.iter().any(|a| a
+            == "registro del órgano, entrada 2 (composicion): sin las reglas no se comprueba que M2 tenga el cargo que da fe, ni que quede alguien con él"),
+        "{:#?}",
+        sin.avisos
+    );
+}
+
+/// El registro del órgano de V7 con los cambios de su entrada 2 sustituidos.
+/// Las firmas y el compromiso dejan de valer, pero lo que se comprueba antes
+/// de ellos da su propio fallo.
+fn v7_con_cambios(cambios: Value) -> votaciones_registro::Informe {
+    let mut organo: Value = serde_json::from_slice(&leer("v7-organo.json")).unwrap();
+    organo["entradas"][2]["contenido"]["acto"]["cambios"] = cambios;
+    let bytes = serde_json::to_vec(&organo).unwrap();
+    votaciones_registro::verificar_organo(&bytes, &confianza(), Some("presidencia"))
+}
+
+#[test]
+fn un_cambio_del_cargo_que_da_fe_mal_formado() {
+    use serde_json::json;
+    for (cambios, esperado) in [
+        (
+            json!([{"da_fe": "presidencia"}]),
+            "el cambio del cargo que da fe no lleva justo da_fe y antes",
+        ),
+        (
+            json!([{"da_fe": "Presidencia", "antes": "secretaria"}]),
+            "el cargo que da fe no se puede leer",
+        ),
+        (
+            json!([{"da_fe": "presidencia", "antes": "secretaria"}, {"da_fe": "tesoreria", "antes": "presidencia"}]),
+            "el cargo que da fe cambia más de una vez en el cambio",
+        ),
+        (
+            json!([{"da_fe": "secretaria", "antes": "secretaria"}]),
+            "el cambio del cargo que da fe no cambia nada",
+        ),
+    ] {
+        let informe = v7_con_cambios(cambios);
+        let fallo = format!("registro del órgano, entrada 2 (composicion): {esperado}");
+        assert!(
+            informe.fallos.contains(&fallo),
+            "falta «{fallo}»: {:#?}",
+            informe.fallos
+        );
+    }
+}
+
+#[test]
+fn un_segundo_cambio_desde_otro_cargo() {
+    // La entrada 3 de V7 pasa a ser un segundo cambio del cargo que da fe, que
+    // dice que antes daba fe la Secretaría: después del primero, es la Presidencia.
+    let mut organo: Value = serde_json::from_slice(&leer("v7-organo.json")).unwrap();
+    let entrada = &mut organo["entradas"][3];
+    entrada["cabecera"]["tipo"] = "composicion".into();
+    let acto = &mut entrada["contenido"]["acto"];
+    acto["tipo"] = "composicion".into();
+    acto["cambios"] = serde_json::json!([{"da_fe": "tesoreria", "antes": "secretaria"}]);
+    let bytes = serde_json::to_vec(&organo).unwrap();
+    let informe = votaciones_registro::verificar_organo(&bytes, &confianza(), Some("presidencia"));
+    let fallo = "registro del órgano, entrada 3 (composicion): el cargo que da fe antes del cambio es presidencia, no secretaria";
+    assert!(
+        informe.fallos.iter().any(|f| f == fallo),
+        "falta «{fallo}»: {:#?}",
+        informe.fallos
+    );
+}
+
+#[test]
 fn un_segundo_fin_sin_votacion_es_un_fallo() {
     // Se repite el fin sin votación al final de V5: el asunto ya terminó.
     let mut exp: Value = serde_json::from_slice(&leer("v5-a1.json")).unwrap();
@@ -523,9 +643,19 @@ fn lo_que_no_es_una_exportacion() {
 
 #[test]
 fn los_ejemplos_verifican_con_sus_recibos() {
-    // Un recibo por cada acto firmado: 6 en V1, 9 en V2, 6 en V3, 6 en V4, 3 en V5
-    // y 6 en V6. Las copias de las altas y bajas (D25) las escribe la capa: no tienen recibo.
-    for (variante, cuantos) in [("v1", 6), ("v2", 9), ("v3", 6), ("v4", 6), ("v5", 3), ("v6", 6)] {
+    // Un recibo por cada acto firmado: 6 en V1, 9 en V2, 6 en V3, 6 en V4, 3 en V5,
+    // 6 en V6 y 6 en V7. Las copias de las altas y bajas (D25) las escribe la capa:
+    // no tienen recibo.
+    let variantes = [
+        ("v1", 6),
+        ("v2", 9),
+        ("v3", 6),
+        ("v4", 6),
+        ("v5", 3),
+        ("v6", 6),
+        ("v7", 6),
+    ];
+    for (variante, cuantos) in variantes {
         let informe = con_sus_recibos(variante, &leer(&format!("{variante}-a1-recibos.json")));
         assert!(informe.verifica(), "{variante}: {:#?}", informe.fallos);
         let paso_11: Vec<_> = informe.ok.iter().filter(|m| m.starts_with("paso 11")).collect();

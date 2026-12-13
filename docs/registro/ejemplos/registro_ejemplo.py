@@ -27,14 +27,14 @@ de semillas de prueba publicadas aquí, para que el ejemplo se pueda
 reproducir byte a byte. NO SON SECRETOS: nunca se usan fuera de este ejemplo.
 
 Uso:
-  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v6-a1.json,
+  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v7-a1.json,
                                                 sus actas, sus registros del órgano
                                                 (vN-organo.json), sus recibos
                                                 (vN-a1-recibos.json) y confianza-de-prueba.json
   registro_ejemplo.py comprobar [EXPORTACION] [--acta FICHERO] [--organo FICHERO]
                                 [--recibos FICHERO]
                                                 verificador de nivel 1; sin argumentos,
-                                                comprueba los seis ejemplos con su acta,
+                                                comprueba los siete ejemplos con su acta,
                                                 su registro del órgano y sus recibos
   registro_ejemplo.py manipular [--salida DIR]  cambia el ejemplo de varias formas
                                                 y comprueba que cada cambio se detecta;
@@ -475,7 +475,9 @@ class Organo:
     def cambiar(self, cambios: list[dict], da_fe: str, cuando: str, firma_de_quien_entra: bool = True) -> dict:
         """Un cambio de composición (D42): lo firman quien entra, con su passkey, y `da_fe`.
 
-        `firma_de_quien_entra` en falso quita la firma de quien entra, para una manipulación.
+        Un cambio `{"da_fe", "antes"}` cambia el cargo que da fe (D51), sin tocar a
+        ningún miembro. `firma_de_quien_entra` en falso quita la firma de quien
+        entra, para una manipulación.
         """
         acto = {"formato": ETIQUETA_ACTO, "organo": "junta_de_prueba", "asunto": None, "tipo": "composicion",
                 "cabeza": hash_entrada(self.entradas[-1]["cabecera"]), "cambios": cambios, "fecha": cuando}
@@ -492,7 +494,7 @@ class Organo:
             elif "sale" in c:
                 self.miembros = [m for m in self.miembros if m["miembro"] != c["sale"]]
                 del self.activas[c["sale"]]
-            else:
+            elif "cambia" in c:
                 m = next(m for m in self.miembros if m["miembro"] == c["cambia"])
                 m["cargo"], m["voto"] = c["cargo"], c["voto"]
         return contenido
@@ -1011,6 +1013,70 @@ def variante_v6(mat: Material, cita: str = "cambio") -> tuple[dict, str, dict, d
     return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
 
 
+def variante_v7(mat: Material, firma_del_cambio: str = "M2", antes: str = "secretaria",
+                nuevo: str = "presidencia", da_fe_del_alta: str = "M1",
+                cambio_antes_de_abrir: bool = False) -> tuple[dict, str, dict, dict]:
+    """V7: como V1, y con el asunto abierto el cargo que da fe pasa a la Presidencia (D51).
+
+    Con el asunto abierto, la Secretaría (M2, que da fe) registra en un cambio de
+    composición que el cargo que da fe pasa de la Secretaría a la Presidencia,
+    como tras una reforma de los estatutos. El cambio no se copia al asunto (D42),
+    cuyas reglas siguen diciendo la Secretaría. Después, M3 da de alta una
+    passkey con la firma de M1, de la Presidencia: el alta se copia al asunto, y
+    M3 vota con ella. Los parámetros cambian el registro, para las manipulaciones.
+    """
+    o = constituido(mat, prefijo="v7/")
+    cambio = [{"da_fe": nuevo, "antes": antes}]
+    if cambio_antes_de_abrir:
+        o.cambiar(cambio, firma_del_cambio, fecha(-1, horas=2))
+    a = Asunto(mat, prefijo="v7/")
+    # 0. Apertura, en la posición del registro del órgano de ese momento
+    a.abrir(fecha(0), o.posicion(), modalidad="procedimiento_escrito",
+            calendario={"deliberacion_hasta": fecha(3), "votacion_hasta": fecha(5)})
+    a.sellar("apertura", fecha(0, minutos=1))
+    o.asunto_abierto("A-1", a.h_apertura, fecha(0, minutos=2))
+
+    # 1-3. Lo que la capa lee de la deliberación (D10)
+    a.version("v1", TEXTO_V1, fecha(0, minutos=5))
+    a.anadir("lectura_deliberacion", fecha(1, horas=1), {
+        "origen": {"herramienta": "loomio", "recurso": "threads/41/items", "leido": fecha(1, horas=1)},
+        "elementos": [{"id": "comments/5", "tipo": "comentario", "autor": "M2", "fecha": fecha(1, minutos=30),
+                       "texto": COMENTARIO_M2, "sha256_texto": sha256_hex(COMENTARIO_M2.encode())}]})
+    h_v2 = a.version("v2", TEXTO_V2, fecha(2, horas=1))
+
+    # La Secretaría registra que el cargo que da fe pasa a la Presidencia. No se copia al asunto (D42).
+    if not cambio_antes_de_abrir:
+        o.cambiar(cambio, firma_del_cambio, fecha(2, horas=2))
+
+    # 4. M3 da de alta una passkey con la firma de la Presidencia: se copia al asunto
+    alta = o.alta("M3", "M3-passkey", da_fe_del_alta, fecha(2, horas=3))
+    a.credencial(alta, o.posicion(), fecha(2, horas=3, minutos=1))
+
+    # 5. Apertura de la votación: fija el texto
+    a.anadir("apertura_votacion", fecha(3), {
+        "ronda": 1, "version": "v2", "entrada_version": h_v2, "sha256_texto": sha256_hex(TEXTO_V2.encode()),
+        "hasta": fecha(5), "oposiciones_en_plazo": 0})
+    a.sellar("apertura_votacion", fecha(3, minutos=1))
+
+    # 6-8. Votos firmados: M3 con su passkey nueva
+    a.con["M3"] = "M3-passkey"
+    votos = [a.acto("voto", cuando, {"ronda": 1, "sha256_texto": sha256_hex(TEXTO_V2.encode()),
+                                     "miembro": m, "opcion": opcion})
+             for m, opcion, cuando in (("M1", "a_favor", fecha(3, horas=2)),
+                                       ("M2", "a_favor", fecha(4, horas=1)),
+                                       ("M3", "en_contra", fecha(4, horas=5)))]
+
+    # 9-12. Cierre, acta y sus firmas
+    acta = a.cerrar_con_acta({
+        "ronda": 1, "votos": votos,
+        "recuento": {"a_favor": 2, "en_contra": 1, "abstencion": 0},
+        "quorum": {"base": 3, "asistentes": 3, "cumple": True},
+        "mayoria": {"cumple": True},
+        "resultado": "adoptado"}, fecha(5), ACTA_PLANTILLA, ultimo_voto=fecha(4, horas=5))
+    o.asunto_cerrado("A-1", a.sellos[-1]["cabeza"], desplazar(a.sellos[-1]["fecha"], minutos=1))
+    return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
+
+
 VARIANTES = {
     "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json", "v1-a1-recibos.json"),
     "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", "v2-a1-recibos.json"),
@@ -1018,6 +1084,7 @@ VARIANTES = {
     "v4": (variante_v4, "v4-a1.json", "v4-a1-acta.txt", "v4-organo.json", "v4-a1-recibos.json"),
     "v5": (variante_v5, "v5-a1.json", "v5-a1-acta.txt", "v5-organo.json", "v5-a1-recibos.json"),
     "v6": (variante_v6, "v6-a1.json", "v6-a1-acta.txt", "v6-organo.json", "v6-a1-recibos.json"),
+    "v7": (variante_v7, "v7-a1.json", "v7-a1-acta.txt", "v7-organo.json", "v7-a1-recibos.json"),
 }
 
 
@@ -1228,7 +1295,7 @@ def leer_cargos_del_acta(yaml: str) -> dict[str, str]:
 
 def comprobar_credencial(acto, firmas, tipo: str | None, organo: str, miembros: dict[str, dict],
                          activas: dict[str, list[dict]], instancia: dict, da_fe: str | None, ac_pem: bytes,
-                         avisar, cabezas: list[str] | None = None, fuera_del_censo=None) -> str:
+                         avisar, cabezas: list[str] | None = None, fuera_del_censo=None, otro_cargo=None) -> str:
     """Un alta o una baja de credencial (D37) con las credenciales activas; si vale, la aplica a `activas`.
 
     `tipo` es el de la entrada del registro del órgano, o None en la copia de un
@@ -1239,6 +1306,12 @@ def comprobar_credencial(acto, firmas, tipo: str | None, organo: str, miembros: 
     entró en el órgano después de la apertura (D42). Su firma solo se comprueba
     con el registro del órgano (paso 9): se llama a `fuera_del_censo` con su
     seudónimo y no se comprueba aquí.
+
+    En la copia de un asunto, quien da fe puede tener en el censo otro cargo que
+    el de las reglas del asunto, porque el cargo que da fe cambió en el registro
+    del órgano después de la apertura (D51). Su firma se comprueba, pero su cargo
+    solo con el registro del órgano (paso 9): se llama a `otro_cargo` con su
+    seudónimo.
     """
     if (not isinstance(acto, dict) or acto.get("formato") != ETIQUETA_ACTO
             or acto.get("tipo") not in TIPOS_CREDENCIAL or (tipo is not None and acto["tipo"] != tipo)
@@ -1289,7 +1362,12 @@ def comprobar_credencial(acto, firmas, tipo: str | None, organo: str, miembros: 
             return f"alta de una credencial de {m}, firmada con ella y por {s}, que no está en el censo"
         s = firmante(firmas[1])
         if da_fe is not None and miembros[s]["cargo"] != da_fe:
-            raise Fallo(f"firma de {s}: no tiene el cargo que da fe ({da_fe})")
+            if tipo is not None or otro_cargo is None:
+                raise Fallo(f"firma de {s}: no tiene el cargo que da fe ({da_fe})")
+            firma_de(s, firmas[1], activas[s])
+            otro_cargo(s)
+            activas[m].append(cred)
+            return f"alta de una credencial de {m}, firmada con ella y por {s}, con otro cargo que el de las reglas"
         firma_de(s, firmas[1], activas[s])
         if da_fe is None:
             avisar(f"sin las reglas no se comprueba que {s} tenga el cargo que da fe")
@@ -1305,9 +1383,15 @@ def comprobar_credencial(acto, firmas, tipo: str | None, organo: str, miembros: 
         activas[m] = [c for c in activas[m] if jcs(c) != jcs(cred)]
         return f"baja de una credencial de {m} ({acto['motivo']}), firmada por {s}, que no está en el censo"
     s = firmante(firmas[0])
-    if s != m and da_fe is not None and miembros[s]["cargo"] != da_fe:
+    con_otro_cargo = s != m and da_fe is not None and miembros[s]["cargo"] != da_fe
+    if con_otro_cargo and (tipo is not None or otro_cargo is None):
         raise Fallo(f"firma de {s}: no es el miembro ni tiene el cargo que da fe ({da_fe})")
     firma_de(s, firmas[0], [c for c in activas[s] if jcs(c) != jcs(cred)])
+    if con_otro_cargo:
+        otro_cargo(s)
+        activas[m] = [c for c in activas[m] if jcs(c) != jcs(cred)]
+        return (f"baja de una credencial de {m} ({acto['motivo']}), firmada por {s}, "
+                "con otro cargo que el de las reglas")
     if s != m and da_fe is None:
         avisar(f"sin las reglas no se comprueba que {s} tenga el cargo que da fe")
     activas[m] = [c for c in activas[m] if jcs(c) != jcs(cred)]
@@ -1320,11 +1404,13 @@ MOTIVOS_CLAVE = ("rotacion", "compromiso")
 
 def comprobar_composicion(acto, firmas, organo: str, miembros: dict[str, dict], activas: dict[str, list[dict]],
                           estuvieron: set[str], instancia: dict, da_fe: str | None, ac_pem: bytes, avisar,
-                          cabezas: list[str]) -> str:
+                          cabezas: list[str]) -> tuple[str, str | None]:
     """Un cambio de composición del registro del órgano (D42); si vale, lo aplica a `miembros` y `activas`.
 
     `miembros` es un diccionario en el orden de la composición: los que entran
     van al final. `estuvieron` son los seudónimos que han estado alguna vez.
+    `da_fe` es el cargo que da fe antes del cambio. Devuelve lo que se ha
+    comprobado y el cargo nuevo que da fe, si el acto lo cambia (D51).
     """
     if (not isinstance(acto, dict) or acto.get("formato") != ETIQUETA_ACTO or acto.get("tipo") != "composicion"
             or acto.get("organo") != organo or "asunto" not in acto or acto["asunto"] is not None):
@@ -1340,8 +1426,23 @@ def comprobar_composicion(acto, firmas, organo: str, miembros: dict[str, dict], 
     vistos: set[str] = set()
     entran: list[tuple[str, dict]] = []
     resumen = []
+    nuevo_da_fe = None
     for c in cambios:
         claves = set(c) if isinstance(c, dict) else set()
+        if "da_fe" in claves:
+            if claves != {"da_fe", "antes"}:
+                raise Fallo("el cambio del cargo que da fe no lleva justo da_fe y antes")
+            if not all(isinstance(c[k], str) and ID.fullmatch(c[k]) for k in ("da_fe", "antes")):
+                raise Fallo("el cargo que da fe no se puede leer")
+            if nuevo_da_fe is not None:
+                raise Fallo("el cargo que da fe cambia más de una vez en el cambio")
+            if da_fe is not None and c["antes"] != da_fe:
+                raise Fallo(f"el cargo que da fe antes del cambio es {da_fe}, no {c['antes']}")
+            if c["da_fe"] == c["antes"]:
+                raise Fallo("el cambio del cargo que da fe no cambia nada")
+            nuevo_da_fe = c["da_fe"]
+            resumen.append(f"el cargo que da fe pasa de {c['antes']} a {c['da_fe']}")
+            continue
         m = next((c[k] for k in ("entra", "sale", "cambia") if k in claves), None)
         if not isinstance(m, str):
             raise Fallo("un cambio no es entra, sale ni cambia")
@@ -1403,17 +1504,18 @@ def comprobar_composicion(acto, firmas, organo: str, miembros: dict[str, dict], 
         verificar_firma(acto, f["firma"], {**miembros[s], "credenciales": activas[s]}, instancia, ac_pem)
     except Fallo as ex:
         raise Fallo(f"firma de {s}: {ex}") from None
+    despues = nuevo_da_fe if nuevo_da_fe is not None else da_fe
     if da_fe is None:
         avisar(f"sin las reglas no se comprueba que {s} tenga el cargo que da fe, ni que quede alguien con él")
-    elif not any(v["cargo"] == da_fe for v in nuevos.values()):
-        raise Fallo(f"después del cambio no queda ningún miembro con el cargo que da fe ({da_fe})")
+    elif not any(v["cargo"] == despues for v in nuevos.values()):
+        raise Fallo(f"después del cambio no queda ningún miembro con el cargo que da fe ({despues})")
 
     miembros.clear()
     miembros.update(nuevos)
     activas.clear()
     activas.update(nuevas)
     estuvieron.update(m for m, _ in entran)
-    return f"{', '.join(resumen)}; firmado por {' y '.join([m for m, _ in entran] + [s])}"
+    return f"{', '.join(resumen)}; firmado por {' y '.join([m for m, _ in entran] + [s])}", nuevo_da_fe
 
 
 def comprobar_rotacion(acto, firmas, organo: str, miembros: dict[str, dict], activas: dict[str, list[dict]],
@@ -1549,10 +1651,16 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
                     if organo is None:
                         avisos.append(f"entrada {i} (credencial): firma de {s}: no está en el censo del asunto; "
                                       "sin el registro del órgano no se comprueba")
+                def otro_cargo(s, i=i):
+                    # Con el registro del órgano lo comprueba el paso 9, con el original (D51)
+                    if organo is None:
+                        avisos.append(f"entrada {i} (credencial): firma de {s}: no tiene en el censo el cargo que "
+                                      f"da fe en las reglas del asunto ({da_fe}); sin el registro del órgano no "
+                                      "se comprueba")
                 hecho = comprobar_credencial(
                     c.get("acto"), c.get("firmas"), None, exp["organo"], censo, activas, a["instancia"], da_fe,
                     ac_pem, lambda m, i=i: avisos.append(f"entrada {i} (credencial): {m}"),
-                    fuera_del_censo=fuera_del_censo)
+                    fuera_del_censo=fuera_del_censo, otro_cargo=otro_cargo)
                 cred, m = c["acto"]["credencial"], c["acto"]["miembro"]
                 if cred.get("metodo") == "webauthn":
                     if c["acto"]["tipo"] == "baja_credencial":
@@ -1824,8 +1932,10 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
                          da_fe: str | None = None, cargos_del_acta: dict[str, str] | None = None) -> None:
     """El registro del órgano (D15) y los pasos 9 a 11 con el asunto.
 
-    `da_fe` es el cargo que da fe de las credenciales, de las reglas del asunto (D37).
-    `cargos_del_acta`, el cargo de cada papel del acta (R9, D50); `None` sin reglas.
+    `da_fe` es el cargo que da fe de las credenciales, de las reglas del asunto (D37):
+    el de la posición que cita su apertura, el ancla de los cambios de ese cargo
+    en el registro del órgano (D51). `cargos_del_acta`, el cargo de cada papel
+    del acta (R9, D50); `None` sin reglas.
     """
     h_apertura = cabezas_asunto[0]
     if org.get("formato") != "votaciones/v1/exportacion_organo":
@@ -1901,12 +2011,27 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
     def estado() -> bytes:
         return jcs([{**v, "credenciales": activas[m]} for m, v in composicion.items()])
 
+    # El cargo que da fe en cada posición (D51): al principio, el de antes del primer
+    # cambio, o el de las reglas si no hay ninguno; sin reglas, no se comprueba.
+    vigente = da_fe
+    if da_fe is not None:
+        for e in entradas[1:]:
+            if e["cabecera"]["tipo"] == "composicion" and isinstance(e["contenido"], dict):
+                cambios = (e["contenido"].get("acto") or {}).get("cambios")
+                primero = next((c.get("antes") for c in cambios if isinstance(c, dict) and "da_fe" in c), None) \
+                    if isinstance(cambios, list) else None
+                if isinstance(primero, str):
+                    vigente = primero
+                    break
+    da_fe_en = [vigente]
+
     estados = [estado()]
     abiertos = 0
     for i, e in enumerate(entradas[1:], start=1):
         tipo = e["cabecera"]["tipo"]
         if e["contenido"] is None:
             estados.append(estados[-1])
+            da_fe_en.append(vigente)
             continue
         if tipo == "asunto_abierto":
             abiertos += 1
@@ -1917,7 +2042,7 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
             try:
                 hecho = comprobar_credencial(
                     e["contenido"].get("acto"), e["contenido"].get("firmas"), tipo, org["organo"], composicion,
-                    activas, acto["instancia"], da_fe, ac_pem, lambda m, p=prefijo: avisos.append(f"{p}: {m}"),
+                    activas, acto["instancia"], vigente, ac_pem, lambda m, p=prefijo: avisos.append(f"{p}: {m}"),
                     cabezas[:i])
                 ok(f"{prefijo}: {hecho}")
             except Fallo as ex:
@@ -1925,10 +2050,12 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
         elif tipo == "composicion":
             prefijo = f"registro del órgano, entrada {i} ({tipo})"
             try:
-                hecho = comprobar_composicion(
+                hecho, nuevo = comprobar_composicion(
                     e["contenido"].get("acto"), e["contenido"].get("firmas"), org["organo"], composicion, activas,
-                    estuvieron, acto["instancia"], da_fe, ac_pem, lambda m, p=prefijo: avisos.append(f"{p}: {m}"),
+                    estuvieron, acto["instancia"], vigente, ac_pem, lambda m, p=prefijo: avisos.append(f"{p}: {m}"),
                     cabezas[:i])
+                if nuevo is not None and vigente is not None:
+                    vigente = nuevo
                 ok(f"{prefijo}: {hecho}")
             except Fallo as ex:
                 falla(f"{prefijo}: {ex}")
@@ -1937,7 +2064,7 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
             try:
                 nueva, hecho = comprobar_rotacion(
                     e["contenido"].get("acto"), e["contenido"].get("firmas"), org["organo"], composicion, activas,
-                    [k["id"] for k in claves], acto["instancia"], da_fe, ac_pem,
+                    [k["id"] for k in claves], acto["instancia"], vigente, ac_pem,
                     lambda m, p=prefijo: avisos.append(f"{p}: {m}"), cabezas[:i])
                 # La clave nueva vale desde la fecha de su entrada, y la anterior hasta ella
                 desde = e["cabecera"]["fecha"]
@@ -1952,6 +2079,16 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
         elif tipo != "asunto_cerrado":
             falla(f"registro del órgano, entrada {i} ({tipo}): este tipo de entrada no se conoce")
         estados.append(estado())
+        da_fe_en.append(vigente)
+
+    # El ancla (D51): en la posición que cita la apertura, el cargo que da fe es el de las reglas
+    posicion = a.get("registro_organo")
+    ancla = posicion.get("n") if isinstance(posicion, dict) else None
+    if not (isinstance(ancla, int) and not isinstance(ancla, bool) and 0 <= ancla < len(entradas)):
+        ancla = len(entradas) - 1
+    if da_fe is not None and da_fe_en[ancla] != da_fe:
+        falla(f"registro del órgano, entrada {ancla}: el cargo que da fe es {da_fe_en[ancla]}, "
+              f"y en las reglas es {da_fe}")
 
     # Sellos del registro del órgano
     for s in org["sellos"]:
@@ -2470,6 +2607,36 @@ def manipular(salida: Path | None = None) -> int:
           "órgano", "v6")
     def _(exp):
         return v6_con_cita(exp, "fuera")
+
+    def v7_con(exp, **cambios):
+        nuevo, _, org, _ = variante_v7(mat(), **cambios)
+        exp.clear()
+        exp.update(nuevo)
+        return {"sin_acta": True, "organo": org}
+
+    @caso("v7-cambio-sin-quien-da-fe", "el cambio del cargo que da fe lo firma M1, de la Presidencia, y no la "
+          "Secretaría, que es la que da fe", "v7")
+    def _(exp):
+        return v7_con(exp, firma_del_cambio="M1")
+
+    @caso("v7-cambio-desde-otro-cargo", "el cambio dice que antes daba fe la Tesorería, y lo firma M2, de la "
+          "Secretaría", "v7")
+    def _(exp):
+        return v7_con(exp, antes="tesoreria")
+
+    @caso("v7-alta-con-el-cargo-anterior", "después del cambio, el alta de la passkey de M3 la firma M2, de la "
+          "Secretaría, que ya no da fe", "v7")
+    def _(exp):
+        return v7_con(exp, da_fe_del_alta="M2")
+
+    @caso("v7-cargo-nuevo-sin-nadie", "el cargo que da fe pasa a la Vicepresidencia, que no tiene nadie", "v7")
+    def _(exp):
+        return v7_con(exp, nuevo="vicepresidencia")
+
+    @caso("v7-reglas-sin-el-cambio", "el cambio va antes de la apertura, y las reglas del asunto siguen diciendo "
+          "la Secretaría: no cuadran con el registro del órgano en la posición que cita", "v7")
+    def _(exp):
+        return v7_con(exp, cambio_antes_de_abrir=True)
 
     errores = 0
     print("Comprobación de los originales:")

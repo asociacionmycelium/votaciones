@@ -95,6 +95,12 @@ pub(crate) struct Comprobada {
     /// En la copia de un asunto, quien da fe si no está en su censo (D42): su
     /// firma no se ha comprobado, y solo la comprueba el registro del órgano.
     pub fuera_del_censo: Option<String>,
+    /// En la copia de un asunto, quien da fe si su cargo en el censo no es el
+    /// de las reglas del asunto (D51): su firma se ha comprobado, y su cargo solo
+    /// lo comprueba el registro del órgano.
+    pub otro_cargo: Option<String>,
+    /// En un cambio de composición, el cargo nuevo que da fe, si lo cambia (D51).
+    pub da_fe_nuevo: Option<String>,
 }
 
 /// Lo que hay que saber para comprobar un alta o una baja.
@@ -120,6 +126,12 @@ pub(crate) struct Contexto<'c> {
 /// entró en el órgano después de la apertura (D42). Su firma no se comprueba
 /// aquí: lo dice `fuera_del_censo`, y la comprueba el registro del órgano
 /// (paso 9).
+///
+/// En la copia de un asunto, quien da fe puede tener en el censo otro cargo
+/// que el de las reglas del asunto, porque el cargo que da fe cambió en el
+/// registro del órgano después de la apertura (D51). Su firma se comprueba,
+/// pero su cargo no: lo dice `otro_cargo`, y lo comprueba el registro del
+/// órgano (paso 9).
 pub(crate) fn comprobar(
     estado: &mut Estado,
     acto: Option<&Value>,
@@ -229,15 +241,34 @@ pub(crate) fn comprobar(
                 algoritmos,
                 avisos,
                 fuera_del_censo: Some(s),
+                otro_cargo: None,
+                da_fe_nuevo: None,
             });
         }
         let s = firmante(fe)?;
         if let Some(da_fe) = ctx.da_fe
             && estado.cargo(&s) != Some(da_fe)
         {
-            return Err(Fallo::new(format!(
-                "firma de {s}: no tiene el cargo que da fe ({da_fe})"
-            )));
+            if tipo.is_some() {
+                return Err(Fallo::new(format!(
+                    "firma de {s}: no tiene el cargo que da fe ({da_fe})"
+                )));
+            }
+            firma_de(&s, fe, estado.activas[s.as_str()].clone(), "")?;
+            let texto = format!(
+                "alta de una credencial de {m}, firmada con ella y por {s}, con otro cargo que el de las reglas"
+            );
+            if let Some(suyas) = estado.activas.get_mut(m) {
+                suyas.push(cred.clone());
+            }
+            return Ok(Comprobada {
+                texto,
+                algoritmos,
+                avisos,
+                fuera_del_censo: None,
+                otro_cargo: Some(s),
+                da_fe_nuevo: None,
+            });
         }
         firma_de(&s, fe, estado.activas[s.as_str()].clone(), "")?;
         if ctx.da_fe.is_none() {
@@ -254,6 +285,8 @@ pub(crate) fn comprobar(
             algoritmos,
             avisos,
             fuera_del_censo: None,
+            otro_cargo: None,
+            da_fe_nuevo: None,
         });
     }
 
@@ -279,19 +312,36 @@ pub(crate) fn comprobar(
             algoritmos,
             avisos,
             fuera_del_censo: Some(s),
+            otro_cargo: None,
+            da_fe_nuevo: None,
         });
     }
     let s = firmante(f)?;
-    if s != m
-        && let Some(da_fe) = ctx.da_fe
-        && estado.cargo(&s) != Some(da_fe)
-    {
+    let con_otro_cargo = s != m && ctx.da_fe.is_some_and(|da_fe| estado.cargo(&s) != Some(da_fe));
+    if con_otro_cargo && tipo.is_some() {
         return Err(Fallo::new(format!(
-            "firma de {s}: no es el miembro ni tiene el cargo que da fe ({da_fe})"
+            "firma de {s}: no es el miembro ni tiene el cargo que da fe ({})",
+            ctx.da_fe.unwrap_or_default()
         )));
     }
     let otras = sin(&estado.activas[s.as_str()], &cred_jcs)?;
     firma_de(&s, f, otras, "")?;
+    if con_otro_cargo {
+        let texto =
+            format!("baja de una credencial de {m} ({motivo}), firmada por {s}, con otro cargo que el de las reglas");
+        let quedan = sin(&estado.activas[m], &cred_jcs)?;
+        if let Some(suyas) = estado.activas.get_mut(m) {
+            *suyas = quedan;
+        }
+        return Ok(Comprobada {
+            texto,
+            algoritmos,
+            avisos,
+            fuera_del_censo: None,
+            otro_cargo: Some(s),
+            da_fe_nuevo: None,
+        });
+    }
     if s != m && ctx.da_fe.is_none() {
         avisos.push(format!(
             "sin las reglas no se comprueba que {s} tenga el cargo que da fe"
@@ -307,6 +357,8 @@ pub(crate) fn comprobar(
         algoritmos,
         avisos,
         fuera_del_censo: None,
+        otro_cargo: None,
+        da_fe_nuevo: None,
     })
 }
 

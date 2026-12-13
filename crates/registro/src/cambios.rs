@@ -98,7 +98,8 @@ fn firma_de_quien_da_fe(
 }
 
 /// Comprueba un cambio de composición (D42) con el estado anterior y, si vale,
-/// lo aplica a `estado`. `estuvieron` son los seudónimos que han estado alguna
+/// lo aplica a `estado`. `ctx.da_fe` es el cargo que da fe antes del cambio; si
+/// el acto lo cambia (D51), el nuevo va en `da_fe_nuevo`, y lo aplica quien llama. `estuvieron` son los seudónimos que han estado alguna
 /// vez en el órgano. `cabezas` son las de las entradas anteriores del
 /// registro del órgano.
 pub(crate) fn composicion(
@@ -124,10 +125,37 @@ pub(crate) fn composicion(
     let mut vistos: BTreeSet<&str> = BTreeSet::new();
     let mut entran: Vec<(&str, Value)> = Vec::new();
     let mut resumen: Vec<String> = Vec::new();
+    let mut da_fe_nuevo: Option<&str> = None;
     let vacio = Map::new();
     for c in cambios {
         let c = c.as_object().unwrap_or(&vacio);
         let claves: BTreeSet<&str> = c.keys().map(String::as_str).collect();
+        // El cambio del cargo que da fe (D51)
+        if claves.contains("da_fe") {
+            if claves != BTreeSet::from(["da_fe", "antes"]) {
+                return Err(Fallo::new("el cambio del cargo que da fe no lleva justo da_fe y antes"));
+            }
+            let leer = |k: &str| c.get(k).and_then(Value::as_str).filter(|x| es_id(x));
+            let (Some(nuevo_cargo), Some(antes)) = (leer("da_fe"), leer("antes")) else {
+                return Err(Fallo::new("el cargo que da fe no se puede leer"));
+            };
+            if da_fe_nuevo.is_some() {
+                return Err(Fallo::new("el cargo que da fe cambia más de una vez en el cambio"));
+            }
+            if let Some(da_fe) = ctx.da_fe
+                && antes != da_fe
+            {
+                return Err(Fallo::new(format!(
+                    "el cargo que da fe antes del cambio es {da_fe}, no {antes}"
+                )));
+            }
+            if nuevo_cargo == antes {
+                return Err(Fallo::new("el cambio del cargo que da fe no cambia nada"));
+            }
+            da_fe_nuevo = Some(nuevo_cargo);
+            resumen.push(format!("el cargo que da fe pasa de {antes} a {nuevo_cargo}"));
+            continue;
+        }
         let m = ["entra", "sale", "cambia"]
             .iter()
             .find_map(|k| c.get(*k))
@@ -227,13 +255,14 @@ pub(crate) fn composicion(
             "sin las reglas no se comprueba que {s} tenga el cargo que da fe, ni que quede alguien con él"
         )),
         Some(da_fe) => {
+            let despues = da_fe_nuevo.unwrap_or(da_fe);
             if !nuevo
                 .miembros
                 .iter()
-                .any(|(_, v)| v.get("cargo").and_then(Value::as_str) == Some(da_fe))
+                .any(|(_, v)| v.get("cargo").and_then(Value::as_str) == Some(despues))
             {
                 return Err(Fallo::new(format!(
-                    "después del cambio no queda ningún miembro con el cargo que da fe ({da_fe})"
+                    "después del cambio no queda ningún miembro con el cargo que da fe ({despues})"
                 )));
             }
         }
@@ -249,6 +278,8 @@ pub(crate) fn composicion(
         algoritmos,
         avisos,
         fuera_del_censo: None,
+        otro_cargo: None,
+        da_fe_nuevo: da_fe_nuevo.map(String::from),
     })
 }
 
@@ -298,6 +329,8 @@ pub(crate) fn rotacion(
             algoritmos: alg.map(|a| (s, a)).into_iter().collect(),
             avisos,
             fuera_del_censo: None,
+            otro_cargo: None,
+            da_fe_nuevo: None,
         },
     ))
 }

@@ -160,6 +160,13 @@ export const CLASES_DE_AVISO = [
       "Quien da fe de esta alta o baja de credencial entró en el órgano después de que se abriera el asunto, así que no está en su lista de miembros y su firma solo se comprueba con el registro del órgano. Da también el registro del órgano.",
   },
   {
+    clave: "da_fe_con_otro_cargo",
+    grupo: "atencion",
+    patron: /^entrada \d+ \(credencial\): firma de \S+: no tiene en el censo el cargo que da fe en las reglas del asunto \([^)]*\); sin el registro del órgano no se comprueba$/,
+    explicacion:
+      "Quien da fe de esta alta o baja de credencial no tiene el cargo que da fe en las reglas del asunto: el órgano pudo cambiar ese cargo en su registro después de que se abriera el asunto. Su firma vale, pero su cargo solo se comprueba con el registro del órgano. Da también el registro del órgano.",
+  },
+  {
     clave: "cargo_del_acta_sin_comprobar",
     grupo: "atencion",
     patron: /^entrada \d+ \(firma_acta\): \S+ firma el acta como quien la (levanta|visa) con el cargo «[^»]+» del registro del órgano; sin el registro del órgano no se comprueba \(D50\)$/,

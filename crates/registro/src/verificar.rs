@@ -440,6 +440,16 @@ fn verificar_en(
                              sin el registro del órgano no se comprueba"
                         ));
                     }
+                    // Con el registro del órgano lo comprueba el paso 9, con el original (D51)
+                    if let Some(s) = &hecho.otro_cargo
+                        && aportado.organo.is_none()
+                    {
+                        inf.avisos.push(format!(
+                            "entrada {i} (credencial): firma de {s}: no tiene en el censo el cargo que da fe \
+                             en las reglas del asunto ({}); sin el registro del órgano no se comprueba",
+                            da_fe.as_deref().unwrap_or_default()
+                        ));
+                    }
                     for (m, alg) in hecho.algoritmos {
                         if ALGORITMOS_EN_CUESTION.contains(&alg.as_str()) {
                             *en_cuestion.entry((m, alg)).or_default() += 1;
