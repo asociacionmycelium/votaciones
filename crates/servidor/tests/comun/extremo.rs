@@ -17,7 +17,9 @@ use votaciones_registro::formato::{hash_entrada, sha256_hex};
 use votaciones_reglas::{fecha_rfc3339, fecha_unix};
 use votaciones_servidor::api::{Estado, avanzar_todos, borrar_vencidos, rutas};
 use votaciones_servidor::config::Conservacion;
-use votaciones_servidor::{Almacen, ClaveInstancia, Claves, Config, Sellador, SinPrueba, avanzar, con_otras_reglas};
+use votaciones_servidor::{
+    Almacen, ClaveInstancia, Claves, Config, Sellador, SinPrueba, avanzar, con_otras_reglas, con_otro_da_fe,
+};
 
 use super::cliente::{ASUNTO, Cliente, OPERADOR, ORGANO, Transporte, fases};
 use super::config;
@@ -2286,6 +2288,216 @@ pub async fn reglas_que_cambian_con_el_asunto_abierto<A: Almacen + Clone + 'stat
     assert!(fases(&exp).contains(&"acta_visada".to_string()), "{:?}", fases(&exp));
     // Terminado, ya no se avisa de él.
     assert_eq!(con_otras_reglas(&q.estado.almacen, &otra).await, Vec::<String>::new());
+}
+
+/// Cambia el cargo que da fe con un asunto abierto (D51, #42). Con un alta ya
+/// firmada por la Secretaría, la configuración pasa a la Presidencia: la
+/// instancia avisa y no abre asuntos hasta que la Secretaría registra el
+/// cambio. Después, un alta que firma la Presidencia se copia al asunto
+/// abierto, que sigue con sus reglas, y el asunto llega al acta. Todo verifica.
+pub async fn cargo_que_da_fe_cambia<A: Almacen + Clone + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    let (codigo, cuerpo) = p.abrir().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(5 * 60);
+    let texto = "Se acuerda comprar seis sillas para la sala de reuniones, por un máximo de 600 euros.";
+    let (codigo, cuerpo) = p.post("propuesta", &json!({ "texto": texto })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    // Un alta de M3 que firma la Secretaría (M2), con el cargo de las reglas.
+    p.a_las(HORA);
+    let nueva_m3 = Arc::new(Passkey::nueva());
+    let alta = p
+        .acto_de_credencial("alta_credencial", "M3", nueva_m3.credencial(), None)
+        .await;
+    let firmas = [
+        p.firma_con("M3", &nueva_m3, &alta),
+        p.firma_con("M2", &p.passkey("M2"), &alta),
+    ];
+    let (codigo, r) = p.enviar_credencial("M2", &alta, &firmas).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    assert_eq!(r["copias"], json!([ASUNTO]));
+    assert_eq!(con_otro_da_fe(&p.estado.almacen, &p.config).await, Vec::<String>::new());
+
+    // La configuración pasa a la Presidencia: la instancia avisa al arrancar.
+    let mut otra = config();
+    let org = otra.organos.iter_mut().find(|o| o.id == ORGANO).unwrap();
+    assert!(org.yaml.contains("  da_fe: { cargo: secretaria }\n"));
+    org.yaml = org
+        .yaml
+        .replace("  da_fe: { cargo: secretaria }\n", "  da_fe: { cargo: presidencia }\n");
+    org.reglas = votaciones_reglas::cargar(&org.yaml).unwrap();
+    let avisos = con_otro_da_fe(&p.estado.almacen, &otra).await;
+    assert_eq!(avisos.len(), 1, "{avisos:#?}");
+    assert!(
+        avisos[0].starts_with(&format!(
+            "el cargo que da fe en el registro del órgano {ORGANO} es secretaria, y en la configuración es presidencia"
+        )),
+        "{avisos:#?}"
+    );
+    let q = p.reiniciada_con(otra.clone(), Claves::solo(super::clave()));
+    let (_, info) = q.al_organo("GET", "", None).await;
+    assert_eq!(info["da_fe_vigente"], "secretaria");
+    assert_eq!(info["reglas"]["credenciales"]["da_fe"], "presidencia");
+
+    // Hasta que se registre el cambio, no se abre ningún asunto: 409.
+    q.a_las(2 * HORA);
+    let (codigo, r) = abrir_otro(&q, "A-8").await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "{r}");
+    assert!(r.to_string().contains("registre el cambio"), "{r}");
+
+    // El cargo nuevo tiene que ser el de la configuración, y el anterior, el
+    // del registro: 422, sin escribir nada.
+    let mal_nuevo = q
+        .acto_del_registro(
+            "composicion",
+            json!({ "cambios": [{ "da_fe": "tesoreria", "antes": "secretaria" }] }),
+        )
+        .await;
+    let (codigo, r) = q
+        .enviar_al_registro("M2", &mal_nuevo, &[q.firma_con("M2", &q.passkey("M2"), &mal_nuevo)])
+        .await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    assert!(r.to_string().contains("no es el de la configuración"), "{r}");
+    // La Tesorería dice que daba fe ella: el verificador solo no lo vería
+    // (D51), la instancia sí.
+    let mal_antes = q
+        .acto_del_registro(
+            "composicion",
+            json!({ "cambios": [{ "da_fe": "presidencia", "antes": "tesoreria" }] }),
+        )
+        .await;
+    let (codigo, r) = q
+        .enviar_al_registro("M3", &mal_antes, &[q.firma_con("M3", &q.passkey("M3"), &mal_antes)])
+        .await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    assert!(r.to_string().contains("es secretaria, no tesoreria"), "{r}");
+    let antes_del_cambio = tipos_del_registro_con(&q, "secretaria").await;
+
+    // La Secretaría registra el cambio.
+    let cambio = q
+        .acto_del_registro(
+            "composicion",
+            json!({ "cambios": [{ "da_fe": "presidencia", "antes": "secretaria" }] }),
+        )
+        .await;
+    let (codigo, r) = q
+        .enviar_al_registro("M2", &cambio, &[q.firma_con("M2", &q.passkey("M2"), &cambio)])
+        .await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    assert_eq!(r["copias"], json!([]));
+    let (_, info) = q.al_organo("GET", "", None).await;
+    assert_eq!(info["da_fe_vigente"], "presidencia");
+    let miembros: Vec<&Value> = info["registro_organo"]["composicion"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["miembro"])
+        .collect();
+    assert_eq!(miembros, [&json!("M1"), &json!("M2"), &json!("M3")]);
+    assert_eq!(con_otro_da_fe(&q.estado.almacen, &otra).await, Vec::<String>::new());
+    let mut con_el_cambio = antes_del_cambio.clone();
+    con_el_cambio.push("composicion".into());
+    assert_eq!(tipos_del_registro_con(&q, "presidencia").await, con_el_cambio);
+
+    // Ya da fe la Presidencia (M1), y la Secretaría no.
+    q.a_las(3 * HORA);
+    let otra_m3 = Arc::new(Passkey::nueva());
+    let alta = q
+        .acto_de_credencial("alta_credencial", "M3", otra_m3.credencial(), None)
+        .await;
+    let (codigo, r) = q
+        .enviar_credencial(
+            "M2",
+            &alta,
+            &[
+                q.firma_con("M3", &otra_m3, &alta),
+                q.firma_con("M2", &q.passkey("M2"), &alta),
+            ],
+        )
+        .await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    let (codigo, r) = q
+        .enviar_credencial(
+            "M1",
+            &alta,
+            &[
+                q.firma_con("M3", &otra_m3, &alta),
+                q.firma_con("M1", &q.passkey("M1"), &alta),
+            ],
+        )
+        .await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    // La capa la copia al asunto abierto, que sigue con las reglas que citó.
+    assert_eq!(r["copias"], json!([ASUNTO]));
+    assert_eq!(
+        q.tipos().await,
+        ["apertura", "version_propuesta", "credencial", "credencial"]
+    );
+
+    // El asunto llega al acta, y todo verifica.
+    q.a_las(3 * DIA);
+    q.avanzar().await;
+    let acta = votar_y_cerrar(&q).await;
+    let exp = q.exportacion().await;
+    assert!(fases(&exp).contains(&"acta_visada".to_string()), "{:?}", fases(&exp));
+    let informe = q.verificar(&exp, Some(&acta)).await;
+    sin_fallos(&informe);
+    q.avanzar().await;
+    q.volcar("cargo-que-da-fe-cambia", &exp, &acta).await;
+    let tipos = tipos_del_registro_con(&q, "presidencia").await;
+    assert_eq!(tipos.last().map(String::as_str), Some("asunto_cerrado"));
+
+    // Y se abre otro asunto.
+    q.a_las(6 * DIA);
+    let (codigo, r) = abrir_otro(&q, "A-8").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+}
+
+/// Abre otro asunto por escrito, como el de la prueba, con la configuración y
+/// la posición del registro del órgano de ahora: M1 firma la apertura.
+async fn abrir_otro<A: Almacen + 'static>(p: &Prueba<A>, asunto: &str) -> (StatusCode, Value) {
+    let (_, info) = p.al_organo("GET", "", None).await;
+    let registro = &info["registro_organo"];
+    let org = p.config.organos.iter().find(|o| o.id == ORGANO).unwrap();
+    let mut acto = p.exportacion().await["entradas"][0]["contenido"]["acto"].clone();
+    acto["asunto"] = json!(asunto);
+    acto["fecha"] = json!(p.fecha());
+    acto["calendario"] = json!({
+        "deliberacion_hasta": fecha_rfc3339(p.ahora() + 3 * DIA).unwrap(),
+        "votacion_hasta": fecha_rfc3339(p.ahora() + 5 * DIA).unwrap(),
+    });
+    acto["reglas"] =
+        json!({ "fichero": org.fichero_reglas, "sha256": sha256_hex(org.yaml.as_bytes()), "version_esquema": 1 });
+    acto["censo"] = registro["composicion"].clone();
+    acto["registro_organo"] = json!({ "n": registro["n"], "cabeza": registro["cabeza"] });
+    let instancia = &p.config.instancia;
+    let firma = p.passkey("M1").firmar(&acto, &instancia.origen, &instancia.rp_id);
+    p.enviar(
+        Some("M1"),
+        "POST",
+        &format!("/v1/organos/{ORGANO}/asuntos/{asunto}/actos"),
+        Some(&json!({ "acto": acto, "firma": firma })),
+    )
+    .await
+}
+
+/// Como [`tipos_del_registro`], con el registro del órgano verificado solo
+/// con este cargo que da fe en su última posición (D51).
+async fn tipos_del_registro_con<A: Almacen + 'static>(p: &Prueba<A>, da_fe: &str) -> Vec<String> {
+    let registro = p.registro_del_organo().await.unwrap();
+    let solo = votaciones_registro::verificar_organo(
+        &serde_json::to_vec(&registro).unwrap(),
+        &p.config.confianza,
+        Some(da_fe),
+    );
+    assert!(solo.fallos.is_empty(), "{da_fe}: {:#?}", solo.fallos);
+    registro["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["cabecera"]["tipo"].as_str().unwrap().to_string())
+        .collect()
 }
 
 /// Quien sustituye a un cargo firma el acta de un asunto abierto (D50): con el

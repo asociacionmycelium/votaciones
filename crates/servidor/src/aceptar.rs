@@ -184,7 +184,20 @@ pub async fn aceptar_acto<A: Almacen>(
     let registro = registro_organo::registro(almacen, organo).await?;
     let con_registro = if tipo == "apertura" {
         match &registro {
-            Some(r) => ConRegistro::ConApertura(r),
+            Some(r) => {
+                // D51: el cargo que da fe de la configuración, con el que se
+                // abre el asunto, tiene que ser el del registro del órgano.
+                if let Some((del_registro, de_la_config)) =
+                    registro_organo::otro_da_fe(almacen, config, r, organo).await?
+                {
+                    return Err(Rechazo::Conflicto(registro_organo::conflicto_de_da_fe(
+                        organo,
+                        &del_registro,
+                        &de_la_config,
+                    )));
+                }
+                ConRegistro::ConApertura(r)
+            }
             None => {
                 return Err(Rechazo::Conflicto(format!(
                     "el órgano {organo} no está constituido: antes de abrir un asunto, sus miembros firman la constitución"

@@ -306,6 +306,12 @@ async fn rotacion_de_la_clave() {
 }
 
 #[tokio::test]
+async fn cargo_que_da_fe_cambia() {
+    let dir = Directorio::nuevo();
+    comun::extremo::cargo_que_da_fe_cambia(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn reglas_que_cambian_con_el_asunto_abierto() {
     let dir = Directorio::nuevo();
     comun::extremo::reglas_que_cambian_con_el_asunto_abierto(dir.sqlite()).await;

@@ -21,7 +21,7 @@ use votaciones_servidor::config::{Almacenamiento, Sellado};
 use votaciones_servidor::interfaz::{self, Pagina};
 use votaciones_servidor::sellador::{Http, OpenTimestamps};
 use votaciones_servidor::{
-    Almacen, ClaveInstancia, Claves, Config, Postgres, Sellador, SinPrueba, Sqlite, con_otras_reglas,
+    Almacen, ClaveInstancia, Claves, Config, Postgres, Sellador, SinPrueba, Sqlite, con_otras_reglas, con_otro_da_fe,
 };
 
 #[tokio::main]
@@ -178,6 +178,10 @@ async fn servir<A: Almacen + 'static, S: Sellador + 'static>(
     );
     // Los asuntos abiertos con otras reglas siguen con las suyas (D48).
     for linea in con_otras_reglas(&almacen, &config).await {
+        eprintln!("votaciones-servidor: aviso: {linea}");
+    }
+    // Y el cargo que da fe de cada órgano, si no es el de su registro (D51).
+    for linea in con_otro_da_fe(&almacen, &config).await {
         eprintln!("votaciones-servidor: aviso: {linea}");
     }
     let estado = Arc::new(Estado::con_claves(almacen, config, clave, sellador));

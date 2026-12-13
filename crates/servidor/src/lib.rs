@@ -33,4 +33,5 @@ pub use capa::{
 };
 pub use clave::{ClaveInstancia, Claves};
 pub use config::Config;
+pub use registro_organo::con_otro_da_fe;
 pub use sellador::{Sellador, SinPrueba};

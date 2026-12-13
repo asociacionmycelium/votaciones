@@ -24,7 +24,7 @@ use votaciones_registro::formato::{ETIQUETA_ACTO, hash_entrada, jcs};
 use votaciones_registro::verificar_organo;
 use votaciones_reglas::fecha_unix;
 
-use crate::aceptar::{Rechazo, fallos_nuevos, informe, organo_de};
+use crate::aceptar::{Rechazo, fallos_nuevos, informe, organo_de, reglas_del_asunto};
 use crate::almacen::{Almacen, Error, montar_exportacion, nonce_hex, nueva_cabecera};
 use crate::clave::{ClaveInstancia, Claves};
 use crate::config::{Config, Organo};
@@ -119,9 +119,13 @@ pub fn composicion_en(registro: &Value, n: usize) -> Option<Value> {
     Some(Value::Array(composicion))
 }
 
-/// Un cambio de composición (D42), aplicado a la lista de miembros.
+/// Un cambio de composición (D42), aplicado a la lista de miembros. El cambio
+/// del cargo que da fe (D51) no cambia a nadie.
 fn aplicar_cambio(composicion: &mut Vec<Value>, cambio: &Value) -> Option<()> {
     let es = |m: &Value, id: &str| m.get("miembro").and_then(Value::as_str) == Some(id);
+    if cambio.get("da_fe").is_some() {
+        return Some(());
+    }
     if let Some(m) = cambio.get("entra").and_then(Value::as_str) {
         composicion.push(json!({
             "miembro": m,
@@ -156,6 +160,141 @@ pub fn clave_vigente(registro: &Value) -> Option<String> {
         })
         .find_map(|e| e.pointer("/contenido/acto/clave_instancia/id").and_then(Value::as_str))
         .map(str::to_string)
+}
+
+/// El cargo que da fe según el último cambio de ese cargo en el registro del
+/// órgano (D51), o `None` si no hay ninguno.
+pub fn ultimo_da_fe(registro: &Value) -> Option<String> {
+    entradas_del_tipo(registro, "composicion")
+        .filter_map(|c| c.pointer("/acto/cambios")?.as_array())
+        .flatten()
+        .filter_map(|c| c.get("da_fe").and_then(Value::as_str))
+        .last()
+        .map(str::to_string)
+}
+
+/// El cargo que da fe vigente según el registro del órgano (D51): el del
+/// último cambio de ese cargo; sin ninguno, el de las reglas con las que se
+/// abrió el primer asunto que cita el registro (las guardadas con él, D48),
+/// que es el ancla más antigua. `None` si el registro no lo dice: entonces
+/// vale el de la configuración.
+pub async fn da_fe_del_registro<A: Almacen>(
+    almacen: &A,
+    registro: &Value,
+    organo: &str,
+) -> Result<Option<String>, Rechazo> {
+    if let Some(cargo) = ultimo_da_fe(registro) {
+        return Ok(Some(cargo));
+    }
+    let Some(primero) =
+        entradas_del_tipo(registro, "asunto_abierto").find_map(|c| c.get("asunto").and_then(Value::as_str))
+    else {
+        return Ok(None);
+    };
+    let exportacion = match almacen.exportar(organo, Some(primero)).await {
+        Ok(e) => e,
+        Err(Error::NoExiste(_)) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(Some(reglas_del_asunto(&exportacion)?.credenciales.da_fe.cargo))
+}
+
+/// El cargo que da fe con el que la instancia comprueba el registro del
+/// órgano: el del registro (D51) o, si no lo dice, el de la configuración.
+pub async fn da_fe_vigente<A: Almacen>(
+    almacen: &A,
+    config: &Config,
+    registro: &Value,
+    organo: &str,
+) -> Result<Option<String>, Rechazo> {
+    Ok(da_fe_del_registro(almacen, registro, organo)
+        .await?
+        .or_else(|| config.da_fe(organo).map(str::to_string)))
+}
+
+/// Si el cargo que da fe del registro del órgano no es el de la
+/// configuración: `Some((del_registro, de_la_configuracion))`.
+pub async fn otro_da_fe<A: Almacen>(
+    almacen: &A,
+    config: &Config,
+    registro: &Value,
+    organo: &str,
+) -> Result<Option<(String, String)>, Rechazo> {
+    let Some(del_registro) = da_fe_del_registro(almacen, registro, organo).await? else {
+        return Ok(None);
+    };
+    let de_la_config = config.da_fe(organo).unwrap_or_default();
+    Ok((del_registro != de_la_config).then(|| (del_registro, de_la_config.to_string())))
+}
+
+/// Los órganos constituidos cuyo cargo que da fe en el registro no es el de la
+/// configuración (D51), para avisar al arrancar: no se abre ningún asunto en
+/// ellos hasta que se registre el cambio.
+pub async fn con_otro_da_fe<A: Almacen>(almacen: &A, config: &Config) -> Vec<String> {
+    let mut lineas = Vec::new();
+    for org in &config.organos {
+        let otro = match registro(almacen, &org.id).await {
+            Ok(Some(r)) => otro_da_fe(almacen, config, &r, &org.id).await,
+            Ok(None) => continue,
+            Err(e) => Err(e),
+        };
+        match otro {
+            Ok(None) => {}
+            Ok(Some((del_registro, de_la_config))) => {
+                lineas.push(conflicto_de_da_fe(&org.id, &del_registro, &de_la_config))
+            }
+            Err(e) => lineas.push(format!(
+                "{}: no se puede leer el cargo que da fe de su registro: {e}",
+                org.id
+            )),
+        }
+    }
+    lineas
+}
+
+/// El mensaje de un órgano cuyo cargo que da fe en el registro no es el de la
+/// configuración (D51).
+pub fn conflicto_de_da_fe(organo: &str, del_registro: &str, de_la_config: &str) -> String {
+    format!(
+        "el cargo que da fe en el registro del órgano {organo} es {del_registro}, y en la configuración es \
+         {de_la_config}: no se abre ningún asunto hasta que quien tiene el cargo {del_registro} registre el cambio (D51)"
+    )
+}
+
+/// Comprueba, en un cambio de composición que cambia el cargo que da fe (D51),
+/// lo que el verificador no puede saber: que el cargo nuevo es el de la
+/// configuración, con el que la instancia comprobará lo que venga, y que el
+/// anterior es el vigente en el registro.
+fn comprobar_cambio_de_da_fe(
+    contenido: &Value,
+    vigente: Option<&str>,
+    de_la_config: Option<&str>,
+) -> Result<(), Rechazo> {
+    let Some(cambio) = contenido
+        .pointer("/acto/cambios")
+        .and_then(Value::as_array)
+        .and_then(|c| c.iter().find(|c| c.get("da_fe").is_some()))
+    else {
+        return Ok(());
+    };
+    let nuevo = cambio.get("da_fe").and_then(Value::as_str);
+    if nuevo != de_la_config {
+        return Err(Rechazo::Acto(vec![format!(
+            "el cargo nuevo que da fe ({}) no es el de la configuración de esta instancia ({}): la instancia no \
+             podría comprobar lo que firme",
+            nuevo.unwrap_or("?"),
+            de_la_config.unwrap_or("ninguno")
+        )]));
+    }
+    let antes = cambio.get("antes").and_then(Value::as_str);
+    if vigente.is_some() && antes != vigente {
+        return Err(Rechazo::Acto(vec![format!(
+            "el cargo que da fe en el registro del órgano es {}, no {}",
+            vigente.unwrap_or("?"),
+            antes.unwrap_or("?")
+        )]));
+    }
+    Ok(())
 }
 
 /// El censo de un asunto con las copias de las altas y bajas aplicadas (D25):
@@ -645,11 +784,11 @@ pub async fn poner_al_dia<A: Almacen, S: Sellador>(
     let nonce = crate::almacen::nonce_nuevo()?;
     let (cabecera, candidata) = con_entrada(&registro, organo, tipo, &contenido, fecha, &nonce)?;
     // Solo, y con el asunto: sin fallos nuevos en ninguno de los dos.
-    let solo = |r: &Value| -> Result<votaciones_registro::Informe, Rechazo> {
-        let bytes = serde_json::to_vec(r).map_err(|e| Rechazo::Almacen(crate::almacen::base(e)))?;
-        Ok(verificar_organo(&bytes, &config.confianza, config.da_fe(organo)))
-    };
-    let mut nuevos = fallos_nuevos(Some(&solo(&registro)?), &solo(&candidata)?);
+    let da_fe = da_fe_vigente(almacen, config, &registro, organo).await?;
+    let mut nuevos = fallos_nuevos(
+        Some(&solo(config, &registro, da_fe.as_deref())?),
+        &solo(config, &candidata, da_fe.as_deref())?,
+    );
     nuevos.extend(fallos_nuevos(
         Some(&informe(exportacion, None, config, Some(&registro))?),
         &informe(exportacion, None, config, Some(&candidata))?,
@@ -779,9 +918,10 @@ pub fn leer_acto_del_registro(
 
 /// Escribe un acto firmado del registro del órgano, leído con
 /// [`leer_acto_del_registro`], al final del registro, si el verificador no le
-/// encuentra ningún fallo nuevo (el cargo que da fe, de la configuración), y lo
-/// sella. La copia de un alta o una baja a cada asunto abierto la hace la capa.
-/// Devuelve la cabecera.
+/// encuentra ningún fallo nuevo (el cargo que da fe, el del registro: D51), y
+/// lo sella. Un cambio del cargo que da fe va al de la configuración, desde el
+/// vigente. La copia de un alta o una baja a cada asunto abierto la hace la
+/// capa. Devuelve la cabecera.
 #[allow(clippy::too_many_arguments)]
 pub async fn escribir_en_el_registro<A: Almacen, S: Sellador>(
     almacen: &A,
@@ -795,11 +935,18 @@ pub async fn escribir_en_el_registro<A: Almacen, S: Sellador>(
 ) -> Result<Value, Rechazo> {
     let registro = registro(almacen, organo).await?.ok_or_else(|| no_constituido(organo))?;
     let (cabecera, candidata) = con_entrada(&registro, organo, tipo, contenido, fecha, nonce)?;
-    let solo = |r: &Value| -> Result<votaciones_registro::Informe, Rechazo> {
-        let bytes = serde_json::to_vec(r).map_err(|e| Rechazo::Almacen(crate::almacen::base(e)))?;
-        Ok(verificar_organo(&bytes, &config.confianza, config.da_fe(organo)))
-    };
-    let nuevos = fallos_nuevos(Some(&solo(&registro)?), &solo(&candidata)?);
+    // El cargo que da fe es el del registro (D51): con él se comprueba el
+    // registro de antes, y el candidato con el de su último cambio.
+    let da_fe = da_fe_vigente(almacen, config, &registro, organo).await?;
+    let da_fe_despues = ultimo_da_fe(&candidata).or_else(|| da_fe.clone());
+    if tipo == "composicion" {
+        let del_registro = da_fe_del_registro(almacen, &registro, organo).await?;
+        comprobar_cambio_de_da_fe(contenido, del_registro.as_deref(), config.da_fe(organo))?;
+    }
+    let nuevos = fallos_nuevos(
+        Some(&solo(config, &registro, da_fe.as_deref())?),
+        &solo(config, &candidata, da_fe_despues.as_deref())?,
+    );
     if !nuevos.is_empty() {
         return Err(Rechazo::Acto(nuevos));
     }
@@ -811,6 +958,13 @@ pub async fn escribir_en_el_registro<A: Almacen, S: Sellador>(
     }
     sellar(almacen, sellador, organo, None, tipo, fecha).await?;
     Ok(guardada)
+}
+
+/// El informe del verificador del registro del órgano solo, con el cargo que
+/// da fe en su última posición.
+fn solo(config: &Config, registro: &Value, da_fe: Option<&str>) -> Result<votaciones_registro::Informe, Rechazo> {
+    let bytes = serde_json::to_vec(registro).map_err(|e| Rechazo::Almacen(crate::almacen::base(e)))?;
+    Ok(verificar_organo(&bytes, &config.confianza, da_fe))
 }
 
 /// El rechazo de lo que pide un órgano constituido.

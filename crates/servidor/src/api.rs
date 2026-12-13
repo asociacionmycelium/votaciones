@@ -706,11 +706,12 @@ async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
     };
     let reglas = &o.reglas;
     // La posición que cita la apertura de un asunto, con la composición (D15).
-    let (posicion, clave_vigente) = match registro_organo::registro(&estado.almacen, &organo).await {
-        Ok(r) => (
-            r.as_ref().and_then(registro_organo::posicion),
-            r.as_ref().and_then(registro_organo::clave_vigente),
-        ),
+    let (posicion, clave_vigente, da_fe_vigente) = match registro_organo::registro(&estado.almacen, &organo).await {
+        Ok(Some(r)) => match registro_organo::da_fe_vigente(&estado.almacen, &estado.config, &r, &organo).await {
+            Ok(da_fe) => (registro_organo::posicion(&r), registro_organo::clave_vigente(&r), da_fe),
+            Err(e) => return rechazo(&e),
+        },
+        Ok(None) => (None, None, estado.config.da_fe(&organo).map(str::to_string)),
         Err(r) => return rechazo(&r),
     };
     Json(json!({
@@ -721,6 +722,9 @@ async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
         // La clave con la que se firman hoy los recibos del órgano (D43): si no
         // es la actual, quien da fe tiene que firmar la rotación.
         "clave_vigente": clave_vigente,
+        // El cargo que da fe de las passkeys según el registro del órgano (D51):
+        // si no es el de las reglas, quien lo tiene registra el cambio.
+        "da_fe_vigente": da_fe_vigente,
         "registro_organo": posicion,
         "reglas": reglas_para_la_pagina(&o.fichero_reglas, &o.yaml, reglas),
     }))
