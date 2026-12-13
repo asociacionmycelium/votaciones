@@ -1094,10 +1094,25 @@ export function actoDeBaja(info, miembro, id, motivo, ahora) {
 }
 
 /**
- * Un cambio de composición, como lo prepara quien da fe.
+ * Un cambio de composición, como lo prepara quien da fe. `{da_fe, antes}`
+ * cambia qué cargo da fe de las passkeys (D51).
  * @typedef {{ entra: string, cargo: string, voto: boolean, credencial: Record<string, string> }
- *   | { sale: string } | { cambia: string, cargo: string, voto: boolean }} Cambio
+ *   | { sale: string } | { cambia: string, cargo: string, voto: boolean } | { da_fe: string, antes: string }} Cambio
  */
+
+/**
+ * El cargo que da fe según las reglas de la instancia, si el registro del
+ * órgano todavía dice otro (D51): hasta que quien da fe registra el cambio,
+ * la instancia no abre asuntos en el órgano. Null si no hay nada que
+ * registrar, o si la instancia no da `da_fe_vigente` (una versión anterior).
+ * @param {InfoOrgano | null | undefined} info
+ * @returns {string | null}
+ */
+export function cargoQueDaFePorRegistrar(info) {
+  const deLasReglas = info?.reglas?.credenciales?.da_fe;
+  if (!info?.registro_organo || !info.da_fe_vigente || !deLasReglas) return null;
+  return info.da_fe_vigente === deLasReglas ? null : deLasReglas;
+}
 
 /**
  * El acto de un cambio de composición (D42), con la cabeza del registro del
@@ -1116,6 +1131,8 @@ export function actoDeComposicion(info, cambios, ahora) {
   if (!Array.isArray(cambios) || cambios.length === 0) throw new Error("añade al menos un cambio");
   const cargos = info.reglas.cargos ?? [];
   const daFe = cargoQueDaFe(info);
+  /** El cargo que da fe después del cambio (D51). */
+  let daFeDespues = daFe;
   /** @type {Map<string, { cargo: string, voto: boolean }>} */
   const estado = new Map(pos.composicion.map((m) => [m.miembro, { cargo: String(m.cargo), voto: m.voto !== false }]));
   const activas = new Set(pos.composicion.flatMap((m) => m.credenciales.map(canonico)));
@@ -1126,6 +1143,16 @@ export function actoDeComposicion(info, cambios, ahora) {
     if (cargos.length && !cargos.includes(cargo)) throw new Error(`«${cargo}» no es un cargo de las reglas del órgano (${cargos.join(", ")})`);
   };
   const normalizados = cambios.map((c) => {
+    if ("da_fe" in c) {
+      if (daFeDespues !== daFe) throw new Error("el cargo que da fe solo cambia una vez en cada cambio");
+      const nuevo = cargoQueDaFePorRegistrar(info);
+      if (!nuevo) throw new Error(`las reglas de la instancia ya dicen que da fe el cargo «${daFe}»: no hay nada que registrar`);
+      if (c.antes !== daFe) throw new Error(`hoy da fe el cargo «${daFe}», no «${c.antes}»`);
+      if (c.da_fe !== nuevo) throw new Error(`el cargo nuevo que da fe tiene que ser el de las reglas de la instancia, «${nuevo}»`);
+      if (cargos.length && !cargos.includes(nuevo)) throw new Error(`«${nuevo}» no es un cargo de las reglas del órgano (${cargos.join(", ")})`);
+      daFeDespues = nuevo;
+      return { da_fe: nuevo, antes: daFe };
+    }
     const m = "entra" in c ? c.entra : "sale" in c ? c.sale : c.cambia;
     if (typeof m !== "string" || m.trim() === "") throw new Error("a un cambio le falta el seudónimo");
     if (vistos.has(m)) throw new Error(`${m} está más de una vez en el cambio`);
@@ -1153,8 +1180,8 @@ export function actoDeComposicion(info, cambios, ahora) {
     estado.set(m, { cargo: c.cargo, voto: Boolean(c.voto) });
     return { cambia: m, cargo: c.cargo, voto: Boolean(c.voto) };
   });
-  if (![...estado.values()].some((x) => x.cargo === daFe)) {
-    throw new Error(`después del cambio no quedaría nadie con el cargo «${daFe}», que da fe de las passkeys: en el mismo cambio, alguien tiene que entrar en él o pasar a él`);
+  if (![...estado.values()].some((x) => x.cargo === daFeDespues)) {
+    throw new Error(`después del cambio no quedaría nadie con el cargo «${daFeDespues}», que da fe de las passkeys: en el mismo cambio, alguien tiene que entrar en él o pasar a él`);
   }
   return {
     formato: "votaciones/v1/acto",
@@ -1795,14 +1822,30 @@ export function laSesion(exportacion, yo, cargo, reglas, ahora) {
  *
  * @param {{ miembro: string, cargo?: string | null, vota: boolean, operador: boolean,
  *   reglas?: InfoOrgano["reglas"], constituido: boolean, faltaMiFirma: boolean,
- *   salio?: string[] | null, claveNueva?: boolean, seVota?: boolean, convoca?: boolean, daFe?: string | null }} p `salio`: los asuntos abiertos en
+ *   salio?: string[] | null, claveNueva?: boolean, seVota?: boolean, convoca?: boolean, daFe?: string | null,
+ *   daFeNuevo?: string | null }} p `salio`: los asuntos abiertos en
  *   cuyo censo sigue quien salió del órgano (D42); `claveNueva`: si la instancia tiene una
  *   clave que el órgano no ha autorizado (D43); `seVota`: false dentro de un asunto que no
  *   se vota (D46); `convoca`: si su cargo convoca la sesión (R2); `daFe`: el cargo que da fe según el
- *   registro del órgano (D51), si no es el de `reglas`
+ *   registro del órgano (D51), si no es el de `reglas`; `daFeNuevo`: el que dicen las reglas de la
+ *   instancia si el registro todavía no lo recoge (`cargoQueDaFePorRegistrar`)
  * @returns {string[]}
  */
-export function loQueTeToca({ miembro, cargo, vota, operador, reglas, constituido, faltaMiFirma, salio = null, claveNueva = false, seVota = true, convoca = false, daFe = null }) {
+export function loQueTeToca({
+  miembro,
+  cargo,
+  vota,
+  operador,
+  reglas,
+  constituido,
+  faltaMiFirma,
+  salio = null,
+  claveNueva = false,
+  seVota = true,
+  convoca = false,
+  daFe = null,
+  daFeNuevo = null,
+}) {
   /** @type {string[]} */
   const lineas = [];
   if (miembro && salio) {
@@ -1850,6 +1893,11 @@ export function loQueTeToca({ miembro, cargo, vota, operador, reglas, constituid
           "La instancia tiene una clave nueva para firmar los recibos. Comprueba su id con quien opera la instancia, por otra vía, y firma la rotación, en «Otras cosas».",
         );
       }
+      if (daFeNuevo) {
+        lineas.push(
+          `Las reglas de la instancia dicen ahora que da fe el cargo «${daFeNuevo}». Hasta que registres el cambio, no se abre ningún asunto en el órgano: prepáralo en «Cambiar la composición», en «Otras cosas». Si nadie tiene ese cargo, en el mismo cambio alguien tiene que entrar en él o pasar a él.`,
+        );
+      }
     }
   }
   if (operador) {
@@ -1858,6 +1906,11 @@ export function loQueTeToca({ miembro, cargo, vota, operador, reglas, constituid
         ? "Como operas la instancia, envías el texto de la propuesta de cada asunto abierto."
         : "Como operas la instancia, preparas el borrador de la constitución con lo que te manda cada miembro.",
     );
+    if (constituido && daFeNuevo) {
+      lineas.push(
+        `Las reglas de la instancia dicen que da fe el cargo «${daFeNuevo}», y el registro del órgano sigue con «${daFe ?? reglas?.credenciales.da_fe}». No se abre ningún asunto en el órgano hasta que quien tiene el cargo «${daFe ?? reglas?.credenciales.da_fe}» registre el cambio.`,
+      );
+    }
     if (!miembro) lineas.push("No firmas en el órgano: votan y firman sus miembros.");
   }
   return lineas;

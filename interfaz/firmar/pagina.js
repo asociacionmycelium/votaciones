@@ -46,6 +46,7 @@ import {
   actoDeRotacion,
   cambiosLegibles,
   cargoQueDaFe,
+  cargoQueDaFePorRegistrar,
   claveNuevaSinFirmar,
   nombreDePapel,
   actosQueTocan,
@@ -185,6 +186,8 @@ let preparado = null;
 let paqueteActual = null;
 /** Los cambios de composición que prepara quien da fe, en orden (D42). @type {Cambio[]} */
 let cambiosActuales = [];
+/** El cargo que da fe por registrar para el que ya se abrió «Cambiar la composición» (D51). @type {string | null} */
+let composicionAbiertaPara = null;
 /** Los recibos, si el navegador no deja guardarlos. @type {Json[]} */
 let recibosEnMemoria = [];
 /**
@@ -489,6 +492,7 @@ function pintarTeToca() {
     seVota: exportacionActual ? seVotaElAsunto(exportacionActual, reglas) : true,
     convoca: convocaElCargo(cargo, reglas),
     daFe: cargoQueDaFe(organoActual.info),
+    daFeNuevo: cargoQueDaFePorRegistrar(organoActual.info),
   });
   seccion.hidden = lineas.length === 0;
   elementoFirma("te-toca-lista", HTMLElement).replaceChildren(...lineas.map((l) => crear("li", l)));
@@ -1637,6 +1641,23 @@ function pintarComposicion(info) {
   };
   opciones(pos.composicion.map((m) => m.miembro), "cambio-miembro");
   opciones(info.reglas.cargos ?? [], "cambio-cargo");
+  // El cambio del cargo que da fe, solo si las reglas de la instancia dicen otro (D51).
+  const nuevo = cargoQueDaFePorRegistrar(info);
+  const vigente = cargoQueDaFe(info);
+  elementoFirma("cambio-da-fe-opcion", HTMLElement).hidden = !nuevo;
+  elementoFirma("cambio-da-fe-texto", HTMLElement).textContent = `El cargo que da fe pasa de «${vigente}» a «${nuevo}»`;
+  const nota = elementoFirma("composicion-da-fe", HTMLElement);
+  nota.hidden = !nuevo;
+  nota.textContent = nuevo
+    ? `Las reglas de la instancia dicen ahora que da fe el cargo «${nuevo}», y el registro del órgano sigue con «${vigente}». Hasta que registres el cambio, no se abre ningún asunto en el órgano. En «Qué cambia», elige el cambio del cargo que da fe y añádelo. Si nadie tiene el cargo «${nuevo}», añade también, en el mismo cambio, quién entra en él o pasa a él. Lo firmas tú, que das fe hasta ahora.`
+    : "";
+  if (nuevo && composicionAbiertaPara !== nuevo) {
+    // Se abre una vez, para que se vea; si quien da fe la pliega, se queda así.
+    elementoFirma("composicion", HTMLDetailsElement).open = true;
+    composicionAbiertaPara = nuevo;
+  } else if (!nuevo && radioElegido("cambio") === "da_fe") {
+    /** @type {HTMLInputElement} */ (document.querySelector('input[name="cambio"][value="entra"]')).checked = true;
+  }
   pintarTipoDeCambio();
   pintarCambios();
   elementoFirma("rotacion-clave", HTMLElement).textContent = claveNuevaSinFirmar(info)
@@ -1662,8 +1683,8 @@ function pintarComposicion(info) {
 function pintarTipoDeCambio() {
   const tipo = radioElegido("cambio") || "entra";
   elementoFirma("cambio-entra", HTMLElement).hidden = tipo !== "entra";
-  elementoFirma("cambio-quien", HTMLElement).hidden = tipo === "entra";
-  elementoFirma("cambio-cargo-voto", HTMLElement).hidden = tipo === "sale";
+  elementoFirma("cambio-quien", HTMLElement).hidden = tipo === "entra" || tipo === "da_fe";
+  elementoFirma("cambio-cargo-voto", HTMLElement).hidden = tipo === "sale" || tipo === "da_fe";
 }
 
 /** La lista de cambios que lleva preparados quien da fe. */
@@ -1680,7 +1701,12 @@ function anadirCambio() {
   const voto = elementoFirma("cambio-vota", HTMLInputElement).checked;
   /** @type {Cambio} */
   let cambio;
-  if (tipo === "entra") {
+  if (tipo === "da_fe") {
+    const info = organoActual?.info;
+    const nuevo = cargoQueDaFePorRegistrar(info);
+    if (!info || !nuevo) throw new Error("las reglas de la instancia no cambian el cargo que da fe: no hay nada que registrar");
+    cambio = { da_fe: nuevo, antes: cargoQueDaFe(info) };
+  } else if (tipo === "entra") {
     const envio = leerEnvioDeAlta(deEstaInstancia(elementoFirma("cambio-envio", HTMLTextAreaElement).value));
     if (!envio.miembro) throw new Error("falta el seudónimo: pega entero el enlace o el texto de «Crear mi passkey» de quien entra");
     cambio = { entra: envio.miembro, cargo, voto, credencial: envio.credencial };

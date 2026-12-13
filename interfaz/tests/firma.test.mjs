@@ -30,6 +30,7 @@ import {
   firmanteDe,
   leerPaquete,
   cargoQueDaFe,
+  cargoQueDaFePorRegistrar,
   cambiosLegibles,
   papelesPosibles,
   papelesQueFaltan,
@@ -1169,6 +1170,86 @@ test("el cargo que da fe es el del registro del órgano (D51)", () => {
     mensajeDeRechazo(422, { fallos: ["el cargo que da fe en el registro del órgano es secretaria, no tesoreria"] }),
     /^Hoy da fe el cargo «secretaria», no «tesoreria»/,
   );
+});
+
+/**
+ * Lo que daría `GET /v1/organos/junta_de_prueba` en V7 justo antes del cambio
+ * del cargo que da fe (entrada 2): la composición de la constitución, las
+ * reglas de la instancia ya con la Presidencia y el registro con la
+ * Secretaría (D51).
+ */
+function infoDeV7AntesDelCambio() {
+  const registro = exportacion("v7-organo.json");
+  const constitucion = registro.entradas[0].contenido.acto;
+  const { info } = infoDeV1();
+  info.registro_organo = {
+    n: 1,
+    cabeza: hashEntrada(JSON.stringify(registro.entradas[1].cabecera)),
+    composicion: structuredClone(constitucion.composicion),
+  };
+  info.clave_instancia = constitucion.clave_instancia;
+  info.reglas.credenciales = { da_fe: "presidencia" };
+  info.da_fe_vigente = "secretaria";
+  return { registro, info };
+}
+
+test("arma el cambio del cargo que da fe de V7 igual que el script de referencia (D51)", () => {
+  const { registro, info } = infoDeV7AntesDelCambio();
+  const { acto, firmas } = registro.entradas[2].contenido;
+  assert.equal(cargoQueDaFePorRegistrar(info), "presidencia");
+  const armado = actoDeComposicion(info, [{ da_fe: "presidencia", antes: "secretaria" }], new Date(acto.fecha));
+  assert.deepEqual(armado, acto);
+  // La huella es la que firmó M2, que daba fe hasta entonces.
+  const clientData = JSON.parse(Buffer.from(firmas[0].firma.client_data_json, "base64url").toString("utf8"));
+  assert.equal(huellaDe(nucleo, armado).challenge, clientData.challenge);
+  let paquete = leerPaquete(enlaceDe("https://votaciones.example", "junta_de_prueba", "paquete", { acto: armado, firmas: [] }), "junta_de_prueba");
+  assert.deepEqual(papelesPosibles(paquete, info, "M2"), ["da_fe"]);
+  assert.deepEqual(papelesPosibles(paquete, info, "M1"), []);
+  paquete = ponerFirma(paquete, "da_fe", "M2", firmas[0].firma);
+  assert.deepEqual(paquete, { acto, firmas });
+  assert.deepEqual(papelesQueFaltan(paquete), []);
+});
+
+test("no prepara un cambio del cargo que da fe que la instancia rechazaría (D51)", () => {
+  const { info } = infoDeV7AntesDelCambio();
+  const ahora = new Date("2026-03-04T11:00:00Z");
+  const cambio = { da_fe: "presidencia", antes: "secretaria" };
+  // Solo hay algo que registrar si las reglas de la instancia dicen otro cargo.
+  assert.equal(cargoQueDaFePorRegistrar({ ...info, da_fe_vigente: "presidencia" }), null);
+  assert.equal(cargoQueDaFePorRegistrar({ ...info, da_fe_vigente: null }), null);
+  assert.equal(cargoQueDaFePorRegistrar({ ...info, registro_organo: null }), null);
+  assert.equal(cargoQueDaFePorRegistrar(null), null);
+  assert.throws(() => actoDeComposicion({ ...info, da_fe_vigente: "presidencia" }, [cambio], ahora), /ya dicen que da fe el cargo «presidencia»: no hay nada que registrar/);
+  assert.throws(() => actoDeComposicion(info, [{ ...cambio, antes: "tesoreria" }], ahora), /hoy da fe el cargo «secretaria», no «tesoreria»/);
+  assert.throws(() => actoDeComposicion(info, [{ ...cambio, da_fe: "tesoreria" }], ahora), /tiene que ser el de las reglas de la instancia, «presidencia»/);
+  assert.throws(() => actoDeComposicion(info, [cambio, cambio], ahora), /solo cambia una vez/);
+  const sinCargo = { ...info, reglas: { ...info.reglas, credenciales: { da_fe: "vicepresidencia" }, cargos: [...info.reglas.cargos, "vicepresidencia"] } };
+  const aVice = { da_fe: "vicepresidencia", antes: "secretaria" };
+  // Nadie tiene el cargo nuevo: en el mismo cambio, alguien pasa a él.
+  assert.throws(() => actoDeComposicion(sinCargo, [aVice], ahora), /no quedaría nadie con el cargo «vicepresidencia»/);
+  const conCargo = actoDeComposicion(sinCargo, [{ cambia: "M3", cargo: "vicepresidencia", voto: true }, aVice], ahora);
+  assert.deepEqual(conCargo.cambios, [{ cambia: "M3", cargo: "vicepresidencia", voto: true }, aVice]);
+  assert.equal(cambiosLegibles(conCargo.cambios), "M3 pasa a vicepresidencia, con voto; el cargo que da fe pasa de «secretaria» a «vicepresidencia»");
+  // Un cargo que no está en las reglas no vale.
+  assert.throws(() => actoDeComposicion({ ...sinCargo, reglas: { ...sinCargo.reglas, cargos: info.reglas.cargos } }, [aVice], ahora), /«vicepresidencia» no es un cargo de las reglas/);
+  // Sin el cambio, el órgano sigue necesitando a alguien con el cargo vigente.
+  assert.throws(() => actoDeComposicion(info, [{ sale: "M2" }], ahora), /no quedaría nadie con el cargo «secretaria»/);
+  // Con el cambio, quien daba fe puede salir en el mismo acto: firma al final y entrega el puesto.
+  assert.deepEqual(actoDeComposicion(info, [cambio, { sale: "M2" }], ahora).cambios, [cambio, { sale: "M2" }]);
+});
+
+test("lo que le toca a quien da fe y a quien opera mientras falta registrar el cambio del cargo que da fe (D51)", () => {
+  const base = { miembro: "M2", cargo: "secretaria", vota: true, operador: false, reglas: REGLAS_CON_ACTA, constituido: true, faltaMiFirma: false, daFe: "secretaria" };
+  assert.doesNotMatch(loQueTeToca(base).join("\n"), /registres el cambio/);
+  const conCambio = loQueTeToca({ ...base, daFeNuevo: "presidencia" }).join("\n");
+  assert.match(conCambio, /Dar fe de las passkeys/);
+  assert.match(conCambio, /dicen ahora que da fe el cargo «presidencia»\. Hasta que registres el cambio, no se abre ningún asunto/);
+  // A otro miembro no le toca.
+  assert.doesNotMatch(loQueTeToca({ ...base, miembro: "M1", cargo: "presidencia", daFeNuevo: "presidencia" }).join("\n"), /registres el cambio/);
+  // Quien opera sabe por qué no se abren asuntos.
+  const opera = loQueTeToca({ ...base, miembro: "", cargo: null, operador: true, daFeNuevo: "presidencia" }).join("\n");
+  assert.match(opera, /da fe el cargo «presidencia», y el registro del órgano sigue con «secretaria»\. No se abre ningún asunto/);
+  assert.doesNotMatch(loQueTeToca({ ...base, miembro: "", cargo: null, operador: true }).join("\n"), /sigue con/);
 });
 
 test("lo que le toca a quien sale del órgano y a quien da fe con una clave nueva", () => {

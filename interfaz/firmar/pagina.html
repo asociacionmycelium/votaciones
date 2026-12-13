@@ -407,12 +407,14 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 <summary>Cambiar la composición del órgano</summary>
 <p class="dato">Es para quien da fe: cuando entra o sale un miembro, o cambia su cargo o si vota. Quien entra crea su passkey en «¿Es tu primera vez? Crea tu passkey» y te manda el enlace: comprueba con esa persona, por otra vía, que es suya. Añade los cambios uno a uno y prepara el cambio. Si alguien entra, le mandas el enlace para que lo firme con su passkey nueva, sin entrar, y te lo devuelve. Tú firmas al final y lo envías. Los asuntos que ya están abiertos siguen con su censo: quien sale sigue en ellos hasta que se cierran.</p>
 <p class="dato" id="composicion-actual"></p>
+<p class="dato" id="composicion-da-fe" hidden></p>
 <fieldset>
   <legend>Qué cambia</legend>
   <div class="opciones">
     <label><input type="radio" name="cambio" value="entra" checked> Entra un miembro</label>
     <label><input type="radio" name="cambio" value="sale"> Sale un miembro</label>
     <label><input type="radio" name="cambio" value="cambia"> Cambia el cargo o el voto de un miembro</label>
+    <label id="cambio-da-fe-opcion" hidden><input type="radio" name="cambio" value="da_fe"> <span id="cambio-da-fe-texto">Cambia el cargo que da fe</span></label>
   </div>
 </fieldset>
 <p id="cambio-entra"><label for="cambio-envio">El enlace que te ha mandado quien entra (o el texto)</label><br><textarea id="cambio-envio" spellcheck="false" placeholder="https://…/firmar?organo=…#envio=…"></textarea></p>
