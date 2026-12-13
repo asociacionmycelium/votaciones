@@ -160,6 +160,20 @@ export const CLASES_DE_AVISO = [
       "Quien da fe de esta alta o baja de credencial entró en el órgano después de que se abriera el asunto, así que no está en su lista de miembros y su firma solo se comprueba con el registro del órgano. Da también el registro del órgano.",
   },
   {
+    clave: "cargo_del_acta_sin_comprobar",
+    grupo: "atencion",
+    patron: /^entrada \d+ \(firma_acta\): \S+ firma el acta como quien la (levanta|visa) con el cargo «[^»]+» del registro del órgano; sin el registro del órgano no se comprueba \(D50\)$/,
+    explicacion:
+      "Quien firma el acta no tenía ese cargo al abrirse el asunto: dice que lo tiene en el registro del órgano, por ejemplo porque sustituye a quien lo tenía. Eso solo se comprueba con el registro del órgano. Da también el registro del órgano.",
+  },
+  {
+    clave: "cargo_del_acta_sin_reglas",
+    grupo: "atencion",
+    patron: /^paso 9: sin las reglas no se comprueba el cargo con el que firma la entrada \d+ \(firma_acta\) en la posición \d+ del registro del órgano$/,
+    explicacion:
+      "Quien firma el acta cita el registro del órgano para su cargo, pero sin unas reglas que se puedan leer no se sabe qué cargo piden. Compruébalo con las reglas del órgano.",
+  },
+  {
     clave: "clave_rotada_por_compromiso",
     grupo: "atencion",
     patron: /^paso 11, recibo \d+: su clave se rotó por compromiso; quien la tenía pudo firmarlo$/,

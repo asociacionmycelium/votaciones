@@ -1,0 +1,477 @@
+{
+  "formato": "votaciones/v1/exportacion",
+  "nota": "Ejemplo con datos inventados. Claves y valores secretos derivados de semillas publicadas: no son secretos.",
+  "organo": "junta_de_prueba",
+  "asunto": "A-1",
+  "reglas": {
+    "fichero": "junta-de-prueba-a.yaml",
+    "yaml": "# Reglas de la Junta de prueba de la Asociación de Ejemplo. Datos inventados.\n# Es la configuración del escenario de referencia\n# (docs/escenarios/acuerdo-de-referencia.md), con el empate en su configuración A:\n# repetir la votación una vez y, si el empate persiste, elevar el asunto.\nversion: 1\n\norgano:\n  id: junta_de_prueba\n  nombre: Junta de prueba\n  organo_superior: asamblea_de_prueba\n\ncargos: [presidencia, secretaria, tesoreria]\n\ntipos_de_asunto:\n  dar_cuenta: { se_vota: false }\n  acuerdo: { se_vota: true }\n\n# R1\nmodalidades:\n  sesion: [telematica]\n  procedimiento_escrito:\n    permitido: true\n    oposicion:\n      quien: miembros_con_voto_en_el_asunto   # quien está excluido por conflicto no puede oponerse\n      minimo: 1                               # basta una oposición\n      plazo: hasta_abrir_votacion\n      efecto: pasa_a_sesion\n    plazos_minimos:\n      deliberacion: P3D\n      votacion: P2D\n\n# R2\nconvocatoria:\n  quien_convoca:\n    - cargo: presidencia\n  antelacion_minima: PT72H\n  canales: [plataforma, correo_electronico]\n  sin_convocatoria_si_todos_presentes_y_aceptan: false\n\n# R3: más de la mitad de los miembros con voto en el asunto\nquorum:\n  base: miembros_con_voto\n  minimo: { mas_de: \"1/2\" }\n  asistentes_en_procedimiento_escrito: emiten_voto_incluida_abstencion\n\n# R4: más votos a favor que en contra; las abstenciones no cuentan\nmayoria:\n  minimo: { mas_de: \"1/2\" }\n  base: votos_a_favor_y_en_contra\n\n# R5\nconflicto_de_intereses:\n  excluye_de: [deliberacion, votacion]\n  cuenta_para_quorum: false\n  cuenta_para_mayoria: false\n  si_todos_afectados: elevar\n\n# R6, configuración A\nempate:\n  - repetir: { veces: 1, cuando: mismo_procedimiento }\n  - elevar\n\n# R7\nvoto:\n  tipo: nominal\n  el_asunto_puede_cambiarlo: false\n  opciones: [a_favor, en_contra, abstencion]\n  se_puede_cambiar_hasta_el_cierre: false\n\n# R8\ndelegacion:\n  permitida: false\n\n# R9\nacta:\n  levanta: { cargo: secretaria }\n  visa: { cargo: presidencia }\n  firma: electronica\n  contenido_minimo:\n    - sistema_seguido\n    - propuesta_votada\n    - voto_de_cada_miembro\n    - exclusiones_por_conflicto\n    - oposiciones_al_procedimiento_escrito\n    - quorum\n    - resultado\n    - fecha_del_ultimo_voto\n    - referencia_de_integridad\n\n# R10: quién da fe del alta y la baja de las credenciales\ncredenciales:\n  da_fe: { cargo: secretaria }\n"
+  },
+  "entradas": [
+    {
+      "cabecera": {
+        "organo": "junta_de_prueba",
+        "asunto": "A-1",
+        "n": 0,
+        "tipo": "apertura",
+        "fecha": "2026-03-02T09:00:00Z",
+        "anterior": null,
+        "contenido": "16a51f6a4f018663c6bd42ec9d678d2b1caea1ceb1b8f32124ed043183fe2816"
+      },
+      "contenido": {
+        "acto": {
+          "formato": "votaciones/v1/acto",
+          "organo": "junta_de_prueba",
+          "asunto": "A-1",
+          "tipo": "apertura",
+          "miembro": "M1",
+          "fecha": "2026-03-02T09:00:00Z",
+          "asunto_detalle": {
+            "tipo_de_asunto": "acuerdo",
+            "titulo": "Contratar un servicio de alojamiento para la web de la asociación"
+          },
+          "modalidad": "procedimiento_escrito",
+          "calendario": {
+            "deliberacion_hasta": "2026-03-05T09:00:00Z",
+            "votacion_hasta": "2026-03-07T09:00:00Z"
+          },
+          "reglas": {
+            "fichero": "junta-de-prueba-a.yaml",
+            "sha256": "e5cb29d8e932af9559fb432e628c3bc8092e7115706ec0b994706cfe4d364971",
+            "version_esquema": 1
+          },
+          "instancia": {
+            "origen": "https://votaciones.example",
+            "rp_id": "votaciones.example"
+          },
+          "deliberacion": {
+            "herramienta": "loomio",
+            "hilo": "threads/41"
+          },
+          "registro_organo": {
+            "n": 0,
+            "cabeza": "7676ce3c881c95676cf6c9ed53efb036e352be19948468dfc6a7925a25b10187"
+          },
+          "censo": [
+            {
+              "miembro": "M1",
+              "cargo": "presidencia",
+              "voto": true,
+              "credenciales": [
+                {
+                  "metodo": "webauthn",
+                  "id": "NymaBLy0h0M0eH76t79DJw",
+                  "alg": "ES256",
+                  "clave_publica": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvMhyXJjh5GF68zYgz76kWjmdmevLv22cMpmeiTOkO5uAheUWoClAKYuPIzDYkXS9Bir3PIpuMguRLXaK_gN6LA"
+                }
+              ]
+            },
+            {
+              "miembro": "M2",
+              "cargo": "secretaria",
+              "voto": true,
+              "credenciales": [
+                {
+                  "metodo": "webauthn",
+                  "id": "9L2339h8lADZV8s3jdx0Iw",
+                  "alg": "ES256",
+                  "clave_publica": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEELqi3YK1flmaYVO8_hqYwnawo8cEDsWRB-I9AoXXdsvWnuBkfYn1MBpMf_BnxKF8cL-EtEmKKYuwbHV_YYllOA"
+                }
+              ]
+            },
+            {
+              "miembro": "M3",
+              "cargo": "tesoreria",
+              "voto": true,
+              "credenciales": [
+                {
+                  "metodo": "certificado",
+                  "certificado": "MIIC6jCCAdKgAwIBAgICA-kwDQYJKoZIhvcNAQELBQAwLTErMCkGA1UEAwwiQUMgZGUgcHJ1ZWJhIChlamVtcGxvLCBubyBlcyByZWFsKTAeFw0yNjAxMDEwMDAwMDBaFw0zNTEyMzAwMDAwMDBaMCExHzAdBgNVBAMMFk0zIChtaWVtYnJvIGludmVudGFkbykwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDQOeiX6Z55dgCQL6mbm8qdX2khAMX9pxL8H8Lx0a-wwIDT72mOSkWEk48n9auuysj94za8PDqt4tCLO_dVHEJB2tUIi2uVu_65PCWXjZ2a1vE9AmhUUwQOQBwY02kZGhmBWWNfMA5a4QYAqHy7wjBNWLSWLw5H4qHCGQ41rnUU279QnZRC6IUT_pYaqvamOu37gxh0ynS4qyCriX2WV6QnJJUUEdqxjm2-jzK7l7_H2G-tLP02gkSOHDnIqx0DUUDbxFLXzECE8W_xxwKbnPdPa9qfIjO4pwMRYYF3a4g3yVdAjtqafZZYzqDwjK82HsgspsO67jbMXogFpLcZCjnBAgMBAAGjIDAeMAwGA1UdEwEB_wQCMAAwDgYDVR0PAQH_BAQDAgbAMA0GCSqGSIb3DQEBCwUAA4IBAQBZIdcDsIerZRtN1mdOUV98bwbGdxpaLX8X35r0UNI8SSBfrDiBBFeCdjasGuAHfFMc8-2O_cYNyynY-s5YOipIQ4eU-p19LwNY8IeDorVU9AQtwdQKgQ2vFtQt2F-nMKJBw0DjyEAJakKEbdWIXjcZ_wDHieCUrRSA4o19qaUz1_4EisGMT3wmcES0c4XBSayh1RW_0Aj0PEyr2yF_Z7vNsuynk7G1sCkh7JQtAZnX1jU79rxO1GRw7QTHBh06blSuQ6rjDshkt1PqMvq20zTQOlVIES--6Oi0TO6uRLqfrXyHUtebq_pFyeBcaAtgq3JpDNc903GmcM47xWe8rRRr"
+                }
+              ]
+            }
+          ]
+        },
+        "firma": {
+          "metodo": "webauthn",
+          "credencial": "NymaBLy0h0M0eH76t79DJw",
+          "authenticator_data": "5vZ_1Vppe9u1HoruzUiPrxOC9y-aO6XvWapslrr1sTYFAAAAAQ",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoici12UmE5eHY0Nk1velRZdk83VFVVWnhqRnJPY3Q0czZUMFYwa1lsdl8tTSIsIm9yaWdpbiI6Imh0dHBzOi8vdm90YWNpb25lcy5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+          "firma": "MEYCIQCeyc4JFjILx8HIPsZ4oinAxJR3I4v_jauD2g7fVbe7kAIhAK5SV52fziUf8XlbqCUNdBU54XHmGFA9XUWi9hSm8tmx"
+        }
+      },
+      "nonce": "fae5f2b98b05e8d4fb65bbb0079944904342c2b3f8d9e5a241c301ad3409410e"
+    },
+    {
+      "cabecera": {
+        "organo": "junta_de_prueba",
+        "asunto": "A-1",
+        "n": 1,
+        "tipo": "version_propuesta",
+        "fecha": "2026-03-02T09:05:00Z",
+        "anterior": "41facd3869a4cd1dfa48e2cfd2552038190ead3dc639bf5f06778d69185a67ad",
+        "contenido": "0ebc149134a982d004f6cd913c2876245986cc2be132860c8faad02c7f7160ed"
+      },
+      "contenido": {
+        "version": "v1",
+        "texto": "Contratar un servicio de alojamiento web gestionado para la web de la asociación, por un máximo de 15 euros al mes, durante un año.",
+        "sha256_texto": "ef53ce1c6b21b8ab63e6f82b90bfac402c9b6c373f277f6b0d77a8a11112c628",
+        "origen": {
+          "herramienta": "loomio",
+          "recurso": "polls/7",
+          "leido": "2026-03-02T09:05:00Z"
+        }
+      },
+      "nonce": "a595df6b4cfce3702acede95d10c63a208e97e5e388c0c293fe58d43802c1d43"
+    },
+    {
+      "cabecera": {
+        "organo": "junta_de_prueba",
+        "asunto": "A-1",
+        "n": 2,
+        "tipo": "lectura_deliberacion",
+        "fecha": "2026-03-03T10:00:00Z",
+        "anterior": "5adfd7d801ee3e62857b8b635f3f07821ba44b4865238a69bb344382e3535fdb",
+        "contenido": "f86425840041ce664b2f9b286fb880353d12833c6192f3dd032682a3502c3513"
+      },
+      "contenido": {
+        "origen": {
+          "herramienta": "loomio",
+          "recurso": "threads/41/items",
+          "leido": "2026-03-03T10:00:00Z"
+        },
+        "elementos": [
+          {
+            "id": "comments/5",
+            "tipo": "comentario",
+            "autor": "M2",
+            "fecha": "2026-03-03T09:30:00Z",
+            "texto": "Propongo una enmienda: exigir copias de seguridad diarias y que los servidores estén en la Unión Europea.",
+            "sha256_texto": "882af7d89ffff5c1ce7488736a090a9fbff1e5ca27efb3fcc738c635dfeba2fd"
+          }
+        ]
+      },
+      "nonce": "b715407735ea63c163c83ac8a5d2ee654863fdde4da1bebe6e08df2e6e1a396e"
+    },
+    {
+      "cabecera": {
+        "organo": "junta_de_prueba",
+        "asunto": "A-1",
+        "n": 3,
+        "tipo": "version_propuesta",
+        "fecha": "2026-03-04T10:00:00Z",
+        "anterior": "99ed4033140e85217b9563f9c0fa2772393113713027dbf1365b2a53e6b3316a",
+        "contenido": "121da5f7601ee8abb16067cbf1368d66b8ed0fc975d6d1e7fb95549386bbe18f"
+      },
+      "contenido": {
+        "version": "v2",
+        "texto": "Contratar un servicio de alojamiento web gestionado para la web de la asociación, por un máximo de 15 euros al mes, durante un año, con copias de seguridad diarias y servidores en la Unión Europea.",
+        "sha256_texto": "4ad65b45c472a2521c212811493a5d51162f57cd8961dd4c821824cb30d2703b",
+        "origen": {
+          "herramienta": "loomio",
+          "recurso": "polls/7",
+          "leido": "2026-03-04T10:00:00Z"
+        }
+      },
+      "nonce": "d2572ee514540c77a514ec13e088a3258cf75b406d540a3208b43a30c80f3989"
+    },
+    {
+      "cabecera": {
+        "organo": "junta_de_prueba",
+        "asunto": "A-1",
+        "n": 4,
+        "tipo": "apertura_votacion",
+        "fecha": "2026-03-05T09:00:00Z",
+        "anterior": "99b4a847082bd8c76b23196e82b665c1065f5f08498210e745b783ff5e2dc0a8",
+        "contenido": "d14946f208fd8d92a83a23c2bdbfe2c2b076bcc0ccb5d590f7fc6d4797f51eaa"
+      },
+      "contenido": {
+        "ronda": 1,
+        "version": "v2",
+        "entrada_version": "99b4a847082bd8c76b23196e82b665c1065f5f08498210e745b783ff5e2dc0a8",
+        "sha256_texto": "4ad65b45c472a2521c212811493a5d51162f57cd8961dd4c821824cb30d2703b",
+        "hasta": "2026-03-07T09:00:00Z",
+        "oposiciones_en_plazo": 0
+      },
+      "nonce": "d0dfef3d44011d85cfc2df5b15c594e7528dcdd91a59ff5807b33cc9878376f9"
+    },
+    {
+      "cabecera": {
+        "organo": "junta_de_prueba",
+        "asunto": "A-1",
+        "n": 5,
+        "tipo": "voto",
+        "fecha": "2026-03-05T11:00:00Z",
+        "anterior": "fca8b4c7ff5cc0443d5d116923e37232132c96d84ffb54ce7e2fc642614f666a",
+        "contenido": "0563c45d7a939c0d7bfa07d9a7c11dd446f8d3e8506b45829116769dba404ef7"
+      },
+      "contenido": {
+        "acto": {
+          "formato": "votaciones/v1/acto",
+          "organo": "junta_de_prueba",
+          "asunto": "A-1",
+          "tipo": "voto",
+          "apertura": "41facd3869a4cd1dfa48e2cfd2552038190ead3dc639bf5f06778d69185a67ad",
+          "cabeza": "fca8b4c7ff5cc0443d5d116923e37232132c96d84ffb54ce7e2fc642614f666a",
+          "ronda": 1,
+          "sha256_texto": "4ad65b45c472a2521c212811493a5d51162f57cd8961dd4c821824cb30d2703b",
+          "miembro": "M1",
+          "opcion": "a_favor",
+          "fecha": "2026-03-05T11:00:00Z"
+        },
+        "firma": {
+          "metodo": "webauthn",
+          "credencial": "NymaBLy0h0M0eH76t79DJw",
+          "authenticator_data": "5vZ_1Vppe9u1HoruzUiPrxOC9y-aO6XvWapslrr1sTYFAAAAAg",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiVllreE1qU1czM2llSmVPeUhaRUktSkItQ0EybkZkR21HQ2lWY182ZWRJbyIsIm9yaWdpbiI6Imh0dHBzOi8vdm90YWNpb25lcy5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+          "firma": "MEUCIHTB7ftunDViCdg2a920Lj-6ywFUBBWhA-23tnndrb85AiEAyYQkdFEc_Ks-RAsCaiIAT1NimOAbNBnFlAmJaXMI_Uk"
+        }
+      },
+      "nonce": "978668eefb406e86c9c53b079ce541cc95dfde6bf3b9f59c1177a07a638e07b6"
+    },
+    {
+      "cabecera": {
+        "organo": "junta_de_prueba",
+        "asunto": "A-1",
+        "n": 6,
+        "tipo": "voto",
+        "fecha": "2026-03-06T10:00:00Z",
+        "anterior": "7d716fdaedcfbef3e1224e965275d3a35e75bc6e0468230a19ba9283301d51da",
+        "contenido": "33b3a35c35d1c58df4ebcb559fbc1185c51598219958a4546f3b05010cafbe6f"
+      },
+      "contenido": {
+        "acto": {
+          "formato": "votaciones/v1/acto",
+          "organo": "junta_de_prueba",
+          "asunto": "A-1",
+          "tipo": "voto",
+          "apertura": "41facd3869a4cd1dfa48e2cfd2552038190ead3dc639bf5f06778d69185a67ad",
+          "cabeza": "7d716fdaedcfbef3e1224e965275d3a35e75bc6e0468230a19ba9283301d51da",
+          "ronda": 1,
+          "sha256_texto": "4ad65b45c472a2521c212811493a5d51162f57cd8961dd4c821824cb30d2703b",
+          "miembro": "M2",
+          "opcion": "a_favor",
+          "fecha": "2026-03-06T10:00:00Z"
+        },
+        "firma": {
+          "metodo": "webauthn",
+          "credencial": "9L2339h8lADZV8s3jdx0Iw",
+          "authenticator_data": "5vZ_1Vppe9u1HoruzUiPrxOC9y-aO6XvWapslrr1sTYFAAAAAQ",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoic3BDOFl6QXpxM2NjTmlqOFE5WmdXLUtNa1drWEtJRVRKUGNYbFFXTFlsVSIsIm9yaWdpbiI6Imh0dHBzOi8vdm90YWNpb25lcy5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+          "firma": "MEUCIQCkKnnr_xL5LfhL2WzbScT3rPIvW_W3pWKI4oyTJNQmfgIgUsFEivbN28MsNuGRFSe7v7OwG0K_F2FmSWFT_TKAQ-Q"
+        }
+      },
+      "nonce": "fefb5de53a0039a7c0fa38ad0da84e9a271441bdaf73a7e9dd42ffe80c22ec11"
+    },
+    {
+      "cabecera": {
+        "organo": "junta_de_prueba",
+        "asunto": "A-1",
+        "n": 7,
+        "tipo": "voto",
+        "fecha": "2026-03-06T14:00:00Z",
+        "anterior": "82964ceb34cb72d742fa5f1c528845cf06279a5155575eeee2cd300fdcb7e368",
+        "contenido": "be4fb2a34c982e461ad3e48d768da03f047025f0f92e4f621e0463c0d96ea867"
+      },
+      "contenido": {
+        "acto": {
+          "formato": "votaciones/v1/acto",
+          "organo": "junta_de_prueba",
+          "asunto": "A-1",
+          "tipo": "voto",
+          "apertura": "41facd3869a4cd1dfa48e2cfd2552038190ead3dc639bf5f06778d69185a67ad",
+          "cabeza": "82964ceb34cb72d742fa5f1c528845cf06279a5155575eeee2cd300fdcb7e368",
+          "ronda": 1,
+          "sha256_texto": "4ad65b45c472a2521c212811493a5d51162f57cd8961dd4c821824cb30d2703b",
+          "miembro": "M3",
+          "opcion": "en_contra",
+          "fecha": "2026-03-06T14:00:00Z"
+        },
+        "firma": {
+          "metodo": "certificado",
+          "cms": "MIIEiAYJKoZIhvcNAQcCoIIEeTCCBHUCAQExDzANBglghkgBZQMEAgEFADALBgkqhkiG9w0BBwGgggLuMIIC6jCCAdKgAwIBAgICA-kwDQYJKoZIhvcNAQELBQAwLTErMCkGA1UEAwwiQUMgZGUgcHJ1ZWJhIChlamVtcGxvLCBubyBlcyByZWFsKTAeFw0yNjAxMDEwMDAwMDBaFw0zNTEyMzAwMDAwMDBaMCExHzAdBgNVBAMMFk0zIChtaWVtYnJvIGludmVudGFkbykwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDQOeiX6Z55dgCQL6mbm8qdX2khAMX9pxL8H8Lx0a-wwIDT72mOSkWEk48n9auuysj94za8PDqt4tCLO_dVHEJB2tUIi2uVu_65PCWXjZ2a1vE9AmhUUwQOQBwY02kZGhmBWWNfMA5a4QYAqHy7wjBNWLSWLw5H4qHCGQ41rnUU279QnZRC6IUT_pYaqvamOu37gxh0ynS4qyCriX2WV6QnJJUUEdqxjm2-jzK7l7_H2G-tLP02gkSOHDnIqx0DUUDbxFLXzECE8W_xxwKbnPdPa9qfIjO4pwMRYYF3a4g3yVdAjtqafZZYzqDwjK82HsgspsO67jbMXogFpLcZCjnBAgMBAAGjIDAeMAwGA1UdEwEB_wQCMAAwDgYDVR0PAQH_BAQDAgbAMA0GCSqGSIb3DQEBCwUAA4IBAQBZIdcDsIerZRtN1mdOUV98bwbGdxpaLX8X35r0UNI8SSBfrDiBBFeCdjasGuAHfFMc8-2O_cYNyynY-s5YOipIQ4eU-p19LwNY8IeDorVU9AQtwdQKgQ2vFtQt2F-nMKJBw0DjyEAJakKEbdWIXjcZ_wDHieCUrRSA4o19qaUz1_4EisGMT3wmcES0c4XBSayh1RW_0Aj0PEyr2yF_Z7vNsuynk7G1sCkh7JQtAZnX1jU79rxO1GRw7QTHBh06blSuQ6rjDshkt1PqMvq20zTQOlVIES--6Oi0TO6uRLqfrXyHUtebq_pFyeBcaAtgq3JpDNc903GmcM47xWe8rRRrMYIBXjCCAVoCAQEwMzAtMSswKQYDVQQDDCJBQyBkZSBwcnVlYmEgKGVqZW1wbG8sIG5vIGVzIHJlYWwpAgID6TANBglghkgBZQMEAgEFADANBgkqhkiG9w0BAQEFAASCAQDFQLQwg7MixchCR8cWEy3vXj7VVOcEpBPOZJxfcLMR_NNZ4Jc-z1bAgZmZc7_Ow04n6jz6HpDZrDcbr3RrfYG9qgkMLzfqmkPewPPYIyjtz-NEV5PFqkZz0RO3RdYvkel-SpPa0IA5jOzIyFspGMJDhfg0Ts7roeVqh4PROl1VZv7UNns6M_isPGiNn1d6vJ36dgQK0atj9na5SOOnTQDfdYzX8yzVVX2N7ononur-_lJWleF3cOQIJVo-A0ppFsWHT30GR7NxIsO-MED1g6RNQIB84swDXT53PyuPferhn9u0GNf-c1-iZtva8YuZ4ZIRcSnkhf9y-9EjDHryWrPA"
+        }
+      },
+      "nonce": "a71f8a42e8e448d507a47708d8c19c3ca839113fe33a2186e4ba65c63624e2ea"
+    },
+    {
+      "cabecera": {
+        "organo": "junta_de_prueba",
+        "asunto": "A-1",
+        "n": 8,
+        "tipo": "cierre",
+        "fecha": "2026-03-07T09:00:00Z",
+        "anterior": "ebbc2977db1ce00b4200e93977006475510e7c1fa50bf98538a8ef4ae6d93d2c",
+        "contenido": "1a81ffc92a5c20ce1522880e2ae8139ce432d334cab9d66d1f6d06e6456edd98"
+      },
+      "contenido": {
+        "ronda": 1,
+        "votos": [
+          "7d716fdaedcfbef3e1224e965275d3a35e75bc6e0468230a19ba9283301d51da",
+          "82964ceb34cb72d742fa5f1c528845cf06279a5155575eeee2cd300fdcb7e368",
+          "ebbc2977db1ce00b4200e93977006475510e7c1fa50bf98538a8ef4ae6d93d2c"
+        ],
+        "recuento": {
+          "a_favor": 2,
+          "en_contra": 1,
+          "abstencion": 0
+        },
+        "quorum": {
+          "base": 3,
+          "asistentes": 3,
+          "cumple": true
+        },
+        "mayoria": {
+          "cumple": true
+        },
+        "resultado": "adoptado"
+      },
+      "nonce": "b27176de2cb843c46deb2caec03b2417f5365669b5a4b5c074bc51888c6369cf"
+    },
+    {
+      "cabecera": {
+        "organo": "junta_de_prueba",
+        "asunto": "A-1",
+        "n": 9,
+        "tipo": "acta",
+        "fecha": "2026-03-07T10:00:00Z",
+        "anterior": "188bc3ebb001a77e84b9bdd24112929ac9828f6840b0420c465c4dbd709e2cf4",
+        "contenido": "6776e744b180c5865e71256b3650e88687c2247621b9d937467ede5ff215a55a"
+      },
+      "contenido": {
+        "sha256_acta": "9adfbb1e7c00500d9d472486ffa2e2b30b2a4386877aeb3efa009f6ae5586441",
+        "cierre_cabeza": "188bc3ebb001a77e84b9bdd24112929ac9828f6840b0420c465c4dbd709e2cf4"
+      },
+      "nonce": "2efe6730b3772b048009e172530ed6a4b3bfe8b4af96bd0a612cd0dac5d28afd"
+    },
+    {
+      "cabecera": {
+        "organo": "junta_de_prueba",
+        "asunto": "A-1",
+        "n": 10,
+        "tipo": "firma_acta",
+        "fecha": "2026-03-07T11:00:00Z",
+        "anterior": "9badcf8f6a15721a90680b98da1985ccce1714fd6bf6a460670935ea6ee06833",
+        "contenido": "10cfef8a659c4884363cf9d943d12c901c4d82cf26a42d72b5eb4fb7d27f922c"
+      },
+      "contenido": {
+        "acto": {
+          "formato": "votaciones/v1/acto",
+          "organo": "junta_de_prueba",
+          "asunto": "A-1",
+          "tipo": "firma_acta",
+          "apertura": "41facd3869a4cd1dfa48e2cfd2552038190ead3dc639bf5f06778d69185a67ad",
+          "cabeza": "9badcf8f6a15721a90680b98da1985ccce1714fd6bf6a460670935ea6ee06833",
+          "sha256_acta": "9adfbb1e7c00500d9d472486ffa2e2b30b2a4386877aeb3efa009f6ae5586441",
+          "papel": "levanta",
+          "miembro": "M2",
+          "fecha": "2026-03-07T11:00:00Z"
+        },
+        "firma": {
+          "metodo": "webauthn",
+          "credencial": "9L2339h8lADZV8s3jdx0Iw",
+          "authenticator_data": "5vZ_1Vppe9u1HoruzUiPrxOC9y-aO6XvWapslrr1sTYFAAAAAg",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiWGdWenhoVFlPRHVEbzZXc0EtM3RwbHBmLTFuNDFNS1V6RDVKOWNmUGJQcyIsIm9yaWdpbiI6Imh0dHBzOi8vdm90YWNpb25lcy5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+          "firma": "MEYCIQCydGsx5Q5dnWmtyWwOVSSO9oOTIz1bbP8v04m-QdT7pgIhAMnWwK4sxnBjWJuuV0OFqy9E8u0GqFc9kQFSlGlqEsIQ"
+        }
+      },
+      "nonce": "6d6fc8ee575d49b1a98f495fc7ecfad07b728b8f6fa94eaf211ce80a351983e7"
+    },
+    {
+      "cabecera": {
+        "organo": "junta_de_prueba",
+        "asunto": "A-1",
+        "n": 11,
+        "tipo": "firma_acta",
+        "fecha": "2026-03-07T12:00:00Z",
+        "anterior": "3389250c883c6b98d3c737610749a9af7392a3d577468b5135504cadd49a2a66",
+        "contenido": "82c96574cecb9d3bf8d234325f6dc05f5e46251890d80da1e5166511c5a97649"
+      },
+      "contenido": {
+        "acto": {
+          "formato": "votaciones/v1/acto",
+          "organo": "junta_de_prueba",
+          "asunto": "A-1",
+          "tipo": "firma_acta",
+          "apertura": "41facd3869a4cd1dfa48e2cfd2552038190ead3dc639bf5f06778d69185a67ad",
+          "cabeza": "3389250c883c6b98d3c737610749a9af7392a3d577468b5135504cadd49a2a66",
+          "sha256_acta": "9adfbb1e7c00500d9d472486ffa2e2b30b2a4386877aeb3efa009f6ae5586441",
+          "papel": "visa",
+          "miembro": "M3",
+          "registro_organo": {
+            "n": 12,
+            "cabeza": "85300b2ff45f704329b20922a8eff16c8078ffbc2ff5679908681486b37cde71"
+          },
+          "fecha": "2026-03-07T12:00:00Z"
+        },
+        "firma": {
+          "metodo": "certificado",
+          "cms": "MIIEiAYJKoZIhvcNAQcCoIIEeTCCBHUCAQExDzANBglghkgBZQMEAgEFADALBgkqhkiG9w0BBwGgggLuMIIC6jCCAdKgAwIBAgICA-kwDQYJKoZIhvcNAQELBQAwLTErMCkGA1UEAwwiQUMgZGUgcHJ1ZWJhIChlamVtcGxvLCBubyBlcyByZWFsKTAeFw0yNjAxMDEwMDAwMDBaFw0zNTEyMzAwMDAwMDBaMCExHzAdBgNVBAMMFk0zIChtaWVtYnJvIGludmVudGFkbykwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDQOeiX6Z55dgCQL6mbm8qdX2khAMX9pxL8H8Lx0a-wwIDT72mOSkWEk48n9auuysj94za8PDqt4tCLO_dVHEJB2tUIi2uVu_65PCWXjZ2a1vE9AmhUUwQOQBwY02kZGhmBWWNfMA5a4QYAqHy7wjBNWLSWLw5H4qHCGQ41rnUU279QnZRC6IUT_pYaqvamOu37gxh0ynS4qyCriX2WV6QnJJUUEdqxjm2-jzK7l7_H2G-tLP02gkSOHDnIqx0DUUDbxFLXzECE8W_xxwKbnPdPa9qfIjO4pwMRYYF3a4g3yVdAjtqafZZYzqDwjK82HsgspsO67jbMXogFpLcZCjnBAgMBAAGjIDAeMAwGA1UdEwEB_wQCMAAwDgYDVR0PAQH_BAQDAgbAMA0GCSqGSIb3DQEBCwUAA4IBAQBZIdcDsIerZRtN1mdOUV98bwbGdxpaLX8X35r0UNI8SSBfrDiBBFeCdjasGuAHfFMc8-2O_cYNyynY-s5YOipIQ4eU-p19LwNY8IeDorVU9AQtwdQKgQ2vFtQt2F-nMKJBw0DjyEAJakKEbdWIXjcZ_wDHieCUrRSA4o19qaUz1_4EisGMT3wmcES0c4XBSayh1RW_0Aj0PEyr2yF_Z7vNsuynk7G1sCkh7JQtAZnX1jU79rxO1GRw7QTHBh06blSuQ6rjDshkt1PqMvq20zTQOlVIES--6Oi0TO6uRLqfrXyHUtebq_pFyeBcaAtgq3JpDNc903GmcM47xWe8rRRrMYIBXjCCAVoCAQEwMzAtMSswKQYDVQQDDCJBQyBkZSBwcnVlYmEgKGVqZW1wbG8sIG5vIGVzIHJlYWwpAgID6TANBglghkgBZQMEAgEFADANBgkqhkiG9w0BAQEFAASCAQBmWt8IySXxwz1O62Xf1mETVX89pbyECxQBvaoomfmGjTQ_aEA8zcu7HG9pyEj5lv5NW3704i7EI7ViHfcnJ7oKtbxmbeCepOXJ9wcNo6cBd3MdoS0jt_jsivWaSvXzupUawRRNsacBtQYnTgNn32ZLs16HID2fjYutj9_TRo_IvSsP8BeT9R79txFJc-7sunLAuZeaZ7LFm-BW5rXzKyfyB51xPfZj-k172eL9yEqzg_ejFTZmo2a--TVO57wk_43TrDt4umeWzVGiS9bHhBwfYmDWRmxmsodEVSrTqi63i4_Fz85qDXTuuYvay830HJvoK404rxwbHRGjuzhgsyIV"
+        }
+      },
+      "nonce": "5b43a3cad209e219f21fa60736548f00187613eb497eec6f1e2e47754b5e0ac1"
+    }
+  ],
+  "sellos": [
+    {
+      "fase": "apertura",
+      "fecha": "2026-03-02T09:01:00Z",
+      "hasta_n": 0,
+      "cabeza": "41facd3869a4cd1dfa48e2cfd2552038190ead3dc639bf5f06778d69185a67ad",
+      "nonce": "7dce1c8d9f4874de59e5ebcbf617614f5333ea09827849b16530bdf7392af67e",
+      "compromiso": "8018550d373fa5a40ba5a331b542cf73d56732c8374f91dd24d7f96d5063522d",
+      "pruebas": [
+        {
+          "servicio": "opentimestamps",
+          "prueba": null,
+          "nota": "no sellado en el ejemplo: no se envía nada a servicios públicos"
+        }
+      ]
+    },
+    {
+      "fase": "apertura_votacion",
+      "fecha": "2026-03-05T09:01:00Z",
+      "hasta_n": 4,
+      "cabeza": "fca8b4c7ff5cc0443d5d116923e37232132c96d84ffb54ce7e2fc642614f666a",
+      "nonce": "f4aeab6e90591436af91abbf611d9452ff6d26f05d97440d60263a615685f52d",
+      "compromiso": "79e7531b5ffa35dfd5fda482a91524a9ce03e7fa8d99eed65b6c6f661b420ac1",
+      "pruebas": [
+        {
+          "servicio": "opentimestamps",
+          "prueba": null,
+          "nota": "no sellado en el ejemplo: no se envía nada a servicios públicos"
+        }
+      ]
+    },
+    {
+      "fase": "cierre",
+      "fecha": "2026-03-07T09:01:00Z",
+      "hasta_n": 8,
+      "cabeza": "188bc3ebb001a77e84b9bdd24112929ac9828f6840b0420c465c4dbd709e2cf4",
+      "nonce": "75a22b2d033ec3342890149a40e300525e495c3df009476fe24c9e8012bd3dd1",
+      "compromiso": "b680e8e7c0ed98d42c3f5c56d9ca57344b3cf1a40f795e5c423d6242af953921",
+      "pruebas": [
+        {
+          "servicio": "opentimestamps",
+          "prueba": null,
+          "nota": "no sellado en el ejemplo: no se envía nada a servicios públicos"
+        }
+      ]
+    },
+    {
+      "fase": "acta_visada",
+      "fecha": "2026-03-07T12:01:00Z",
+      "hasta_n": 11,
+      "cabeza": "ee162103d9706c3de1271dfb211fa24c621b1333ce0a07fe796b0da0699bcc09",
+      "nonce": "7e480296718bb1558740000239296836af3fc633839b840d884481fd74be36a0",
+      "compromiso": "9a7c155c39a9526102ec1b330b4f22e598329a0f0eb45006fce5960dd56d1c49",
+      "pruebas": [
+        {
+          "servicio": "opentimestamps",
+          "prueba": null,
+          "nota": "no sellado en el ejemplo: no se envía nada a servicios públicos"
+        }
+      ]
+    }
+  ]
+}

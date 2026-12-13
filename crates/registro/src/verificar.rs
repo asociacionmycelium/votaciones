@@ -586,6 +586,7 @@ fn verificar_en(
                             .and_then(Value::as_str)
                             .unwrap_or_default()
                             .to_string(),
+                        cita_el_registro: acto.get("registro_organo").is_some_and(|p| !p.is_null()),
                     }),
                     _ => {}
                 }
@@ -839,6 +840,7 @@ fn verificar_en(
                     h_apertura: &h_apertura,
                     ultimo_sello: sellos.last().and_then(|s| s.get("cabeza")).and_then(Value::as_str),
                     da_fe: da_fe.as_deref(),
+                    acta: reglas_validas.as_ref().map(|r| &r.acta),
                 };
                 if let Err(f) = organo::comprobar(inf, bytes_organo, &asunto_leido, confianza, aportado.recibos) {
                     inf.fallos.push(format!("registro del órgano: {}", f.0));
@@ -860,6 +862,7 @@ fn verificar_en(
         ));
         return Ok(());
     }
+    hechos.con_registro_organo = aportado.organo.is_some();
     nivel2::comprobar(inf, reglas_validas.as_ref(), &hechos);
     Ok(())
 }

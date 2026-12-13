@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` a `v5-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json` a `v6-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -133,7 +133,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 33);
+    assert_eq!(casos.len(), 36);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
@@ -321,6 +321,41 @@ fn v5_termina_sin_votacion() {
 }
 
 #[test]
+fn v6_visa_quien_sustituye_a_la_presidencia() {
+    // Con el asunto abierto, un cambio de composición da la Presidencia a M3, que
+    // visa el acta citando esa posición del registro del órgano (D50).
+    let informe = con_sus_recibos("v6", &leer("v6-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        "paso 9: en la posición 2 del registro del órgano, M3 tiene el cargo con el que firma la entrada 11 (firma_acta)",
+        "entrada 11 (firma_acta): nivel 2: M3 firma como quien la visa con el cargo que tiene en el registro del órgano (paso 9)",
+        "acta firmada: levanta, visa",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m == esperado),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+    assert!(
+        !informe.avisos.iter().any(|a| a.contains("D50")),
+        "{:#?}",
+        informe.avisos
+    );
+    // Sin el registro del órgano, el cargo de M3 no se comprueba: se avisa.
+    let sin = verificar(&leer("v6-a1.json"), Some(&leer("v6-a1-acta.txt")), &confianza());
+    assert!(sin.verifica(), "{:#?}", sin.fallos);
+    assert!(
+        sin.avisos.contains(
+            &"entrada 11 (firma_acta): M3 firma el acta como quien la visa con el cargo «presidencia» del registro del órgano; sin el registro del órgano no se comprueba (D50)"
+                .to_string()
+        ),
+        "{:#?}",
+        sin.avisos
+    );
+}
+
+#[test]
 fn un_segundo_fin_sin_votacion_es_un_fallo() {
     // Se repite el fin sin votación al final de V5: el asunto ya terminó.
     let mut exp: Value = serde_json::from_slice(&leer("v5-a1.json")).unwrap();
@@ -488,9 +523,9 @@ fn lo_que_no_es_una_exportacion() {
 
 #[test]
 fn los_ejemplos_verifican_con_sus_recibos() {
-    // Un recibo por cada acto firmado: 6 en V1, 9 en V2, 6 en V3, 6 en V4 y 3 en
-    // V5. Las copias de las altas y bajas (D25) las escribe la capa: no tienen recibo.
-    for (variante, cuantos) in [("v1", 6), ("v2", 9), ("v3", 6), ("v4", 6), ("v5", 3)] {
+    // Un recibo por cada acto firmado: 6 en V1, 9 en V2, 6 en V3, 6 en V4, 3 en V5
+    // y 6 en V6. Las copias de las altas y bajas (D25) las escribe la capa: no tienen recibo.
+    for (variante, cuantos) in [("v1", 6), ("v2", 9), ("v3", 6), ("v4", 6), ("v5", 3), ("v6", 6)] {
         let informe = con_sus_recibos(variante, &leer(&format!("{variante}-a1-recibos.json")));
         assert!(informe.verifica(), "{variante}: {:#?}", informe.fallos);
         let paso_11: Vec<_> = informe.ok.iter().filter(|m| m.starts_with("paso 11")).collect();

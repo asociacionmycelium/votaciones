@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Ejemplo del registro de un asunto (docs/registro/README.md).
 
-Genera y comprueba la exportación del asunto A-1 en cinco variantes, las cuatro
+Genera y comprueba la exportación del asunto A-1 en seis variantes, las cuatro
 primeras del escenario de referencia (docs/escenarios/acuerdo-de-referencia.md):
 - V1: por escrito, sin oposición;
 - V2: M2 se opone, el asunto pasa a sesión y se vota en ella (D23);
@@ -12,11 +12,13 @@ primeras del escenario de referencia (docs/escenarios/acuerdo-de-referencia.md):
   instancia (D43): entra M4 antes de abrir, M5 sustituye a M2 en la Secretaría
   con el asunto abierto, y la instancia rota su clave;
 - V5: un asunto del que solo se da cuenta (`dar_cuenta`, que no se vota), por
-  escrito y sin oposición: termina sin votación (D46).
+  escrito y sin oposición: termina sin votación (D46);
+- V6: como V1, y M3 visa el acta porque, con el asunto abierto, el registro del
+  órgano le da la Presidencia (D50).
 
 Cada variante tiene también el registro del órgano (D15): la constitución, con
 la clave de la instancia, las altas y bajas de credenciales de V3 y V4, los
-cambios de composición y la rotación de la clave de V4, y el asunto abierto y
+cambios de composición de V4 y V6, la rotación de la clave de V4, y el asunto abierto y
 cerrado. Y los recibos (D17):
 uno, firmado por la instancia con ML-DSA-87, por cada acto firmado del asunto.
 
@@ -25,14 +27,14 @@ de semillas de prueba publicadas aquí, para que el ejemplo se pueda
 reproducir byte a byte. NO SON SECRETOS: nunca se usan fuera de este ejemplo.
 
 Uso:
-  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v5-a1.json,
+  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v6-a1.json,
                                                 sus actas, sus registros del órgano
                                                 (vN-organo.json), sus recibos
                                                 (vN-a1-recibos.json) y confianza-de-prueba.json
   registro_ejemplo.py comprobar [EXPORTACION] [--acta FICHERO] [--organo FICHERO]
                                 [--recibos FICHERO]
                                                 verificador de nivel 1; sin argumentos,
-                                                comprueba los cinco ejemplos con su acta,
+                                                comprueba los seis ejemplos con su acta,
                                                 su registro del órgano y sus recibos
   registro_ejemplo.py manipular [--salida DIR]  cambia el ejemplo de varias formas
                                                 y comprueba que cada cambio se detecta;
@@ -617,15 +619,20 @@ class Asunto:
 
     def cerrar_con_acta(self, cierre: dict, cuando: str, plantilla: str,
                         firmas_acta: tuple = (("M2", "levanta", 2), ("M1", "visa", 3)), **datos_acta) -> str:
-        """El cierre, el acta y sus dos firmas: la levanta M2 y la visa M1. Devuelve el acta."""
+        """El cierre, el acta y sus dos firmas: la levanta M2 y la visa M1. Devuelve el acta.
+
+        Una firma de `firmas_acta` puede llevar un cuarto elemento: la posición del
+        registro del órgano que cita (D50).
+        """
         self.anadir("cierre", cuando, cierre)
         sello_cierre = self.sellar("cierre", desplazar(cuando, minutos=1))
         acta = plantilla.format(cabeza=sello_cierre["cabeza"], compromiso=sello_cierre["compromiso"], **datos_acta)
         sha_acta = sha256_hex(acta.encode())
         self.anadir("acta", desplazar(cuando, horas=1), {"sha256_acta": sha_acta, "cierre_cabeza": sello_cierre["cabeza"]})
-        for m, papel, horas in firmas_acta:
+        for m, papel, horas, *cita in firmas_acta:
             self.acto("firma_acta", desplazar(cuando, horas=horas),
-                      {"sha256_acta": sha_acta, "papel": papel, "miembro": m})
+                      {"sha256_acta": sha_acta, "papel": papel, "miembro": m,
+                       **({"registro_organo": cita[0]} if cita else {})})
         self.sellar("acta_visada", desplazar(cuando, horas=3, minutos=1))
         return acta
 
@@ -945,12 +952,72 @@ def variante_v5(mat: Material, version_del_fin: str = "v2",
     return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
 
 
+def variante_v6(mat: Material, cita: str = "cambio") -> tuple[dict, str, dict, dict]:
+    """V6: como V1, y la Presidencia la sustituye M3 para el visto bueno del acta (D50).
+
+    Con el asunto abierto, un cambio de composición da la Presidencia a M3 y la
+    Tesorería a M1. El asunto sigue con su censo (D42), y M3 visa el acta citando
+    la posición del registro del órgano de ese cambio. `cita` cambia la posición
+    que cita, para las manipulaciones: `antes` (la de antes del cambio),
+    `otra_cabeza` (con una cabeza que no es la suya) o `fuera` (una que no existe).
+    """
+    o = constituido(mat, prefijo="v6/")
+    a = Asunto(mat, prefijo="v6/")
+    # 0. Apertura, en la posición del registro del órgano después de su constitución
+    a.abrir(fecha(0), o.posicion(), modalidad="procedimiento_escrito",
+            calendario={"deliberacion_hasta": fecha(3), "votacion_hasta": fecha(5)})
+    a.sellar("apertura", fecha(0, minutos=1))
+    o.asunto_abierto("A-1", a.h_apertura, fecha(0, minutos=2))
+    antes = o.posicion()
+
+    # 1-3. Lo que la capa lee de la deliberación (D10)
+    a.version("v1", TEXTO_V1, fecha(0, minutos=5))
+    a.anadir("lectura_deliberacion", fecha(1, horas=1), {
+        "origen": {"herramienta": "loomio", "recurso": "threads/41/items", "leido": fecha(1, horas=1)},
+        "elementos": [{"id": "comments/5", "tipo": "comentario", "autor": "M2", "fecha": fecha(1, minutos=30),
+                       "texto": COMENTARIO_M2, "sha256_texto": sha256_hex(COMENTARIO_M2.encode())}]})
+    h_v2 = a.version("v2", TEXTO_V2, fecha(2, horas=1))
+
+    # 4. Apertura de la votación: fija el texto
+    a.anadir("apertura_votacion", fecha(3), {
+        "ronda": 1, "version": "v2", "entrada_version": h_v2, "sha256_texto": sha256_hex(TEXTO_V2.encode()),
+        "hasta": fecha(5), "oposiciones_en_plazo": 0})
+    a.sellar("apertura_votacion", fecha(3, minutos=1))
+
+    # 5-7. Votos firmados
+    votos = [a.acto("voto", cuando, {"ronda": 1, "sha256_texto": sha256_hex(TEXTO_V2.encode()),
+                                     "miembro": m, "opcion": opcion})
+             for m, opcion, cuando in (("M1", "a_favor", fecha(3, horas=2)),
+                                       ("M2", "a_favor", fecha(4, horas=1)),
+                                       ("M3", "en_contra", fecha(4, horas=5)))]
+
+    # Con el acta escrita, M1 no puede visarla: la Secretaría (M2, que da fe) registra que M3
+    # pasa a la Presidencia y M1 a la Tesorería. No se copia al asunto (D42).
+    o.cambiar([{"cambia": "M3", "cargo": "presidencia", "voto": True},
+               {"cambia": "M1", "cargo": "tesoreria", "voto": True}], "M2", fecha(5, horas=1, minutos=30))
+    posicion = {"cambio": o.posicion(), "antes": antes,
+                "otra_cabeza": {"n": o.posicion()["n"], "cabeza": antes["cabeza"]},
+                "fuera": {"n": o.posicion()["n"] + 10, "cabeza": o.posicion()["cabeza"]}}[cita]
+
+    # 8-11. Cierre, acta y sus firmas: la levanta M2 y la visa M3, con el cargo del registro del órgano
+    acta = a.cerrar_con_acta({
+        "ronda": 1, "votos": votos,
+        "recuento": {"a_favor": 2, "en_contra": 1, "abstencion": 0},
+        "quorum": {"base": 3, "asistentes": 3, "cumple": True},
+        "mayoria": {"cumple": True},
+        "resultado": "adoptado"}, fecha(5), ACTA_PLANTILLA, ultimo_voto=fecha(4, horas=5),
+        firmas_acta=(("M2", "levanta", 2), ("M3", "visa", 3, posicion)))
+    o.asunto_cerrado("A-1", a.sellos[-1]["cabeza"], desplazar(a.sellos[-1]["fecha"], minutos=1))
+    return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
+
+
 VARIANTES = {
     "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json", "v1-a1-recibos.json"),
     "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", "v2-a1-recibos.json"),
     "v3": (variante_v3, "v3-a1.json", "v3-a1-acta.txt", "v3-organo.json", "v3-a1-recibos.json"),
     "v4": (variante_v4, "v4-a1.json", "v4-a1-acta.txt", "v4-organo.json", "v4-a1-recibos.json"),
     "v5": (variante_v5, "v5-a1.json", "v5-a1-acta.txt", "v5-organo.json", "v5-a1-recibos.json"),
+    "v6": (variante_v6, "v6-a1.json", "v6-a1-acta.txt", "v6-organo.json", "v6-a1-recibos.json"),
 }
 
 
@@ -1145,6 +1212,18 @@ def leer_da_fe(yaml: str) -> str | None:
     """
     m = re.search(r"^\s*da_fe:\s*\{\s*cargo:\s*([A-Za-z0-9_]+)\s*\}\s*$", yaml, re.M)
     return m[1] if m else None
+
+
+def leer_cargos_del_acta(yaml: str) -> dict[str, str]:
+    """El cargo de cada papel del acta (`levanta`, `visa`) de las reglas (R9, D50).
+
+    Como `leer_da_fe`, solo entiende la forma `levanta: { cargo: … }` de las
+    reglas de ejemplo, dentro del bloque `acta:`.
+    """
+    bloque = re.search(r"^acta:\n((?:[ \t]+.*\n?)*)", yaml, re.M)
+    if not bloque:
+        return {}
+    return dict(re.findall(r"^\s*(levanta|visa):\s*\{\s*cargo:\s*([A-Za-z0-9_]+)\s*\}\s*$", bloque[1], re.M))
 
 
 def comprobar_credencial(acto, firmas, tipo: str | None, organo: str, miembros: dict[str, dict],
@@ -1424,10 +1503,12 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
         return fallos
     a = apertura["contenido"]["acto"]
     da_fe = None
+    cargos_del_acta = None
     if sha256_hex(exp["reglas"]["yaml"].encode()) != a["reglas"]["sha256"]:
         falla("las reglas de la exportación no son las de la apertura")
     else:
         da_fe = leer_da_fe(exp["reglas"]["yaml"])
+        cargos_del_acta = leer_cargos_del_acta(exp["reglas"]["yaml"])
         ok(f"reglas: {a['reglas']['fichero']}, versión de esquema {a['reglas']['version_esquema']}"
            " (la validación contra el esquema la hace el workflow modelo-de-reglas)")
     censo = {m["miembro"]: m for m in a["censo"]}
@@ -1635,7 +1716,7 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
         if recibos is not None:
             avisos.append("sin el registro del órgano no se comprueban los recibos (paso 11)")
     else:
-        comprobar_con_organo(exp, organo, a, cabezas, ac_pem, falla, ok, avisos, recibos, da_fe)
+        comprobar_con_organo(exp, organo, a, cabezas, ac_pem, falla, ok, avisos, recibos, da_fe, cargos_del_acta)
 
     if not silencioso:
         for av in avisos:
@@ -1740,10 +1821,11 @@ def comprobar_recibos(exp: dict, cabezas: list[str], recibos: dict, claves: list
 
 def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str], ac_pem: bytes,
                          falla, ok, avisos: list[str], recibos: dict | None = None,
-                         da_fe: str | None = None) -> None:
+                         da_fe: str | None = None, cargos_del_acta: dict[str, str] | None = None) -> None:
     """El registro del órgano (D15) y los pasos 9 a 11 con el asunto.
 
     `da_fe` es el cargo que da fe de las credenciales, de las reglas del asunto (D37).
+    `cargos_del_acta`, el cargo de cada papel del acta (R9, D50); `None` sin reglas.
     """
     h_apertura = cabezas_asunto[0]
     if org.get("formato") != "votaciones/v1/exportacion_organo":
@@ -1942,6 +2024,49 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
             else:
                 avisos.append(f"paso 9: el asunto no tiene la copia de la entrada {j} ({tipo}) del registro "
                               "del órgano; su exportación puede ser anterior")
+
+    # 9. Una firma del acta que cita el registro del órgano tiene en esa posición
+    # el cargo de su papel (D50)
+    cierre_en = cerrado[0][0] if len(cerrado) == 1 else None
+    for i, e in enumerate(exp["entradas"]):
+        if e["cabecera"]["tipo"] != "firma_acta" or e["contenido"] is None:
+            continue
+        acto_i = e["contenido"].get("acto") or {}
+        p = acto_i.get("registro_organo")
+        if p is None:
+            continue
+        k = p.get("n") if isinstance(p, dict) else None
+        if not (isinstance(k, int) and not isinstance(k, bool) and 0 <= k < len(entradas)):
+            falla(f"paso 9: la entrada {i} (firma_acta) cita una posición que no está en el registro del órgano")
+            continue
+        if p.get("cabeza") != cabezas[k]:
+            falla(f"paso 9: la cabeza que cita la entrada {i} (firma_acta) no es la de esa posición del registro "
+                  "del órgano")
+            continue
+        if n is not None and k < n:
+            falla(f"paso 9: la entrada {i} (firma_acta) cita una posición del registro del órgano anterior a la que "
+                  "cita la apertura")
+            continue
+        if cierre_en is not None and k >= cierre_en:
+            falla(f"paso 9: la entrada {i} (firma_acta) cita una posición del registro del órgano en la que el "
+                  "asunto ya está cerrado")
+            continue
+        miembro, papel = acto_i.get("miembro", ""), acto_i.get("papel", "")
+        if cargos_del_acta is None:
+            avisos.append(f"paso 9: sin las reglas no se comprueba el cargo con el que firma la entrada {i} "
+                          f"(firma_acta) en la posición {k} del registro del órgano")
+            continue
+        # Un papel que las reglas no tienen lo dice el nivel 2 (paso 16)
+        pedido = cargos_del_acta.get(papel)
+        if pedido is None:
+            continue
+        cargo = next((x.get("cargo") for x in json.loads(estados[k]) if x.get("miembro") == miembro), None)
+        if cargo == pedido:
+            ok(f"paso 9: en la posición {k} del registro del órgano, {miembro} tiene el cargo con el que firma "
+               f"la entrada {i} (firma_acta)")
+        else:
+            falla(f"paso 9: en la posición {k} del registro del órgano, {miembro} no tiene el cargo «{pedido}» "
+                  f"con el que firma la entrada {i} (firma_acta)")
 
     # 10. El asunto está en el registro del órgano, con el hash de su apertura (D15)
     abierto = del_asunto("asunto_abierto")
@@ -2324,6 +2449,27 @@ def manipular(salida: Path | None = None) -> int:
         n = idx(exp, "firma_acta", 0)
         return {"nivel": 2, "primer_fallo": f"entrada {n} (firma_acta): nivel 2: M3 firma el acta como quien la "
                                             "levanta sin el cargo que piden las reglas («secretaria»)"}
+
+    def v6_con_cita(exp, cita):
+        nuevo, _, org, _ = variante_v6(mat(), cita=cita)
+        exp.clear()
+        exp.update(nuevo)
+        return {"sin_acta": True, "organo": org}
+
+    @caso("v6-cita-sin-el-cargo", "M3 visa el acta citando la posición del registro del órgano de antes del cambio, "
+          "en la que todavía no tiene la Presidencia", "v6")
+    def _(exp):
+        return v6_con_cita(exp, "antes")
+
+    @caso("v6-cita-otra-cabeza", "M3 visa el acta citando la posición del cambio con la cabeza de otra entrada del "
+          "registro del órgano", "v6")
+    def _(exp):
+        return v6_con_cita(exp, "otra_cabeza")
+
+    @caso("v6-cita-fuera-del-registro", "M3 visa el acta citando una posición que no está en el registro del "
+          "órgano", "v6")
+    def _(exp):
+        return v6_con_cita(exp, "fuera")
 
     errores = 0
     print("Comprobación de los originales:")

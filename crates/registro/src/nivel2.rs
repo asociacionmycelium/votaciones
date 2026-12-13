@@ -86,6 +86,9 @@ pub(crate) struct FirmaDelActa {
     pub miembro: String,
     /// `levanta` o `visa`, tal como lo dice el acto.
     pub papel: String,
+    /// Si cita una posición del registro del órgano (D50): el cargo puede
+    /// venir de ella, y lo comprueba el paso 9.
+    pub cita_el_registro: bool,
 }
 
 /// Lo que pasó en el asunto, según el nivel 1.
@@ -106,6 +109,9 @@ pub(crate) struct Hechos<'a> {
     pub fines_sin_votacion: Vec<AperturaLeida<'a>>,
     /// Las firmas del acta (R9).
     pub firmas_acta: Vec<FirmaDelActa>,
+    /// Si se verifica con el registro del órgano: el paso 9 comprueba el
+    /// cargo de una firma del acta que lo cita (D50).
+    pub con_registro_organo: bool,
 }
 
 impl<'a> Hechos<'a> {
@@ -124,6 +130,7 @@ impl<'a> Hechos<'a> {
             cierres: Vec::new(),
             fines_sin_votacion: Vec::new(),
             firmas_acta: Vec::new(),
+            con_registro_organo: false,
         }
     }
 
@@ -623,32 +630,47 @@ pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'
     }
 
     // Quien firma el acta tiene el cargo que piden las reglas para su papel
-    // (R9), en el censo de la apertura.
+    // (R9): en el censo de la apertura o, si cita el registro del órgano, en
+    // esa posición (D50). Lo segundo lo comprueba el paso 9, con el registro
+    // del órgano; sin él, se avisa.
     for f in &h.firmas_acta {
         let m = &f.miembro;
-        let fallo = match reglas.acta.cargo_del_papel(&f.papel) {
-            None if f.papel == "visa" => Some(format!(
-                "{m} firma el acta como quien la visa, y las reglas no piden visto bueno"
-            )),
-            None => Some(format!("el papel «{}» del acta no existe", f.papel)),
+        let i = f.i;
+        match reglas.acta.cargo_del_papel(&f.papel) {
+            None => {
+                let texto = if f.papel == "visa" {
+                    format!("{m} firma el acta como quien la visa, y las reglas no piden visto bueno")
+                } else {
+                    format!("el papel «{}» del acta no existe", f.papel)
+                };
+                inf.fallos.push(format!("entrada {i} (firma_acta): nivel 2: {texto}"));
+            }
             Some(pedido) => {
                 let cargo = censo.iter().find(|x| &x.miembro == m).and_then(|x| x.cargo.as_deref());
-                (cargo != Some(pedido)).then(|| {
-                    format!(
-                        "{m} firma el acta como quien la {} sin el cargo que piden las reglas («{pedido}»)",
+                if cargo == Some(pedido) {
+                    inf.ok.push(format!(
+                        "entrada {i} (firma_acta): nivel 2: {m} tiene el cargo que piden las reglas para su papel"
+                    ));
+                } else if f.cita_el_registro && h.con_registro_organo {
+                    inf.ok.push(format!(
+                        "entrada {i} (firma_acta): nivel 2: {m} firma como quien la {} con el cargo que tiene en \
+                         el registro del órgano (paso 9)",
                         f.papel
-                    )
-                })
+                    ));
+                } else if f.cita_el_registro {
+                    inf.avisos.push(format!(
+                        "entrada {i} (firma_acta): {m} firma el acta como quien la {} con el cargo «{pedido}» \
+                         del registro del órgano; sin el registro del órgano no se comprueba (D50)",
+                        f.papel
+                    ));
+                } else {
+                    inf.fallos.push(format!(
+                        "entrada {i} (firma_acta): nivel 2: {m} firma el acta como quien la {} sin el cargo que \
+                         piden las reglas («{pedido}»)",
+                        f.papel
+                    ));
+                }
             }
-        };
-        match fallo {
-            Some(texto) => inf
-                .fallos
-                .push(format!("entrada {} (firma_acta): nivel 2: {texto}", f.i)),
-            None => inf.ok.push(format!(
-                "entrada {} (firma_acta): nivel 2: {m} tiene el cargo que piden las reglas para su papel",
-                f.i
-            )),
         }
     }
 }
@@ -1256,6 +1278,7 @@ mod tests {
                 i: 10 + k,
                 miembro: (*miembro).into(),
                 papel: (*papel).into(),
+                cita_el_registro: false,
             })
             .collect();
         informe(yaml, &h)
@@ -1288,6 +1311,62 @@ mod tests {
             inf.fallos,
             [
                 "entrada 11 (firma_acta): nivel 2: M2 firma el acta como quien la visa sin el cargo que piden las reglas («presidencia»)"
+            ]
+        );
+    }
+
+    /// V1 con el visto bueno de M3, que cita el registro del órgano (D50).
+    fn visa_quien_sustituye(con_registro_organo: bool, cita_el_registro: bool) -> Informe {
+        let a = apertura("procedimiento_escrito");
+        let rondas = [ronda_escrita(1, "2026-03-05T09:00:00Z", "2026-03-07T09:00:00Z")];
+        let c = cierre(3, 3, true, true, "adoptado");
+        let mut h = escrito_v1(&a, &rondas, vec![leido(8, 1, &c, V1)]);
+        h.con_registro_organo = con_registro_organo;
+        h.firmas_acta = vec![
+            FirmaDelActa {
+                i: 10,
+                miembro: "M2".into(),
+                papel: "levanta".into(),
+                cita_el_registro: false,
+            },
+            FirmaDelActa {
+                i: 11,
+                miembro: "M3".into(),
+                papel: "visa".into(),
+                cita_el_registro,
+            },
+        ];
+        informe(JUNTA_A, &h)
+    }
+
+    #[test]
+    fn quien_sustituye_visa_con_el_registro_del_organo() {
+        let inf = visa_quien_sustituye(true, true);
+        assert!(inf.fallos.is_empty(), "{:?}", inf.fallos);
+        assert!(inf.avisos.iter().all(|a| !a.contains("D50")), "{:?}", inf.avisos);
+        assert!(inf.ok.contains(
+            &"entrada 11 (firma_acta): nivel 2: M3 firma como quien la visa con el cargo que tiene en el registro del órgano (paso 9)"
+                .to_string()
+        ));
+    }
+
+    #[test]
+    fn sin_el_registro_del_organo_la_sustitucion_se_avisa() {
+        let inf = visa_quien_sustituye(false, true);
+        assert!(inf.fallos.is_empty(), "{:?}", inf.fallos);
+        assert!(inf.avisos.contains(
+            &"entrada 11 (firma_acta): M3 firma el acta como quien la visa con el cargo «presidencia» del registro del órgano; sin el registro del órgano no se comprueba (D50)"
+                .to_string()
+        ));
+    }
+
+    #[test]
+    fn sin_citar_el_registro_no_hay_sustitucion() {
+        let inf = visa_quien_sustituye(true, false);
+        assert_eq!(
+            inf.fallos,
+            [
+                "entrada 11 (firma_acta): nivel 2: M3 firma el acta como quien la visa sin el cargo que piden las reglas («presidencia»)"
             ]
         );
     }

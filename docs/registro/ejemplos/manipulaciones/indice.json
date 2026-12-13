@@ -331,6 +331,36 @@
       "recibos": null,
       "nivel": 2,
       "primer_fallo": "entrada 10 (firma_acta): nivel 2: M3 firma el acta como quien la levanta sin el cargo que piden las reglas («secretaria»)"
+    },
+    {
+      "fichero": "34-v6-cita-sin-el-cargo.json",
+      "descripcion": "M3 visa el acta citando la posición del registro del órgano de antes del cambio, en la que todavía no tiene la Presidencia",
+      "original": "v6-a1.json",
+      "acta": null,
+      "organo": "34-v6-cita-sin-el-cargo-organo.json",
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "paso 9: en la posición 1 del registro del órgano, M3 no tiene el cargo «presidencia» con el que firma la entrada 11 (firma_acta)"
+    },
+    {
+      "fichero": "35-v6-cita-otra-cabeza.json",
+      "descripcion": "M3 visa el acta citando la posición del cambio con la cabeza de otra entrada del registro del órgano",
+      "original": "v6-a1.json",
+      "acta": null,
+      "organo": "35-v6-cita-otra-cabeza-organo.json",
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "paso 9: la cabeza que cita la entrada 11 (firma_acta) no es la de esa posición del registro del órgano"
+    },
+    {
+      "fichero": "36-v6-cita-fuera-del-registro.json",
+      "descripcion": "M3 visa el acta citando una posición que no está en el registro del órgano",
+      "original": "v6-a1.json",
+      "acta": null,
+      "organo": "36-v6-cita-fuera-del-registro-organo.json",
+      "recibos": null,
+      "nivel": 1,
+      "primer_fallo": "paso 9: la entrada 11 (firma_acta) cita una posición que no está en el registro del órgano"
     }
   ]
 }

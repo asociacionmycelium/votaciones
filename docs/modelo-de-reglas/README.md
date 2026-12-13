@@ -161,7 +161,7 @@ El CI valida los ejemplos en cada cambio (workflow `modelo-de-reglas`).
 ## Lo que el modelo deja fuera a propósito
 
 - **Quién es miembro, quién tiene voto y quién ocupa cada cargo.** Son datos de la instancia, con datos personales, y cambian sin que cambien las reglas: van en el registro del órgano (D15, D42).
-- **Sustituciones y vacantes** de cargos: cuándo y cómo se cubre un puesto. El registro del órgano solo recoge el cambio (D42).
+- **Sustituciones y vacantes** de cargos: cuándo y cómo se cubre un puesto. El registro del órgano solo recoge el cambio (D42). Ese cambio vale también para firmar el acta de un asunto abierto, si quien sustituye está en su censo (D50).
 - **Obligaciones de calendario**, como reunirse un número de veces al año. La plataforma convoca, pero no vigila el calendario del órgano.
 - **Competencias**: qué asuntos corresponden a cada órgano y qué asuntos necesitan la aprobación previa de otro.
 - **El contenido detallado de la convocatoria** más allá del orden del día: lugar, enlace de conexión y documentación a disposición.
