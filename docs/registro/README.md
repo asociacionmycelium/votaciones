@@ -413,6 +413,13 @@ El acta va aparte: es el documento que se guarda en el libro de actas (R13, R15)
 
 El registro del órgano se exporta igual, con su formato `votaciones/v1/exportacion_organo`, sus entradas y sus sellos.
 
+**El acta con el libro de actas** (D52). Quien tiene la exportación de un asunto borrado y el libro de su órgano coteja el acta igual que antes del borrado. El verificador toma del libro el acta del asunto y, antes del paso 1, comprueba:
+- que cada entrada de la copia tiene la misma cabecera que la entrada de ese número en la exportación, y que su contenido y su nonce dan el compromiso de esa cabecera;
+- que la copia trae la última entrada `acta` y todas las `firma_acta` que van después, hasta la que cubre el sello `acta_visada`;
+- que el texto del acta tiene el SHA-256 de su entrada `acta` y, si se da el acta aparte, que es la misma.
+
+Si cuadra, devuelve a la exportación el contenido borrado de esas entradas, y los pasos de siempre comprueban el acta y sus firmas, también su cargo (nivel 2) y sus recibos. Sin el acta aparte, el paso 7 usa el texto del libro. Cada fallo empieza por «libro de actas». No se comprueban el título, el tipo de asunto, la fecha ni los sellos de la copia: los sellos ya están en la exportación.
+
 ## Verificación (R14)
 
 Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataforma.
@@ -430,7 +437,7 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
    - si el algoritmo de la firma está en cuestión, se avisa (D21).
 5. Cada voto lo emite alguien con voto y es sobre el texto fijado en su ronda. Cada delegación la hace alguien con voto. La asistencia, la retirada y la delegación apuntan a una convocatoria del registro.
 6. El recuento de cada cierre sale de los votos firmados de la ronda (el último de cada miembro), sin votos de más ni de menos. Si el asunto termina sin votación (D46), tiene un solo `fin_sin_votacion`, sin `apertura_votacion`, `voto` ni `cierre`, y su texto es el de la última `version_propuesta` anterior.
-7. El acta tiene el SHA-256 de su entrada `acta`, su línea «Integridad» corresponde a un sello del registro y está firmada por quien levanta y quien visa. Si el contenido de la última entrada `acta` está borrado por su plazo de conservación (D19, D39), el acta no se puede cotejar: se avisa («el acta no se puede cotejar: el contenido de su entrada está borrado») y no se comprueba (#28).
+7. El acta tiene el SHA-256 de su entrada `acta`, su línea «Integridad» corresponde a un sello del registro y está firmada por quien levanta y quien visa. Si el contenido de la última entrada `acta` está borrado por su plazo de conservación (D19, D39), el acta no se puede cotejar: se avisa («el acta no se puede cotejar: el contenido de su entrada está borrado») y no se comprueba (#28). Con el libro de actas del órgano sí se coteja (D52, ver abajo).
 8. Cada sello:
    - su cabeza es la de la entrada que dice;
    - `c` es el compromiso de esa cabeza con su nonce;
@@ -489,18 +496,19 @@ Hay siete exportaciones del asunto A-1, una por variante, cada una con su regist
 - `ejemplos/v6-a1.json`, la variante V6 (D50): como V1. Con la votación cerrada, M1 no puede dar el visto bueno: M2, que da fe, registra en el registro del órgano que M3 pasa a la Presidencia y M1 a la Tesorería. El cambio no se copia al asunto, y su censo sigue igual (D42). M3 visa el acta y cita la posición del registro del órgano de ese cambio. Tiene 12 entradas y 4 sellos.
 - `ejemplos/v7-a1.json`, la variante V7 (D51): como V1. Con el asunto abierto, M2, de la Secretaría, que da fe, registra en un cambio de composición que el cargo que da fe pasa a la Presidencia, como tras una reforma de los estatutos. El cambio no se copia al asunto, cuyas reglas siguen diciendo la Secretaría. Después, M3 da de alta una passkey con la firma de M1, de la Presidencia: el alta se copia al asunto, y M3 vota con ella. Con el registro del órgano verifica sin avisos nuevos; sin él, la copia avisa de que el cargo de M1 no se comprueba. Tiene 13 entradas y 4 sellos.
 - `ejemplos/v1-organo.json` a `ejemplos/v7-organo.json`, el registro del órgano de cada variante: la constitución el día antes, firmada por los tres y con la clave de la instancia, y el asunto A-1 abierto después de su apertura y cerrado después de su último sello. En V1 y V2 tiene 3 entradas y 3 sellos. En V3 tiene además las dos altas y la baja: 6 entradas y 6 sellos. En V4, los dos cambios de composición, el alta, la baja y la rotación de la clave: 8 entradas y 8 sellos. En V5, como en V1. En V6, además el cambio de composición: 4 entradas y 4 sellos. En V7, el cambio del cargo que da fe y el alta: 5 entradas y 5 sellos. Cada variante tiene el suyo porque todas son el mismo asunto A-1 con aperturas distintas.
+- `ejemplos/v1-a1-borrado.json`, V1 después de borrar lo vencido (D39): todo el contenido menos el de la apertura. Las cabeceras y los sellos se quedan. Y `ejemplos/v1-libro.json`, el libro de actas del órgano con el acta de A-1, como lo da la instancia (D47). Con el libro, el acta se coteja sin avisar (D52).
 - `ejemplos/v1-a1-recibos.json` a `ejemplos/v7-a1-recibos.json`, los recibos ML-DSA-87 de cada variante: uno por cada acto firmado del asunto (6 en V1, 9 en V2, 6 en V3, 6 en V4, 3 en V5, 6 en V6 y 6 en V7), con la fecha de su entrada más un segundo. En V4, el de la apertura va con la clave de la constitución, y los demás, con la de la rotación. Las entradas `credencial` las escribe la capa y no tienen recibo. Van juntos en un fichero; en uso real, cada miembro guarda los suyos.
 
 ```bash
 pip install cryptography==50.0.2 dilithium-py==1.5.1   # y el programa openssl
-python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los siete ejemplos con su registro del órgano y sus recibos, y V1 con el acta borrada (avisa, #28)
-python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 41 manipulaciones; todas se detectan
+python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los siete ejemplos con su registro del órgano y sus recibos, V1 con el acta borrada (avisa, #28) y V1 borrada con el libro de actas (coteja, D52)
+python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 46 manipulaciones; todas se detectan
 python3 docs/registro/ejemplos/registro_ejemplo.py generar     # los regenera, igual byte a byte
 ```
 
 `comprobar` solo necesita `cryptography`, que verifica las firmas ML-DSA-87. `generar` y `manipular` firman los recibos con `dilithium-py`, de forma determinista (D32), y comprueban que `cryptography` saca la misma clave de la semilla y verifica cada firma.
 
-`manipular --salida ejemplos/manipulaciones` escribe cada manipulación como vector de test, con un `indice.json` que dice de qué exportación sale, con qué acta, con qué registro del órgano y con qué recibos va, y cuál es el primer fallo que se espera. Cuatro casos son del registro del órgano y van con el suyo, en el mismo directorio:
+`manipular --salida ejemplos/manipulaciones` escribe cada manipulación como vector de test, con un `indice.json` que dice de qué exportación sale, con qué acta, con qué registro del órgano, con qué recibos y con qué libro de actas va, y cuál es el primer fallo que se espera. Cuatro casos son del registro del órgano y van con el suyo, en el mismo directorio:
 - un asunto oculto: quien administra lo quita del registro del órgano y rehace la cadena y los sellos;
 - un censo con una passkey de M2 que el registro del órgano no tiene;
 - una apertura que cita una cabeza que no es la de su posición del registro del órgano;
@@ -543,6 +551,13 @@ Cinco casos salen de V7, el cambio del cargo que da fe (D51). Van con su registr
 - el cargo que da fe pasa a uno que no tiene nadie;
 - el cambio va antes de la apertura, y las reglas del asunto siguen diciendo la Secretaría: no cuadran con el registro del órgano en la posición que cita (el ancla).
 
+Cinco casos son del libro de actas (D52). Salen de V1 con el contenido borrado, van con una copia del libro manipulada y sin el acta aparte:
+- el texto del acta tiene una línea cambiada;
+- otra acta, con su entrada rehecha y su compromiso también, como haría quien administra: la cabecera ya no es la del asunto;
+- una firma del acta dice otro papel, sin rehacer su compromiso;
+- falta una firma del acta;
+- el acta es de otro asunto.
+
 Los demás van sin registro del órgano. Cada vector dice también su nivel:
 - **nivel 1**: lo detecta la integridad. El script y el verificador en Rust dan el mismo primer fallo;
 - **nivel 2**: la integridad está bien y lo detecta el motor de reglas, por el resultado o por los plazos. Por ejemplo, un quórum que cuenta a quien no firmó su asistencia, o una votación abierta pese a la oposición. El script, que solo hace el nivel 1, comprueba que pasan la integridad, y el primer fallo lo da el verificador en Rust. `generar` escribe también `confianza-de-prueba.json`, la AC inventada que hace de lista de confianza. Quien verifica la da desde fuera, nunca la toma de la exportación. El CI hace todo eso en cada cambio y comprueba que los ficheros son los que genera el script (workflow `registro`).
@@ -555,10 +570,12 @@ cargo run -p votaciones-verificador -- docs/registro/ejemplos/v1-a1.json \
   --organo docs/registro/ejemplos/v1-organo.json --recibos docs/registro/ejemplos/v1-a1-recibos.json
 ```
 
+Con `--libro` y el libro de actas del órgano, coteja el acta de un asunto borrado (D52): `docs/registro/ejemplos/v1-a1-borrado.json --libro docs/registro/ejemplos/v1-libro.json`.
+
 Además de lo que hace el script, valida las reglas de la apertura contra el esquema y con la comprobación semántica del motor de reglas (paso 3), y avisa de las firmas con un algoritmo en cuestión (D21). También hace el nivel 2 (pasos 12 a 16), después del nivel 1, para que el primer fallo de cada manipulación sea el mismo en las dos implementaciones.
 
 **El mismo verificador en WebAssembly** (`crates/wasm`), para el navegador: una página de verificación sin conexión y la interfaz (A7). Exporta dos funciones:
-- `verificar(exportacion, acta?, confianza?, organo?, recibos?)`, que da el mismo informe que el programa. La página de verificación sin conexión los pide todos; la página que firma verifica cada acto con el registro del órgano y su recibo;
+- `verificar(exportacion, acta?, confianza?, organo?, recibos?, libro?)`, que da el mismo informe que el programa. La página de verificación sin conexión los pide todos; la página que firma verifica cada acto con el registro del órgano y su recibo;
 - `huellaActo(acto)`, que da la huella del acto en hexadecimal y como `challenge` de WebAuthn. La interfaz la calcula y la enseña antes de pedir la firma a la passkey.
 
 ```bash
@@ -568,7 +585,7 @@ node --test crates/wasm/tests/node.mjs
 ```
 
 La prueba de Node carga el mismo pegamento que el navegador (`wasm-bindgen --target web`). Comprueba tres cosas:
-- los siete ejemplos, sin y con su registro del órgano y sus recibos, y las 41 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
+- los siete ejemplos, sin y con su registro del órgano y sus recibos, V1 borrada con el libro de actas y las 46 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
 - la huella de cada acto firmado con passkey es el `challenge` que escribió el script de Python;
 - una entrada que no vale da un error de JavaScript, no un pánico.
 
