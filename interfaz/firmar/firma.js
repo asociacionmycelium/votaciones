@@ -1427,6 +1427,25 @@ export function papelEnElActa(cargo, reglas) {
 }
 
 /**
+ * Los papeles con los que puede firmar el acta quien tiene este cargo (R9):
+ * los que las reglas dan a su cargo. Ninguno, uno, o los dos si las reglas
+ * dan los dos al mismo cargo. Sin `reglas.acta` (una instancia anterior), los
+ * dos: la página no sabe cuál toca.
+ *
+ * @param {string | null | undefined} cargo
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @returns {("levanta" | "visa")[]}
+ */
+export function papelesDelActa(cargo, reglas) {
+  if (!reglas?.acta) return ["levanta", "visa"];
+  /** @type {("levanta" | "visa")[]} */
+  const papeles = [];
+  if (cargo && reglas.acta.levanta === cargo) papeles.push("levanta");
+  if (cargo && reglas.acta.visa === cargo) papeles.push("visa");
+  return papeles;
+}
+
+/**
  * Los actos que la página ofrece a la vista y los que deja plegados, en
  * «Otros actos». Ninguno desaparece: solo cambia dónde está.
  *
@@ -1930,6 +1949,11 @@ export function mensajeDeRechazo(estado, cuerpo) {
     if (/convoca quien no tiene un cargo que pueda convocar/.test(primero)) return "Según las reglas, tu cargo no convoca la sesión.";
     if (/no se reúne en sesión/.test(primero)) return "Las reglas del órgano no admiten esa forma de sesión: elige otra.";
     if (/no se vota: no admite votos/.test(primero)) return "En este asunto no se vota: se da cuenta del texto. Tu voto no entra.";
+    const papel = /firma el acta como quien la (levanta|visa) sin el cargo que piden las reglas \(«([^»]+)»\)/.exec(primero);
+    if (papel) return `Según las reglas, el acta la ${papel[1]} el cargo «${papel[2]}»: tu firma no entra.`;
+    if (/firma el acta como quien la visa, y las reglas no piden visto bueno/.test(primero)) {
+      return "Las reglas de este órgano no piden visto bueno del acta: nadie la firma como quien la visa.";
+    }
     if (/no se vota: su calendario no lleva votacion_hasta/.test(primero)) {
       return "Un asunto de este tipo no se vota: la apertura no lleva fecha de votación. Prepárala otra vez desde el formulario.";
     }

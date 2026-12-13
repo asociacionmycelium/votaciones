@@ -16,6 +16,7 @@ import {
   votacionAbierta,
   loQueTeToca,
   papelEnElActa,
+  papelesDelActa,
   actoDeAlta,
   actoDeBaja,
   actoDeComposicion,
@@ -717,6 +718,37 @@ test("el papel en el acta sale de las reglas", () => {
   assert.equal(papelEnElActa(null, REGLAS_CON_ACTA), null);
   // Una instancia que no da quién levanta el acta.
   assert.equal(papelEnElActa("secretaria", infoDeV1().info.reglas), null);
+});
+
+test("la página solo ofrece firmar el acta con el papel del cargo (R9, #39)", () => {
+  assert.deepEqual(papelesDelActa("secretaria", REGLAS_CON_ACTA), ["levanta"]);
+  assert.deepEqual(papelesDelActa("presidencia", REGLAS_CON_ACTA), ["visa"]);
+  assert.deepEqual(papelesDelActa("tesoreria", REGLAS_CON_ACTA), []);
+  assert.deepEqual(papelesDelActa(null, REGLAS_CON_ACTA), []);
+  // Sin visto bueno en las reglas, nadie visa.
+  const sinVisa = { ...REGLAS_CON_ACTA, acta: { levanta: "secretaria", visa: null } };
+  assert.deepEqual(papelesDelActa("presidencia", sinVisa), []);
+  // El mismo cargo levanta y visa.
+  const mismo = { ...REGLAS_CON_ACTA, acta: { levanta: "secretaria", visa: "secretaria" } };
+  assert.deepEqual(papelesDelActa("secretaria", mismo), ["levanta", "visa"]);
+  // Una instancia que no da quién levanta el acta: los dos.
+  assert.deepEqual(papelesDelActa("tesoreria", infoDeV1().info.reglas), ["levanta", "visa"]);
+});
+
+test("el rechazo de una firma del acta con otro cargo se explica (R9, #39)", () => {
+  const fallo = (f) => mensajeDeRechazo(422, { error: "el verificador lo rechazaría", fallos: [f] });
+  assert.equal(
+    fallo("entrada 10 (firma_acta): nivel 2: M3 firma el acta como quien la levanta sin el cargo que piden las reglas («secretaria»)"),
+    "Según las reglas, el acta la levanta el cargo «secretaria»: tu firma no entra.",
+  );
+  assert.equal(
+    fallo("entrada 11 (firma_acta): nivel 2: M2 firma el acta como quien la visa sin el cargo que piden las reglas («presidencia»)"),
+    "Según las reglas, el acta la visa el cargo «presidencia»: tu firma no entra.",
+  );
+  assert.match(
+    fallo("entrada 11 (firma_acta): nivel 2: M1 firma el acta como quien la visa, y las reglas no piden visto bueno"),
+    /no piden visto bueno/,
+  );
 });
 
 /** Las primeras `n` entradas de un ejemplo: el asunto en ese momento. */

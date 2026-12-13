@@ -94,7 +94,7 @@ import {
   segundosDeDuracion,
   ultimaDeTipo,
   loQueTeToca,
-  papelEnElActa,
+  papelesDelActa,
 } from "./firma.js";
 
 /**
@@ -963,9 +963,19 @@ async function pintarDetalle() {
     }
   }
   if (tipo === "firma_acta") {
-    const papel = papelEnElActa(quienSoy().cargo, organoActual?.info.reglas);
-    const marcar = document.querySelector(`input[name="papel"][value="${papel}"]`);
-    if (papel && !radioElegido("papel") && marcar instanceof HTMLInputElement) marcar.checked = true;
+    // Solo los papeles que las reglas dan al cargo de quien firma (R9): la
+    // instancia rechaza los demás.
+    const papeles = papelesDelActa(quienSoy().cargo, organoActual?.info.reglas);
+    for (const opcion of document.querySelectorAll('input[name="papel"]')) {
+      if (!(opcion instanceof HTMLInputElement)) continue;
+      const vale = papeles.some((p) => p === opcion.value);
+      opcion.disabled = !vale;
+      if (!vale) opcion.checked = false;
+      const etiqueta = opcion.closest("label");
+      if (etiqueta) etiqueta.hidden = !vale;
+      if (vale && papeles.length === 1) opcion.checked = true;
+    }
+    elementoFirma("sin-papel-acta", HTMLElement).hidden = papeles.length > 0;
     actaActual = await leerActa();
     const registrada = exportacionActual ? ultimaDeTipo(exportacionActual, "acta") : null;
     elementoFirma("texto-acta", HTMLElement).textContent = actaActual?.texto ?? "Todavía no hay acta.";

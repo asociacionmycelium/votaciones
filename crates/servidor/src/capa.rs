@@ -596,17 +596,31 @@ async fn paso_del_acta<A: Almacen, S: Sellador>(
         return Ok(true);
     };
 
-    // 6. El acta visada
+    // 6. El acta visada: firmada con cada papel por el cargo que piden las
+    // reglas (R9), en el censo de la apertura.
     if !leidas.sellado("acta_visada") {
         let sha_acta = acta_e
             .contenido
             .and_then(|c| c.get("sha256_acta"))
             .and_then(Value::as_str);
+        let censo = leidas.apertura()?.get("censo").and_then(Value::as_array);
+        let cargo_de = |miembro: &str| {
+            censo?
+                .iter()
+                .find(|m| m.get("miembro").and_then(Value::as_str) == Some(miembro))?
+                .get("cargo")?
+                .as_str()
+        };
         let papeles: BTreeSet<&str> = leidas
             .del_tipo("firma_acta")
             .filter_map(|e| e.contenido?.get("acto"))
             .filter(|a| a.get("sha256_acta").and_then(Value::as_str) == sha_acta)
-            .filter_map(|a| a.get("papel").and_then(Value::as_str))
+            .filter_map(|a| {
+                let papel = a.get("papel").and_then(Value::as_str)?;
+                let miembro = a.get("miembro").and_then(Value::as_str)?;
+                let pedido = reglas.acta.cargo_del_papel(papel)?;
+                (cargo_de(miembro) == Some(pedido)).then_some(papel)
+            })
             .collect();
         let firmada = papeles.contains("levanta") && (reglas.acta.visa.is_none() || papeles.contains("visa"));
         if firmada {

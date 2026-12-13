@@ -679,6 +679,30 @@ pub async fn procedimiento_escrito<A: Almacen + 'static, S: Sellador + 'static>(
     assert!(texto_acta.contains("Resultado: acuerdo adoptado"), "{texto_acta}");
     let sha_acta = sha256_hex(&acta);
 
+    // Solo firma con cada papel el cargo que piden las reglas (R9): M3, de la
+    // tesorería, y M1, de la presidencia, no levantan el acta, y M2, de la
+    // secretaría, no la visa. La instancia lo rechaza sin escribir nada.
+    p.a_las(5 * DIA + HORA + 30 * 60);
+    let antes = p.exportacion().await["entradas"].as_array().unwrap().len();
+    for (miembro, papel, pedido) in [
+        ("M3", "levanta", "secretaria"),
+        ("M1", "levanta", "secretaria"),
+        ("M2", "visa", "presidencia"),
+    ] {
+        let (codigo, cuerpo) = p
+            .acto(
+                "firma_acta",
+                miembro,
+                json!({ "sha256_acta": sha_acta, "papel": papel }),
+            )
+            .await;
+        assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{miembro}: {cuerpo}");
+        let fallo =
+            format!("{miembro} firma el acta como quien la {papel} sin el cargo que piden las reglas («{pedido}»)");
+        assert!(cuerpo.to_string().contains(&fallo), "{cuerpo}");
+    }
+    assert_eq!(p.exportacion().await["entradas"].as_array().unwrap().len(), antes);
+
     // Quien levanta y quien visa firman el acta; con la segunda firma, la
     // capa sella el acta visada.
     for (miembro, papel, cuando) in [

@@ -9,7 +9,7 @@ La instancia escribe el acta sola, a partir del registro del asunto. Tú no la r
 | Momento del asunto | Qué haces | Qué firmas |
 |---|---|---|
 | Se cierra la votación, o acaba la deliberación de un asunto que no se vota | La instancia escribe el acta. En «Qué quieres firmar» aparece «Firmar el acta» | Nada todavía |
-| Cuando la has comprobado | Eliges «Firmar el acta», lees el texto y marcas tu papel: «quien la levanta» o «quien la visa» | Tu firma del acta, que cita el SHA-256 del texto |
+| Cuando la has comprobado | Eliges «Firmar el acta» y lees el texto. La página marca tu papel, «quien la levanta» o «quien la visa», según tu cargo | Tu firma del acta, que cita el SHA-256 del texto |
 | Cuando han firmado los dos | La instancia sella el acta como visada y la guarda en el libro de actas del órgano | Nada |
 
 Da igual quién firme primero. Si las reglas no piden visto bueno, basta con la firma de quien la levanta.
@@ -28,7 +28,7 @@ Da igual quién firme primero. Si las reglas no piden visto bueno, basta con la 
 
 **Que las cuentas salen.** Lo más seguro es comprobarlo antes de firmar: en «Guardar una copia», descarga el asunto, el acta y quién forma el órgano, y ábrelos en la página de verificación (`verificar.html`), sin conexión. Comprueba el recuento con las reglas y que el acta es la del registro. Si dice que algo no cuadra, no firmes.
 
-**Que eliges tu papel.** La página marca de entrada el de tu cargo: no lo cambies. La plataforma no comprueba hoy que el cargo de quien firma sea el que piden las reglas: si marcas el otro, el acta queda con una firma que no vale según tus reglas.
+**Tu papel.** La página solo ofrece el papel que las reglas dan a tu cargo. Si ofrece otro, o si no ofrece ninguno y tu cargo es el que levanta o visa el acta, no firmes y avisa a quien opera la instancia. La instancia rechaza una firma con un papel que no es el de tu cargo, y la verificación da esa firma como fallo.
 
 ## Después
 
