@@ -95,6 +95,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - entrar con la cuenta de la organización, además de con passkey ([#23](https://github.com/asociacionmycelium/votaciones/issues/23));
 - los avisos por correo de los cambios del órgano ([#24](https://github.com/asociacionmycelium/votaciones/issues/24));
 - comprobar una copia del libro de actas sin la instancia, cuando el asunto ya se ha borrado ([#37](https://github.com/asociacionmycelium/votaciones/issues/37));
+- que quien sustituye a un cargo, según las reglas de la organización, pueda firmar el acta de un asunto que ya estaba abierto ([#43](https://github.com/asociacionmycelium/votaciones/issues/43));
 - cambiar el cargo que da fe de las passkeys con asuntos abiertos: hoy los deja parados, y ese cargo se cambia sin asuntos abiertos ([#42](https://github.com/asociacionmycelium/votaciones/issues/42));
 - la firma con certificado electrónico ([#14](https://github.com/asociacionmycelium/votaciones/issues/14)).
 
