@@ -95,7 +95,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - entrar con la cuenta de la organización, además de con passkey ([#23](https://github.com/asociacionmycelium/votaciones/issues/23));
 - los avisos por correo de los cambios del órgano ([#24](https://github.com/asociacionmycelium/votaciones/issues/24));
 - comprobar una copia del libro de actas sin la instancia, cuando el asunto ya se ha borrado ([#37](https://github.com/asociacionmycelium/votaciones/issues/37));
-- cambiar qué cargo da fe de las passkeys cuando ese cargo ya ha firmado algo en el registro del órgano: la verificación ya sabe leer el cambio (D51), pero la instancia y la página todavía no lo registran, y hasta entonces ese cargo no se cambia ([#42](https://github.com/asociacionmycelium/votaciones/issues/42));
+- cambiar qué cargo da fe de las passkeys desde la página: la verificación y la instancia ya siguen el cambio (D51), pero la página todavía no lo prepara, y hasta entonces ese cargo no se cambia ([#42](https://github.com/asociacionmycelium/votaciones/issues/42));
 - la firma con certificado electrónico ([#14](https://github.com/asociacionmycelium/votaciones/issues/14)).
 
 ## Dónde seguir leyendo

@@ -69,6 +69,15 @@ La clave se rota cuando toca cambiarla o cuando se teme que se haya filtrado (K3
 
 Si la clave se ha filtrado, el motivo es `compromiso`, y conviene que cada órgano rote cuanto antes: los recibos que alguien firme con ella después de la rotación no valen, y el verificador avisa de los que tienen fecha anterior.
 
+### Cambiar el cargo que da fe (D51)
+
+Si la organización cambia en sus reglas qué cargo da fe de las passkeys (`credenciales.da_fe`), el cambio se registra en cada órgano, firmado por quien tiene el cargo de antes. El orden es el de la rotación:
+
+1. Las reglas nuevas van en la configuración, y se reinicia el servidor. Al arrancar, avisa de cada órgano cuyo registro sigue con el cargo anterior (`da_fe_vigente` en `GET /v1/organos/{organo}`). Hasta que se registra el cambio, ese órgano no abre asuntos (409). Los asuntos abiertos siguen con sus reglas (D48).
+2. Quien tiene el cargo de antes firma un cambio de composición con `{"da_fe": "<nuevo>", "antes": "<anterior>"}` y lo envía por `POST /v1/organos/{organo}/registro`. El nuevo tiene que ser el de la configuración, y después del cambio alguien tiene que tener ese cargo. Si no, se rechaza (422).
+
+La página que firma todavía no arma este cambio ([#42](https://github.com/asociacionmycelium/votaciones/issues/42)): hasta entonces, no cambies ese cargo en la configuración.
+
 ## Una sola réplica
 
 Escribe un solo proceso por instancia (D26), y las sesiones están en memoria (D34). En Kubernetes, `replicas: 1` y la estrategia `Recreate`, para que dos pods no abran a la vez las mismas bases. Al reiniciar, los miembros vuelven a entrar.
