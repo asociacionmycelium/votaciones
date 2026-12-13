@@ -29,6 +29,8 @@ import {
   quienesEntran,
   firmanteDe,
   leerPaquete,
+  cargoQueDaFe,
+  cambiosLegibles,
   papelesPosibles,
   papelesQueFaltan,
   ponerFirma,
@@ -1127,6 +1129,46 @@ test("el cambio de composición y la rotación, en una frase, en lo nuevo del re
   assert.match(mensajeDeRechazo(422, { fallos: ["x: falta la firma de M4, que entra, en su sitio"] }), /^Falta la firma de M4, que entra/);
   assert.match(mensajeDeRechazo(422, { fallos: ["x: firma de M4 con la credencial nueva: no vale"] }), /^La firma de M4 no es de su passkey nueva/);
   assert.match(mensajeDeRechazo(422, { fallos: ["la clave nueva no es la clave actual de esta instancia (id ab): la instancia no podría firmar con ella"] }), /vuelve a cargar la página/);
+});
+
+test("el cargo que da fe es el del registro del órgano (D51)", () => {
+  const { info } = infoDeV4(0);
+  // Sin da_fe_vigente (una instancia anterior), el de las reglas.
+  assert.equal(cargoQueDaFe(info), "secretaria");
+  // Las reglas ya dicen la Presidencia, pero el registro sigue con la Secretaría.
+  const enTransicion = { ...info, reglas: { ...info.reglas, credenciales: { da_fe: "presidencia" } }, da_fe_vigente: "secretaria" };
+  assert.equal(cargoQueDaFe(enTransicion), "secretaria");
+  // El cambio de V7: lo firma quien da fe hasta entonces, M2.
+  const registro = exportacion("v7-organo.json");
+  const cambio = registro.entradas[2].contenido.acto;
+  assert.equal(cambiosLegibles(cambio.cambios), "el cargo que da fe pasa de «secretaria» a «presidencia»");
+  const paquete = leerPaquete(JSON.stringify({ acto: cambio, firmas: [] }), "junta_de_prueba");
+  assert.deepEqual(papelesQueFaltan(paquete), ["da_fe"]);
+  assert.deepEqual(papelesPosibles(paquete, enTransicion, "M2"), ["da_fe"]);
+  assert.deepEqual(papelesPosibles(paquete, enTransicion, "M1"), []);
+  // Registrado el cambio, da fe la Presidencia (M1).
+  const despues = { ...enTransicion, da_fe_vigente: "presidencia" };
+  const alta = { acto: registro.entradas[3].contenido.acto, firmas: [] };
+  assert.ok(papelesPosibles(alta, despues, "M1").includes("da_fe"));
+  assert.ok(!papelesPosibles(alta, despues, "M2").includes("da_fe"));
+  // «Lo que te toca» sigue el cargo del registro, no el de las reglas del asunto.
+  const base = { miembro: "M2", cargo: "secretaria", vota: true, operador: false, reglas: REGLAS_CON_ACTA, constituido: true, faltaMiFirma: false };
+  assert.match(loQueTeToca(base).join("\n"), /Dar fe de las passkeys/);
+  assert.doesNotMatch(loQueTeToca({ ...base, daFe: "presidencia" }).join("\n"), /Dar fe de las passkeys/);
+  assert.match(loQueTeToca({ ...base, miembro: "M1", cargo: "presidencia", daFe: "presidencia" }).join("\n"), /Dar fe de las passkeys/);
+  // Los rechazos de la instancia, en palabras sencillas.
+  assert.match(
+    mensajeDeRechazo(409, { error: "el cargo que da fe en el registro del órgano junta_de_prueba es secretaria, y en la configuración es presidencia: no se abre ningún asunto hasta que quien tiene el cargo secretaria registre el cambio (D51)" }),
+    /^Las reglas de la instancia dicen que da fe el cargo «presidencia», y en el registro del órgano lo hace «secretaria»/,
+  );
+  assert.match(
+    mensajeDeRechazo(422, { fallos: ["el cargo nuevo que da fe (tesoreria) no es el de la configuración de esta instancia (presidencia): la instancia no podría comprobar lo que firme"] }),
+    /^El cargo nuevo que da fe no es el que tienen las reglas de la instancia/,
+  );
+  assert.match(
+    mensajeDeRechazo(422, { fallos: ["el cargo que da fe en el registro del órgano es secretaria, no tesoreria"] }),
+    /^Hoy da fe el cargo «secretaria», no «tesoreria»/,
+  );
 });
 
 test("lo que le toca a quien sale del órgano y a quien da fe con una clave nueva", () => {

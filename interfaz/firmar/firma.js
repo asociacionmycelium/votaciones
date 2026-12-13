@@ -558,6 +558,7 @@ export function entradaConHuella(exportacion, nucleo, huellaHex) {
  * @property {string[]} algoritmos
  * @property {{ id: string, alg: string, clave_publica: string }} clave_instancia
  * @property {string | null} [clave_vigente] el id de la clave con la que la instancia firma hoy los recibos del órgano (D43)
+ * @property {string | null} [da_fe_vigente] el cargo que da fe de las passkeys según el registro del órgano (D51)
  * @property {PosicionDelOrgano | null} registro_organo
  * @property {{ fichero: string, yaml: string, version_esquema: number, cargos: string[],
  *   tipos_de_asunto: Record<string, { se_vota: boolean, admite_procedimiento_escrito: boolean }>,
@@ -570,6 +571,18 @@ export function entradaConHuella(exportacion, nucleo, huellaHex) {
  *   convocatoria?: { quien_convoca: string[], antelacion_minima: string, segunda: string | null,
  *     canales: string[], formas: string[] } }} reglas
  */
+
+/**
+ * El cargo que da fe de las passkeys del órgano: el de su registro (D51), que
+ * da la instancia, o el de las reglas si la instancia no lo da (una versión
+ * anterior). Puede no ser el de las reglas hasta que se registre el cambio.
+ *
+ * @param {InfoOrgano} info
+ * @returns {string}
+ */
+export function cargoQueDaFe(info) {
+  return info.da_fe_vigente ?? info.reglas.credenciales.da_fe;
+}
 
 /**
  * Lo que «Crear mi passkey» da para mandar a quien prepara la constitución:
@@ -922,7 +935,7 @@ export const NOMBRES_DE_MOTIVO = /** @type {Record<string, string>} */ ({
 /**
  * En qué papel firma alguien un acto del registro del órgano (D37, D42, D43):
  * - `titular_nueva`: el miembro, con la passkey nueva del alta;
- * - `da_fe`: quien tiene el cargo de `credenciales.da_fe`;
+ * - `da_fe`: quien tiene el cargo que da fe (`cargoQueDaFe`, D51);
  * - `titular`: el miembro de la baja, con otra passkey suya activa;
  * - `entra:<seudónimo>`: quien entra en un cambio de composición, con su
  *   passkey nueva.
@@ -968,6 +981,7 @@ export function cambiosLegibles(cambios) {
   return (Array.isArray(cambios) ? cambios : [])
     .map((/** @type {Json} */ c) => {
       if (typeof c?.sale === "string") return `sale ${c.sale}`;
+      if (typeof c?.da_fe === "string") return `el cargo que da fe pasa de «${c.antes}» a «${c.da_fe}»`;
       const voto = c?.voto === false ? ", sin voto" : "";
       if (typeof c?.entra === "string") return `entra ${c.entra} (${c.cargo}${voto})`;
       if (typeof c?.cambia === "string") return `${c.cambia} pasa a ${c.cargo}${c?.voto === false ? ", sin voto" : ", con voto"}`;
@@ -1101,7 +1115,7 @@ export function actoDeComposicion(info, cambios, ahora) {
   if (!pos) throw new Error("el órgano no está constituido");
   if (!Array.isArray(cambios) || cambios.length === 0) throw new Error("añade al menos un cambio");
   const cargos = info.reglas.cargos ?? [];
-  const daFe = info.reglas.credenciales.da_fe;
+  const daFe = cargoQueDaFe(info);
   /** @type {Map<string, { cargo: string, voto: boolean }>} */
   const estado = new Map(pos.composicion.map((m) => [m.miembro, { cargo: String(m.cargo), voto: m.voto !== false }]));
   const activas = new Set(pos.composicion.flatMap((m) => m.credenciales.map(canonico)));
@@ -1220,7 +1234,10 @@ export function leerPaquete(texto, organo) {
     }
   } else if (acto.tipo === "composicion") {
     const bien = (/** @type {Json} */ c) =>
-      typeof c?.sale === "string" || typeof c?.cambia === "string" || (typeof c?.entra === "string" && typeof c?.credencial?.id === "string");
+      typeof c?.sale === "string" ||
+      typeof c?.cambia === "string" ||
+      (typeof c?.entra === "string" && typeof c?.credencial?.id === "string") ||
+      (typeof c?.da_fe === "string" && typeof c?.antes === "string");
     if (!Array.isArray(acto.cambios) || acto.cambios.length === 0 || !acto.cambios.every(bien)) {
       throw new Error("los cambios de la composición no se pueden leer");
     }
@@ -1334,7 +1351,7 @@ export function firmanteDe(paquete, papel, info, yo) {
   const quitada = acto.tipo === "baja_credencial" ? acto.credencial.id : null;
   const passkeys = m.credenciales.filter((c) => c.metodo === "webauthn" && c.id !== quitada).map((c) => c.id);
   if (papel === "da_fe") {
-    const cargo = info.reglas.credenciales.da_fe;
+    const cargo = cargoQueDaFe(info);
     if (m.cargo !== cargo) throw new Error(`firma quien tiene el cargo «${cargo}», y tú (${yo}) no lo tienes`);
   } else if (acto.tipo !== "baja_credencial" || yo !== acto.miembro) {
     throw new Error(`la baja la firma ${acto.miembro} o quien da fe`);
@@ -1778,13 +1795,14 @@ export function laSesion(exportacion, yo, cargo, reglas, ahora) {
  *
  * @param {{ miembro: string, cargo?: string | null, vota: boolean, operador: boolean,
  *   reglas?: InfoOrgano["reglas"], constituido: boolean, faltaMiFirma: boolean,
- *   salio?: string[] | null, claveNueva?: boolean, seVota?: boolean, convoca?: boolean }} p `salio`: los asuntos abiertos en
+ *   salio?: string[] | null, claveNueva?: boolean, seVota?: boolean, convoca?: boolean, daFe?: string | null }} p `salio`: los asuntos abiertos en
  *   cuyo censo sigue quien salió del órgano (D42); `claveNueva`: si la instancia tiene una
  *   clave que el órgano no ha autorizado (D43); `seVota`: false dentro de un asunto que no
- *   se vota (D46); `convoca`: si su cargo convoca la sesión (R2)
+ *   se vota (D46); `convoca`: si su cargo convoca la sesión (R2); `daFe`: el cargo que da fe según el
+ *   registro del órgano (D51), si no es el de `reglas`
  * @returns {string[]}
  */
-export function loQueTeToca({ miembro, cargo, vota, operador, reglas, constituido, faltaMiFirma, salio = null, claveNueva = false, seVota = true, convoca = false }) {
+export function loQueTeToca({ miembro, cargo, vota, operador, reglas, constituido, faltaMiFirma, salio = null, claveNueva = false, seVota = true, convoca = false, daFe = null }) {
   /** @type {string[]} */
   const lineas = [];
   if (miembro && salio) {
@@ -1823,7 +1841,7 @@ export function loQueTeToca({ miembro, cargo, vota, operador, reglas, constituid
           : "Convocar la sesión cuando un asunto pasa a sesión, en «La sesión». Llegada la hora, terminas el punto: se da cuenta del texto. Antes, puedes volver a convocar.",
       );
     }
-    if (cargo && reglas?.credenciales.da_fe === cargo) {
+    if (cargo && (daFe ?? reglas?.credenciales.da_fe) === cargo) {
       lineas.push(
         "Dar fe de las passkeys de los miembros: firmas el alta de una passkey nueva después de comprobar con su titular que es suya, y la baja de una perdida o robada. También preparas los cambios de composición: quién entra, quién sale y quién cambia de cargo. Está abajo, en «Otras cosas».",
       );
@@ -2070,6 +2088,11 @@ export function mensajeDeRechazo(estado, cuerpo) {
     if (/la clave nueva no es la clave actual de esta instancia/.test(primero)) {
       return "La clave de la rotación no es la que usa hoy la instancia: vuelve a cargar la página y prepárala otra vez.";
     }
+    if (/el cargo nuevo que da fe .* no es el de la configuración de esta instancia/.test(primero)) {
+      return "El cargo nuevo que da fe no es el que tienen las reglas de la instancia: quien opera la instancia tiene que cambiarlas antes, y después se registra el cambio.";
+    }
+    const antes = primero.match(/el cargo que da fe en el registro del órgano es (\S+), no (\S+)/);
+    if (antes) return `Hoy da fe el cargo «${antes[1]}», no «${antes[2]}»: el cambio sale del cargo que da fe ahora, y lo firma quien lo tiene.`;
     if (/la clave de la instancia no es la de esta instancia/.test(primero)) {
       return "El borrador lleva otra clave de la instancia: prepáralo otra vez desde esta página.";
     }
@@ -2083,6 +2106,10 @@ export function mensajeDeRechazo(estado, cuerpo) {
     }
     if (/asuntos terminados que todavía no están cerrados/.test(error)) {
       return "Un asunto del órgano acaba de terminar y la instancia todavía no lo ha cerrado. Espera un par de minutos y envíalo otra vez.";
+    }
+    const daFe = error.match(/el cargo que da fe en el registro del órgano \S+ es (\S+), y en la configuración es (\S+):/);
+    if (daFe) {
+      return `Las reglas de la instancia dicen que da fe el cargo «${daFe[2]}», y en el registro del órgano lo hace «${daFe[1]}». No se abre ningún asunto hasta que quien tiene el cargo «${daFe[1]}» registre el cambio.`;
     }
     if (/no está constituido/.test(error)) {
       return "El órgano no está constituido todavía: antes de abrir un asunto, sus miembros firman la constitución.";

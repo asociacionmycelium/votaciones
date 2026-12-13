@@ -45,6 +45,7 @@ import {
   actoDeComposicion,
   actoDeRotacion,
   cambiosLegibles,
+  cargoQueDaFe,
   claveNuevaSinFirmar,
   nombreDePapel,
   actosQueTocan,
@@ -487,6 +488,7 @@ function pintarTeToca() {
     claveNueva: claveNuevaSinFirmar(organoActual.info),
     seVota: exportacionActual ? seVotaElAsunto(exportacionActual, reglas) : true,
     convoca: convocaElCargo(cargo, reglas),
+    daFe: cargoQueDaFe(organoActual.info),
   });
   seccion.hidden = lineas.length === 0;
   elementoFirma("te-toca-lista", HTMLElement).replaceChildren(...lineas.map((l) => crear("li", l)));
@@ -1554,7 +1556,7 @@ function pintarPasskeys() {
   const seccion = elementoFirma("passkeys", HTMLElement);
   seccion.hidden = !pos || !yo || Boolean(misAsuntosDeSalida());
   if (!info || !pos || !yo || misAsuntosDeSalida()) return;
-  const cargo = info.reglas.credenciales.da_fe;
+  const cargo = cargoQueDaFe(info);
   const daFe = pos.composicion.find((m) => m.miembro === yo)?.cargo === cargo;
   elementoFirma("passkeys-da-fe", HTMLElement).textContent = `el cargo «${cargo}»`;
   const mias = pos.composicion.find((m) => m.miembro === yo)?.credenciales ?? [];
@@ -1744,7 +1746,7 @@ function pintarPaquete() {
   elementoFirma("paquete-resumen", HTMLElement).replaceChildren(...resumenDeActo(paquete.acto).map((l) => crear("p", l)));
   const faltan = papelesQueFaltan(paquete);
   const firmado = paquete.firmas.map((f) => f.miembro);
-  const cargo = organoActual?.info.reglas.credenciales.da_fe;
+  const cargo = organoActual ? cargoQueDaFe(organoActual.info) : null;
   const queFalta = (/** @type {Papel} */ p) =>
     p === "titular_nueva"
       ? `${paquete.acto.miembro}, con la passkey nueva`
@@ -1933,7 +1935,7 @@ async function enviarPaquete() {
   }
   const { acto } = paqueteActual;
   const huella = huellaDe(nucleoFirma, acto);
-  const cargo = organoActual?.info.reglas.credenciales.da_fe ?? null;
+  const cargo = organoActual ? cargoQueDaFe(organoActual.info) : null;
   paqueteActual = null;
   pintarPaquete();
   avisar("Comprobando el registro del órgano…");
