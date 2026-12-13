@@ -18,6 +18,8 @@ Tu papel no sigue los momentos de un asunto: te toca cuando cambia quién firma 
 
 Si sale quien da fe, en el mismo cambio alguien tiene que entrar en ese cargo o pasar a él: el órgano no puede quedar sin nadie que dé fe. Quien sale puede firmar el cambio para entregar el puesto.
 
+Si la organización cambia en sus reglas **qué cargo** da fe, por ejemplo tras una reforma de los estatutos, el cambio se registra en el órgano firmado por quien da fe hasta entonces (D51). La instancia y la página todavía no lo hacen ([#42](https://github.com/asociacionmycelium/votaciones/issues/42)): mientras, ese cargo no se cambia si ya has firmado algo en el registro del órgano.
+
 ## Antes de firmar, comprueba
 
 - **Que la passkey es de esa persona,** por otra vía. El enlace solo lleva un seudónimo y la parte pública de una passkey: cualquiera puede fabricar uno con el seudónimo de otro.
