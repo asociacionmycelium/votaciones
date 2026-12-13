@@ -102,6 +102,7 @@ Cada acta visada queda en el libro de actas de su órgano. Lo leen los miembros 
 - «Descargar el libro (JSON)» lo guarda entero, con las firmas del acta y los sellos.
 - Si lees el libro de otro órgano sin ser miembro, la página de ese órgano te lo dice: no ves sus asuntos, solo su libro.
 - Para comprobar un acta del libro, compara su SHA-256 con el del acta que descargas del asunto.
+- Si el contenido del asunto ya se borró al acabar su plazo, da el libro descargado a la página de verificación junto con el asunto, en «El libro de actas»: comprueba el acta y sus firmas con la copia del libro.
 
 ## Si algo no cuadra
 
