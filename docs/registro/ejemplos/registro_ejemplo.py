@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Ejemplo del registro de un asunto (docs/registro/README.md).
 
-Genera y comprueba la exportación del asunto A-1 en seis variantes, las cuatro
+Genera y comprueba la exportación del asunto A-1 en ocho variantes, las cuatro
 primeras del escenario de referencia (docs/escenarios/acuerdo-de-referencia.md):
 - V1: por escrito, sin oposición;
 - V2: M2 se opone, el asunto pasa a sesión y se vota en ella (D23);
@@ -14,7 +14,9 @@ primeras del escenario de referencia (docs/escenarios/acuerdo-de-referencia.md):
 - V5: un asunto del que solo se da cuenta (`dar_cuenta`, que no se vota), por
   escrito y sin oposición: termina sin votación (D46);
 - V6: como V1, y M3 visa el acta porque, con el asunto abierto, el registro del
-  órgano le da la Presidencia (D50).
+  órgano le da la Presidencia (D50);
+- V7: como V1, y con el asunto abierto el cargo que da fe pasa a la Presidencia (D51);
+- V8: como V1, con la passkey de M2 en EdDSA (Ed25519) desde la constitución (D53).
 
 Cada variante tiene también el registro del órgano (D15): la constitución, con
 la clave de la instancia, las altas y bajas de credenciales de V3 y V4, los
@@ -27,14 +29,14 @@ de semillas de prueba publicadas aquí, para que el ejemplo se pueda
 reproducir byte a byte. NO SON SECRETOS: nunca se usan fuera de este ejemplo.
 
 Uso:
-  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v7-a1.json,
+  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v8-a1.json,
                                                 sus actas, sus registros del órgano
                                                 (vN-organo.json), sus recibos
                                                 (vN-a1-recibos.json) y confianza-de-prueba.json
   registro_ejemplo.py comprobar [EXPORTACION] [--acta FICHERO] [--organo FICHERO]
                                 [--recibos FICHERO]
                                                 verificador de nivel 1; sin argumentos,
-                                                comprueba los siete ejemplos con su acta,
+                                                comprueba los ocho ejemplos con su acta,
                                                 su registro del órgano y sus recibos
   registro_ejemplo.py manipular [--salida DIR]  cambia el ejemplo de varias formas
                                                 y comprueba que cada cambio se detecta;
@@ -65,6 +67,7 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PrivateKey, MLDSA87PublicKey
 from cryptography.hazmat.primitives.serialization import pkcs7
 from cryptography.x509.oid import NameOID
@@ -168,6 +171,11 @@ def clave_ec(etiqueta: str) -> ec.EllipticCurvePrivateKey:
     return ec.derive_private_key(escalar, ec.SECP256R1())
 
 
+def clave_ed25519(etiqueta: str) -> Ed25519PrivateKey:
+    """Una passkey EdDSA (Ed25519, D53): su semilla de 32 bytes sale de la etiqueta."""
+    return Ed25519PrivateKey.from_private_bytes(bytes_de(etiqueta, 32))
+
+
 def _es_primo(n: int, f) -> bool:
     if n < 2:
         return False
@@ -258,16 +266,23 @@ def spki(clave) -> str:
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo))
 
 
-def firmar_webauthn(acto: dict, clave: ec.EllipticCurvePrivateKey, id_credencial: str, contador: int) -> dict:
-    """Construye la aserción que daría un navegador con `challenge = huella del acto`."""
+def firmar_webauthn(acto: dict, clave: ec.EllipticCurvePrivateKey | Ed25519PrivateKey, id_credencial: str,
+                    contador: int) -> dict:
+    """Construye la aserción que daría un navegador con `challenge = huella del acto`.
+
+    Con ES256, la firma ECDSA en DER; con EdDSA (Ed25519), los 64 bytes de la firma (D53).
+    """
     client_data = json.dumps(
         {"type": "webauthn.get", "challenge": b64u(huella_acto(acto)), "origin": ORIGEN, "crossOrigin": False},
         separators=(",", ":"),
     ).encode()
     flags = 0x01 | 0x04  # UP (presencia) y UV (verificación de la persona)
     auth_data = hashlib.sha256(RP_ID.encode()).digest() + bytes([flags]) + contador.to_bytes(4, "big")
-    firma = clave.sign(auth_data + hashlib.sha256(client_data).digest(),
-                       ec.ECDSA(hashes.SHA256(), deterministic_signing=True))
+    mensaje = auth_data + hashlib.sha256(client_data).digest()
+    if isinstance(clave, Ed25519PrivateKey):
+        firma = clave.sign(mensaje)
+    else:
+        firma = clave.sign(mensaje, ec.ECDSA(hashes.SHA256(), deterministic_signing=True))
     return {
         "metodo": "webauthn",
         "credencial": id_credencial,
@@ -328,6 +343,9 @@ class Material:
         passkeys = ("M1", "M2", "M1-nueva", "M3-passkey", "M4", "M5")
         self.claves = {m: clave_ec(f"webauthn/{m}") for m in passkeys}
         self.credenciales = {m: b64u(bytes_de(f"credencial/{m}", 16)) for m in passkeys}
+        # La passkey EdDSA de M2 en V8 (D53)
+        self.claves["M2-ed25519"] = clave_ed25519("webauthn/M2-ed25519")
+        self.credenciales["M2-ed25519"] = b64u(bytes_de("credencial/M2-ed25519", 16))
         self.clave_m3 = clave_rsa("certificado/M3")
         self.cert_m3 = certificado("M3 (miembro inventado)", self.clave_m3, NOMBRE_AC, self.ac_clave, 1001, ca=False)
         self.reglas_yaml = REGLAS.read_text(encoding="utf-8")
@@ -365,8 +383,18 @@ class Material:
 
     def passkey(self, nombre: str) -> dict:
         """La credencial pública de una passkey, como va en la composición y en un alta."""
-        return {"metodo": "webauthn", "id": self.credenciales[nombre], "alg": "ES256",
+        alg = "EdDSA" if isinstance(self.claves[nombre], Ed25519PrivateKey) else "ES256"
+        return {"metodo": "webauthn", "id": self.credenciales[nombre], "alg": alg,
                 "clave_publica": spki(self.claves[nombre])}
+
+    def con_ed25519(self, miembro: str) -> Material:
+        """El mismo material, con la passkey EdDSA de `miembro` en lugar de la ES256 (V8, D53)."""
+        otro = copy.copy(self)
+        otro.claves = {**self.claves, miembro: self.claves[f"{miembro}-ed25519"]}
+        otro.credenciales = {**self.credenciales, miembro: self.credenciales[f"{miembro}-ed25519"]}
+        otro.censo = [{**m, "credenciales": [otro.passkey(miembro)]} if m["miembro"] == miembro else m
+                      for m in self.censo]
+        return otro
 
     def firmar_recibo(self, recibo: dict, clave: int = 0) -> dict:
         """El recibo firmado por la instancia: ML-DSA-87 puro, contexto vacío, sobre JCS(recibo).
@@ -687,14 +715,14 @@ def constituido(mat: Material, prefijo: str = "") -> Organo:
 
 def variante_v1(mat: Material, censo: list[dict] | None = None,
                 registro_organo: dict | None = None, tipo_de_asunto: str = "acuerdo",
-                firmas_acta: tuple | None = None) -> tuple[dict, str, dict, dict]:
+                firmas_acta: tuple | None = None, prefijo: str = "") -> tuple[dict, str, dict, dict]:
     """V1: sin oposición, por escrito; el acuerdo se adopta.
 
     `censo`, `registro_organo` y `tipo_de_asunto` cambian lo que cita la apertura, y `firmas_acta` quién firma el
-    acta y con qué papel, para las manipulaciones.
+    acta y con qué papel, para las manipulaciones. `prefijo` separa los nonces de otra variante que sigue a V1 (V8).
     """
-    o = constituido(mat)
-    a = Asunto(mat)
+    o = constituido(mat, prefijo)
+    a = Asunto(mat, prefijo)
     # 0. Apertura, en la posición del registro del órgano después de su constitución
     detalle = {} if tipo_de_asunto == "acuerdo" else {"asunto_detalle": {
         "tipo_de_asunto": tipo_de_asunto,
@@ -1077,6 +1105,14 @@ def variante_v7(mat: Material, firma_del_cambio: str = "M2", antes: str = "secre
     return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
 
 
+def variante_v8(mat: Material) -> tuple[dict, str, dict, dict]:
+    """V8: como V1, con la passkey de M2 en EdDSA (Ed25519) desde la constitución (D53).
+
+    M2 firma con ella la constitución, su voto y el acta, que levanta.
+    """
+    return variante_v1(mat.con_ed25519("M2"), prefijo="v8/")
+
+
 VARIANTES = {
     "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json", "v1-a1-recibos.json"),
     "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", "v2-a1-recibos.json"),
@@ -1085,6 +1121,7 @@ VARIANTES = {
     "v5": (variante_v5, "v5-a1.json", "v5-a1-acta.txt", "v5-organo.json", "v5-a1-recibos.json"),
     "v6": (variante_v6, "v6-a1.json", "v6-a1-acta.txt", "v6-organo.json", "v6-a1-recibos.json"),
     "v7": (variante_v7, "v7-a1.json", "v7-a1-acta.txt", "v7-organo.json", "v7-a1-recibos.json"),
+    "v8": (variante_v8, "v8-a1.json", "v8-a1-acta.txt", "v8-organo.json", "v8-a1-recibos.json"),
 }
 
 
@@ -1204,6 +1241,48 @@ class Fallo(Exception):
     pass
 
 
+# Ed25519 (RFC 8032, §5.1): solo para saber si un punto es de orden pequeño. OpenSSL acepta
+# una clave así, con la que una firma vale para cualquier mensaje; el verificador en Rust
+# (`verify_strict`) la rechaza, y el script hace lo mismo (D53).
+ED_P = 2**255 - 19
+ED_D = -121665 * pow(121666, ED_P - 2, ED_P) % ED_P
+
+
+def _ed_punto(codificacion: bytes) -> tuple[int, int, int, int] | None:
+    """El punto de una codificación de 32 bytes, con `y` reducida módulo p como curve25519-dalek."""
+    y = int.from_bytes(codificacion, "little") & ((1 << 255) - 1)
+    y %= ED_P
+    signo = codificacion[31] >> 7
+    x2 = (y * y - 1) * pow(ED_D * y * y + 1, ED_P - 2, ED_P) % ED_P
+    x = pow(x2, (ED_P + 3) // 8, ED_P)
+    if (x * x - x2) % ED_P != 0:
+        x = x * pow(2, (ED_P - 1) // 4, ED_P) % ED_P
+    if (x * x - x2) % ED_P != 0 or (x == 0 and signo == 1):
+        return None
+    if x & 1 != signo:
+        x = ED_P - x
+    return (x, y, 1, x * y % ED_P)
+
+
+def _ed_doble(a: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    x1, y1, z1, t1 = a
+    pa, pb = (y1 - x1) * (y1 - x1) % ED_P, (y1 + x1) * (y1 + x1) % ED_P
+    pc, pd = t1 * 2 * ED_D * t1 % ED_P, z1 * 2 * z1 % ED_P
+    e, f, g, h = pb - pa, pd - pc, pd + pc, pb + pa
+    return (e * f % ED_P, g * h % ED_P, f * g % ED_P, e * h % ED_P)
+
+
+def ed25519_de_orden_pequeno(codificacion: bytes) -> bool:
+    """El punto es de orden 1, 2, 4 u 8: por 8 da el neutro."""
+    punto = _ed_punto(codificacion)
+    if punto is None:
+        return False
+    for _ in range(3):
+        punto = _ed_doble(punto)
+    x, y, z, _ = punto
+    return x % ED_P == 0 and (y - z) % ED_P == 0
+
+
 def verificar_webauthn(acto: dict, firma: dict, cred: dict, instancia: dict) -> None:
     client_data_bytes = de_b64u(firma["client_data_json"])
     client_data = json.loads(client_data_bytes)
@@ -1218,12 +1297,29 @@ def verificar_webauthn(acto: dict, firma: dict, cred: dict, instancia: dict) -> 
         raise Fallo("rpIdHash distinto del de la apertura")
     if auth_data[32] & 0x05 != 0x05:
         raise Fallo("faltan las banderas UP y UV")
-    if cred["alg"] != "ES256":
-        raise Fallo(f"algoritmo no soportado por este ejemplo: {cred['alg']}")
-    clave = serialization.load_der_public_key(de_b64u(cred["clave_publica"]))
+    alg = cred["alg"]
+    if alg not in ("ES256", "EdDSA"):
+        raise Fallo(f"algoritmo no soportado por este ejemplo: {alg}")
     try:
-        clave.verify(de_b64u(firma["firma"]), auth_data + hashlib.sha256(client_data_bytes).digest(),
-                     ec.ECDSA(hashes.SHA256()))
+        clave = serialization.load_der_public_key(de_b64u(cred["clave_publica"]))
+    except ValueError:
+        clave = None
+    firma_bytes = de_b64u(firma["firma"])
+    mensaje = auth_data + hashlib.sha256(client_data_bytes).digest()
+    # El algoritmo de la credencial y el tipo de su clave tienen que cuadrar (D53).
+    try:
+        if alg == "EdDSA":
+            if not isinstance(clave, Ed25519PublicKey):
+                raise Fallo("la clave pública del censo no es Ed25519 en SPKI")
+            if len(firma_bytes) != 64:
+                raise Fallo("la firma WebAuthn no es Ed25519 (64 bytes)")
+            if ed25519_de_orden_pequeno(clave.public_bytes_raw()) or ed25519_de_orden_pequeno(firma_bytes[:32]):
+                raise InvalidSignature
+            clave.verify(firma_bytes, mensaje)
+        else:
+            if not (isinstance(clave, ec.EllipticCurvePublicKey) and isinstance(clave.curve, ec.SECP256R1)):
+                raise Fallo("la clave pública del censo no es P-256 en SPKI")
+            clave.verify(firma_bytes, mensaje, ec.ECDSA(hashes.SHA256()))
     except InvalidSignature:
         raise Fallo("firma WebAuthn no válida") from None
 
@@ -1980,6 +2076,28 @@ def acta_borrada_solo_avisa() -> bool:
     fallos = comprobar_exportacion(exp, (AQUI / fichero_acta).read_bytes(), silencioso=True, avisos=avisos)
     bien = not fallos and AVISO_ACTA_BORRADA in avisos
     print(f"{fichero} con el contenido del acta borrado: {'avisa y no falla' if bien else f'MAL: {fallos}'}")
+    return bien
+
+
+def clave_de_orden_pequeno_no_vale() -> bool:
+    """El voto de M2 en V8 con una passkey EdDSA cuya clave es el punto neutro y una
+    firma (R neutro, S = 0) que, sin la comprobación de D53, valdría para cualquier
+    acto. El de Rust da el mismo fallo (crates/registro/tests/vectores.rs)."""
+    _, fichero, _, _, _ = VARIANTES["v8"]
+    exp = json.loads((AQUI / fichero).read_text(encoding="utf-8"))
+    contenido = [e["contenido"] for e in exp["entradas"] if e["cabecera"]["tipo"] == "voto"][1]
+    neutro = bytes([1]) + bytes(31)
+    cred = {"metodo": "webauthn", "id": contenido["firma"]["credencial"], "alg": "EdDSA",
+            "clave_publica": b64u(bytes.fromhex("302a300506032b6570032100") + neutro)}
+    firma = {**contenido["firma"], "firma": b64u(neutro + bytes(32))}
+    instancia = exp["entradas"][0]["contenido"]["acto"]["instancia"]
+    try:
+        verificar_webauthn(contenido["acto"], firma, cred, instancia)
+        fallo = None
+    except Fallo as ex:
+        fallo = str(ex)
+    bien = fallo == "firma WebAuthn no válida"
+    print(f"{fichero} con una passkey EdDSA de orden pequeño: {'no vale' if bien else f'MAL: {fallo}'}")
     return bien
 
 
@@ -2834,6 +2952,32 @@ def manipular(salida: Path | None = None) -> int:
             copia["asunto"] = "A-2"
         return con_libro(exp, cambiar)
 
+    # Las passkeys EdDSA (D53): el voto de M2 en V8, con su firma Ed25519 cambiada y
+    # la cadena rehecha (como haría el administrador).
+    def v8_voto_de_m2(exp, cambiar):
+        i = idx(exp, "voto", 1)
+        firma = exp["entradas"][i]["contenido"]["firma"]
+        firma["firma"] = b64u(cambiar(exp["entradas"][i]["contenido"]["acto"], firma, de_b64u(firma["firma"])))
+        recomprometer(exp, i)
+        reencadenar(exp, i + 1)
+
+    @caso("v8-firma-eddsa-cambiada", "cambiar un byte de la firma Ed25519 del voto de M2 y rehacer la cadena", "v8")
+    def _(exp):
+        v8_voto_de_m2(exp, lambda acto, f, b: b[:10] + bytes([b[10] ^ 1]) + b[11:])
+
+    @caso("v8-firma-eddsa-de-otra-clave", "el voto de M2 firmado con otra clave Ed25519, que no es la del censo "
+          "(como haría el administrador)", "v8")
+    def _(exp):
+        otra = clave_ed25519("webauthn/de-quien-administra")
+        v8_voto_de_m2(exp, lambda acto, f, b: otra.sign(
+            de_b64u(f["authenticator_data"]) + hashlib.sha256(de_b64u(f["client_data_json"])).digest()))
+
+    @caso("v8-firma-eddsa-maleable", "la firma Ed25519 del voto de M2 con S + L: otra codificación de la misma firma "
+          "(maleable), que RFC 8032 obliga a rechazar", "v8")
+    def _(exp):
+        orden = 2**252 + 27742317777372353535851937790883648493
+        v8_voto_de_m2(exp, lambda acto, f, b: b[:32] + (int.from_bytes(b[32:], "little") + orden).to_bytes(32, "little"))
+
     errores = 0
     print("Comprobación de los originales:")
     for v, exp in originales.items():
@@ -2934,6 +3078,7 @@ def main() -> int:
                                   AQUI / fichero_recibos))
         mal |= not acta_borrada_solo_avisa()
         mal |= not libro_coteja_el_acta_borrada()
+        mal |= not clave_de_orden_pequeno_no_vale()
         return 1 if mal else 0
     return manipular(a.salida)
 

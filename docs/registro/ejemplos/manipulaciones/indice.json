@@ -507,6 +507,39 @@
       "libro": "46-libro-de-otro-asunto-libro.json",
       "nivel": 1,
       "primer_fallo": "libro de actas: no tiene el acta del asunto A-1"
+    },
+    {
+      "fichero": "47-v8-firma-eddsa-cambiada.json",
+      "descripcion": "cambiar un byte de la firma Ed25519 del voto de M2 y rehacer la cadena",
+      "original": "v8-a1.json",
+      "acta": "v8-a1-acta.txt",
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 6 (voto): firma WebAuthn no válida"
+    },
+    {
+      "fichero": "48-v8-firma-eddsa-de-otra-clave.json",
+      "descripcion": "el voto de M2 firmado con otra clave Ed25519, que no es la del censo (como haría el administrador)",
+      "original": "v8-a1.json",
+      "acta": "v8-a1-acta.txt",
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 6 (voto): firma WebAuthn no válida"
+    },
+    {
+      "fichero": "49-v8-firma-eddsa-maleable.json",
+      "descripcion": "la firma Ed25519 del voto de M2 con S + L: otra codificación de la misma firma (maleable), que RFC 8032 obliga a rechazar",
+      "original": "v8-a1.json",
+      "acta": "v8-a1-acta.txt",
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 6 (voto): firma WebAuthn no válida"
     }
   ]
 }
