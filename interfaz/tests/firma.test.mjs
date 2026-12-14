@@ -25,6 +25,7 @@ import {
   actoDeComposicion,
   actoDeRotacion,
   claveNuevaSinFirmar,
+  nombreDeOpcion,
   nombreDePapel,
   quienesEntran,
   firmanteDe,
@@ -449,6 +450,20 @@ test("lo que se firma, en una frase, sale del acto", () => {
   assert.equal(constituyen, "Los 3 miembros constituyen el órgano «junta_de_prueba» en la instancia https://votaciones.example.");
   assert.equal(composicion, "Composición: M1 (presidencia); M2 (secretaria); M3 (tesoreria).");
   assert.match(clave, /^La instancia firma los recibos con la clave ML-DSA-87 [0-9a-f]{64}\.$/);
+});
+
+test("el voto de bloqueo dice cómo cuenta según las reglas (D57)", () => {
+  const conBloqueo = (como) => ({ voto: { opciones: ["a_favor", "en_contra", "abstencion", "bloqueo"], bloqueo_cuenta_como: como } });
+  assert.equal(nombreDeOpcion("bloqueo", conBloqueo("en_contra")), "Bloqueo (cuenta como en contra)");
+  assert.equal(nombreDeOpcion("bloqueo", conBloqueo("abstencion")), "Bloqueo (cuenta como abstención)");
+  assert.equal(nombreDeOpcion("bloqueo"), "Bloqueo");
+  assert.equal(nombreDeOpcion("a_favor", conBloqueo("en_contra")), "A favor");
+  // V11: M2 bloquea, y las reglas lo cuentan como en contra.
+  const voto = exportacion("v11-a1.json").entradas.map((e) => e.contenido?.acto).find((a) => a?.tipo === "voto" && a.opcion === "bloqueo");
+  assert.deepEqual(resumenDeActo(voto, conBloqueo("en_contra")), [
+    "M2 vota «Bloqueo» en la ronda 1, sobre el texto de arriba. Según las reglas, el bloqueo cuenta como en contra.",
+  ]);
+  assert.deepEqual(resumenDeActo(voto), ["M2 vota «Bloqueo» en la ronda 1, sobre el texto de arriba."]);
 });
 
 test("los rechazos de la instancia y los errores de la passkey, en palabras sencillas", () => {

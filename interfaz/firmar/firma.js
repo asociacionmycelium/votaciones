@@ -568,7 +568,7 @@ export function entradaConHuella(exportacion, nucleo, huellaHex) {
  *   tipos_de_asunto: Record<string, { se_vota: boolean, admite_procedimiento_escrito: boolean }>,
  *   procedimiento_escrito: { permitido: boolean, plazos_minimos: { deliberacion: string, votacion: string } | null,
  *     oposicion_hasta?: "hasta_abrir_votacion" | "hasta_cerrar_votacion" | null },
- *   voto?: { opciones: OpcionDeVoto[] },
+ *   voto?: { opciones: OpcionDeVoto[], bloqueo_cuenta_como?: "en_contra" | "abstencion" | null },
  *   conflicto_de_intereses?: { excluye_de: string[] },
  *   credenciales: { da_fe: string },
  *   acta?: { levanta: string, visa: string | null },
@@ -1932,6 +1932,32 @@ export const NOMBRES_DE_OPCION = /** @type {Record<string, string>} */ ({
 });
 
 /**
+ * Cómo cuenta el bloqueo según las reglas (D57), en palabras: «como en
+ * contra» o «como abstención». Sin reglas que lo digan, vacío.
+ *
+ * @param {InfoOrgano["reglas"]} [reglas]
+ * @returns {string}
+ */
+export function comoCuentaElBloqueo(reglas) {
+  const como = reglas?.voto?.bloqueo_cuenta_como;
+  return como ? `como ${NOMBRES_DE_OPCION[como].toLowerCase()}` : "";
+}
+
+/**
+ * El nombre de una opción de voto para quien vota: el bloqueo, con cómo
+ * cuenta según las reglas (D57).
+ *
+ * @param {string} opcion
+ * @param {InfoOrgano["reglas"]} [reglas]
+ * @returns {string}
+ */
+export function nombreDeOpcion(opcion, reglas) {
+  const nombre = NOMBRES_DE_OPCION[opcion] ?? opcion;
+  const como = opcion === "bloqueo" ? comoCuentaElBloqueo(reglas) : "";
+  return como ? `${nombre} (cuenta ${como})` : nombre;
+}
+
+/**
  * Una fecha del registro (RFC 3339 en UTC) en la hora local y en UTC.
  *
  * @param {string} iso
@@ -1965,7 +1991,8 @@ export function efectoDelConflicto(reglas) {
 /**
  * Lo que firma quien firma, en una o varias frases. Sale del mismo acto que se
  * firma; las reglas del órgano solo dicen el efecto de un conflicto de
- * intereses (R5). Sin ellas, la frase no dice ningún efecto.
+ * intereses (R5) y cómo cuenta un bloqueo (D57). Sin ellas, la frase no dice
+ * ningún efecto.
  *
  * @param {Json} acto
  * @param {InfoOrgano["reglas"]} [reglas]
@@ -2003,8 +2030,13 @@ export function resumenDeActo(acto, reglas) {
       lineas.push(`Reglas: ${acto.reglas?.fichero ?? "?"} (SHA-256 ${acto.reglas?.sha256 ?? "?"}).`);
       return lineas;
     }
-    case "voto":
-      return [`${quien} vota «${NOMBRES_DE_OPCION[acto.opcion] ?? acto.opcion}» en la ronda ${acto.ronda}, sobre el texto de arriba.`];
+    case "voto": {
+      const como = acto.opcion === "bloqueo" ? comoCuentaElBloqueo(reglas) : "";
+      return [
+        `${quien} vota «${NOMBRES_DE_OPCION[acto.opcion] ?? acto.opcion}» en la ronda ${acto.ronda}, sobre el texto de arriba.` +
+          (como ? ` Según las reglas, el bloqueo cuenta ${como}.` : ""),
+      ];
+    }
     case "oposicion":
       return [`${quien} se opone a que el asunto se decida por procedimiento escrito.`];
     case "conflicto":

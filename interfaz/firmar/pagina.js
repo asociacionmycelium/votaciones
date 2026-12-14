@@ -37,7 +37,6 @@ import {
   MOTIVOS_DE_ROTACION,
   NOMBRES_DE_MOTIVO,
   NOMBRES_DE_MOTIVO_DE_ROTACION,
-  NOMBRES_DE_OPCION,
   OPCIONES_DE_VOTO,
   TIPOS_DE_CREDENCIAL,
   actoDeAlta,
@@ -78,6 +77,7 @@ import {
   leerPaquete,
   mensajeDePasskey,
   mensajeDeRechazo,
+  nombreDeOpcion,
   nombreDePasskey,
   novedadesDelRegistro,
   papelesPosibles,
@@ -972,9 +972,10 @@ function pintarTipos() {
   // Si lo elegido está plegado, el pliegue se abre para que se vea.
   if (elegido && !(/** @type {string[]} */ (principales)).includes(elegido)) elementoFirma("tipos-otros-pliegue", HTMLDetailsElement).open = true;
   const opciones = elementoFirma("opciones-voto", HTMLElement);
-  // Las opciones que acepta la instancia para el órgano: las de sus reglas
-  // que el cierre sabe contar.
-  const admitidas = reglasEnUso()?.voto?.opciones ?? [];
+  // Las opciones que acepta la instancia para el órgano: las de sus reglas.
+  // El bloqueo dice cómo cuenta (D57).
+  const reglas = reglasEnUso();
+  const admitidas = reglas?.voto?.opciones ?? [];
   opciones.replaceChildren(
     ...OPCIONES_DE_VOTO.filter((o) => admitidas.includes(o)).map((o) => {
       const etiqueta = crear("label");
@@ -982,7 +983,7 @@ function pintarTipos() {
       radio.type = "radio";
       radio.name = "opcion";
       radio.value = o;
-      etiqueta.append(radio, ` ${NOMBRES_DE_OPCION[o]}`);
+      etiqueta.append(radio, ` ${nombreDeOpcion(o, reglas)}`);
       return etiqueta;
     }),
   );
