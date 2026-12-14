@@ -193,7 +193,8 @@ Cada miembro tiene en el censo una o varias credenciales y **elige con cuál fir
 - El verificador comprueba:
   - que la firma es válida;
   - que el certificado firmante es el del censo;
-  - que el certificado encadena con un prestador de confianza. En producción es la Lista de confianza de la UE, así que hace falta conexión o una copia de la lista. En el ejemplo es una AC de prueba.
+  - que el certificado encadena con un prestador de confianza. En producción es la Lista de confianza de la UE, así que hace falta conexión o una copia de la lista. En el ejemplo son dos AC de prueba, una RSA y otra ECDSA.
+- Las claves que se aceptan, del certificado y de la autoridad que lo emite, son RSA y ECDSA con P-256 o P-384 (D54). El resumen es SHA-256 o SHA-384, y el algoritmo de la firma tiene que cuadrar con la clave y con el resumen: con RSA, PKCS#1 v1.5; con ECDSA, `ecdsa-with-SHA256` o `ecdsa-with-SHA384`, la firma en DER. Otra clave u otro resumen son un fallo. Un certificado P-256 firma como ES256, y se avisa igual que con una passkey (D21).
 
 Qué valor tiene cada tipo de firma y qué firma pide cada documento está en el [marco legal](../marco-legal/ue.md), §2. Este documento no lo repite.
 
@@ -206,7 +207,7 @@ Cada credencial y cada firma dicen su algoritmo, así que se puede cambiar de al
 | ES256 (ECDSA con P-256) | Passkeys; algunos certificados | Se acepta, con aviso: en cuestión desde el 02/12/2026 |
 | EdDSA (Ed25519) | Passkeys | Se acepta, con aviso, por el mismo motivo. En WebAuthn es COSE -8, siempre con Ed25519; Ed448 no se acepta (D53) |
 | ML-DSA (FIPS 204) | Passkeys, cuando los autenticadores lo ofrezcan; recibos (ML-DSA-87) | Con las bibliotecas de D32. El verificador comprueba los recibos ML-DSA-87; las passkeys ML-DSA van con #14 |
-| RSA, ECDSA con P-384 | Certificados | Se acepta |
+| RSA, ECDSA con P-384 | Certificados | Se acepta, con SHA-256 o SHA-384 (D54) |
 
 Lo que protege lo ya firmado si un algoritmo cae es el sello de cada fase, que solo depende de SHA-256: prueba que la firma existía antes.
 
@@ -487,7 +488,7 @@ Los dos verificadores hacen el registro del órgano entero: la constitución con
 
 ## El ejemplo
 
-Hay ocho exportaciones del asunto A-1, una por variante, cada una con su registro del órgano. En todas, M1 y M2 firman con passkey (ES256, salvo M2 en V8), M3 firma con certificado, y M2 levanta el acta y M1 la visa, salvo en V6.
+Hay nueve exportaciones del asunto A-1, una por variante, cada una con su registro del órgano. En todas, M1 y M2 firman con passkey (ES256, salvo M2 en V8), M3 firma con certificado (RSA, salvo en V9), y M2 levanta el acta y M1 la visa, salvo en V6.
 - `ejemplos/v1-a1.json`, la variante V1: por escrito y sin oposición. Tiene 12 entradas y 4 sellos.
 - `ejemplos/v2-a1.json`, la variante V2 (D23): M2 se opone, el procedimiento escrito termina y el asunto pasa a sesión. M1, que tiene el cargo que convoca, convoca una sesión telemática. Asisten M1 y M2, y M3 no: el quórum es de 2 de 3. Tiene 14 entradas y 5 sellos; el fin del procedimiento escrito también se sella.
 - `ejemplos/v3-a1.json`, la variante V3 (D25, D37): por escrito, como V1, con altas y bajas de credenciales. Antes de abrir el asunto, M3 da de alta una passkey, con la firma de M2, que tiene el cargo que da fe (`secretaria`): el censo de la apertura ya la lleva, y M3 vota con ella. Con el asunto abierto, M1 da de alta una passkey nueva, con la firma de M2, y da de baja la suya, por `sustitucion`, firmando con la nueva. Las dos van copiadas al asunto en entradas `credencial`, y M1 vota y visa el acta con la nueva. Tiene 14 entradas y 4 sellos.
@@ -496,14 +497,15 @@ Hay ocho exportaciones del asunto A-1, una por variante, cada una con su registr
 - `ejemplos/v6-a1.json`, la variante V6 (D50): como V1. Con la votación cerrada, M1 no puede dar el visto bueno: M2, que da fe, registra en el registro del órgano que M3 pasa a la Presidencia y M1 a la Tesorería. El cambio no se copia al asunto, y su censo sigue igual (D42). M3 visa el acta y cita la posición del registro del órgano de ese cambio. Tiene 12 entradas y 4 sellos.
 - `ejemplos/v7-a1.json`, la variante V7 (D51): como V1. Con el asunto abierto, M2, de la Secretaría, que da fe, registra en un cambio de composición que el cargo que da fe pasa a la Presidencia, como tras una reforma de los estatutos. El cambio no se copia al asunto, cuyas reglas siguen diciendo la Secretaría. Después, M3 da de alta una passkey con la firma de M1, de la Presidencia: el alta se copia al asunto, y M3 vota con ella. Con el registro del órgano verifica sin avisos nuevos; sin él, la copia avisa de que el cargo de M1 no se comprueba. Tiene 13 entradas y 4 sellos.
 - `ejemplos/v8-a1.json`, la variante V8 (D53): como V1, con la passkey de M2 en EdDSA (Ed25519) desde la constitución. M2 firma con ella la constitución, su voto y el acta, que levanta. El verificador avisa de sus firmas como de las ES256: las dos están en cuestión (D21). Tiene 12 entradas y 4 sellos.
-- `ejemplos/v1-organo.json` a `ejemplos/v8-organo.json`, el registro del órgano de cada variante: la constitución el día antes, firmada por los tres y con la clave de la instancia, y el asunto A-1 abierto después de su apertura y cerrado después de su último sello. En V1 y V2 tiene 3 entradas y 3 sellos. En V3 tiene además las dos altas y la baja: 6 entradas y 6 sellos. En V4, los dos cambios de composición, el alta, la baja y la rotación de la clave: 8 entradas y 8 sellos. En V5, como en V1. En V6, además el cambio de composición: 4 entradas y 4 sellos. En V7, el cambio del cargo que da fe y el alta: 5 entradas y 5 sellos. En V8, como en V1. Cada variante tiene el suyo porque todas son el mismo asunto A-1 con aperturas distintas.
+- `ejemplos/v9-a1.json`, la variante V9 (D54): como V1, con M3 firmando con un certificado ECDSA P-384 desde la constitución. Lo emite la segunda AC de prueba, con una clave P-256. M3 firma con él la constitución y su voto, con SHA-384, y las firmas ECDSA son deterministas (RFC 6979) para que el ejemplo salga igual byte a byte. P-384 no está en cuestión: el verificador no avisa de M3. Tiene 12 entradas y 4 sellos.
+- `ejemplos/v1-organo.json` a `ejemplos/v9-organo.json`, el registro del órgano de cada variante: la constitución el día antes, firmada por los tres y con la clave de la instancia, y el asunto A-1 abierto después de su apertura y cerrado después de su último sello. En V1 y V2 tiene 3 entradas y 3 sellos. En V3 tiene además las dos altas y la baja: 6 entradas y 6 sellos. En V4, los dos cambios de composición, el alta, la baja y la rotación de la clave: 8 entradas y 8 sellos. En V5, como en V1. En V6, además el cambio de composición: 4 entradas y 4 sellos. En V7, el cambio del cargo que da fe y el alta: 5 entradas y 5 sellos. En V8 y V9, como en V1. Cada variante tiene el suyo porque todas son el mismo asunto A-1 con aperturas distintas.
 - `ejemplos/v1-a1-borrado.json`, V1 después de borrar lo vencido (D39): todo el contenido menos el de la apertura. Las cabeceras y los sellos se quedan. Y `ejemplos/v1-libro.json`, el libro de actas del órgano con el acta de A-1, como lo da la instancia (D47). Con el libro, el acta se coteja sin avisar (D52).
-- `ejemplos/v1-a1-recibos.json` a `ejemplos/v8-a1-recibos.json`, los recibos ML-DSA-87 de cada variante: uno por cada acto firmado del asunto (6 en V1, 9 en V2, 6 en V3, 6 en V4, 3 en V5, 6 en V6, 6 en V7 y 6 en V8), con la fecha de su entrada más un segundo. En V4, el de la apertura va con la clave de la constitución, y los demás, con la de la rotación. Las entradas `credencial` las escribe la capa y no tienen recibo. Van juntos en un fichero; en uso real, cada miembro guarda los suyos.
+- `ejemplos/v1-a1-recibos.json` a `ejemplos/v9-a1-recibos.json`, los recibos ML-DSA-87 de cada variante: uno por cada acto firmado del asunto (6 en V1, 9 en V2, 6 en V3, 6 en V4, 3 en V5, 6 en V6, 6 en V7, 6 en V8 y 6 en V9), con la fecha de su entrada más un segundo. En V4, el de la apertura va con la clave de la constitución, y los demás, con la de la rotación. Las entradas `credencial` las escribe la capa y no tienen recibo. Van juntos en un fichero; en uso real, cada miembro guarda los suyos.
 
 ```bash
 pip install cryptography==50.0.2 dilithium-py==1.5.1   # y el programa openssl
-python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los ocho ejemplos con su registro del órgano y sus recibos, V1 con el acta borrada (avisa, #28) y V1 borrada con el libro de actas (coteja, D52)
-python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 49 manipulaciones; todas se detectan
+python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los nueve ejemplos con su registro del órgano y sus recibos, V1 con el acta borrada (avisa, #28), V1 borrada con el libro de actas (coteja, D52), una passkey EdDSA de orden pequeño (D53) y un certificado P-521 (D54)
+python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 52 manipulaciones; todas se detectan
 python3 docs/registro/ejemplos/registro_ejemplo.py generar     # los regenera, igual byte a byte
 ```
 
@@ -564,9 +566,14 @@ Tres casos salen de V8, la passkey EdDSA (D53). En los tres, quien administra ca
 - el voto firmado con otra clave Ed25519, que no es la del censo;
 - la misma firma con S + L: otra codificación de la misma firma (maleable), que RFC 8032 obliga a rechazar.
 
+Tres casos salen de V9, el certificado ECDSA P-384 (D54). En los tres, quien administra cambia la firma CMS del voto de M3 y rehace la cadena:
+- un byte de la firma ECDSA cambiado;
+- el voto firmado con otra clave P-384, que no es la del certificado;
+- la firma dice que su resumen es SHA-1.
+
 Los demás van sin registro del órgano. Cada vector dice también su nivel:
 - **nivel 1**: lo detecta la integridad. El script y el verificador en Rust dan el mismo primer fallo;
-- **nivel 2**: la integridad está bien y lo detecta el motor de reglas, por el resultado o por los plazos. Por ejemplo, un quórum que cuenta a quien no firmó su asistencia, o una votación abierta pese a la oposición. El script, que solo hace el nivel 1, comprueba que pasan la integridad, y el primer fallo lo da el verificador en Rust. `generar` escribe también `confianza-de-prueba.json`, la AC inventada que hace de lista de confianza. Quien verifica la da desde fuera, nunca la toma de la exportación. El CI hace todo eso en cada cambio y comprueba que los ficheros son los que genera el script (workflow `registro`).
+- **nivel 2**: la integridad está bien y lo detecta el motor de reglas, por el resultado o por los plazos. Por ejemplo, un quórum que cuenta a quien no firmó su asistencia, o una votación abierta pese a la oposición. El script, que solo hace el nivel 1, comprueba que pasan la integridad, y el primer fallo lo da el verificador en Rust. `generar` escribe también `confianza-de-prueba.json`, las dos AC inventadas que hacen de lista de confianza. Quien verifica la da desde fuera, nunca la toma de la exportación. El CI hace todo eso en cada cambio y comprueba que los ficheros son los que genera el script (workflow `registro`).
 
 **El verificador en Rust** (D20), en `crates/`, es la segunda implementación, independiente del script. Pasa los mismos ejemplos y detecta las mismas manipulaciones, con el mismo primer fallo (workflow `nucleo`):
 
@@ -591,7 +598,7 @@ node --test crates/wasm/tests/node.mjs
 ```
 
 La prueba de Node carga el mismo pegamento que el navegador (`wasm-bindgen --target web`). Comprueba tres cosas:
-- los ocho ejemplos, sin y con su registro del órgano y sus recibos, V1 borrada con el libro de actas y las 49 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
+- los nueve ejemplos, sin y con su registro del órgano y sus recibos, V1 borrada con el libro de actas y las 52 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
 - la huella de cada acto firmado con passkey es el `challenge` que escribió el script de Python;
 - una entrada que no vale da un error de JavaScript, no un pánico.
 
@@ -602,7 +609,7 @@ La aleatoriedad que piden las dependencias del esquema la da `crypto.getRandomVa
 **Qué tiene de ejemplo:**
 - Las claves, el certificado, la AC y los nonces salen de una semilla publicada en el script, para que se pueda reproducir. **No son secretos**, y en producción todo eso es aleatorio.
 - Los sellos no tienen prueba: el ejemplo no envía nada a servicios públicos. El verificador lo avisa.
-- La firma con certificado es CMS sin atributos firmados (para que sea reproducible), no CAdES-B. La AC de prueba hace de lista de confianza.
+- La firma con certificado es CMS sin atributos firmados (para que sea reproducible), no CAdES-B. Las dos AC de prueba hacen de lista de confianza.
 - Las aserciones WebAuthn están construidas por el script, no por un navegador. Siguen el formato de la especificación.
 - El registro del órgano tiene la constitución, con la clave de la instancia, las altas y bajas de credenciales de V3, V4 y V7, los cambios de composición y la rotación de la clave de V4, el cambio del cargo que da fe de V7, y el asunto. No tiene una rotación por `compromiso`: su aviso lo prueba un test del verificador en Rust.
 - El script no tiene un lector de YAML. El cargo que da fe lo saca de las reglas con una expresión que solo entiende la forma `da_fe: { cargo: … }`; el verificador en Rust las lee con el motor de reglas.
@@ -610,7 +617,7 @@ La aleatoriedad que piden las dependencias del esquema la da `crypto.getRandomVa
 - No usa la retirada ni la delegación: la Junta del escenario no admite la delegación. Las prueban los tests del verificador y los casos del motor.
 - El script no valida el YAML contra el esquema (paso 3); el verificador en Rust sí. Que quien levanta y quien visa el acta tengan el cargo que piden las reglas (R9) es del nivel 2, así que solo lo comprueba el verificador en Rust; el cargo de una firma que cita el registro del órgano (D50) es del paso 9, y lo comprueban los dos. Para él, el script saca los cargos del acta de las reglas con otra expresión, que solo entiende `levanta: { cargo: … }` y `visa: { cargo: … }`. El script no lee las pruebas de sello (paso 8); el verificador en Rust las comprueba sin conexión, sin la cabecera del bloque. El script no tiene nivel 2; para él están los casos de [`casos/resultado.json`](../modelo-de-reglas/casos/resultado.json) y [`casos/plazos.json`](../modelo-de-reglas/casos/plazos.json).
 
-Son los **vectores de test** de cualquier implementación: tiene que verificar los ocho ejemplos y detectar las mismas manipulaciones.
+Son los **vectores de test** de cualquier implementación: tiene que verificar los nueve ejemplos y detectar las mismas manipulaciones.
 
 ## Lo que queda del stack (#6)
 
@@ -627,8 +634,7 @@ Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y v
 - del registro del órgano, nada de #26: los cambios de composición (D42) y la rotación de la clave de la instancia (D43) están en el ejemplo, los dos verificadores, el servidor (D44) y la página que firma. La constitución con la clave de la instancia, las altas y bajas de credenciales con su entrada `credencial` (D25, D37), los asuntos, los recibos ML-DSA-87 y los pasos 9 a 11 ya están. El servidor escribe las altas y bajas y las copia a cada asunto abierto (D38). El servidor lleva el registro del órgano (D33) y firma los recibos con `aws-lc-rs` (D32); la página que firma constituye el órgano, abre desde su registro y guarda los recibos, y la de verificación los comprueba;
 - en el verificador:
   - la firma CAdES-B, con atributos firmados, que es la de producción;
-  - ML-DSA en las passkeys, cuando los autenticadores lo ofrezcan (D32). EdDSA ya está (D53);
-  - los certificados con claves que no sean RSA;
+  - ML-DSA en las passkeys, cuando los autenticadores lo ofrezcan (D32). EdDSA ya está (D53), y los certificados ECDSA con P-256 y P-384 también (D54);
 - en el WebAssembly:
   - comprobar que la construcción es reproducible, para que cualquiera compare el hash del `.wasm` que sirve la instancia (A7);
   - reducir su tamaño: hoy son 4 MB, 1,2 MB comprimido.
