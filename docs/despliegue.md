@@ -86,7 +86,8 @@ El servidor habla HTTP/1.1 sin TLS (D24). Escucha en `0.0.0.0:8080`, y el TLS lo
 
 - servir el origen `https` de la configuración (`instancia.origen`), que es el que ata las passkeys (`rp_id`). Si cambia el dominio, cada miembro tiene que crear una passkey nueva;
 - pasar sin cambios las cabeceras `Origin` y `Cookie`: una escritura con otro `Origin` da 403 (D34);
-- **no cambiar el HTML de `/firmar`**. Si lo cambia (un script inyectado, correos ofuscados, enlaces reescritos), la página deja de dar su hash y la CSP la rompe. El servidor envía `Cache-Control: no-transform`, pero no todas las funciones de una CDN lo respetan: hay que apagar las que reescriben el HTML para ese origen.
+- **no cambiar el HTML de `/firmar`**. Si lo cambia (un script inyectado, correos ofuscados, enlaces reescritos), la página deja de dar su hash y la CSP la rompe. El servidor envía `Cache-Control: no-transform`, pero no todas las funciones de una CDN lo respetan: hay que apagar las que reescriben el HTML para ese origen;
+- **pasar tal cual la compresión de `/firmar`** (D56). El servidor la comprime en brotli o gzip según el `Accept-Encoding` que recibe, con `Vary: Accept-Encoding`, y sin `Accept-Encoding` la da sin codificar, con el hash publicado. Con `no-transform`, el proxy no tiene que comprimirla ni descomprimirla. Si un proxy pide siempre compresión al origen, quien pide la página sin compresión (como `curl` sin `--compressed`) tiene que seguir recibiendo la página publicada: compruébalo con la orden de «Comprobar la instancia», abajo.
 
 Quien termina el TLS ve todo el tráfico, también qué acto firma cada seudónimo. La verificación no depende de él (D14), pero la confidencialidad del voto ante quien opera la instancia sí: cada organización elige el proxy sabiéndolo.
 
@@ -110,4 +111,5 @@ Los manifiestos van en un repositorio aparte, y su nombre y la llave de desplieg
 ## Comprobar la instancia
 
 - La página que sirve es la publicada: con `curl -s https://<instancia>/firmar | sha256sum`, desde fuera y por el proxy. Ver «Comprobar que es la publicada» en `interfaz/README.md`.
+- Llega comprimida (D56): `curl -sI -H 'Accept-Encoding: br, gzip' https://<instancia>/firmar` da `Content-Encoding: br` o `gzip`, y `curl -s --compressed https://<instancia>/firmar | sha256sum` da el mismo hash que sin `--compressed`.
 - Un asunto con datos inventados, de la constitución al acta, y su exportación, su registro del órgano y los recibos pasan `votaciones-verificar --organo --recibos`.

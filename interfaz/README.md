@@ -112,6 +112,8 @@ grep firmar.html interfaz/SHA256SUMS                # el publicado, en la versi�
 
 Sin línea de órdenes: guarda la página desde el navegador («Guardar como», solo el HTML) y calcula su SHA-256 con cualquier herramienta. La cabecera `Repr-Digest` la pone el servidor: no sustituye a calcular el hash.
 
+Al navegador, la instancia le sirve la página comprimida en brotli o gzip (D56): pesa unos 1,5 MB en lugar de 5,2. Lo que decodifica el navegador es la misma página. Las órdenes de arriba no piden compresión y dan el hash publicado. Con `curl --compressed`, el cuerpo decodificado da también el hash publicado, pero `Repr-Digest` es el de los bytes comprimidos, como dice RFC 9530, y no se compara con `SHA256SUMS`.
+
 ### Qué hace y qué no
 
 - La dirección es `/firmar?organo=…&asunto=…`. Sin asunto, la página constituye el órgano o, si ya está constituido, lleva a un asunto.
