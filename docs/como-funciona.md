@@ -87,7 +87,8 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - los justificantes, los sellos en el tiempo y la verificación sin conexión, en la página y en el programa;
 - el libro de actas de cada órgano: cada acta visada queda guardada con sus pruebas, con su propio plazo de conservación, y se lee y se descarga entero desde la página, en JSON y en HTML. Lo leen los miembros del órgano y los de los órganos que digan sus reglas, por ejemplo la asamblea (D47). Cuando el contenido de un asunto ya se ha borrado por su plazo, su acta y sus firmas se comprueban sin la instancia con la copia del libro (D52);
 - cambiar las reglas de un órgano sin esperar a que se cierren sus asuntos: cada asunto sigue hasta el final con las reglas que citó al abrirse, también en la página, y las nuevas valen para los que se abran después (D48, D49);
-- una instancia que se despliega con una imagen de contenedor.
+- una instancia que se despliega con una imagen de contenedor;
+- que la página que firma cargue rápido en el móvil: la instancia la envía comprimida, con unos 1,5 MB en lugar de 5, y lo que recibe el navegador es la misma página publicada (D56).
 
 **Falta:**
 - que cada miembro firme que ha leído un asunto del que se da cuenta, si las reglas lo piden ([#35](https://github.com/asociacionmycelium/votaciones/issues/35));
