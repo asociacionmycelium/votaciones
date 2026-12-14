@@ -25,6 +25,7 @@ Un id por fila, sin repetir. Los casos «Auto» los ejerce `scripts/dev.py`. Los
 | S7 | Auto | Una escritura con otro `Origin` da 403. Un 401 diría que el proxy quita el `Origin` |
 | S8 | Auto | El pod corre como 65532 sin root, con la raíz de solo lectura, sin escalada de privilegios y sin capacidades, con una réplica y `Recreate` (D35) |
 | S9 | Auto | `/datos` es un PVC, y la clave va aparte: un secreto o un `emptyDir` en memoria (K3) |
+| S10 | Auto | `/firmar` pedida con `Accept-Encoding: br, gzip` llega comprimida por el proxy (D56): `Content-Encoding` `br` o `gzip`, `Vary: Accept-Encoding`, `Repr-Digest` de los bytes que llegan, los mismos bytes que da el pod con esa codificación y, en gzip, la página publicada al decodificarla. Sin comprimir, cuenta como fallo: es lo que pesa en el móvil |
 | L1 | Auto | El log del pod no guarda la IP, el User-Agent, el Referer ni la query de una petición. **P1**, no P0 |
 
 ## Recorrido (passkeys virtuales, de la apertura al acta)

@@ -816,11 +816,19 @@ async function principal() {
   };
 
   try {
-    // La página que sirve la instancia es la publicada.
-    const r = await fetch(`${base}/firmar?organo=${ORGANO}&asunto=${ASUNTO}`);
+    // La página que sirve la instancia es la publicada: sin codificar, con su
+    // hash en Repr-Digest, y comprimida, como la pide un navegador (D56).
+    const pagina = `${base}/firmar?organo=${ORGANO}&asunto=${ASUNTO}`;
+    const r = await fetch(pagina, { headers: { "accept-encoding": "identity" } });
     const html = Buffer.from(await r.arrayBuffer());
+    assert.equal(r.headers.get("content-encoding"), null);
     assert.equal(sha256(html).toString("hex"), sumas["firmar.html"], "la página servida no es la de SHA256SUMS");
     assert.equal(r.headers.get("repr-digest"), `sha-256=:${sha256(html).toString("base64")}:`);
+    // fetch decodifica solo: aquí se comprueba lo decodificado; el Repr-Digest
+    // de lo comprimido lo comprueban los tests del servidor y validar-qa.
+    const rc = await fetch(pagina, { headers: { "accept-encoding": "br, gzip" } });
+    assert.ok(["br", "gzip"].includes(rc.headers.get("content-encoding") ?? ""), `la página no llega comprimida: ${rc.headers.get("content-encoding")}`);
+    assert.equal(sha256(Buffer.from(await rc.arrayBuffer())).toString("hex"), sumas["firmar.html"], "la página comprimida no es la de SHA256SUMS");
     // Un asunto que ya existe no se puede abrir otra vez.
     assert.equal(await asunto.exportacion(), null, `el asunto ${ASUNTO} ya existe en la instancia`);
     const cuenta = api(base, await cookieDeOperador(base, origen, rpId, operador), CUENTA);

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gzip
 import hashlib
 import json
 import re
@@ -210,6 +211,30 @@ def main() -> int:
             caso("S4", dentro.cuerpo == fuera.cuerpo and not iguales,
                  "el proxy no cambia la página ni sus cabeceras (CSP, Cache-Control, Repr-Digest, Content-Type)"
                  if not iguales and dentro.cuerpo == fuera.cuerpo else f"el proxy cambia: {', '.join(iguales) or 'el cuerpo'}")
+
+            # La página comprimida (D56), como la pide un navegador: el proxy
+            # la pasa tal cual, con el Repr-Digest de los bytes comprimidos.
+            # urllib no decodifica: lo que se lee es lo que llega.
+            pide = {"accept-encoding": "br, gzip"}
+            cfuera = pedir(origen + ruta_pagina, cabeceras=pide)
+            cdentro = pedir(f"http://127.0.0.1:{puerto}{ruta_pagina}", cabeceras=pide)
+            codificacion = (cfuera.cabeceras.get("content-encoding") or "").lower()
+            repr_comprimida = f"sha-256=:{base64.b64encode(hashlib.sha256(cfuera.cuerpo).digest()).decode()}:"
+            problemas = []
+            if codificacion not in ("br", "gzip"):
+                problemas.append(f"llega sin comprimir ({codificacion or 'sin Content-Encoding'})")
+            if cfuera.cabeceras.get("repr-digest") != repr_comprimida:
+                problemas.append("Repr-Digest no es el de lo que llega")
+            if "accept-encoding" not in (cfuera.cabeceras.get("vary") or "").lower():
+                problemas.append("falta Vary: Accept-Encoding")
+            if codificacion == "gzip" and hashlib.sha256(gzip.decompress(cfuera.cuerpo)).hexdigest() != sumas.get("firmar.html"):
+                problemas.append("lo decodificado no es la página publicada")
+            if codificacion == (cdentro.cabeceras.get("content-encoding") or "").lower() and cfuera.cuerpo != cdentro.cuerpo:
+                problemas.append("el proxy cambia los bytes comprimidos")
+            caso("S10", cfuera.estado == 200 and not problemas,
+                 f"`/firmar` comprimida por el proxy: `Content-Encoding: {codificacion}`, {len(cfuera.cuerpo)} bytes de {len(fuera.cuerpo)}, "
+                 f"`Repr-Digest` de lo que llega (el pod da `{cdentro.cabeceras.get('content-encoding')}`)"
+                 if not problemas else "; ".join(problemas))
 
         # --- La API, la sesión y el Origin, por el proxy. --------------------
         sin = pedir(f"{origen}/v1/organos/{organo}")

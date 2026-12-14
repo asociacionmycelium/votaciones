@@ -8,7 +8,9 @@
 # crates/servidor/ejemplos/instancia-en-contenedor.yaml sin sellado, para no
 # salir a la red. Comprueba que:
 #   - la imagen corre con el usuario nonroot;
-#   - /firmar da el hash de interfaz/SHA256SUMS, con Repr-Digest y no-transform;
+#   - /firmar da el hash de interfaz/SHA256SUMS, con Repr-Digest y no-transform,
+#     y comprimida en gzip (y en brotli, si este curl lo sabe decodificar) da la
+#     misma página, con el Repr-Digest de lo comprimido (D56);
 #   - la API pide sesión (401);
 #   - con una clave que pueden leer otros, el servidor no arranca.
 # Al terminar, borra sus contenedores y sus ficheros, también si falla.
@@ -78,6 +80,24 @@ cabeceras=$(curl -fsS -D - -o /dev/null "$url/firmar" | tr -d '\r')
 digest=$(python3 -I -c 'import base64, sys; print(base64.b64encode(bytes.fromhex(sys.argv[1])).decode())' "$esperado")
 grep -qix "repr-digest: sha-256=:$digest:" <<<"$cabeceras" || falla "Repr-Digest no es el de la página"
 grep -qi '^cache-control:.*no-transform' <<<"$cabeceras" || falla "falta Cache-Control: no-transform"
+grep -qix 'vary: accept-encoding' <<<"$cabeceras" || falla "falta Vary: Accept-Encoding"
+
+# Comprimida (D56): en gzip, lo decodificado es la página publicada y
+# Repr-Digest es el de los bytes comprimidos.
+curl -fsS -H 'Accept-Encoding: gzip' -D "$dir/cabeceras-gzip" -o "$dir/pagina.gz" "$url/firmar"
+cabeceras=$(tr -d '\r' <"$dir/cabeceras-gzip")
+grep -qix 'content-encoding: gzip' <<<"$cabeceras" || falla "/firmar no sale en gzip si se pide"
+[[ $(gzip -dc <"$dir/pagina.gz" | sha256sum | cut -d' ' -f1) == "$esperado" ]] ||
+  falla "/firmar en gzip no da la página publicada"
+digest_gz=$(python3 -I -c 'import base64, hashlib, sys; print(base64.b64encode(hashlib.sha256(open(sys.argv[1], "rb").read()).digest()).decode())' "$dir/pagina.gz")
+grep -qix "repr-digest: sha-256=:$digest_gz:" <<<"$cabeceras" || falla "Repr-Digest de /firmar en gzip no es el de lo comprimido"
+# En brotli, si este curl lo sabe decodificar.
+if curl -V | grep -qi brotli; then
+  cabeceras=$(curl -fsS --compressed -H 'Accept-Encoding: br' -D - -o "$dir/pagina.br-decodificada" "$url/firmar" | tr -d '\r')
+  grep -qix 'content-encoding: br' <<<"$cabeceras" || falla "/firmar no sale en brotli si se pide"
+  [[ $(sha256sum <"$dir/pagina.br-decodificada" | cut -d' ' -f1) == "$esperado" ]] ||
+    falla "/firmar en brotli no da la página publicada"
+fi
 
 # Sin sesión, la API no da nada.
 codigo=$(curl -s -o /dev/null -w '%{http_code}' "$url/v1/organos/junta_de_prueba")
