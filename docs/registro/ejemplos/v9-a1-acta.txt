@@ -1,0 +1,17 @@
+Acta del acuerdo A-1 · Junta de prueba · Asociación de Ejemplo
+(Ejemplo con datos inventados.)
+
+Sistema seguido: procedimiento escrito y sin sesión. Ningún miembro se opuso
+  al procedimiento dentro del plazo (días 0 a 3).
+Asunto: contratar un servicio de alojamiento para la web de la asociación.
+Propuesta votada: versión v2 (entrada 3 del registro).
+Votos (nominal):
+  M1, Presidencia: a favor
+  M2, Secretaría: a favor
+  M3, Tesorería: en contra
+Exclusiones por conflicto de intereses: ninguna.
+Quórum: 3 de 3 miembros con derecho a voto.
+Resultado: acuerdo adoptado por mayoría (2 a favor, 1 en contra).
+Fecha del último voto: 2026-03-06T14:00:00Z.
+Levanta el acta: la Secretaría (M2). Visto bueno: la Presidencia (M1).
+Integridad: registro 917bb3a8b153ad0f834a0bc921f99c53e210f31ad6d07bf6ecaa06d3c2346ff2 · sello dec582c4159aea7404cb3441a0f5ea41ab5613e8cb471ef34d10d13275e73661

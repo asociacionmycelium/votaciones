@@ -29,14 +29,14 @@ de semillas de prueba publicadas aquí, para que el ejemplo se pueda
 reproducir byte a byte. NO SON SECRETOS: nunca se usan fuera de este ejemplo.
 
 Uso:
-  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v8-a1.json,
+  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v9-a1.json,
                                                 sus actas, sus registros del órgano
                                                 (vN-organo.json), sus recibos
                                                 (vN-a1-recibos.json) y confianza-de-prueba.json
   registro_ejemplo.py comprobar [EXPORTACION] [--acta FICHERO] [--organo FICHERO]
                                 [--recibos FICHERO]
                                                 verificador de nivel 1; sin argumentos,
-                                                comprueba los ocho ejemplos con su acta,
+                                                comprueba los nueve ejemplos con su acta,
                                                 su registro del órgano y sus recibos
   registro_ejemplo.py manipular [--salida DIR]  cambia el ejemplo de varias formas
                                                 y comprueba que cada cambio se detecta;
@@ -165,10 +165,21 @@ def bytes_de(etiqueta: str, n: int) -> bytes:
     return bytes(next(f) for _ in range(n))
 
 
-def clave_ec(etiqueta: str) -> ec.EllipticCurvePrivateKey:
-    orden = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
-    escalar = int.from_bytes(bytes_de(etiqueta, 40), "big") % (orden - 1) + 1
-    return ec.derive_private_key(escalar, ec.SECP256R1())
+# El orden de cada curva y cuántos bytes de la semilla se toman para la clave.
+CURVAS = {
+    "P-256": (ec.SECP256R1, 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551, 40),
+    "P-384": (ec.SECP384R1, 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973,
+              56),
+    # De P-521 basta una cota por debajo del orden: solo la usa la autoprueba de D54.
+    "P-521": (ec.SECP521R1, 2**520, 74),
+}
+
+
+def clave_ec(etiqueta: str, curva: str = "P-256") -> ec.EllipticCurvePrivateKey:
+    """Una clave ECDSA determinista: la de una passkey ES256 o, con otra curva, la de un certificado (D54)."""
+    tipo, orden, n = CURVAS[curva]
+    escalar = int.from_bytes(bytes_de(etiqueta, n), "big") % (orden - 1) + 1
+    return ec.derive_private_key(escalar, tipo())
 
 
 def clave_ed25519(etiqueta: str) -> Ed25519PrivateKey:
@@ -222,6 +233,8 @@ def clave_rsa(etiqueta: str, bits: int = 2048) -> rsa.RSAPrivateKey:
 
 
 def certificado(nombre: str, clave, emisor: str, clave_emisor, serie: int, ca: bool) -> x509.Certificate:
+    """Un certificado del ejemplo, firmado con SHA-256. Con una clave ECDSA, la firma es determinista
+    (RFC 6979), para que salga igual byte a byte."""
     desde = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
     b = (
         x509.CertificateBuilder()
@@ -241,16 +254,30 @@ def certificado(nombre: str, clave, emisor: str, clave_emisor, serie: int, ca: b
             critical=True,
         )
     )
+    if isinstance(clave_emisor, ec.EllipticCurvePrivateKey):
+        return b.sign(clave_emisor, hashes.SHA256(), ecdsa_deterministic=True)
     return b.sign(clave_emisor, hashes.SHA256())
 
 
 NOMBRE_AC = "AC de prueba (ejemplo, no es real)"
+NOMBRE_AC_ECDSA = "AC de prueba ECDSA (ejemplo, no es real)"
 
 
 def ac_de_prueba() -> tuple[x509.Certificate, rsa.RSAPrivateKey]:
     """Autoridad de certificación inventada. Hace de «lista de confianza» del ejemplo."""
     clave = clave_rsa("ac")
     return certificado(NOMBRE_AC, clave, NOMBRE_AC, clave, 1, ca=True), clave
+
+
+def ac_ecdsa_de_prueba() -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey]:
+    """La segunda AC inventada, con una clave ECDSA P-256 (D54). Emite el certificado P-384 de M3 en V9."""
+    clave = clave_ec("ac-ecdsa")
+    return certificado(NOMBRE_AC_ECDSA, clave, NOMBRE_AC_ECDSA, clave, 1, ca=True), clave
+
+
+def anclas_pem() -> bytes:
+    """Las dos AC del ejemplo, en PEM: la «lista de confianza» con la que comprueba `openssl`."""
+    return b"".join(c.public_bytes(serialization.Encoding.PEM) for c in (ac_de_prueba()[0], ac_ecdsa_de_prueba()[0]))
 
 
 # ---------------------------------------------------------------------------
@@ -292,8 +319,77 @@ def firmar_webauthn(acto: dict, clave: ec.EllipticCurvePrivateKey | Ed25519Priva
     }
 
 
-def firmar_certificado(acto: dict, cert: x509.Certificate, clave: rsa.RSAPrivateKey) -> dict:
+# DER mínimo para la firma CMS con ECDSA, que `cryptography` firmaría con un k aleatorio.
+OID_DATA = bytes.fromhex("2a864886f70d010701")
+OID_SIGNED_DATA = bytes.fromhex("2a864886f70d010702")
+OID_SHA1 = bytes.fromhex("2b0e03021a")
+OID_SHA256 = bytes.fromhex("608648016503040201")
+OID_SHA384 = bytes.fromhex("608648016503040202")
+OID_RSA = bytes.fromhex("2a864886f70d010101")
+OID_SHA256_RSA = bytes.fromhex("2a864886f70d01010b")
+OID_SHA384_RSA = bytes.fromhex("2a864886f70d01010c")
+OID_ECDSA_SHA256 = bytes.fromhex("2a8648ce3d040302")
+OID_ECDSA_SHA384 = bytes.fromhex("2a8648ce3d040303")
+
+
+def der(etiqueta: int, contenido: bytes) -> bytes:
+    n = len(contenido)
+    largo = bytes([n]) if n < 0x80 else bytes([0x80 | ((n.bit_length() + 7) // 8)]) + n.to_bytes((n.bit_length() + 7) // 8, "big")
+    return bytes([etiqueta]) + largo + contenido
+
+
+def der_entero(v: int) -> bytes:
+    return der(0x02, v.to_bytes(v.bit_length() // 8 + 1, "big"))
+
+
+def der_leer(b: bytes) -> list[tuple[int, bytes]]:
+    """Los elementos DER seguidos de `b`: (etiqueta, contenido)."""
+    elementos, i = [], 0
+    while i < len(b):
+        etiqueta, n = b[i], b[i + 1]
+        i += 2
+        if n & 0x80:
+            k = n & 0x7F
+            n = int.from_bytes(b[i:i + k], "big")
+            i += k
+        elementos.append((etiqueta, b[i:i + n]))
+        i += n
+    return elementos
+
+
+def cms_ecdsa(contenido: bytes, cert: x509.Certificate, clave: ec.EllipticCurvePrivateKey,
+              oid_resumen: bytes | None = None, firma: bytes | None = None) -> bytes:
+    """CMS separado (RFC 5652) sin atributos firmados, con ECDSA determinista (RFC 6979; D54):
+    SHA-256 con P-256 y SHA-384 con P-384. `oid_resumen` y `firma` cambian lo que dicen, para
+    las manipulaciones."""
+    p384 = isinstance(clave.curve, ec.SECP384R1)
+    resumen, oid, oid_firma = ((hashes.SHA384(), OID_SHA384, OID_ECDSA_SHA384) if p384
+                               else (hashes.SHA256(), OID_SHA256, OID_ECDSA_SHA256))
+    if firma is None:
+        firma = clave.sign(contenido, ec.ECDSA(resumen, deterministic_signing=True))
+    alg_resumen = der(0x30, der(0x06, oid_resumen or oid))
+    firmante = der(0x30, b"".join([
+        der_entero(1),
+        der(0x30, cert.issuer.public_bytes() + der_entero(cert.serial_number)),
+        alg_resumen,
+        der(0x30, der(0x06, oid_firma)),
+        der(0x04, firma),
+    ]))
+    datos = der(0x30, b"".join([
+        der_entero(1),
+        der(0x31, alg_resumen),
+        der(0x30, der(0x06, OID_DATA)),
+        der(0xA0, cert.public_bytes(serialization.Encoding.DER)),
+        der(0x31, firmante),
+    ]))
+    return der(0x30, der(0x06, OID_SIGNED_DATA) + der(0xA0, datos))
+
+
+def firmar_certificado(acto: dict, cert: x509.Certificate,
+                       clave: rsa.RSAPrivateKey | ec.EllipticCurvePrivateKey) -> dict:
     """CMS separado sobre JCS(acto). En producción, CAdES-B hecho por la aplicación de firma."""
+    if isinstance(clave, ec.EllipticCurvePrivateKey):
+        return {"metodo": "certificado", "cms": b64u(cms_ecdsa(jcs(acto), cert, clave))}
     cms = (
         pkcs7.PKCS7SignatureBuilder()
         .set_data(jcs(acto))
@@ -338,6 +434,7 @@ class Material:
 
     def __init__(self) -> None:
         self.ac_cert, self.ac_clave = ac_de_prueba()
+        self.ac_ecdsa_cert, self.ac_ecdsa_clave = ac_ecdsa_de_prueba()
         # Las passkeys: la de M1 y la de M2 del censo, las que se dan de alta en V3 (D37)
         # y las de quienes entran en V4 (D42)
         passkeys = ("M1", "M2", "M1-nueva", "M3-passkey", "M4", "M5")
@@ -348,6 +445,10 @@ class Material:
         self.credenciales["M2-ed25519"] = b64u(bytes_de("credencial/M2-ed25519", 16))
         self.clave_m3 = clave_rsa("certificado/M3")
         self.cert_m3 = certificado("M3 (miembro inventado)", self.clave_m3, NOMBRE_AC, self.ac_clave, 1001, ca=False)
+        # El certificado ECDSA P-384 de M3 en V9, de la AC ECDSA (D54)
+        self.clave_m3_ecdsa = clave_ec("certificado/M3-p384", "P-384")
+        self.cert_m3_ecdsa = certificado("M3 (miembro inventado)", self.clave_m3_ecdsa, NOMBRE_AC_ECDSA,
+                                         self.ac_ecdsa_clave, 1002, ca=False)
         self.reglas_yaml = REGLAS.read_text(encoding="utf-8")
         # La clave de la instancia (D17, D32). cryptography la saca de la semilla y
         # verifica; dilithium-py firma de forma determinista (`firmar_recibo`).
@@ -394,6 +495,14 @@ class Material:
         otro.credenciales = {**self.credenciales, miembro: self.credenciales[f"{miembro}-ed25519"]}
         otro.censo = [{**m, "credenciales": [otro.passkey(miembro)]} if m["miembro"] == miembro else m
                       for m in self.censo]
+        return otro
+
+    def con_certificado_ecdsa(self) -> Material:
+        """El mismo material, con el certificado ECDSA P-384 de M3 en lugar del RSA (V9, D54)."""
+        otro = copy.copy(self)
+        otro.cert_m3, otro.clave_m3 = self.cert_m3_ecdsa, self.clave_m3_ecdsa
+        cred = {"metodo": "certificado", "certificado": b64u(otro.cert_m3.public_bytes(serialization.Encoding.DER))}
+        otro.censo = [{**m, "credenciales": [cred]} if m["miembro"] == "M3" else m for m in self.censo]
         return otro
 
     def firmar_recibo(self, recibo: dict, clave: int = 0) -> dict:
@@ -1113,6 +1222,14 @@ def variante_v8(mat: Material) -> tuple[dict, str, dict, dict]:
     return variante_v1(mat.con_ed25519("M2"), prefijo="v8/")
 
 
+def variante_v9(mat: Material) -> tuple[dict, str, dict, dict]:
+    """V9: como V1, con M3 firmando con un certificado ECDSA P-384 desde la constitución (D54).
+
+    Lo emite la AC ECDSA (P-256). M3 firma con él la constitución y su voto, con SHA-384.
+    """
+    return variante_v1(mat.con_certificado_ecdsa(), prefijo="v9/")
+
+
 VARIANTES = {
     "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json", "v1-a1-recibos.json"),
     "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", "v2-a1-recibos.json"),
@@ -1122,6 +1239,7 @@ VARIANTES = {
     "v6": (variante_v6, "v6-a1.json", "v6-a1-acta.txt", "v6-organo.json", "v6-a1-recibos.json"),
     "v7": (variante_v7, "v7-a1.json", "v7-a1-acta.txt", "v7-organo.json", "v7-a1-recibos.json"),
     "v8": (variante_v8, "v8-a1.json", "v8-a1-acta.txt", "v8-organo.json", "v8-a1-recibos.json"),
+    "v9": (variante_v9, "v9-a1.json", "v9-a1-acta.txt", "v9-organo.json", "v9-a1-recibos.json"),
 }
 
 
@@ -1145,8 +1263,8 @@ def generar(salida: Path) -> None:
     # de lo que le da el servidor. En producción es la Lista de confianza de la UE.
     confianza = {
         "formato": "votaciones/v1/confianza",
-        "nota": "AC inventada para el ejemplo. No es real ni sirve fuera de él.",
-        "certificados": [b64u(mat.ac_cert.public_bytes(serialization.Encoding.DER))],
+        "nota": "AC inventadas para el ejemplo. No son reales ni sirven fuera de él.",
+        "certificados": [b64u(c.public_bytes(serialization.Encoding.DER)) for c in (mat.ac_cert, mat.ac_ecdsa_cert)],
     }
     escribir_json(salida / CONFIANZA, confianza)
     print(f"escrito {salida / CONFIANZA}")
@@ -1324,8 +1442,53 @@ def verificar_webauthn(acto: dict, firma: dict, cred: dict, instancia: dict) -> 
         raise Fallo("firma WebAuthn no válida") from None
 
 
+CLAVE_NO_IMPLEMENTADA = "clave del certificado que este verificador no implementa (RSA, ECDSA con P-256 o P-384)"
+
+
+def algoritmo_de_clave(cert: x509.Certificate) -> str:
+    """RSA, ES256 (ECDSA con P-256, en cuestión: D21) o ECDSA-P384 (D54). Otra clave es un fallo."""
+    clave = cert.public_key()
+    if isinstance(clave, rsa.RSAPublicKey):
+        return "RSA"
+    if isinstance(clave, ec.EllipticCurvePublicKey) and isinstance(clave.curve, ec.SECP256R1):
+        return "ES256"
+    if isinstance(clave, ec.EllipticCurvePublicKey) and isinstance(clave.curve, ec.SECP384R1):
+        return "ECDSA-P384"
+    raise Fallo(CLAVE_NO_IMPLEMENTADA)
+
+
+def comprobar_algoritmos_cms(cms: bytes, cert: x509.Certificate) -> None:
+    """Lo que `openssl` aceptaría y el verificador en Rust no (D54), en su orden: atributos firmados,
+    el resumen (SHA-256 o SHA-384), la clave del certificado del censo y el algoritmo de la firma,
+    que tiene que cuadrar con los dos."""
+    try:
+        [(_, info)] = der_leer(cms)
+        [_, (_, datos)] = der_leer(info)
+        [(_, signed_data)] = der_leer(datos)
+        [(_, firmantes)] = [e for e in der_leer(signed_data) if e[0] == 0x31][-1:]
+        [(_, firmante)] = der_leer(firmantes)
+        partes = der_leer(firmante)
+        der_leer(partes[3][1])
+    except (ValueError, IndexError):
+        return  # no es el CMS que se espera: lo dice `openssl`
+    if any(e == 0xA0 for e, _ in partes):
+        raise Fallo("firma CMS con atributos firmados (CAdES): este verificador todavía no la implementa")
+    oid_resumen = der_leer(partes[2][1])[0][1]
+    oid_firma = der_leer(partes[3][1])[0][1]
+    if oid_resumen not in (OID_SHA256, OID_SHA384):
+        raise Fallo("la firma CMS no usa SHA-256 ni SHA-384")
+    sha384 = oid_resumen == OID_SHA384
+    admitidos = ({OID_RSA, OID_SHA384_RSA if sha384 else OID_SHA256_RSA} if algoritmo_de_clave(cert) == "RSA"
+                 else {OID_ECDSA_SHA384 if sha384 else OID_ECDSA_SHA256})
+    if oid_firma not in admitidos:
+        raise Fallo("la firma CMS usa un algoritmo que este verificador no implementa")
+
+
 def verificar_certificado(acto: dict, firma: dict, cred: dict, ac_pem: bytes) -> None:
-    """Firma CMS con `openssl cms -verify`: firma, cadena hasta la AC y firmante del censo."""
+    """Firma CMS con `openssl cms -verify`: firma, cadena hasta la AC y firmante del censo.
+
+    Antes, lo que `openssl` acepta y el verificador en Rust no (D54)."""
+    comprobar_algoritmos_cms(de_b64u(firma["cms"]), x509.load_der_x509_certificate(de_b64u(cred["certificado"])))
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         (d / "acto.json").write_bytes(jcs(acto))
@@ -1810,7 +1973,7 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
         if acta is None:
             acta = texto_libro
     entradas = exp["entradas"]
-    ac_pem = ac_de_prueba()[0].public_bytes(serialization.Encoding.PEM)
+    ac_pem = anclas_pem()
 
     # 1 y 2. Compromisos de contenido y cadena
     cabezas: list[str] = []
@@ -2098,6 +2261,27 @@ def clave_de_orden_pequeno_no_vale() -> bool:
         fallo = str(ex)
     bien = fallo == "firma WebAuthn no válida"
     print(f"{fichero} con una passkey EdDSA de orden pequeño: {'no vale' if bien else f'MAL: {fallo}'}")
+    return bien
+
+
+def certificado_p521_no_vale() -> bool:
+    """El voto de M3 en V9 con un certificado de M3 de la misma AC y número de serie, pero con
+    una clave P-521, que `openssl` aceptaría: el fallo de D54. El de Rust da el mismo
+    (`algoritmo_de_clave` en crates/registro/tests/vectores.rs)."""
+    _, fichero, _, _, _ = VARIANTES["v9"]
+    exp = json.loads((AQUI / fichero).read_text(encoding="utf-8"))
+    contenido = [e["contenido"] for e in exp["entradas"] if e["cabecera"]["tipo"] == "voto"][2]
+    ac, ac_clave = ac_ecdsa_de_prueba()
+    cert = certificado("M3 (miembro inventado)", clave_ec("certificado/M3-p521", "P-521"), NOMBRE_AC_ECDSA,
+                       ac_clave, 1002, ca=False)
+    cred = {"metodo": "certificado", "certificado": b64u(cert.public_bytes(serialization.Encoding.DER))}
+    try:
+        verificar_certificado(contenido["acto"], contenido["firma"], cred, anclas_pem())
+        fallo = None
+    except Fallo as ex:
+        fallo = str(ex)
+    bien = fallo == CLAVE_NO_IMPLEMENTADA
+    print(f"{fichero} con un certificado P-521: {'no vale' if bien else f'MAL: {fallo}'}")
     return bien
 
 
@@ -2978,6 +3162,33 @@ def manipular(salida: Path | None = None) -> int:
         orden = 2**252 + 27742317777372353535851937790883648493
         v8_voto_de_m2(exp, lambda acto, f, b: b[:32] + (int.from_bytes(b[32:], "little") + orden).to_bytes(32, "little"))
 
+    # Los certificados ECDSA (D54): el voto de M3 en V9, con su firma CMS cambiada y
+    # la cadena rehecha (como haría el administrador).
+    def v9_voto_de_m3(exp, **cambios):
+        i = idx(exp, "voto", 2)
+        m = mat().con_certificado_ecdsa()
+        contenido = jcs(exp["entradas"][i]["contenido"]["acto"])
+        clave = cambios.pop("clave", m.clave_m3)
+        exp["entradas"][i]["contenido"]["firma"]["cms"] = b64u(cms_ecdsa(contenido, m.cert_m3, clave, **cambios))
+        recomprometer(exp, i)
+        reencadenar(exp, i + 1)
+
+    @caso("v9-firma-ecdsa-cambiada", "cambiar un byte de la firma ECDSA P-384 del voto de M3 y rehacer la cadena", "v9")
+    def _(exp):
+        m = mat().con_certificado_ecdsa()
+        b = m.clave_m3.sign(jcs(exp["entradas"][idx(exp, "voto", 2)]["contenido"]["acto"]),
+                            ec.ECDSA(hashes.SHA384(), deterministic_signing=True))
+        v9_voto_de_m3(exp, firma=b[:20] + bytes([b[20] ^ 1]) + b[21:])
+
+    @caso("v9-firma-ecdsa-de-otra-clave", "el voto de M3 firmado con otra clave P-384, que no es la de su certificado "
+          "(como haría el administrador)", "v9")
+    def _(exp):
+        v9_voto_de_m3(exp, clave=clave_ec("certificado/de-quien-administra", "P-384"))
+
+    @caso("v9-cms-con-sha1", "la firma CMS del voto de M3 dice que su resumen es SHA-1", "v9")
+    def _(exp):
+        v9_voto_de_m3(exp, oid_resumen=OID_SHA1)
+
     errores = 0
     print("Comprobación de los originales:")
     for v, exp in originales.items():
@@ -3079,6 +3290,7 @@ def main() -> int:
         mal |= not acta_borrada_solo_avisa()
         mal |= not libro_coteja_el_acta_borrada()
         mal |= not clave_de_orden_pequeno_no_vale()
+        mal |= not certificado_p521_no_vale()
         return 1 if mal else 0
     return manipular(a.salida)
 

@@ -540,6 +540,39 @@
       "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 6 (voto): firma WebAuthn no válida"
+    },
+    {
+      "fichero": "50-v9-firma-ecdsa-cambiada.json",
+      "descripcion": "cambiar un byte de la firma ECDSA P-384 del voto de M3 y rehacer la cadena",
+      "original": "v9-a1.json",
+      "acta": "v9-a1-acta.txt",
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 7 (voto): firma con certificado no válida"
+    },
+    {
+      "fichero": "51-v9-firma-ecdsa-de-otra-clave.json",
+      "descripcion": "el voto de M3 firmado con otra clave P-384, que no es la de su certificado (como haría el administrador)",
+      "original": "v9-a1.json",
+      "acta": "v9-a1-acta.txt",
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 7 (voto): firma con certificado no válida"
+    },
+    {
+      "fichero": "52-v9-cms-con-sha1.json",
+      "descripcion": "la firma CMS del voto de M3 dice que su resumen es SHA-1",
+      "original": "v9-a1.json",
+      "acta": "v9-a1-acta.txt",
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 7 (voto): la firma CMS no usa SHA-256 ni SHA-384"
     }
   ]
 }
