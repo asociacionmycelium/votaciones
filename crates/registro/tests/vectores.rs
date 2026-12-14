@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` a `v9-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json` a `v10-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -185,6 +185,139 @@ fn v9_verifica_con_un_certificado_ecdsa() {
 }
 
 #[test]
+fn v10_verifica_con_una_firma_cades() {
+    // V10: M3 firma en CAdES-B, con atributos firmados, la constitución y su voto (D55).
+    let informe = con_sus_recibos("v10", &leer("v10-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        "registro del órgano, entrada 0 (constitucion): firma de M3 con certificado",
+        "entrada 7 (voto): firma de M3 con certificado",
+        "acta firmada: levanta, visa",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m.contains(esperado)),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+}
+
+/// El voto de M3 en V10 (CAdES-B), con sus atributos firmados cambiados por
+/// `cambiar`, pasado por `verificar_certificado`: el fallo que da.
+fn cades_de_v10_cambiada(cambiar: impl FnOnce(&mut Vec<x509_cert::attr::Attribute>)) -> String {
+    use der::{Decode, Encode};
+    use votaciones_registro::formato::{b64u, de_b64u, jcs};
+    let exp: Value = serde_json::from_slice(&leer("v10-a1.json")).unwrap();
+    let voto = exp["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["cabecera"]["tipo"] == "voto" && e["contenido"]["acto"]["miembro"] == "M3")
+        .unwrap();
+    let acto = &voto["contenido"]["acto"];
+    let m3 = exp["entradas"][0]["contenido"]["acto"]["censo"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["miembro"] == "M3")
+        .unwrap()
+        .clone();
+    let cms_der = de_b64u(voto["contenido"]["firma"]["cms"].as_str().unwrap()).unwrap();
+    let mut info = cms::content_info::ContentInfo::from_der(&cms_der).unwrap();
+    let mut datos: cms::signed_data::SignedData = info.content.decode_as().unwrap();
+    let mut firmantes: Vec<_> = datos.signer_infos.0.iter().cloned().collect();
+    let mut atributos: Vec<_> = firmantes[0].signed_attrs.take().unwrap().iter().cloned().collect();
+    cambiar(&mut atributos);
+    // `SetOfVec` ordena y no admite dos elementos iguales: se arma sin comprobarlo.
+    firmantes[0].signed_attrs = Some(der::asn1::SetOfVec::from_iter(atributos).unwrap());
+    datos.signer_infos = cms::signed_data::SignerInfos(der::asn1::SetOfVec::from_iter(firmantes).unwrap());
+    info.content = der::Any::encode_from(&datos).unwrap();
+    let firma = serde_json::json!({"metodo": "certificado", "cms": b64u(&info.to_der().unwrap())});
+    votaciones_registro::firmas::verificar_certificado(
+        &jcs(acto).unwrap(),
+        &firma,
+        &m3["credenciales"][0],
+        &confianza(),
+        1_780_000_000,
+    )
+    .unwrap_err()
+    .0
+}
+
+#[test]
+fn los_atributos_firmados_de_una_firma_cades() {
+    // D55: lo que no tiene vector de manipulación. Cambiar un atributo rompe la
+    // firma, así que lo que pasa las comprobaciones de los atributos acaba en
+    // «firma con certificado no válida».
+    use const_oid::db::rfc5911::{ID_AA_SIGNING_CERTIFICATE_V_2, ID_MESSAGE_DIGEST};
+    let repite = "la firma CMS repite un atributo firmado o le da más de un valor";
+    let falta = "la firma CMS no lleva los atributos firmados content-type y message-digest";
+    let no_valida = "firma con certificado no válida";
+    // message-digest con dos valores.
+    assert_eq!(
+        cades_de_v10_cambiada(|atributos| {
+            let md = atributos.iter_mut().find(|a| a.oid == ID_MESSAGE_DIGEST).unwrap();
+            let otro = der::Any::new(der::Tag::OctetString, vec![0; 32]).unwrap();
+            md.values.insert(otro).unwrap();
+        }),
+        repite
+    );
+    // Sin message-digest.
+    assert_eq!(
+        cades_de_v10_cambiada(|atributos| atributos.retain(|a| a.oid != ID_MESSAGE_DIGEST)),
+        falta
+    );
+    // signing-certificate-v2 con SHA-384 explícito y el resumen bueno, y con un
+    // issuerSerial que no es el del certificado: pasan los atributos.
+    let cert_der = {
+        let exp: Value = serde_json::from_slice(&leer("v10-a1.json")).unwrap();
+        let censo = exp["entradas"][0]["contenido"]["acto"]["censo"].clone();
+        let m3 = censo
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["miembro"] == "M3")
+            .unwrap()
+            .clone();
+        votaciones_registro::formato::de_b64u(m3["credenciales"][0]["certificado"].as_str().unwrap()).unwrap()
+    };
+    let con_scv2 = |id: Vec<u8>| {
+        move |atributos: &mut Vec<x509_cert::attr::Attribute>| {
+            let a = atributos
+                .iter_mut()
+                .find(|a| a.oid == ID_AA_SIGNING_CERTIFICATE_V_2)
+                .unwrap();
+            let secuencia = |c: &[u8]| [&[0x30, c.len() as u8][..], c].concat();
+            let nuevo = <der::Any as der::Decode>::from_der(&secuencia(&secuencia(&secuencia(&id)))).unwrap();
+            a.values = der::asn1::SetOfVec::from_iter([nuevo]).unwrap();
+        }
+    };
+    use sha2::Digest;
+    let alg_sha384 = hex("300d06096086480165030402020500");
+    let hash384 = [hex("0430"), sha2::Sha384::digest(&cert_der).to_vec()].concat();
+    assert_eq!(
+        cades_de_v10_cambiada(con_scv2([alg_sha384, hash384].concat())),
+        no_valida
+    );
+    let hash256 = [hex("0420"), sha2::Sha256::digest(&cert_der).to_vec()].concat();
+    let issuer_serial_ajeno = hex("3009300430020500020101");
+    assert_eq!(
+        cades_de_v10_cambiada(con_scv2([hash256, issuer_serial_ajeno].concat())),
+        no_valida
+    );
+    // Con SHA-1 en ESSCertIDv2.
+    assert_eq!(
+        cades_de_v10_cambiada(con_scv2([hex("300706052b0e03021a"), hex("0414"), vec![0; 20]].concat())),
+        "el atributo signing-certificate-v2 de la firma CMS no usa SHA-256, SHA-384 ni SHA-512"
+    );
+    // Un signing-certificate-v2 que no se puede leer.
+    assert_eq!(
+        cades_de_v10_cambiada(con_scv2(hex("0101ff"))),
+        "el atributo signing-certificate-v2 de la firma CMS no es el certificado del censo"
+    );
+}
+
+#[test]
 fn el_algoritmo_de_la_clave_de_un_certificado() {
     // D54: RSA, ECDSA con P-256 (ES256, con aviso) o con P-384; otra clave es un
     // fallo, el mismo que da el script (`certificado_p521_no_vale`).
@@ -295,7 +428,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 52);
+    assert_eq!(casos.len(), 56);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
@@ -824,6 +957,7 @@ fn los_ejemplos_verifican_con_sus_recibos() {
         ("v7", 6),
         ("v8", 6),
         ("v9", 6),
+        ("v10", 6),
     ];
     for (variante, cuantos) in variantes {
         let informe = con_sus_recibos(variante, &leer(&format!("{variante}-a1-recibos.json")));

@@ -2,11 +2,16 @@
 //! «Actos firmados»): passkey (WebAuthn) y certificado (CMS).
 
 use const_oid::ObjectIdentifier;
+use const_oid::db::rfc5911::{
+    ID_AA_SIGNING_CERTIFICATE, ID_AA_SIGNING_CERTIFICATE_V_2, ID_CONTENT_TYPE, ID_DATA, ID_MESSAGE_DIGEST,
+};
+use const_oid::db::rfc5912::ID_SHA_512;
 use const_oid::db::rfc5912::{
     ECDSA_WITH_SHA_256, ECDSA_WITH_SHA_384, ID_EC_PUBLIC_KEY, ID_SHA_256, ID_SHA_384, RSA_ENCRYPTION, SECP_256_R_1,
     SECP_384_R_1, SHA_256_WITH_RSA_ENCRYPTION, SHA_384_WITH_RSA_ENCRYPTION,
 };
-use der::{Decode, Encode};
+use der::asn1::Any;
+use der::{Decode, Encode, Tag, Tagged};
 use p256::ecdsa::signature::Verifier;
 use p256::ecdsa::signature::hazmat::PrehashVerifier;
 use serde_json::Value;
@@ -377,8 +382,8 @@ pub fn verificar_firma_de_miembro(
 /// La clave es RSA, o ECDSA con P-256 o P-384, y el resumen SHA-256 o SHA-384
 /// (D54). Devuelve el algoritmo de la clave (`algoritmo_de_clave`).
 ///
-/// Hoy solo admite CMS sin atributos firmados, que es lo que lleva el ejemplo.
-/// CAdES-B, el de producción, lleva atributos firmados: está pendiente.
+/// Con atributos firmados (CAdES-B, D55), los comprueba `atributos_firmados`,
+/// y la firma va sobre ellos; sin ellos, sobre el contenido.
 pub fn verificar_certificado(
     contenido: &[u8],
     firma: &Value,
@@ -402,11 +407,6 @@ pub fn verificar_certificado(
     let [firmante] = firmantes.as_slice() else {
         return Err(Fallo::new("la firma CMS tiene que tener un solo firmante"));
     };
-    if firmante.signed_attrs.is_some() {
-        return Err(Fallo::new(
-            "firma CMS con atributos firmados (CAdES): este verificador todavía no la implementa",
-        ));
-    }
     let resumen = match firmante.digest_alg.oid {
         o if o == ID_SHA_256 => Resumen::Sha256,
         o if o == ID_SHA_384 => Resumen::Sha384,
@@ -436,8 +436,107 @@ pub fn verificar_certificado(
             "la firma CMS usa un algoritmo que este verificador no implementa",
         ));
     }
-    verificar_con_clave(&spki_der, resumen, contenido, firmante.signature.as_bytes())
-        .map_err(|_| Fallo::new("firma con certificado no válida"))?;
+    let firmados = atributos_firmados(firmante, resumen, contenido, &cert_der)?;
+    verificar_con_clave(
+        &spki_der,
+        resumen,
+        firmados.as_deref().unwrap_or(contenido),
+        firmante.signature.as_bytes(),
+    )
+    .map_err(|_| Fallo::new("firma con certificado no válida"))?;
     encadena(&cert, confianza, cuando)?;
     Ok(clave)
+}
+
+/// Los atributos firmados de una firma CAdES-B (D55), en este orden: los de
+/// `content-type`, `message-digest`, `signing-certificate` y
+/// `signing-certificate-v2` como mucho una vez y con un valor; `content-type`
+/// y `message-digest` presentes; `content-type` es `id-data`;
+/// `message-digest` es el resumen del contenido; sin `signing-certificate`
+/// (SHA-1); y `signing-certificate-v2`, si está, con el resumen del
+/// certificado del censo. Los demás atributos (`signing-time`, la política de
+/// firma…) e `issuerSerial` no se miran.
+///
+/// Devuelve lo que se firma: el DER de los atributos con la etiqueta SET
+/// (RFC 5652, §5.4), o nada si la firma no lleva atributos.
+fn atributos_firmados(
+    firmante: &cms::signed_data::SignerInfo,
+    resumen: Resumen,
+    contenido: &[u8],
+    cert_der: &[u8],
+) -> Result<Option<Vec<u8>>, Fallo> {
+    let Some(atributos) = &firmante.signed_attrs else {
+        return Ok(None);
+    };
+    let unico = |oid: ObjectIdentifier| -> Result<Option<&Any>, Fallo> {
+        let mut con_oid = atributos.iter().filter(|a| a.oid == oid);
+        match (con_oid.next(), con_oid.next()) {
+            (None, _) => Ok(None),
+            (Some(a), None) if a.values.len() == 1 => Ok(a.values.iter().next()),
+            _ => Err(Fallo::new(
+                "la firma CMS repite un atributo firmado o le da más de un valor",
+            )),
+        }
+    };
+    let tipo = unico(ID_CONTENT_TYPE)?;
+    let digest = unico(ID_MESSAGE_DIGEST)?;
+    let certificado_v1 = unico(ID_AA_SIGNING_CERTIFICATE)?;
+    let certificado_v2 = unico(ID_AA_SIGNING_CERTIFICATE_V_2)?;
+    let (Some(tipo), Some(digest)) = (tipo, digest) else {
+        return Err(Fallo::new(
+            "la firma CMS no lleva los atributos firmados content-type y message-digest",
+        ));
+    };
+    if tipo.decode_as::<ObjectIdentifier>().ok() != Some(ID_DATA) {
+        return Err(Fallo::new("el atributo content-type de la firma CMS no es id-data"));
+    }
+    if digest.tag() != Tag::OctetString || digest.value() != resumen.de(contenido).as_slice() {
+        return Err(Fallo::new(
+            "el atributo message-digest de la firma CMS no es el resumen del acto",
+        ));
+    }
+    if certificado_v1.is_some() {
+        return Err(Fallo::new(
+            "la firma CMS usa signing-certificate con SHA-1: hace falta signing-certificate-v2",
+        ));
+    }
+    if let Some(valor) = certificado_v2 {
+        let no_es = || Fallo::new("el atributo signing-certificate-v2 de la firma CMS no es el certificado del censo");
+        let (oid_hash, hash) = primer_ess_cert_id_v2(valor).ok_or_else(no_es)?;
+        let propio = match oid_hash {
+            o if o == ID_SHA_256 => sha2::Sha256::digest(cert_der).to_vec(),
+            o if o == ID_SHA_384 => sha2::Sha384::digest(cert_der).to_vec(),
+            o if o == ID_SHA_512 => sha2::Sha512::digest(cert_der).to_vec(),
+            _ => {
+                return Err(Fallo::new(
+                    "el atributo signing-certificate-v2 de la firma CMS no usa SHA-256, SHA-384 ni SHA-512",
+                ));
+            }
+        };
+        if hash != propio {
+            return Err(no_es());
+        }
+    }
+    atributos
+        .to_der()
+        .map(Some)
+        .map_err(|_| Fallo::new("SignedData mal formado"))
+}
+
+/// El resumen del primer `ESSCertIDv2` de un `SigningCertificateV2`
+/// (RFC 5035), con su algoritmo: SHA-256 si no lo dice.
+fn primer_ess_cert_id_v2(valor: &Any) -> Option<(ObjectIdentifier, Vec<u8>)> {
+    let secuencia = |a: &Any| -> Option<Vec<Any>> {
+        (a.tag() == Tag::Sequence)
+            .then(|| a.decode_as::<Vec<Any>>().ok())
+            .flatten()
+    };
+    let certificado = secuencia(valor)?;
+    let ids = secuencia(certificado.first()?)?;
+    let id = secuencia(ids.first()?)?;
+    let (oid_hash, hash) = match id.first()? {
+        alg if alg.tag() == Tag::Sequence => (alg.decode_as::<spki::AlgorithmIdentifierOwned>().ok()?.oid, id.get(1)?),
+        hash => (ID_SHA_256, hash),
+    };
+    (hash.tag() == Tag::OctetString).then(|| (oid_hash, hash.value().to_vec()))
 }
