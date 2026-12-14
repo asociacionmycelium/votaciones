@@ -66,7 +66,7 @@ from pathlib import Path
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PrivateKey, MLDSA87PublicKey
 from cryptography.hazmat.primitives.serialization import pkcs7
@@ -330,6 +330,13 @@ OID_SHA256_RSA = bytes.fromhex("2a864886f70d01010b")
 OID_SHA384_RSA = bytes.fromhex("2a864886f70d01010c")
 OID_ECDSA_SHA256 = bytes.fromhex("2a8648ce3d040302")
 OID_ECDSA_SHA384 = bytes.fromhex("2a8648ce3d040303")
+OID_SHA512 = bytes.fromhex("608648016503040203")
+# Los atributos firmados de CAdES-B (RFC 5652, §11; RFC 5035; D55)
+OID_CONTENT_TYPE = bytes.fromhex("2a864886f70d010903")
+OID_MESSAGE_DIGEST = bytes.fromhex("2a864886f70d010904")
+OID_SIGNING_TIME = bytes.fromhex("2a864886f70d010905")
+OID_SIGNING_CERTIFICATE = bytes.fromhex("2a864886f70d010910020c")
+OID_SIGNING_CERTIFICATE_V2 = bytes.fromhex("2a864886f70d010910022f")
 
 
 def der(etiqueta: int, contenido: bytes) -> bytes:
@@ -357,21 +364,59 @@ def der_leer(b: bytes) -> list[tuple[int, bytes]]:
     return elementos
 
 
-def cms_ecdsa(contenido: bytes, cert: x509.Certificate, clave: ec.EllipticCurvePrivateKey,
-              oid_resumen: bytes | None = None, firma: bytes | None = None) -> bytes:
-    """CMS separado (RFC 5652) sin atributos firmados, con ECDSA determinista (RFC 6979; D54):
-    SHA-256 con P-256 y SHA-384 con P-384. `oid_resumen` y `firma` cambian lo que dicen, para
-    las manipulaciones."""
-    p384 = isinstance(clave.curve, ec.SECP384R1)
-    resumen, oid, oid_firma = ((hashes.SHA384(), OID_SHA384, OID_ECDSA_SHA384) if p384
-                               else (hashes.SHA256(), OID_SHA256, OID_ECDSA_SHA256))
+def atributos_cades(contenido: bytes, cert: x509.Certificate, fecha_acto: str,
+                     content_type: bytes = OID_DATA, referido: x509.Certificate | None = None,
+                     con_sha1: bool = False) -> list[tuple[bytes, bytes]]:
+    """Los atributos firmados de una firma CAdES-B (D55): content-type, message-digest (SHA-256),
+    signing-time (la fecha del acto, en UTCTime) y signing-certificate-v2, con el resumen SHA-256
+    del certificado y sin issuerSerial, como recomienda ETSI EN 319 122-1. Para las manipulaciones,
+    `content_type` cambia el tipo, `referido` es el certificado al que apunta y `con_sha1` pone
+    signing-certificate (ESS, SHA-1) en lugar del v2."""
+    referido = referido or cert
+    cert_der = referido.public_bytes(serialization.Encoding.DER)
+    cuando = dt.datetime.fromisoformat(fecha_acto.replace("Z", "+00:00"))
+    if con_sha1:
+        certificado_firmante = (OID_SIGNING_CERTIFICATE,
+                                der(0x30, der(0x30, der(0x30, der(0x04, hashlib.sha1(cert_der).digest())))))
+    else:
+        certificado_firmante = (OID_SIGNING_CERTIFICATE_V2,
+                                der(0x30, der(0x30, der(0x30, der(0x04, hashlib.sha256(cert_der).digest())))))
+    return [
+        (OID_CONTENT_TYPE, der(0x06, content_type)),
+        (OID_MESSAGE_DIGEST, der(0x04, hashlib.sha256(contenido).digest())),
+        (OID_SIGNING_TIME, der(0x17, cuando.strftime("%y%m%d%H%M%SZ").encode())),
+        certificado_firmante,
+    ]
+
+
+def cms_armado(contenido: bytes, cert: x509.Certificate, clave: rsa.RSAPrivateKey | ec.EllipticCurvePrivateKey,
+               oid_resumen: bytes | None = None, firma: bytes | None = None,
+               atributos: list[tuple[bytes, bytes]] | None = None) -> bytes:
+    """CMS separado (RFC 5652) armado en DER, con firma determinista: ECDSA con RFC 6979 (D54),
+    SHA-256 con P-256 y SHA-384 con P-384, o RSA PKCS#1 v1.5 con SHA-256. Con `atributos`,
+    (OID, valor en DER), la firma va sobre su SET en DER, ordenado (CAdES-B, D55). `oid_resumen`
+    y `firma` cambian lo que dicen, para las manipulaciones."""
+    if isinstance(clave, rsa.RSAPrivateKey):
+        resumen, oid, oid_firma = hashes.SHA256(), OID_SHA256, OID_SHA256_RSA
+    elif isinstance(clave.curve, ec.SECP384R1):
+        resumen, oid, oid_firma = hashes.SHA384(), OID_SHA384, OID_ECDSA_SHA384
+    else:
+        resumen, oid, oid_firma = hashes.SHA256(), OID_SHA256, OID_ECDSA_SHA256
+    firmados = b""
+    if atributos is not None:
+        firmados = b"".join(sorted(der(0x30, der(0x06, o) + der(0x31, v)) for o, v in atributos))
     if firma is None:
-        firma = clave.sign(contenido, ec.ECDSA(resumen, deterministic_signing=True))
+        datos_firmados = der(0x31, firmados) if atributos is not None else contenido
+        if isinstance(clave, rsa.RSAPrivateKey):
+            firma = clave.sign(datos_firmados, padding.PKCS1v15(), resumen)
+        else:
+            firma = clave.sign(datos_firmados, ec.ECDSA(resumen, deterministic_signing=True))
     alg_resumen = der(0x30, der(0x06, oid_resumen or oid))
     firmante = der(0x30, b"".join([
         der_entero(1),
         der(0x30, cert.issuer.public_bytes() + der_entero(cert.serial_number)),
         alg_resumen,
+        der(0xA0, firmados) if atributos is not None else b"",
         der(0x30, der(0x06, oid_firma)),
         der(0x04, firma),
     ]))
@@ -386,10 +431,14 @@ def cms_ecdsa(contenido: bytes, cert: x509.Certificate, clave: ec.EllipticCurveP
 
 
 def firmar_certificado(acto: dict, cert: x509.Certificate,
-                       clave: rsa.RSAPrivateKey | ec.EllipticCurvePrivateKey) -> dict:
-    """CMS separado sobre JCS(acto). En producción, CAdES-B hecho por la aplicación de firma."""
+                       clave: rsa.RSAPrivateKey | ec.EllipticCurvePrivateKey, cades: bool = False) -> dict:
+    """CMS separado sobre JCS(acto). Con `cades`, con los atributos firmados de CAdES-B (V10, D55),
+    la que hace la aplicación de firma en producción."""
+    if cades:
+        atributos = atributos_cades(jcs(acto), cert, acto["fecha"])
+        return {"metodo": "certificado", "cms": b64u(cms_armado(jcs(acto), cert, clave, atributos=atributos))}
     if isinstance(clave, ec.EllipticCurvePrivateKey):
-        return {"metodo": "certificado", "cms": b64u(cms_ecdsa(jcs(acto), cert, clave))}
+        return {"metodo": "certificado", "cms": b64u(cms_armado(jcs(acto), cert, clave))}
     cms = (
         pkcs7.PKCS7SignatureBuilder()
         .set_data(jcs(acto))
@@ -449,6 +498,8 @@ class Material:
         self.clave_m3_ecdsa = clave_ec("certificado/M3-p384", "P-384")
         self.cert_m3_ecdsa = certificado("M3 (miembro inventado)", self.clave_m3_ecdsa, NOMBRE_AC_ECDSA,
                                          self.ac_ecdsa_clave, 1002, ca=False)
+        # Si M3 firma en CAdES-B, con atributos firmados (V10, D55)
+        self.cades = False
         self.reglas_yaml = REGLAS.read_text(encoding="utf-8")
         # La clave de la instancia (D17, D32). cryptography la saca de la semilla y
         # verifica; dilithium-py firma de forma determinista (`firmar_recibo`).
@@ -477,7 +528,7 @@ class Material:
         `con` es otra passkey de `m`, de las que se dan de alta en V3.
         """
         if con is None and m == "M3":
-            return firmar_certificado(acto, self.cert_m3, self.clave_m3)
+            return firmar_certificado(acto, self.cert_m3, self.clave_m3, cades=self.cades)
         k = con or m
         contadores[k] = contadores.get(k, 0) + 1
         return firmar_webauthn(acto, self.claves[k], self.credenciales[k], contadores[k])
@@ -503,6 +554,12 @@ class Material:
         otro.cert_m3, otro.clave_m3 = self.cert_m3_ecdsa, self.clave_m3_ecdsa
         cred = {"metodo": "certificado", "certificado": b64u(otro.cert_m3.public_bytes(serialization.Encoding.DER))}
         otro.censo = [{**m, "credenciales": [cred]} if m["miembro"] == "M3" else m for m in self.censo]
+        return otro
+
+    def con_cades(self) -> Material:
+        """El mismo material, con M3 firmando en CAdES-B, con atributos firmados (V10, D55)."""
+        otro = copy.copy(self)
+        otro.cades = True
         return otro
 
     def firmar_recibo(self, recibo: dict, clave: int = 0) -> dict:
@@ -1230,6 +1287,15 @@ def variante_v9(mat: Material) -> tuple[dict, str, dict, dict]:
     return variante_v1(mat.con_certificado_ecdsa(), prefijo="v9/")
 
 
+def variante_v10(mat: Material) -> tuple[dict, str, dict, dict]:
+    """V10: como V1, con M3 firmando en CAdES-B, con atributos firmados, desde la constitución (D55).
+
+    Con su certificado RSA de siempre: content-type, message-digest, signing-time y
+    signing-certificate-v2. M3 firma así la constitución y su voto.
+    """
+    return variante_v1(mat.con_cades(), prefijo="v10/")
+
+
 VARIANTES = {
     "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json", "v1-a1-recibos.json"),
     "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", "v2-a1-recibos.json"),
@@ -1240,6 +1306,7 @@ VARIANTES = {
     "v7": (variante_v7, "v7-a1.json", "v7-a1-acta.txt", "v7-organo.json", "v7-a1-recibos.json"),
     "v8": (variante_v8, "v8-a1.json", "v8-a1-acta.txt", "v8-organo.json", "v8-a1-recibos.json"),
     "v9": (variante_v9, "v9-a1.json", "v9-a1-acta.txt", "v9-organo.json", "v9-a1-recibos.json"),
+    "v10": (variante_v10, "v10-a1.json", "v10-a1-acta.txt", "v10-organo.json", "v10-a1-recibos.json"),
 }
 
 
@@ -1457,10 +1524,10 @@ def algoritmo_de_clave(cert: x509.Certificate) -> str:
     raise Fallo(CLAVE_NO_IMPLEMENTADA)
 
 
-def comprobar_algoritmos_cms(cms: bytes, cert: x509.Certificate) -> None:
-    """Lo que `openssl` aceptaría y el verificador en Rust no (D54), en su orden: atributos firmados,
-    el resumen (SHA-256 o SHA-384), la clave del certificado del censo y el algoritmo de la firma,
-    que tiene que cuadrar con los dos."""
+def comprobar_algoritmos_cms(cms: bytes, cert: x509.Certificate, contenido: bytes) -> None:
+    """Lo que `openssl` aceptaría y el verificador en Rust no, en su orden: el resumen (SHA-256 o
+    SHA-384), la clave del certificado del censo y el algoritmo de la firma, que tiene que cuadrar
+    con los dos (D54); después, los atributos firmados de CAdES-B, si los hay (D55)."""
     try:
         [(_, info)] = der_leer(cms)
         [_, (_, datos)] = der_leer(info)
@@ -1468,11 +1535,11 @@ def comprobar_algoritmos_cms(cms: bytes, cert: x509.Certificate) -> None:
         [(_, firmantes)] = [e for e in der_leer(signed_data) if e[0] == 0x31][-1:]
         [(_, firmante)] = der_leer(firmantes)
         partes = der_leer(firmante)
+        atributos = next((c for e, c in partes if e == 0xA0), None)
+        partes = [p for p in partes if p[0] != 0xA0]
         der_leer(partes[3][1])
     except (ValueError, IndexError):
         return  # no es el CMS que se espera: lo dice `openssl`
-    if any(e == 0xA0 for e, _ in partes):
-        raise Fallo("firma CMS con atributos firmados (CAdES): este verificador todavía no la implementa")
     oid_resumen = der_leer(partes[2][1])[0][1]
     oid_firma = der_leer(partes[3][1])[0][1]
     if oid_resumen not in (OID_SHA256, OID_SHA384):
@@ -1482,13 +1549,63 @@ def comprobar_algoritmos_cms(cms: bytes, cert: x509.Certificate) -> None:
                  else {OID_ECDSA_SHA384 if sha384 else OID_ECDSA_SHA256})
     if oid_firma not in admitidos:
         raise Fallo("la firma CMS usa un algoritmo que este verificador no implementa")
+    if atributos is not None:
+        comprobar_atributos_cades(atributos, contenido, cert, sha384)
+
+
+RESUMENES_DEL_CERTIFICADO = {OID_SHA256: hashlib.sha256, OID_SHA384: hashlib.sha384, OID_SHA512: hashlib.sha512}
+
+
+def comprobar_atributos_cades(atributos: bytes, contenido: bytes, cert: x509.Certificate, sha384: bool) -> None:
+    """Los atributos firmados de una firma CAdES-B (D55), en el orden del verificador en Rust.
+
+    La firma sobre ellos y la cadena las comprueba después `openssl`. Los demás atributos
+    (signing-time, la política de firma…) no se miran, e issuerSerial tampoco."""
+    vistos: dict[bytes, list[list[tuple[int, bytes]]]] = {}
+    for _, atributo in der_leer(atributos):
+        (_, oid), (_, valores) = der_leer(atributo)
+        vistos.setdefault(oid, []).append(der_leer(valores))
+    for oid in (OID_CONTENT_TYPE, OID_MESSAGE_DIGEST, OID_SIGNING_CERTIFICATE, OID_SIGNING_CERTIFICATE_V2):
+        if oid in vistos and (len(vistos[oid]) > 1 or len(vistos[oid][0]) != 1):
+            raise Fallo("la firma CMS repite un atributo firmado o le da más de un valor")
+    if OID_CONTENT_TYPE not in vistos or OID_MESSAGE_DIGEST not in vistos:
+        raise Fallo("la firma CMS no lleva los atributos firmados content-type y message-digest")
+    if vistos[OID_CONTENT_TYPE][0][0] != (0x06, OID_DATA):
+        raise Fallo("el atributo content-type de la firma CMS no es id-data")
+    resumen = (hashlib.sha384 if sha384 else hashlib.sha256)(contenido).digest()
+    if vistos[OID_MESSAGE_DIGEST][0][0] != (0x04, resumen):
+        raise Fallo("el atributo message-digest de la firma CMS no es el resumen del acto")
+    if OID_SIGNING_CERTIFICATE in vistos:
+        raise Fallo("la firma CMS usa signing-certificate con SHA-1: hace falta signing-certificate-v2")
+    if OID_SIGNING_CERTIFICATE_V2 in vistos:
+        no_es = "el atributo signing-certificate-v2 de la firma CMS no es el certificado del censo"
+        try:
+            [(etiqueta, valor)] = vistos[OID_SIGNING_CERTIFICATE_V2][0]
+            (e_certs, certs), *_ = der_leer(valor)
+            (e_id, id_cert), *_ = der_leer(certs)
+            campos = der_leer(id_cert)
+            if (etiqueta, e_certs, e_id) != (0x30, 0x30, 0x30):
+                raise ValueError
+            oid_hash = OID_SHA256
+            if campos[0][0] == 0x30:  # hashAlgorithm, si no es el valor por defecto
+                oid_hash = der_leer(campos[0][1])[0][1]
+                campos = campos[1:]
+            etiqueta_hash, hash_cert = campos[0]
+        except (ValueError, IndexError):
+            raise Fallo(no_es) from None
+        if oid_hash not in RESUMENES_DEL_CERTIFICADO:
+            raise Fallo("el atributo signing-certificate-v2 de la firma CMS no usa SHA-256, SHA-384 ni SHA-512")
+        cert_der = cert.public_bytes(serialization.Encoding.DER)
+        if (etiqueta_hash, hash_cert) != (0x04, RESUMENES_DEL_CERTIFICADO[oid_hash](cert_der).digest()):
+            raise Fallo(no_es)
 
 
 def verificar_certificado(acto: dict, firma: dict, cred: dict, ac_pem: bytes) -> None:
     """Firma CMS con `openssl cms -verify`: firma, cadena hasta la AC y firmante del censo.
 
     Antes, lo que `openssl` acepta y el verificador en Rust no (D54)."""
-    comprobar_algoritmos_cms(de_b64u(firma["cms"]), x509.load_der_x509_certificate(de_b64u(cred["certificado"])))
+    comprobar_algoritmos_cms(de_b64u(firma["cms"]), x509.load_der_x509_certificate(de_b64u(cred["certificado"])),
+                             jcs(acto))
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         (d / "acto.json").write_bytes(jcs(acto))
@@ -3169,7 +3286,7 @@ def manipular(salida: Path | None = None) -> int:
         m = mat().con_certificado_ecdsa()
         contenido = jcs(exp["entradas"][i]["contenido"]["acto"])
         clave = cambios.pop("clave", m.clave_m3)
-        exp["entradas"][i]["contenido"]["firma"]["cms"] = b64u(cms_ecdsa(contenido, m.cert_m3, clave, **cambios))
+        exp["entradas"][i]["contenido"]["firma"]["cms"] = b64u(cms_armado(contenido, m.cert_m3, clave, **cambios))
         recomprometer(exp, i)
         reencadenar(exp, i + 1)
 
@@ -3188,6 +3305,40 @@ def manipular(salida: Path | None = None) -> int:
     @caso("v9-cms-con-sha1", "la firma CMS del voto de M3 dice que su resumen es SHA-1", "v9")
     def _(exp):
         v9_voto_de_m3(exp, oid_resumen=OID_SHA1)
+
+    # La firma CAdES-B (D55): el voto de M3 en V10.
+    @caso("v10-voto-cambiado-con-cades", "cambiar el voto de M3, firmado en CAdES-B, dejar su firma y rehacer la "
+          "cadena: el message-digest ya no es el resumen del acto", "v10")
+    def _(exp):
+        i = idx(exp, "voto", 2)
+        exp["entradas"][i]["contenido"]["acto"]["opcion"] = "a_favor"
+        recomprometer(exp, i)
+        reencadenar(exp, i + 1)
+
+    def v10_voto_de_m3(exp, **cambios):
+        """M3 firma su voto en CAdES-B con los atributos cambiados (`atributos_cades`)."""
+        i = idx(exp, "voto", 2)
+        m = mat()
+        acto = exp["entradas"][i]["contenido"]["acto"]
+        atributos = atributos_cades(jcs(acto), m.cert_m3, acto["fecha"], **cambios)
+        exp["entradas"][i]["contenido"]["firma"]["cms"] = b64u(
+            cms_armado(jcs(acto), m.cert_m3, m.clave_m3, atributos=atributos))
+        recomprometer(exp, i)
+        reencadenar(exp, i + 1)
+
+    @caso("v10-signing-certificate-de-otro", "M3 firma su voto en CAdES-B con un signing-certificate-v2 que apunta "
+          "a otro certificado suyo", "v10")
+    def _(exp):
+        v10_voto_de_m3(exp, referido=mat().cert_m3_ecdsa)
+
+    @caso("v10-content-type-no-data", "M3 firma su voto en CAdES-B con un content-type que no es id-data", "v10")
+    def _(exp):
+        v10_voto_de_m3(exp, content_type=OID_SIGNED_DATA)
+
+    @caso("v10-signing-certificate-v1", "M3 firma su voto en CAdES-B con signing-certificate, el de SHA-1, en lugar "
+          "de signing-certificate-v2", "v10")
+    def _(exp):
+        v10_voto_de_m3(exp, con_sha1=True)
 
     errores = 0
     print("Comprobación de los originales:")

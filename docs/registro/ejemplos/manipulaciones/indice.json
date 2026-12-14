@@ -573,6 +573,50 @@
       "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 7 (voto): la firma CMS no usa SHA-256 ni SHA-384"
+    },
+    {
+      "fichero": "53-v10-voto-cambiado-con-cades.json",
+      "descripcion": "cambiar el voto de M3, firmado en CAdES-B, dejar su firma y rehacer la cadena: el message-digest ya no es el resumen del acto",
+      "original": "v10-a1.json",
+      "acta": "v10-a1-acta.txt",
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 7 (voto): el atributo message-digest de la firma CMS no es el resumen del acto"
+    },
+    {
+      "fichero": "54-v10-signing-certificate-de-otro.json",
+      "descripcion": "M3 firma su voto en CAdES-B con un signing-certificate-v2 que apunta a otro certificado suyo",
+      "original": "v10-a1.json",
+      "acta": "v10-a1-acta.txt",
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 7 (voto): el atributo signing-certificate-v2 de la firma CMS no es el certificado del censo"
+    },
+    {
+      "fichero": "55-v10-content-type-no-data.json",
+      "descripcion": "M3 firma su voto en CAdES-B con un content-type que no es id-data",
+      "original": "v10-a1.json",
+      "acta": "v10-a1-acta.txt",
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 7 (voto): el atributo content-type de la firma CMS no es id-data"
+    },
+    {
+      "fichero": "56-v10-signing-certificate-v1.json",
+      "descripcion": "M3 firma su voto en CAdES-B con signing-certificate, el de SHA-1, en lugar de signing-certificate-v2",
+      "original": "v10-a1.json",
+      "acta": "v10-a1-acta.txt",
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 7 (voto): la firma CMS usa signing-certificate con SHA-1: hace falta signing-certificate-v2"
     }
   ]
 }
