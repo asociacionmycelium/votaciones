@@ -24,7 +24,7 @@ despliegue, ni datos personales, ni claves, ni ids de credencial, ni cookies.
 | Frente | Casos | ✔ | ✖ | No ejercidos |
 |--------|------:|--:|--:|-------------:|
 | Fase 0 (F0a–F0e) | 5 | | | |
-| Despliegue (S1–S9, L1) | 10 | | | |
+| Despliegue (S1–S10, L1) | 11 | | | |
 | Recorrido (R1–R4) | 4 | | | |
 
 <!-- La salida de dev.py, tal cual, en un bloque de código. Después, de navegador.mjs, solo las
