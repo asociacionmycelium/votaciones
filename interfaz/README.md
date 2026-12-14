@@ -106,13 +106,13 @@ Lo que sirve la instancia lo controla quien la administra. Antes de firmar, comp
 
 ```bash
 curl -s https://<instancia>/firmar | sha256sum      # el SHA-256 de la página que sirve
-curl -sI https://<instancia>/firmar | grep -i repr-digest   # el mismo hash, en base64, que dice el servidor
+curl -sI https://<instancia>/firmar | grep -i repr-digest   # el mismo hash, en base64, que dice el servidor (puede faltar: abajo)
 grep firmar.html interfaz/SHA256SUMS                # el publicado, en la versión de la instancia
 ```
 
 Sin línea de órdenes: guarda la página desde el navegador («Guardar como», solo el HTML) y calcula su SHA-256 con cualquier herramienta. La cabecera `Repr-Digest` la pone el servidor: no sustituye a calcular el hash.
 
-Al navegador, la instancia le sirve la página comprimida en brotli o gzip (D56): pesa unos 1,5 MB en lugar de 5,2. Lo que decodifica el navegador es la misma página. Las órdenes de arriba no piden compresión y dan el hash publicado. Con `curl --compressed`, el cuerpo decodificado da también el hash publicado, pero `Repr-Digest` es el de los bytes comprimidos, como dice RFC 9530, y no se compara con `SHA256SUMS`.
+Al navegador, la instancia le sirve la página comprimida en brotli o gzip (D56): pesa unos 1,5 MB en lugar de 5,2. Lo que decodifica el navegador es la misma página. Las órdenes de arriba no piden compresión y dan el hash publicado; con `curl --compressed`, el cuerpo decodificado da también el hash publicado. La respuesta comprimida va sin `Repr-Digest`. Detrás de una CDN que pide siempre la página comprimida a la instancia, como alguna lo hace, `Repr-Digest` no llega nunca: lo que cuenta es el hash del cuerpo, la primera orden.
 
 ### Qué hace y qué no
 

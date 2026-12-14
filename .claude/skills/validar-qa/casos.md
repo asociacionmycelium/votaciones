@@ -17,15 +17,15 @@ Un id por fila, sin repetir. Los casos «Auto» los ejerce `scripts/dev.py`. Los
 | Id | Quién | Qué se comprueba |
 |---|---|---|
 | S1 | Auto | `/firmar` responde 200, y su SHA-256 es el de `firmar.html` en el `interfaz/SHA256SUMS` **de la etiqueta** (D31) |
-| S2 | Auto | `Repr-Digest` es el SHA-256 del cuerpo que llega |
+| S2 | Auto | `Repr-Digest`, si llega, es el SHA-256 del cuerpo que llega. Puede faltar: solo va en la página sin comprimir (D56), y un proxy que la pide comprimida al origen y la descomprime la entrega sin él |
 | S3 | Auto | `Cache-Control` lleva `no-cache` y `no-transform` (D35) |
-| S4 | Auto | La página y sus cabeceras (CSP, `Cache-Control`, `Repr-Digest`, `Content-Type`) son las mismas por el proxy que por un port-forward al pod: el proxy no cambia nada |
+| S4 | Auto | La página y sus cabeceras (CSP, `Cache-Control`, `Content-Type` y, si llega, `Repr-Digest`) son las mismas por el proxy que por un port-forward al pod: el proxy no cambia nada |
 | S5 | Auto | La API sin sesión da 401 (D34) |
 | S6 | Auto | El reto de sesión, con el `Origin` de la instancia, da 200 y un nonce: el proxy deja pasar las escrituras |
 | S7 | Auto | Una escritura con otro `Origin` da 403. Un 401 diría que el proxy quita el `Origin` |
 | S8 | Auto | El pod corre como 65532 sin root, con la raíz de solo lectura, sin escalada de privilegios y sin capacidades, con una réplica y `Recreate` (D35) |
 | S9 | Auto | `/datos` es un PVC, y la clave va aparte: un secreto o un `emptyDir` en memoria (K3) |
-| S10 | Auto | `/firmar` pedida con `Accept-Encoding: br, gzip` llega comprimida por el proxy (D56): `Content-Encoding` `br` o `gzip`, `Vary: Accept-Encoding`, `Repr-Digest` de los bytes que llegan, los mismos bytes que da el pod con esa codificación y, en gzip, la página publicada al decodificarla. Sin comprimir, cuenta como fallo: es lo que pesa en el móvil |
+| S10 | Auto | `/firmar` pedida con `Accept-Encoding: br, gzip` llega comprimida por el proxy (D56): `Content-Encoding` `br` o `gzip`, `Vary: Accept-Encoding`, sin `Repr-Digest`, los mismos bytes que da el pod con esa codificación y, en gzip, la página publicada al decodificarla. Sin comprimir, cuenta como fallo: es lo que pesa en el móvil |
 | L1 | Auto | El log del pod no guarda la IP, el User-Agent, el Referer ni la query de una petición. **P1**, no P0 |
 
 ## Recorrido (passkeys virtuales, de la apertura al acta)

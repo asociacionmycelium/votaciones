@@ -1,6 +1,6 @@
 //! La página que firma (D31): el servidor la sirve solo si su hash es el
 //! publicado, con su CSP en la cabecera y su hash en `Repr-Digest`, y
-//! comprimida si se pide (D56).
+//! comprimida si se pide, sin `Repr-Digest` (D56).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use axum::body::Body;
@@ -88,13 +88,13 @@ async fn sirve_la_pagina_comprimida_si_se_pide() {
     let html = pagina_grande();
     let pagina = Pagina::desde_bytes(html.clone(), &hex(&sha256(&html))).unwrap();
 
-    // Brotli: lo que se decodifica es la página publicada, y Repr-Digest es el
-    // de los bytes comprimidos (RFC 9530).
+    // Brotli: lo que se decodifica es la página publicada. Sin Repr-Digest: un
+    // proxy que descomprime lo dejaría pasar con otro cuerpo.
     let (h, cuerpo) = pedir(&pagina, Method::GET, Some("gzip, deflate, br, zstd")).await;
     assert_eq!(h[header::CONTENT_ENCODING], "br");
     assert_eq!(h[header::VARY], "Accept-Encoding");
     assert_eq!(h[header::CACHE_CONTROL], "no-cache, no-transform");
-    assert_eq!(h["repr-digest"], repr_digest(&cuerpo).as_str());
+    assert!(h.get("repr-digest").is_none());
     assert_eq!(cuerpo, pagina.bytes(Codificacion::Brotli));
     assert!(
         cuerpo.len() * 10 < html.len(),
@@ -111,7 +111,7 @@ async fn sirve_la_pagina_comprimida_si_se_pide() {
     // Gzip, si no se acepta brotli.
     let (h, cuerpo) = pedir(&pagina, Method::GET, Some("gzip, br;q=0")).await;
     assert_eq!(h[header::CONTENT_ENCODING], "gzip");
-    assert_eq!(h["repr-digest"], repr_digest(&cuerpo).as_str());
+    assert!(h.get("repr-digest").is_none());
     let mut decodificado = Vec::new();
     flate2::read::GzDecoder::new(cuerpo.as_slice())
         .read_to_end(&mut decodificado)

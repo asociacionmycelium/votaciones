@@ -11,9 +11,10 @@
 //! La comprime una vez al arrancar, en brotli y gzip, y la sirve con la
 //! codificación que pide `Accept-Encoding` (D56). Sin `Accept-Encoding`, como
 //! `curl` sin `--compressed`, la sirve sin codificar, con el hash publicado en
-//! `Repr-Digest`. Comprimida, `Repr-Digest` es el SHA-256 de los bytes
-//! comprimidos (RFC 9530: va sobre la representación, con su codificación), y
-//! lo que decodifica el navegador es la página publicada.
+//! `Repr-Digest`. Comprimida, sin `Repr-Digest`: un proxy que la descomprime
+//! dejaría pasar la cabecera de los bytes comprimidos con el cuerpo
+//! descomprimido, y la cabecera sería falsa. Lo que decodifica el navegador es
+//! la página publicada.
 //!
 //! El servidor no compone la página ni mete datos en ella: los datos llegan
 //! por la API. Es la misma para todas las instancias de una versión.
@@ -108,33 +109,17 @@ pub fn codificacion_preferida(accept_encoding: Option<&str>) -> Codificacion {
     }
 }
 
-/// Unos bytes de la página, con su `Repr-Digest`.
-#[derive(Debug, Clone)]
-struct Variante {
-    cuerpo: Bytes,
-    digest: HeaderValue,
-}
-
-impl Variante {
-    fn de(cuerpo: Vec<u8>) -> Result<Variante, String> {
-        let digest = HeaderValue::from_str(&format!("sha-256=:{}:", STANDARD.encode(sha256(&cuerpo))))
-            .map_err(|_| "su hash no vale como cabecera".to_string())?;
-        Ok(Variante {
-            cuerpo: cuerpo.into(),
-            digest,
-        })
-    }
-}
-
 /// Una página lista para servir: sus bytes, sin codificar y comprimidos, su
 /// hash y su CSP.
 #[derive(Debug, Clone)]
 pub struct Pagina {
-    identidad: Variante,
-    brotli: Variante,
-    gzip: Variante,
+    identidad: Bytes,
+    brotli: Bytes,
+    gzip: Bytes,
     sha256: [u8; 32],
     csp: HeaderValue,
+    /// El `Repr-Digest` de la página sin codificar.
+    digest: HeaderValue,
 }
 
 impl Pagina {
@@ -152,14 +137,15 @@ impl Pagina {
         let csp = csp_de(texto).ok_or("no tiene su CSP")?;
         let csp = HeaderValue::from_str(&format!("{csp}; frame-ancestors 'none'"))
             .map_err(|_| "su CSP no vale como cabecera".to_string())?;
-        let brotli = Variante::de(comprimir_brotli(&html)?)?;
-        let gzip = Variante::de(comprimir_gzip(&html)?)?;
+        let digest = HeaderValue::from_str(&format!("sha-256=:{}:", STANDARD.encode(sha)))
+            .map_err(|_| "su hash no vale como cabecera".to_string())?;
         Ok(Pagina {
-            identidad: Variante::de(html)?,
-            brotli,
-            gzip,
+            brotli: comprimir_brotli(&html)?.into(),
+            gzip: comprimir_gzip(&html)?.into(),
+            identidad: html.into(),
             sha256: sha,
             csp,
+            digest,
         })
     }
 
@@ -177,10 +163,10 @@ impl Pagina {
 
     /// Los bytes de la página con una codificación.
     pub fn bytes(&self, codificacion: Codificacion) -> &[u8] {
-        &self.variante(codificacion).cuerpo
+        self.cuerpo(codificacion)
     }
 
-    fn variante(&self, codificacion: Codificacion) -> &Variante {
+    fn cuerpo(&self, codificacion: Codificacion) -> &Bytes {
         match codificacion {
             Codificacion::Identidad => &self.identidad,
             Codificacion::Brotli => &self.brotli,
@@ -244,14 +230,18 @@ pub fn rutas(pagina: Pagina) -> Router {
 fn servir(p: &Pagina, peticion: &HeaderMap) -> Response {
     let accept = peticion.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok());
     let codificacion = codificacion_preferida(accept);
-    let v = p.variante(codificacion);
     let mut cabeceras = HeaderMap::new();
     cabeceras.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/html; charset=utf-8"),
     );
     match codificacion {
-        Codificacion::Identidad => {}
+        // `Repr-Digest` solo sin codificar: es el hash publicado. Comprimida no
+        // lleva, porque un proxy que la descomprime dejaría pasar la cabecera
+        // de los bytes comprimidos, y sería falsa (D56).
+        Codificacion::Identidad => {
+            cabeceras.insert(header::HeaderName::from_static("repr-digest"), p.digest.clone());
+        }
         Codificacion::Brotli => {
             cabeceras.insert(header::CONTENT_ENCODING, HeaderValue::from_static("br"));
         }
@@ -264,15 +254,14 @@ fn servir(p: &Pagina, peticion: &HeaderMap) -> Response {
     cabeceras.insert(header::CONTENT_SECURITY_POLICY, p.csp.clone());
     cabeceras.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     // `no-transform`: un proxy o una CDN no reescribe la página (scripts
-    // inyectados, correos ofuscados), que dejaría de dar su hash (D35), ni
-    // cambia su codificación (D56).
+    // inyectados, correos ofuscados), que dejaría de dar su hash (D35). No
+    // todos lo respetan para la codificación: hay CDN que descomprimen (D56).
     cabeceras.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("no-cache, no-transform"),
     );
     cabeceras.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
-    cabeceras.insert(header::HeaderName::from_static("repr-digest"), v.digest.clone());
-    (cabeceras, v.cuerpo.clone()).into_response()
+    (cabeceras, p.cuerpo(codificacion).clone()).into_response()
 }
 
 #[cfg(test)]

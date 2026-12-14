@@ -10,7 +10,7 @@
 #   - la imagen corre con el usuario nonroot;
 #   - /firmar da el hash de interfaz/SHA256SUMS, con Repr-Digest y no-transform,
 #     y comprimida en gzip (y en brotli, si este curl lo sabe decodificar) da la
-#     misma página, con el Repr-Digest de lo comprimido (D56);
+#     misma página, sin Repr-Digest (D56);
 #   - la API pide sesión (401);
 #   - con una clave que pueden leer otros, el servidor no arranca.
 # Al terminar, borra sus contenedores y sus ficheros, también si falla.
@@ -82,15 +82,14 @@ grep -qix "repr-digest: sha-256=:$digest:" <<<"$cabeceras" || falla "Repr-Digest
 grep -qi '^cache-control:.*no-transform' <<<"$cabeceras" || falla "falta Cache-Control: no-transform"
 grep -qix 'vary: accept-encoding' <<<"$cabeceras" || falla "falta Vary: Accept-Encoding"
 
-# Comprimida (D56): en gzip, lo decodificado es la página publicada y
-# Repr-Digest es el de los bytes comprimidos.
+# Comprimida (D56): en gzip, lo decodificado es la página publicada, y no lleva
+# Repr-Digest (un proxy que la descomprime lo dejaría pasar con otro cuerpo).
 curl -fsS -H 'Accept-Encoding: gzip' -D "$dir/cabeceras-gzip" -o "$dir/pagina.gz" "$url/firmar"
 cabeceras=$(tr -d '\r' <"$dir/cabeceras-gzip")
 grep -qix 'content-encoding: gzip' <<<"$cabeceras" || falla "/firmar no sale en gzip si se pide"
 [[ $(gzip -dc <"$dir/pagina.gz" | sha256sum | cut -d' ' -f1) == "$esperado" ]] ||
   falla "/firmar en gzip no da la página publicada"
-digest_gz=$(python3 -I -c 'import base64, hashlib, sys; print(base64.b64encode(hashlib.sha256(open(sys.argv[1], "rb").read()).digest()).decode())' "$dir/pagina.gz")
-grep -qix "repr-digest: sha-256=:$digest_gz:" <<<"$cabeceras" || falla "Repr-Digest de /firmar en gzip no es el de lo comprimido"
+! grep -qi '^repr-digest:' <<<"$cabeceras" || falla "/firmar en gzip lleva Repr-Digest"
 # En brotli, si este curl lo sabe decodificar.
 if curl -V | grep -qi brotli; then
   cabeceras=$(curl -fsS --compressed -H 'Accept-Encoding: br' -D - -o "$dir/pagina.br-decodificada" "$url/firmar" | tr -d '\r')

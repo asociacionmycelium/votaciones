@@ -824,10 +824,11 @@ async function principal() {
     assert.equal(r.headers.get("content-encoding"), null);
     assert.equal(sha256(html).toString("hex"), sumas["firmar.html"], "la página servida no es la de SHA256SUMS");
     assert.equal(r.headers.get("repr-digest"), `sha-256=:${sha256(html).toString("base64")}:`);
-    // fetch decodifica solo: aquí se comprueba lo decodificado; el Repr-Digest
-    // de lo comprimido lo comprueban los tests del servidor y validar-qa.
+    // fetch decodifica solo: aquí se comprueba lo decodificado. Comprimida no
+    // lleva Repr-Digest: un proxy que la descomprime lo dejaría pasar.
     const rc = await fetch(pagina, { headers: { "accept-encoding": "br, gzip" } });
     assert.ok(["br", "gzip"].includes(rc.headers.get("content-encoding") ?? ""), `la página no llega comprimida: ${rc.headers.get("content-encoding")}`);
+    assert.equal(rc.headers.get("repr-digest"), null, "la página comprimida lleva Repr-Digest");
     assert.equal(sha256(Buffer.from(await rc.arrayBuffer())).toString("hex"), sumas["firmar.html"], "la página comprimida no es la de SHA256SUMS");
     // Un asunto que ya existe no se puede abrir otra vez.
     assert.equal(await asunto.exportacion(), null, `el asunto ${ASUNTO} ya existe en la instancia`);

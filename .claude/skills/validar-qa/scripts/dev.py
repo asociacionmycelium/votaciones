@@ -186,8 +186,13 @@ def main() -> int:
     hash_fuera = hashlib.sha256(fuera.cuerpo).hexdigest()
     caso("S1", fuera.estado == 200 and hash_fuera == sumas.get("firmar.html"),
          f"`/firmar` por el origen: {fuera.estado}, SHA-256 `{hash_fuera[:16]}…` {'=' if hash_fuera == sumas.get('firmar.html') else '≠'} SHA256SUMS de {version}")
+    # Repr-Digest solo va en la página sin comprimir (D56). Un proxy que pide
+    # brotli al origen y la descomprime la entrega sin él: eso vale. Si llega,
+    # tiene que ser el del cuerpo.
     repr_esperado = f"sha-256=:{base64.b64encode(hashlib.sha256(fuera.cuerpo).digest()).decode()}:"
-    caso("S2", fuera.cabeceras.get("repr-digest") == repr_esperado, "`Repr-Digest` del cuerpo que llega")
+    repr_fuera = fuera.cabeceras.get("repr-digest")
+    caso("S2", repr_fuera in (None, repr_esperado),
+         "`Repr-Digest` del cuerpo que llega" if repr_fuera else "sin `Repr-Digest` (el proxy la pide comprimida al origen)")
     cache = fuera.cabeceras.get("cache-control", "")
     caso("S3", "no-cache" in cache and "no-transform" in cache, f"`Cache-Control: {cache}`")
 
@@ -207,24 +212,26 @@ def main() -> int:
         if dentro is None:
             caso("S4", False, "el port-forward al pod no responde")
         else:
-            iguales = [h for h in ("content-security-policy", "cache-control", "repr-digest", "content-type") if fuera.cabeceras.get(h) != dentro.cabeceras.get(h)]
+            iguales = [h for h in ("content-security-policy", "cache-control", "content-type") if fuera.cabeceras.get(h) != dentro.cabeceras.get(h)]
+            # Repr-Digest puede faltar fuera (S2); si llega, es el del pod.
+            if fuera.cabeceras.get("repr-digest") not in (None, dentro.cabeceras.get("repr-digest")):
+                iguales.append("repr-digest")
             caso("S4", dentro.cuerpo == fuera.cuerpo and not iguales,
-                 "el proxy no cambia la página ni sus cabeceras (CSP, Cache-Control, Repr-Digest, Content-Type)"
+                 "el proxy no cambia la página ni sus cabeceras (CSP, Cache-Control, Content-Type y, si llega, Repr-Digest)"
                  if not iguales and dentro.cuerpo == fuera.cuerpo else f"el proxy cambia: {', '.join(iguales) or 'el cuerpo'}")
 
             # La página comprimida (D56), como la pide un navegador: el proxy
-            # la pasa tal cual, con el Repr-Digest de los bytes comprimidos.
-            # urllib no decodifica: lo que se lee es lo que llega.
+            # la pasa tal cual, sin Repr-Digest. urllib no decodifica: lo que se
+            # lee es lo que llega.
             pide = {"accept-encoding": "br, gzip"}
             cfuera = pedir(origen + ruta_pagina, cabeceras=pide)
             cdentro = pedir(f"http://127.0.0.1:{puerto}{ruta_pagina}", cabeceras=pide)
             codificacion = (cfuera.cabeceras.get("content-encoding") or "").lower()
-            repr_comprimida = f"sha-256=:{base64.b64encode(hashlib.sha256(cfuera.cuerpo).digest()).decode()}:"
             problemas = []
             if codificacion not in ("br", "gzip"):
                 problemas.append(f"llega sin comprimir ({codificacion or 'sin Content-Encoding'})")
-            if cfuera.cabeceras.get("repr-digest") != repr_comprimida:
-                problemas.append("Repr-Digest no es el de lo que llega")
+            if cfuera.cabeceras.get("repr-digest") is not None:
+                problemas.append("lleva Repr-Digest")
             if "accept-encoding" not in (cfuera.cabeceras.get("vary") or "").lower():
                 problemas.append("falta Vary: Accept-Encoding")
             if codificacion == "gzip" and hashlib.sha256(gzip.decompress(cfuera.cuerpo)).hexdigest() != sumas.get("firmar.html"):
@@ -233,7 +240,7 @@ def main() -> int:
                 problemas.append("el proxy cambia los bytes comprimidos")
             caso("S10", cfuera.estado == 200 and not problemas,
                  f"`/firmar` comprimida por el proxy: `Content-Encoding: {codificacion}`, {len(cfuera.cuerpo)} bytes de {len(fuera.cuerpo)}, "
-                 f"`Repr-Digest` de lo que llega (el pod da `{cdentro.cabeceras.get('content-encoding')}`)"
+                 f"sin `Repr-Digest` (el pod da `{cdentro.cabeceras.get('content-encoding')}`)"
                  if not problemas else "; ".join(problemas))
 
         # --- La API, la sesión y el Origin, por el proxy. --------------------
