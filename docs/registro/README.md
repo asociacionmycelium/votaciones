@@ -91,7 +91,7 @@ Cada entrada tiene una **cabecera** y un **contenido**:
 | `delegacion` | Un miembro que no asiste delega su voto | Quien delega | El acto firmado |
 | `apertura_votacion` | Se abre una ronda de votación | — (la capa) | Ronda, versión y **SHA-256 del texto fijado** y entrada de la versión. Por escrito, el plazo (`hasta`) y las oposiciones recibidas en plazo. En sesión, la convocatoria en la que se vota (`convocatoria`: `primera` o `segunda`) |
 | `voto` | Un miembro vota | Quien vota | El acto firmado |
-| `cierre` | Termina la ronda o el procedimiento | — (la capa) | Ronda, votos que se cuentan (hashes de sus entradas), recuento, quórum (`base`, `asistentes`, `cumple`), mayoría (`cumple`) y resultado: `adoptado`, `rechazado`, `sin_quorum`, `repetir` o `elevado` ([modelo de reglas](../modelo-de-reglas/README.md#cómo-se-aplican)) |
+| `cierre` | Termina la ronda o el procedimiento | — (la capa) | Ronda, votos que se cuentan (hashes de sus entradas), recuento de los votos tal como se firmaron (`a_favor`, `en_contra`, `abstencion` y, solo si hay alguno, `bloqueo`; D57), quórum (`base`, `asistentes`, `cumple`), mayoría (`cumple`) y resultado: `adoptado`, `rechazado`, `sin_quorum`, `repetir` o `elevado` ([modelo de reglas](../modelo-de-reglas/README.md#cómo-se-aplican)) |
 | `fin_sin_votacion` | Termina un asunto de un tipo que no se vota (D46) | — (la capa) | Versión, **SHA-256 del texto** del que se da cuenta y entrada de la versión, como en `apertura_votacion`. En sesión, la convocatoria (`convocatoria`: `primera` o `segunda`) |
 | `acta` | Se genera el acta | — (la capa) | SHA-256 del acta y cabeza del registro en el cierre o en el fin sin votación (`cierre_cabeza`) |
 | `firma_acta` | Se levanta o se visa el acta | El cargo que la levanta o la visa (R9), en el censo de la apertura o en la posición del registro del órgano que cita (D50) | El acto firmado |
@@ -161,7 +161,7 @@ Lo que firma quien actúa es un **acto**: un objeto JSON con todo lo que hace fa
 | `asistencia` | `convocatoria`: hash de la entrada `convocatoria` |
 | `retirada` | `convocatoria` |
 | `delegacion` | `convocatoria` y `en`: el miembro que asiste y representa a quien delega |
-| `voto` | `ronda`, `sha256_texto`, `opcion` (`a_favor`, `en_contra`, `abstencion` o `bloqueo`, según R7). El recuento del cierre todavía no lleva el bloqueo: un voto de bloqueo no se puede contar, y el servidor no lo acepta (`opciones_admitidas`) |
+| `voto` | `ronda`, `sha256_texto`, `opcion` (`a_favor`, `en_contra`, `abstencion` o `bloqueo`, según R7). El bloqueo solo vale si está en `voto.opciones` de las reglas; el recuento del cierre lo lleva aparte, y el nivel 2 lo cuenta como dice `voto.bloqueo_cuenta_como` (D57) |
 | `firma_acta` | `sha256_acta` y `papel` (`levanta` o `visa`). Si quien firma tiene el cargo de su papel en el registro del órgano y no en el censo de la apertura, por ejemplo porque sustituye a quien lo tenía, también `registro_organo`: la posición del registro del órgano en la que lo tiene, `{"n", "cabeza"}`, como en la apertura (D50) |
 
 - `apertura` ata el acto a un asunto concreto: una firma de un asunto no vale en otro.
@@ -443,7 +443,7 @@ Quien tiene la exportación, y opcionalmente el acta, comprueba sin la plataform
    - cada entrada `credencial` copia un alta o una baja de este órgano, de una posición del registro del órgano posterior a la que cita la apertura y a la copia anterior, con sus firmas válidas con las credenciales activas del asunto y el cargo que da fe de las reglas de la apertura. Si quien da fe es del censo y tiene otro cargo, su firma vale, y su cargo se comprueba en el paso 9 con el original (D51): sin el registro del órgano, se avisa;
    - si el algoritmo de la firma está en cuestión, se avisa (D21).
 5. Cada voto lo emite alguien con voto y es sobre el texto fijado en su ronda. Cada delegación la hace alguien con voto. La asistencia, la retirada y la delegación apuntan a una convocatoria del registro.
-6. El recuento de cada cierre sale de los votos firmados de la ronda (el último de cada miembro), sin votos de más ni de menos. Si el asunto termina sin votación (D46), tiene un solo `fin_sin_votacion`, sin `apertura_votacion`, `voto` ni `cierre`, y su texto es el de la última `version_propuesta` anterior.
+6. El recuento de cada cierre sale de los votos firmados de la ronda (el último de cada miembro), sin votos de más ni de menos. Cuenta cada opción tal como se firmó: `bloqueo` va aparte y solo si hay alguno (D57). Si el asunto termina sin votación (D46), tiene un solo `fin_sin_votacion`, sin `apertura_votacion`, `voto` ni `cierre`, y su texto es el de la última `version_propuesta` anterior.
 7. El acta tiene el SHA-256 de su entrada `acta`, su línea «Integridad» corresponde a un sello del registro y está firmada por quien levanta y quien visa. Si el contenido de la última entrada `acta` está borrado por su plazo de conservación (D19, D39), el acta no se puede cotejar: se avisa («el acta no se puede cotejar: el contenido de su entrada está borrado») y no se comprueba (#28). Con el libro de actas del órgano sí se coteja (D52, ver abajo).
 8. Cada sello:
    - su cabeza es la de la entrada que dice;
