@@ -580,19 +580,12 @@ fn ronda_abierta(entradas: &[Value], contenido: &Value, fecha: &str) -> Result<(
     Ok(())
 }
 
-/// Las opciones de voto que acepta la instancia: las de las reglas que el
-/// cierre sabe contar. El recuento del cierre (nivel 1) lleva `a_favor`,
-/// `en_contra` y `abstencion`; el bloqueo todavía no tiene sitio en él, y un
-/// voto de bloqueo dejaría el asunto sin un cierre válido. La página que firma
-/// ofrece estas (`GET /v1/organos/{organo}`).
+/// Las opciones de voto que acepta la instancia: las de las reglas. El
+/// cierre las sabe contar todas; el bloqueo, aparte (D57, que sustituye lo
+/// que D41 decía de él). La página que firma ofrece estas
+/// (`GET /v1/organos/{organo}`).
 pub fn opciones_admitidas(reglas: &Reglas) -> Vec<OpcionDeVoto> {
-    reglas
-        .voto
-        .opciones
-        .iter()
-        .copied()
-        .filter(|o| *o != OpcionDeVoto::Bloqueo)
-        .collect()
+    reglas.voto.opciones.clone()
 }
 
 /// Un voto entra si su opción es una de [`opciones_admitidas`].
@@ -721,20 +714,26 @@ mod tests {
         votaciones_reglas::cargar(&std::fs::read_to_string(ruta).unwrap()).unwrap()
     }
 
-    /// Unas reglas con bloqueo: la instancia no lo acepta mientras el cierre
-    /// no sepa contarlo, y las demás opciones sí.
+    /// El bloqueo entra si las reglas lo tienen (D57), y no si no lo tienen.
     #[test]
-    fn el_bloqueo_no_se_admite_aunque_las_reglas_lo_tengan() {
+    fn el_bloqueo_se_admite_si_las_reglas_lo_tienen() {
+        let voto = |o: &str| serde_json::json!({ "acto": { "tipo": "voto", "opcion": o }, "firma": {} });
         let asamblea = reglas("asamblea-de-prueba.yaml");
-        assert!(asamblea.voto.opciones.contains(&OpcionDeVoto::Bloqueo));
         assert_eq!(
             opciones_admitidas(&asamblea),
-            [OpcionDeVoto::AFavor, OpcionDeVoto::EnContra, OpcionDeVoto::Abstencion]
+            [
+                OpcionDeVoto::AFavor,
+                OpcionDeVoto::EnContra,
+                OpcionDeVoto::Abstencion,
+                OpcionDeVoto::Bloqueo
+            ]
         );
-        let voto = |o: &str| serde_json::json!({ "acto": { "tipo": "voto", "opcion": o }, "firma": {} });
-        assert!(opcion_admitida(&asamblea, &voto("abstencion")).is_ok());
+        assert!(opcion_admitida(&asamblea, &voto("bloqueo")).is_ok());
+        let junta = reglas("junta-de-prueba-a.yaml");
+        assert!(!junta.voto.opciones.contains(&OpcionDeVoto::Bloqueo));
+        assert!(opcion_admitida(&junta, &voto("abstencion")).is_ok());
         assert!(matches!(
-            opcion_admitida(&asamblea, &voto("bloqueo")),
+            opcion_admitida(&junta, &voto("bloqueo")),
             Err(Rechazo::Acto(_))
         ));
     }

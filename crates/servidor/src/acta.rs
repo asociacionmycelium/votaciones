@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 use votaciones_registro::formato::hash_entrada;
-use votaciones_reglas::{Reglas, TipoDeVoto};
+use votaciones_reglas::{OpcionDeVoto, Reglas, TipoDeVoto};
 
 /// Una entrada leída de la exportación.
 struct Leida<'a> {
@@ -173,6 +173,11 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
         .unwrap_or("?");
     let recuento = cierre.get("recuento");
     let cuenta = |k: &str| recuento.and_then(|r| r.get(k)).and_then(Value::as_u64).unwrap_or(0);
+    // El bloqueo va aparte en el recuento y cuenta como dicen las reglas
+    // (D57): el resultado se da con las cifras que deciden.
+    let bloqueos = cuenta("bloqueo");
+    let como = reglas.voto.bloqueo_cuenta_como;
+    let convertida = |k: &str, o: OpcionDeVoto| cuenta(k) + if como == Some(o) { bloqueos } else { 0 };
 
     let mut t = String::new();
     let _ = writeln!(t, "Acta del asunto {asunto} · {nombre}");
@@ -264,6 +269,24 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
                     }
                 }
             }
+            "recuento" if bloqueos > 0 => {
+                let (n, cuenta_como) = if bloqueos == 1 {
+                    ("bloqueo", "que cuenta")
+                } else {
+                    ("bloqueos", "que cuentan")
+                };
+                let efecto = match como {
+                    Some(o) => format!(", {cuenta_como} como {}", nombre_opcion(&nombre_de(o))),
+                    None => String::new(),
+                };
+                let _ = writeln!(
+                    t,
+                    "Recuento: {} a favor, {} en contra, {} abstenciones y {bloqueos} {n}{efecto}.",
+                    cuenta("a_favor"),
+                    cuenta("en_contra"),
+                    cuenta("abstencion")
+                );
+            }
             "recuento" => {
                 let _ = writeln!(
                     t,
@@ -303,8 +326,8 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
                     t,
                     "Resultado: {} ({} a favor, {} en contra).",
                     nombre_resultado(resultado),
-                    cuenta("a_favor"),
-                    cuenta("en_contra")
+                    convertida("a_favor", OpcionDeVoto::AFavor),
+                    convertida("en_contra", OpcionDeVoto::EnContra)
                 );
             }
             "fecha_del_ultimo_voto" => {
@@ -338,6 +361,14 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
 fn lista_de(quienes: impl Iterator<Item = String>) -> String {
     let v: Vec<String> = quienes.collect();
     if v.is_empty() { "nadie".into() } else { v.join("; ") }
+}
+
+/// El nombre de una opción como va en el registro (`en_contra`).
+fn nombre_de(o: OpcionDeVoto) -> String {
+    serde_json::to_value(o)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
 }
 
 fn nombre_opcion(o: &str) -> &str {

@@ -542,8 +542,8 @@ pub async fn rechazar_actos<A: Almacen>(almacen: &A) {
         "{f:?}"
     );
 
-    // Una opción que las reglas no tienen, o que el cierre no sabe contar
-    // (el bloqueo): no entra, porque dejaría el asunto sin un cierre válido.
+    // Una opción que las reglas no tienen: no entra. Las reglas rápidas no
+    // tienen el bloqueo (D57).
     for opcion in ["bloqueo", "quizas"] {
         let mut cambiado = voto["contenido"].clone();
         cambiado["acto"]["opcion"] = json!(opcion);

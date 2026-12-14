@@ -195,7 +195,7 @@ async fn el_organo_da_la_instancia_y_las_reglas_de_la_apertura() {
     );
     assert_eq!(
         cuerpo["reglas"]["voto"],
-        json!({ "opciones": ["a_favor", "en_contra", "abstencion"] })
+        json!({ "opciones": ["a_favor", "en_contra", "abstencion"], "bloqueo_cuenta_como": null })
     );
     assert_eq!(
         cuerpo["reglas"]["acta"],

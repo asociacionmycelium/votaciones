@@ -2627,3 +2627,90 @@ pub async fn sustitucion_en_el_acta<A: Almacen + 'static>(almacen: A) {
         "paso 10: el registro del órgano cierra el asunto en su último sello",
     );
 }
+
+/// El voto de bloqueo (D57, R7): con unas reglas que lo tienen y lo cuentan
+/// como en contra, M2 bloquea. La instancia lo acepta, el cierre lo lleva
+/// aparte en el recuento, el resultado lo cuenta como en contra (se rechaza)
+/// y el acta lo dice. Todo verifica.
+pub async fn voto_de_bloqueo<A: Almacen + 'static>(almacen: A) {
+    let mut con_bloqueo = config();
+    let org = con_bloqueo.organos.iter_mut().find(|o| o.id == ORGANO).unwrap();
+    let sin = "  opciones: [a_favor, en_contra, abstencion]\n";
+    assert!(org.yaml.contains(sin));
+    // Con el recuento en el acta, que estas reglas no piden.
+    let voto_de_cada_miembro = "    - voto_de_cada_miembro\n";
+    assert!(org.yaml.contains(voto_de_cada_miembro));
+    org.yaml = org
+        .yaml
+        .replace(
+            sin,
+            "  opciones: [a_favor, en_contra, abstencion, bloqueo]\n  bloqueo_cuenta_como: en_contra\n",
+        )
+        .replace(voto_de_cada_miembro, "    - voto_de_cada_miembro\n    - recuento\n");
+    org.reglas = votaciones_reglas::cargar(&org.yaml).unwrap();
+    let p = Prueba::con_config(almacen, con_bloqueo);
+    let (codigo, cuerpo) = p.abrir().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    // La página que firma ofrece el bloqueo y sabe cómo cuenta.
+    let (codigo, organo) = p.al_organo_como("M2", "GET", "", None).await;
+    assert_eq!(codigo, StatusCode::OK, "{organo}");
+    assert_eq!(
+        organo["reglas"]["voto"],
+        json!({ "opciones": ["a_favor", "en_contra", "abstencion", "bloqueo"], "bloqueo_cuenta_como": "en_contra" })
+    );
+    let (codigo, del_asunto) = p
+        .al_organo_como("M2", "GET", &format!("asuntos/{ASUNTO}/reglas"), None)
+        .await;
+    assert_eq!(codigo, StatusCode::OK, "{del_asunto}");
+    assert_eq!(del_asunto["reglas"]["voto"], organo["reglas"]["voto"]);
+
+    p.a_las(5 * 60);
+    let texto = "Se acuerda comprar seis sillas para la sala de reuniones, por un máximo de 600 euros.";
+    let (codigo, cuerpo) = p.post("propuesta", &json!({ "texto": texto })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(3 * DIA);
+    p.avanzar().await;
+    for (miembro, opcion, cuando) in [
+        ("M1", "a_favor", 3 * DIA + 2 * HORA),
+        ("M2", "bloqueo", 4 * DIA),
+        ("M3", "en_contra", 4 * DIA + 5 * HORA),
+    ] {
+        p.a_las(cuando);
+        let (codigo, cuerpo) = p.votar(miembro, opcion).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{miembro}: {cuerpo}");
+    }
+    p.a_las(5 * DIA);
+    p.avanzar().await;
+    let exp = p.exportacion().await;
+    let cierre = exp["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["cabecera"]["tipo"] == "cierre")
+        .expect("el cierre");
+    assert_eq!(
+        cierre["contenido"]["recuento"],
+        json!({ "a_favor": 1, "en_contra": 1, "abstencion": 0, "bloqueo": 1 })
+    );
+    assert_eq!(cierre["contenido"]["resultado"], "rechazado");
+
+    let acta = p.firmar_acta(5 * DIA + 2 * HORA).await;
+    let texto_acta = String::from_utf8(acta.clone()).unwrap();
+    for linea in [
+        "M2, secretaria: bloqueo",
+        "Recuento: 1 a favor, 1 en contra, 0 abstenciones y 1 bloqueo, que cuenta como en contra.",
+        "(1 a favor, 2 en contra).",
+    ] {
+        assert!(texto_acta.contains(linea), "falta «{linea}»:\n{texto_acta}");
+    }
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    sin_fallos(&informe);
+    tiene(
+        &informe,
+        "cierre 6: nivel 2: el resultado «rechazado» es el que dan las reglas",
+    );
+    tiene(&informe, "acta firmada: levanta, visa");
+    p.volcar("voto_de_bloqueo", &exp, &acta).await;
+}

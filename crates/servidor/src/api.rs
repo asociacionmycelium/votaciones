@@ -636,8 +636,11 @@ fn reglas_para_la_pagina(fichero: &str, yaml: &str, reglas: &Reglas) -> Value {
         // la página que firma lo dice antes de firmar la declaración.
         "conflicto_de_intereses": { "excluye_de": reglas.conflicto_de_intereses.excluye_de },
         // Las opciones de voto que acepta la instancia (R7): la página que
-        // firma ofrece solo estas.
-        "voto": { "opciones": crate::aceptar::opciones_admitidas(reglas) },
+        // firma ofrece solo estas, y dice cómo cuenta el bloqueo (D57).
+        "voto": {
+            "opciones": crate::aceptar::opciones_admitidas(reglas),
+            "bloqueo_cuenta_como": reglas.voto.bloqueo_cuenta_como,
+        },
         // Quién levanta y quién visa el acta (R9): la página que firma
         // ofrece la firma del acta a esos cargos.
         "acta": {

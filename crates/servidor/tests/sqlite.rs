@@ -348,6 +348,12 @@ async fn permisos_de_cada_ruta() {
 }
 
 #[tokio::test]
+async fn voto_de_bloqueo() {
+    let dir = Directorio::nuevo();
+    comun::extremo::voto_de_bloqueo(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn dar_cuenta_por_escrito() {
     let dir = Directorio::nuevo();
     comun::extremo::dar_cuenta_por_escrito(dir.sqlite()).await;
