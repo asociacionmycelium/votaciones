@@ -2548,7 +2548,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "votaciones-registro"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "base64",
  "cms",
@@ -2570,7 +2570,7 @@ dependencies = [
 
 [[package]]
 name = "votaciones-reglas"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "jsonschema",
  "serde",
@@ -2580,7 +2580,7 @@ dependencies = [
 
 [[package]]
 name = "votaciones-servidor"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aws-lc-rs",
  "aws-lc-sys",
@@ -2607,14 +2607,14 @@ dependencies = [
 
 [[package]]
 name = "votaciones-verificador"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "votaciones-registro",
 ]
 
 [[package]]
 name = "votaciones-wasm"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "serde_json",
  "votaciones-registro",
