@@ -73,7 +73,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 
 ## Qué funciona hoy y qué falta
 
-*Estado a 13/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, y la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas.
+*Estado a 14/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, y la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas.
 
 **Funciona:**
 - crear passkeys y constituir el órgano desde la página;
@@ -81,6 +81,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - dar cuenta por escrito de un asunto que no se vota, como un informe: se abre desde la página, sin votación, y al acabar la deliberación la instancia da cuenta del texto y escribe el acta (D46);
 - la oposición al procedimiento escrito, que lleva el asunto a una reunión, y la reunión desde la página: quien la convoca según las reglas firma la convocatoria (y la vuelve a convocar si hace falta) y, llegada la hora, abre y cierra la votación o termina el punto si no se vota;
 - añadir, sustituir y dar de baja passkeys;
+- comprobar las firmas de los dos tipos de passkey que dan hoy los dispositivos, ES256 y EdDSA, con un aviso, porque los dos algoritmos están en cuestión. La página crea passkeys ES256, y una EdDSA hecha fuera de la página también vale (D21, D53);
 - que alguien entre o salga del órgano, o cambie de cargo, cambiar la clave con la que firma la instancia y cambiar qué cargo da fe de las passkeys, también desde la página (D42, D43, D51);
 - los justificantes, los sellos en el tiempo y la verificación sin conexión, en la página y en el programa;
 - el libro de actas de cada órgano: cada acta visada queda guardada con sus pruebas, con su propio plazo de conservación, y se lee y se descarga entero desde la página, en JSON y en HTML. Lo leen los miembros del órgano y los de los órganos que digan sus reglas, por ejemplo la asamblea (D47). Cuando el contenido de un asunto ya se ha borrado por su plazo, su acta y sus firmas se comprueban sin la instancia con la copia del libro (D52);
@@ -94,7 +95,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
 - entrar con la cuenta de la organización, además de con passkey ([#23](https://github.com/asociacionmycelium/votaciones/issues/23));
 - los avisos por correo de los cambios del órgano ([#24](https://github.com/asociacionmycelium/votaciones/issues/24));
-- la firma con certificado electrónico ([#14](https://github.com/asociacionmycelium/votaciones/issues/14)).
+- la firma con un certificado electrónico de producción (CAdES) o con una clave que no es RSA, y las passkeys poscuánticas (ML-DSA), cuando los dispositivos las den ([#14](https://github.com/asociacionmycelium/votaciones/issues/14)).
 
 ## Dónde seguir leyendo
 
