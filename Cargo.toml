@@ -37,6 +37,11 @@ const-oid = { version = "0.10.3", features = ["db"] }
 # GHSA-5x2r-hc65-25f9 y GHSA-h37v-hp6w-2pp8 no están en RustSec (cargo-deny no avisa): se
 # siguen también los avisos de GitHub. Revisados el 08/12/2026, sin avisos nuevos.
 ml-dsa = { version = "0.1.2", default-features = false }
+# Ed25519 para las passkeys EdDSA (D21, D53): Rust puro, compila a wasm32. curve25519-dalek
+# 5.1.0 como mínimo, por RUSTSEC-2026-0620 (el backend AVX-512 multiplicaba mal). Revisados
+# el 14/12/2026, sin otros avisos.
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["pkcs8"] }
+curve25519-dalek = { version = "5.1.0", default-features = false }
 # Exacta: la CLI `wasm-bindgen` que genera el pegamento tiene que ser la misma versión
 # (crates/wasm/construir.sh).
 wasm-bindgen = "=0.2.130"

@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` a `v7-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json` a `v8-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -70,6 +70,96 @@ fn el_ejemplo_verifica() {
 }
 
 #[test]
+fn v8_verifica_con_una_passkey_eddsa() {
+    // V8: M2 firma con una passkey Ed25519 la constitución, su voto y el acta (D53).
+    let informe = con_sus_recibos("v8", &leer("v8-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        "registro del órgano, entrada 0 (constitucion): firma de M2 con webauthn",
+        "entrada 6 (voto): firma de M2 con webauthn",
+        "acta firmada: levanta, visa",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m.contains(esperado)),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+    // Se acepta con aviso, como ES256 (D21).
+    assert!(
+        informe
+            .avisos
+            .iter()
+            .any(|a| a.contains("de M2 con EdDSA: algoritmo en cuestión")),
+        "{:#?}",
+        informe.avisos
+    );
+    assert!(
+        !informe.avisos.iter().any(|a| a.contains("de M2 con ES256")),
+        "{:#?}",
+        informe.avisos
+    );
+}
+
+#[test]
+fn el_algoritmo_y_la_clave_tienen_que_cuadrar() {
+    // Una credencial que dice EdDSA con una clave P-256, y al revés (D53).
+    let exp: Value = serde_json::from_slice(&leer("v8-a1.json")).unwrap();
+    let apertura = &exp["entradas"][0]["contenido"];
+    let acto = &apertura["acto"];
+    let firma = &apertura["firma"];
+    let censo = acto["censo"].as_array().unwrap();
+    let m1 = censo.iter().find(|m| m["miembro"] == "M1").unwrap();
+    let m2 = censo.iter().find(|m| m["miembro"] == "M2").unwrap();
+    let instancia = votaciones_registro::firmas::Instancia {
+        origen: acto["instancia"]["origen"].as_str().unwrap(),
+        rp_id: acto["instancia"]["rp_id"].as_str().unwrap(),
+    };
+    let mut cred = m1["credenciales"][0].clone();
+    assert!(votaciones_registro::firmas::verificar_webauthn(acto, firma, &cred, &instancia).is_ok());
+    cred["alg"] = "EdDSA".into();
+    let fallo = votaciones_registro::firmas::verificar_webauthn(acto, firma, &cred, &instancia).unwrap_err();
+    assert_eq!(fallo.0, "la clave pública del censo no es Ed25519 en SPKI");
+    let mut cred = m1["credenciales"][0].clone();
+    cred["clave_publica"] = m2["credenciales"][0]["clave_publica"].clone();
+    let fallo = votaciones_registro::firmas::verificar_webauthn(acto, firma, &cred, &instancia).unwrap_err();
+    assert_eq!(fallo.0, "la clave pública del censo no es P-256 en SPKI");
+}
+
+#[test]
+fn una_clave_ed25519_de_orden_pequeno_no_vale() {
+    // El voto de M2 en V8 con el punto neutro como clave y una firma (R neutro,
+    // S = 0) que, sin la comprobación estricta, valdría para cualquier acto
+    // (D53). El script da el mismo fallo (`clave_de_orden_pequeno_no_vale`).
+    let exp: Value = serde_json::from_slice(&leer("v8-a1.json")).unwrap();
+    let votos: Vec<&Value> = exp["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["cabecera"]["tipo"] == "voto")
+        .collect();
+    let contenido = &votos[1]["contenido"];
+    let instancia_json = &exp["entradas"][0]["contenido"]["acto"]["instancia"];
+    let instancia = votaciones_registro::firmas::Instancia {
+        origen: instancia_json["origen"].as_str().unwrap(),
+        rp_id: instancia_json["rp_id"].as_str().unwrap(),
+    };
+    let mut neutro = [0u8; 32];
+    neutro[0] = 1;
+    let mut spki = vec![0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
+    spki.extend_from_slice(&neutro);
+    let cred = serde_json::json!({
+        "metodo": "webauthn", "id": contenido["firma"]["credencial"], "alg": "EdDSA",
+        "clave_publica": votaciones_registro::formato::b64u(&spki),
+    });
+    let mut firma = contenido["firma"].clone();
+    firma["firma"] = votaciones_registro::formato::b64u(&[&neutro[..], &[0u8; 32]].concat()).into();
+    let fallo =
+        votaciones_registro::firmas::verificar_webauthn(&contenido["acto"], &firma, &cred, &instancia).unwrap_err();
+    assert_eq!(fallo.0, "firma WebAuthn no válida");
+}
+
+#[test]
 fn el_ejemplo_en_sesion_verifica() {
     // V2: M2 se opone, el asunto pasa a sesión y se adopta con M1 y M2 presentes.
     let informe = verificar(&leer("v2-a1.json"), Some(&leer("v2-a1-acta.txt")), &confianza());
@@ -133,7 +223,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 46);
+    assert_eq!(casos.len(), 49);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();

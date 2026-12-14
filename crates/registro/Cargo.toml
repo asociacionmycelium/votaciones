@@ -22,6 +22,9 @@ spki.workspace = true
 cms.workspace = true
 const-oid.workspace = true
 ml-dsa.workspace = true
+ed25519-dalek.workspace = true
+# Solo para exigir la versión mínima (D53); no se usa directamente.
+curve25519-dalek.workspace = true
 
 [lints]
 workspace = true

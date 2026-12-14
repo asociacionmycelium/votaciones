@@ -53,7 +53,11 @@ export const ACTOS_DE_MIEMBRO = /** @type {const} */ ([
 export const OPCIONES_DE_VOTO = /** @type {const} */ (["a_favor", "en_contra", "abstencion", "bloqueo"]);
 /** @typedef {(typeof OPCIONES_DE_VOTO)[number]} OpcionDeVoto */
 
-/** El algoritmo COSE de ES256: el único que acepta hoy el verificador (D21, #14). */
+/**
+ * El algoritmo COSE de ES256: el único con el que la página crea passkeys. El
+ * verificador acepta también EdDSA (Ed25519), pero ofrecerla no da nada: las
+ * dos están en cuestión (D21, D53).
+ */
 const COSE_ES256 = -7;
 
 /**

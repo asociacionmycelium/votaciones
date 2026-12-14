@@ -37,7 +37,7 @@ function informe(exportacion, acta, conConfianza = true, organo = null, recibos 
   return r;
 }
 
-test("los siete ejemplos verifican", () => {
+test("los ocho ejemplos verifican", () => {
   for (const [ejemplo, esperados] of [
     ["v1", ["entrada 7 (voto): firma de M3 con certificado", "cierre 8: nivel 2: el resultado «adoptado» es el que dan las reglas", "acta: coincide con el registro y con el sello del cierre"]],
     ["v2", ["entrada 6 (asistencia): firma de M2 con webauthn", "nivel 2: plazos de la sesión convocada en la entrada 4", "cierre 10: nivel 2: el resultado «adoptado» es el que dan las reglas"]],
@@ -46,6 +46,7 @@ test("los siete ejemplos verifican", () => {
     ["v5", ["entrada 4 (fin_sin_votacion): se da cuenta de la versión v2; el asunto termina sin votación", "sello fin_sin_votacion: compromiso de la cabeza en la entrada 4", "acta firmada: levanta, visa"]],
     ["v6", ["entrada 10 (firma_acta): nivel 2: M2 tiene el cargo que piden las reglas para su papel", "acta firmada: levanta, visa"]],
     ["v7", ["entrada 4 (credencial): alta de una credencial de M3, firmada con ella y por M1, con otro cargo que el de las reglas", "entrada 8 (voto): firma de M3 con webauthn"]],
+    ["v8", ["entrada 6 (voto): firma de M2 con webauthn", "acta firmada: levanta, visa"]],
   ]) {
     const i = informe(`${ejemplo}-a1.json`, `${ejemplo}-a1-acta.txt`);
     assert.equal(i.verifica, true, `${ejemplo}: ${i.fallos.join("; ")}`);
@@ -75,7 +76,7 @@ test("sin ancla de confianza la firma con certificado no vale", () => {
 
 test("cada manipulación se detecta con su primer fallo", () => {
   const { casos } = JSON.parse(texto("manipulaciones/indice.json"));
-  assert.equal(casos.length, 46);
+  assert.equal(casos.length, 49);
   for (const caso of casos) {
     const i = informe(
       `manipulaciones/${caso.fichero}`,
@@ -102,7 +103,7 @@ test("con el libro de actas, el acta borrada se coteja (D52)", () => {
 
 test("la huella del acto es el challenge que firmó la passkey (A7)", () => {
   let firmas = 0;
-  for (const ejemplo of ["v1-a1.json", "v2-a1.json", "v3-a1.json", "v4-a1.json", "v5-a1.json", "v6-a1.json", "v7-a1.json"]) {
+  for (const ejemplo of ["v1-a1.json", "v2-a1.json", "v3-a1.json", "v4-a1.json", "v5-a1.json", "v6-a1.json", "v7-a1.json", "v8-a1.json"]) {
     for (const { contenido } of JSON.parse(texto(ejemplo)).entradas) {
       if (contenido?.firma?.metodo !== "webauthn") continue;
       const clientData = JSON.parse(Buffer.from(contenido.firma.client_data_json, "base64url").toString("utf8"));
@@ -118,7 +119,7 @@ test("la huella del acto es el challenge que firmó la passkey (A7)", () => {
 });
 
 test("el hash de cada entrada es el anterior de la siguiente (D31)", () => {
-  for (const ejemplo of ["v1-a1.json", "v2-a1.json", "v3-a1.json", "v4-a1.json", "v5-a1.json", "v6-a1.json", "v7-a1.json"]) {
+  for (const ejemplo of ["v1-a1.json", "v2-a1.json", "v3-a1.json", "v4-a1.json", "v5-a1.json", "v6-a1.json", "v7-a1.json", "v8-a1.json"]) {
     const { entradas } = JSON.parse(texto(ejemplo));
     for (let i = 1; i < entradas.length; i++) {
       assert.equal(hashEntrada(JSON.stringify(entradas[i - 1].cabecera)), entradas[i].cabecera.anterior, ejemplo);
@@ -163,6 +164,7 @@ test("el mismo informe que el programa nativo", { skip: !process.env.VOTACIONES_
     ["v6-a1.json", "v6-a1-acta.txt", "v6-organo.json", "v6-a1-recibos.json"],
     ["v7-a1.json", "v7-a1-acta.txt", null, null],
     ["v7-a1.json", "v7-a1-acta.txt", "v7-organo.json", "v7-a1-recibos.json"],
+    ["v8-a1.json", "v8-a1-acta.txt", "v8-organo.json", "v8-a1-recibos.json"],
     ["v1-a1.json", null, null, "v1-a1-recibos.json"],
     ["v1-a1-borrado.json", null, "v1-organo.json", "v1-a1-recibos.json", "v1-libro.json"],
     ["v1-a1-borrado.json", "v1-a1-acta.txt", "v1-organo.json", null, null],

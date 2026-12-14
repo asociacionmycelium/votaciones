@@ -124,21 +124,42 @@ pub fn verificar_asercion(
         return Err(Fallo::new("faltan las banderas UP y UV"));
     }
     let alg = texto(credencial, "alg")?;
-    if alg != "ES256" {
+    if alg != "ES256" && alg != "EdDSA" {
         return Err(Fallo::new(format!(
             "algoritmo que este verificador todavía no implementa: {alg}"
         )));
     }
     let spki = binario(credencial, "clave_publica")?;
-    let clave = <p256::ecdsa::VerifyingKey as p256::pkcs8::DecodePublicKey>::from_public_key_der(&spki)
-        .map_err(|_| Fallo::new("la clave pública del censo no es P-256 en SPKI"))?;
-    let firma_der = binario(firma, "firma")?;
-    let sig =
-        p256::ecdsa::DerSignature::from_bytes(&firma_der).map_err(|_| Fallo::new("la firma WebAuthn no es DER"))?;
+    let firma_bytes = binario(firma, "firma")?;
     let mut mensaje = auth_data;
     mensaje.extend_from_slice(&sha256(&client_data_bytes));
+    if alg == "EdDSA" {
+        verificar_ed25519(&spki, &mensaje, &firma_bytes)
+    } else {
+        verificar_es256(&spki, &mensaje, &firma_bytes)
+    }
+}
+
+/// ES256: clave P-256 en SPKI y firma ECDSA con SHA-256 en DER.
+fn verificar_es256(spki: &[u8], mensaje: &[u8], firma: &[u8]) -> Result<(), Fallo> {
+    let clave = <p256::ecdsa::VerifyingKey as p256::pkcs8::DecodePublicKey>::from_public_key_der(spki)
+        .map_err(|_| Fallo::new("la clave pública del censo no es P-256 en SPKI"))?;
+    let sig = p256::ecdsa::DerSignature::from_bytes(firma).map_err(|_| Fallo::new("la firma WebAuthn no es DER"))?;
     clave
-        .verify(&mensaje, &sig)
+        .verify(mensaje, &sig)
+        .map_err(|_| Fallo::new("firma WebAuthn no válida"))
+}
+
+/// EdDSA, que en WebAuthn es siempre Ed25519 (COSE -8, D53): clave Ed25519 en
+/// SPKI y firma de 64 bytes. Con la comprobación estricta, que rechaza las
+/// firmas maleables y las claves de orden pequeño.
+fn verificar_ed25519(spki: &[u8], mensaje: &[u8], firma: &[u8]) -> Result<(), Fallo> {
+    let clave = <ed25519_dalek::VerifyingKey as ed25519_dalek::pkcs8::DecodePublicKey>::from_public_key_der(spki)
+        .map_err(|_| Fallo::new("la clave pública del censo no es Ed25519 en SPKI"))?;
+    let sig = ed25519_dalek::Signature::from_slice(firma)
+        .map_err(|_| Fallo::new("la firma WebAuthn no es Ed25519 (64 bytes)"))?;
+    clave
+        .verify_strict(mensaje, &sig)
         .map_err(|_| Fallo::new("firma WebAuthn no válida"))
 }
 
