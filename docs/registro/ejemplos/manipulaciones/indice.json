@@ -617,6 +617,39 @@
       "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 7 (voto): la firma CMS usa signing-certificate con SHA-1: hace falta signing-certificate-v2"
+    },
+    {
+      "fichero": "57-v11-bloqueo-sumado-en-contra.json",
+      "descripcion": "el cierre de V11 suma el bloqueo de M2 a los votos en contra, sin llevarlo aparte, y se rehace la cadena",
+      "original": "v11-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 8: el recuento no cuadra con los votos firmados"
+    },
+    {
+      "fichero": "58-bloqueo-con-cero.json",
+      "descripcion": "el cierre de V1 lleva un bloqueo con 0 votos, que ningún voto firmado tiene, y se rehace la cadena",
+      "original": "v1-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 8: el recuento no cuadra con los votos firmados"
+    },
+    {
+      "fichero": "59-bloqueo-sin-reglas.json",
+      "descripcion": "M3 vota bloqueo en V1, cuyas reglas no tienen el bloqueo; el recuento cuadra con los votos firmados",
+      "original": "v1-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 2,
+      "primer_fallo": "cierre 8: nivel 2: M3 vota una opción que las reglas no tienen"
     }
   ]
 }

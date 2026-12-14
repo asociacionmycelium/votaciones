@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` a `v10-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json` a `v11-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -192,6 +192,25 @@ fn v10_verifica_con_una_firma_cades() {
     for esperado in [
         "registro del órgano, entrada 0 (constitucion): firma de M3 con certificado",
         "entrada 7 (voto): firma de M3 con certificado",
+        "acta firmada: levanta, visa",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m.contains(esperado)),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+}
+
+#[test]
+fn v11_cuenta_el_voto_de_bloqueo() {
+    // V11: unas reglas con bloqueo que cuenta como en contra; M2 bloquea (D57).
+    // El recuento lo lleva aparte, y el nivel 2 lo convierte: se rechaza.
+    let informe = con_sus_recibos("v11", &leer("v11-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        r#"cierre 8: recuento {"a_favor":1,"abstencion":0,"bloqueo":1,"en_contra":1}"#,
+        "cierre 8: nivel 2: el resultado «rechazado» es el que dan las reglas",
         "acta firmada: levanta, visa",
     ] {
         assert!(
@@ -428,7 +447,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 56);
+    assert_eq!(casos.len(), 59);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();

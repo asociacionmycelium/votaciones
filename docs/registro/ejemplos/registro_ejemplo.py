@@ -29,14 +29,14 @@ de semillas de prueba publicadas aquí, para que el ejemplo se pueda
 reproducir byte a byte. NO SON SECRETOS: nunca se usan fuera de este ejemplo.
 
 Uso:
-  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v9-a1.json,
+  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v11-a1.json,
                                                 sus actas, sus registros del órgano
                                                 (vN-organo.json), sus recibos
                                                 (vN-a1-recibos.json) y confianza-de-prueba.json
   registro_ejemplo.py comprobar [EXPORTACION] [--acta FICHERO] [--organo FICHERO]
                                 [--recibos FICHERO]
                                                 verificador de nivel 1; sin argumentos,
-                                                comprueba los nueve ejemplos con su acta,
+                                                comprueba los once ejemplos con su acta,
                                                 su registro del órgano y sus recibos
   registro_ejemplo.py manipular [--salida DIR]  cambia el ejemplo de varias formas
                                                 y comprueba que cada cambio se detecta;
@@ -501,6 +501,7 @@ class Material:
         # Si M3 firma en CAdES-B, con atributos firmados (V10, D55)
         self.cades = False
         self.reglas_yaml = REGLAS.read_text(encoding="utf-8")
+        self.reglas_fichero = REGLAS.name
         # La clave de la instancia (D17, D32). cryptography la saca de la semilla y
         # verifica; dilithium-py firma de forma determinista (`firmar_recibo`).
         # La segunda es la de la rotación de V4 (D43).
@@ -560,6 +561,21 @@ class Material:
         """El mismo material, con M3 firmando en CAdES-B, con atributos firmados (V10, D55)."""
         otro = copy.copy(self)
         otro.cades = True
+        return otro
+
+    def con_bloqueo(self) -> Material:
+        """El mismo material, con unas reglas que admiten el bloqueo y lo cuentan como en contra (V11, D57).
+
+        Salen de las de siempre: el bloqueo en `voto.opciones` y `bloqueo_cuenta_como`.
+        """
+        otro = copy.copy(self)
+        sin = "  opciones: [a_favor, en_contra, abstencion]\n"
+        assert self.reglas_yaml.count(sin) == 1
+        otro.reglas_yaml = (
+            f"# Variante de {REGLAS.name} con el voto de bloqueo (D57), que saca registro_ejemplo.py.\n"
+            + self.reglas_yaml.replace(sin, "  opciones: [a_favor, en_contra, abstencion, bloqueo]\n"
+                                            "  bloqueo_cuenta_como: en_contra\n"))
+        otro.reglas_fichero = REGLAS.name.replace(".yaml", "-con-bloqueo.yaml")
         return otro
 
     def firmar_recibo(self, recibo: dict, clave: int = 0) -> dict:
@@ -798,7 +814,7 @@ class Asunto:
                 "asunto_detalle": {"tipo_de_asunto": "acuerdo",
                                    "titulo": "Contratar un servicio de alojamiento para la web de la asociación"},
                 **campos,
-                "reglas": {"fichero": REGLAS.name, "sha256": sha256_hex(self.mat.reglas_yaml.encode()),
+                "reglas": {"fichero": self.mat.reglas_fichero, "sha256": sha256_hex(self.mat.reglas_yaml.encode()),
                            "version_esquema": 1},
                 "instancia": {"origen": ORIGEN, "rp_id": RP_ID},
                 "deliberacion": {"herramienta": "loomio", "hilo": "threads/41"},
@@ -852,7 +868,7 @@ class Asunto:
             "formato": "votaciones/v1/exportacion",
             "nota": "Ejemplo con datos inventados. Claves y valores secretos derivados de semillas publicadas: no son secretos.",
             "organo": "junta_de_prueba", "asunto": "A-1",
-            "reglas": {"fichero": REGLAS.name, "yaml": self.mat.reglas_yaml},
+            "reglas": {"fichero": self.mat.reglas_fichero, "yaml": self.mat.reglas_yaml},
             "entradas": self.entradas,
             "sellos": self.sellos,
         }
@@ -879,13 +895,24 @@ def constituido(mat: Material, prefijo: str = "") -> Organo:
     return o
 
 
+V1_VOTOS = (("M1", "a_favor"), ("M2", "a_favor"), ("M3", "en_contra"))
+V1_CIERRE = {"recuento": {"a_favor": 2, "en_contra": 1, "abstencion": 0},
+             "quorum": {"base": 3, "asistentes": 3, "cumple": True},
+             "mayoria": {"cumple": True},
+             "resultado": "adoptado"}
+
+
 def variante_v1(mat: Material, censo: list[dict] | None = None,
                 registro_organo: dict | None = None, tipo_de_asunto: str = "acuerdo",
-                firmas_acta: tuple | None = None, prefijo: str = "") -> tuple[dict, str, dict, dict]:
+                firmas_acta: tuple | None = None, prefijo: str = "",
+                votos_de: tuple = V1_VOTOS, cierre: dict | None = None,
+                plantilla: str | None = None) -> tuple[dict, str, dict, dict]:
     """V1: sin oposición, por escrito; el acuerdo se adopta.
 
     `censo`, `registro_organo` y `tipo_de_asunto` cambian lo que cita la apertura, y `firmas_acta` quién firma el
     acta y con qué papel, para las manipulaciones. `prefijo` separa los nonces de otra variante que sigue a V1 (V8).
+    `votos_de` (miembro y opción, en el orden de V1), `cierre` (sin la ronda ni los votos) y `plantilla` (la del
+    acta) cambian la votación (V11).
     """
     o = constituido(mat, prefijo)
     a = Asunto(mat, prefijo)
@@ -915,17 +942,13 @@ def variante_v1(mat: Material, censo: list[dict] | None = None,
     # 5-7. Votos firmados
     votos = [a.acto("voto", cuando, {"ronda": 1, "sha256_texto": sha256_hex(TEXTO_V2.encode()),
                                      "miembro": m, "opcion": opcion})
-             for m, opcion, cuando in (("M1", "a_favor", fecha(3, horas=2)),
-                                       ("M2", "a_favor", fecha(4, horas=1)),
-                                       ("M3", "en_contra", fecha(4, horas=5)))]
+             for (m, opcion), cuando in zip(votos_de, (fecha(3, horas=2), fecha(4, horas=1), fecha(4, horas=5)),
+                                           strict=True)]
 
     # 8-11. Cierre (el resultado se recalcula en el nivel 2), acta y sus firmas
     acta = a.cerrar_con_acta({
-        "ronda": 1, "votos": votos,
-        "recuento": {"a_favor": 2, "en_contra": 1, "abstencion": 0},
-        "quorum": {"base": 3, "asistentes": 3, "cumple": True},
-        "mayoria": {"cumple": True},
-        "resultado": "adoptado"}, fecha(5), ACTA_PLANTILLA, ultimo_voto=fecha(4, horas=5),
+        "ronda": 1, "votos": votos, **(V1_CIERRE if cierre is None else cierre)},
+        fecha(5), ACTA_PLANTILLA if plantilla is None else plantilla, ultimo_voto=fecha(4, horas=5),
         **({} if firmas_acta is None else {"firmas_acta": firmas_acta}))
     o.asunto_cerrado("A-1", a.sellos[-1]["cabeza"], desplazar(a.sellos[-1]["fecha"], minutos=1))
     return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
@@ -1296,6 +1319,21 @@ def variante_v10(mat: Material) -> tuple[dict, str, dict, dict]:
     return variante_v1(mat.con_cades(), prefijo="v10/")
 
 
+def variante_v11(mat: Material) -> tuple[dict, str, dict, dict]:
+    """V11: como V1, con unas reglas que admiten el bloqueo y lo cuentan como en contra (D57).
+
+    M1 vota a favor, M2 bloquea y M3 vota en contra. El recuento lleva el bloqueo aparte; contado como
+    en contra, la propuesta se rechaza (como abstención, habría empate).
+    """
+    return variante_v1(mat.con_bloqueo(), prefijo="v11/",
+                       votos_de=(("M1", "a_favor"), ("M2", "bloqueo"), ("M3", "en_contra")),
+                       cierre={"recuento": {"a_favor": 1, "en_contra": 1, "abstencion": 0, "bloqueo": 1},
+                               "quorum": {"base": 3, "asistentes": 3, "cumple": True},
+                               "mayoria": {"cumple": False},
+                               "resultado": "rechazado"},
+                       plantilla=ACTA_PLANTILLA_V11)
+
+
 VARIANTES = {
     "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json", "v1-a1-recibos.json"),
     "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", "v2-a1-recibos.json"),
@@ -1307,6 +1345,7 @@ VARIANTES = {
     "v8": (variante_v8, "v8-a1.json", "v8-a1-acta.txt", "v8-organo.json", "v8-a1-recibos.json"),
     "v9": (variante_v9, "v9-a1.json", "v9-a1-acta.txt", "v9-organo.json", "v9-a1-recibos.json"),
     "v10": (variante_v10, "v10-a1.json", "v10-a1-acta.txt", "v10-organo.json", "v10-a1-recibos.json"),
+    "v11": (variante_v11, "v11-a1.json", "v11-a1-acta.txt", "v11-organo.json", "v11-a1-recibos.json"),
 }
 
 
@@ -1352,6 +1391,27 @@ Votos (nominal):
 Exclusiones por conflicto de intereses: ninguna.
 Quórum: 3 de 3 miembros con derecho a voto.
 Resultado: acuerdo adoptado por mayoría (2 a favor, 1 en contra).
+Fecha del último voto: {ultimo_voto}.
+Levanta el acta: la Secretaría (M2). Visto bueno: la Presidencia (M1).
+Integridad: registro {cabeza} · sello {compromiso}
+"""
+
+ACTA_PLANTILLA_V11 = """\
+Acta del acuerdo A-1 · Junta de prueba · Asociación de Ejemplo
+(Ejemplo con datos inventados.)
+
+Sistema seguido: procedimiento escrito y sin sesión. Ningún miembro se opuso
+  al procedimiento dentro del plazo (días 0 a 3).
+Asunto: contratar un servicio de alojamiento para la web de la asociación.
+Propuesta votada: versión v2 (entrada 3 del registro).
+Votos (nominal):
+  M1, Presidencia: a favor
+  M2, Secretaría: bloqueo
+  M3, Tesorería: en contra
+Recuento: 1 a favor, 1 en contra, 0 abstenciones y 1 bloqueo, que cuenta como en contra.
+Exclusiones por conflicto de intereses: ninguna.
+Quórum: 3 de 3 miembros con derecho a voto.
+Resultado: propuesta rechazada (1 a favor, 2 en contra).
 Fecha del último voto: {ultimo_voto}.
 Levanta el acta: la Secretaría (M2). Visto bueno: la Presidencia (M1).
 Integridad: registro {cabeza} · sello {compromiso}
@@ -2287,9 +2347,18 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
                     if v["ronda"] == cierre["ronda"] and cabezas.index(hv) < i and hv not in cierre["votos"]]
         if omitidos:
             falla(f"cierre {i}: deja fuera votos válidos de la ronda")
+        # El bloqueo va aparte, y solo si hay alguno (D57).
         recuento = {"a_favor": 0, "en_contra": 0, "abstencion": 0}
+        desconocidas = False
         for v in ultimo.values():
-            recuento[v["opcion"]] += 1
+            if v["opcion"] == "bloqueo":
+                recuento["bloqueo"] = recuento.get("bloqueo", 0) + 1
+            elif v["opcion"] in recuento:
+                recuento[v["opcion"]] += 1
+            else:
+                desconocidas = True
+        if desconocidas:
+            falla(f"cierre {i}: opción de voto que el nivel 1 no sabe contar")
         if recuento != cierre["recuento"]:
             falla(f"cierre {i}: el recuento no cuadra con los votos firmados")
         else:
@@ -3339,6 +3408,39 @@ def manipular(salida: Path | None = None) -> int:
           "de signing-certificate-v2", "v10")
     def _(exp):
         v10_voto_de_m3(exp, con_sha1=True)
+
+    # El voto de bloqueo (D57): el recuento lo lleva aparte, y solo si hay alguno.
+    # El asunto se corta en el cierre, para que el primer fallo sea el recuento y no
+    # las firmas del acta, que vieron otra cabeza.
+    def con_recuento(exp, recuento):
+        i = idx(exp, "cierre")
+        exp["entradas"][i]["contenido"]["recuento"] = recuento
+        recomprometer(exp, i)
+        truncar(exp, i)
+        return {"sin_acta": True}
+
+    @caso("v11-bloqueo-sumado-en-contra", "el cierre de V11 suma el bloqueo de M2 a los votos en contra, sin "
+          "llevarlo aparte, y se rehace la cadena", "v11")
+    def _(exp):
+        return con_recuento(exp, {"a_favor": 1, "en_contra": 2, "abstencion": 0})
+
+    @caso("bloqueo-con-cero", "el cierre de V1 lleva un bloqueo con 0 votos, que ningún voto firmado tiene, y se "
+          "rehace la cadena")
+    def _(exp):
+        return con_recuento(exp, {"a_favor": 2, "en_contra": 1, "abstencion": 0, "bloqueo": 0})
+
+    @caso("bloqueo-sin-reglas", "M3 vota bloqueo en V1, cuyas reglas no tienen el bloqueo; el recuento cuadra con "
+          "los votos firmados")
+    def _(exp):
+        nuevo, _, _, _ = variante_v1(mat(), votos_de=(("M1", "a_favor"), ("M2", "a_favor"), ("M3", "bloqueo")),
+                                     cierre={**V1_CIERRE,
+                                             "recuento": {"a_favor": 2, "en_contra": 0, "abstencion": 0,
+                                                          "bloqueo": 1}})
+        exp.clear()
+        exp.update(nuevo)
+        n = idx(exp, "cierre")
+        return {"sin_acta": True, "nivel": 2,
+                "primer_fallo": f"cierre {n}: nivel 2: M3 vota una opción que las reglas no tienen"}
 
     errores = 0
     print("Comprobación de los originales:")

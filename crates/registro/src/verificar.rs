@@ -143,7 +143,8 @@ struct Propuesta {
 
 /// Lo que cuenta un cierre a partir del último voto válido de cada miembro.
 struct Contados {
-    /// `a_favor`, `en_contra` y `abstencion`, como va en el cierre.
+    /// `a_favor`, `en_contra` y `abstencion`, como va en el cierre, y
+    /// `bloqueo` solo si algún voto lo es (D57).
     recuento: Value,
     /// Si algún voto tiene una opción que el nivel 1 no sabe contar.
     desconocidas: bool,
@@ -157,9 +158,14 @@ fn contar(ultimo: &BTreeMap<&str, (usize, &Value)>, fecha_de: &impl Fn(usize) ->
     let mut recuento: BTreeMap<&str, u64> = [("a_favor", 0), ("en_contra", 0), ("abstencion", 0)].into();
     let mut desconocidas = false;
     for (_, v) in ultimo.values() {
-        match recuento.get_mut(texto(v, "opcion")?) {
-            Some(n) => *n += 1,
-            None => desconocidas = true,
+        match texto(v, "opcion")? {
+            // El bloqueo va aparte, y solo si hay alguno (D57): los cierres
+            // sin bloqueos no cambian.
+            "bloqueo" => *recuento.entry("bloqueo").or_insert(0) += 1,
+            opcion => match recuento.get_mut(opcion) {
+                Some(n) => *n += 1,
+                None => desconocidas = true,
+            },
         }
     }
     let votos = ultimo
