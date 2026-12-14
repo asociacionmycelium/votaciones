@@ -22,6 +22,10 @@ Si trabajas en un clon local con los repositorios hermanos, son `../documentos` 
 |---|---|---|
 | #1 (primer acuerdo de extremo a extremo) | La prueba de P-014: un acuerdo ficticio con los tres cargos de su Junta, antes de llevar P-014 a la Junta | Avisa a la persona, para que la organización pase su seguimiento de la prueba de P-014 de «Esperando a otro» a «Por hacer» |
 
+**Los hitos del proyecto.** La organización sigue este proyecto en su herramienta de gestión (Odoo), en el proyecto «votaciones», con un hito por épica. El nombre de cada hito acaba en su épica, `(votaciones#N)`, para poder comprobar que un hito alcanzado tiene la épica cerrada, y al revés. Su página pública de proyectos sale de ahí. Es un paso de la persona, no del producto:
+- **al cerrar una épica**, dile a la persona que mire si el proyecto tiene un hito con `(votaciones#N)`. Si lo tiene, la persona lo marca como alcanzado;
+- **al abrir una épica** que se entienda desde fuera, propón a la persona un hito para ella, con el objetivo de la épica y `(votaciones#N)` al final.
+
 ## Cómo usarlo
 1. Lee los artículos en la fuente; cita el artículo y la fuente si lo usas en una issue o en una conversación.
 2. Si una regla de Mycelium no cabe en la configuración prevista (`docs/requisitos.md`), no la programes como caso especial: propón una opción genérica nueva (un requisito R nuevo o una opción de uno existente) y anótala en `docs/decisiones.md`.
