@@ -78,6 +78,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 **Funciona:**
 - crear passkeys y constituir el órgano desde la página;
 - decidir por escrito de principio a fin: abrir el asunto, la propuesta, votar, el cierre, el recuento con las reglas y el acta firmada por los cargos que piden las reglas: la instancia no acepta la firma de otro cargo, y la verificación la da como fallo. Si quien tiene el cargo no puede firmar, su sustituto firma el acta de los asuntos abiertos cuando quien da fe registra la sustitución en el órgano (D50);
+- votar con bloqueo, si las reglas lo tienen: queda como bloqueo en el recuento y en el acta, y para el resultado cuenta como dicen las reglas, en contra o abstención (D57);
 - dar cuenta por escrito de un asunto que no se vota, como un informe: se abre desde la página, sin votación, y al acabar la deliberación la instancia da cuenta del texto y escribe el acta (D46);
 - la oposición al procedimiento escrito, que lleva el asunto a una reunión, y la reunión desde la página: quien la convoca según las reglas firma la convocatoria (y la vuelve a convocar si hace falta) y, llegada la hora, abre y cierra la votación o termina el punto si no se vota;
 - añadir, sustituir y dar de baja passkeys;

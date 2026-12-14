@@ -16,6 +16,8 @@ Cuando entras en la página que firma, «Lo que te toca» te dice qué hacer en 
 
 **Si el asunto no se vota** (por ejemplo, un informe del que se da cuenta), «Lo que te toca» lo dice. Lees el texto y, mientras dure la deliberación, te puedes oponer igual que en un asunto que se vota. No hay votación.
 
+**El bloqueo**, si las reglas de tu órgano lo tienen, es una opción más del voto. Sirve para dejar constancia de que te opones con firmeza, y en el recuento cuenta como lo dicen las reglas: la página lo pone junto a la opción, por ejemplo «Bloqueo (cuenta como en contra)». El acta dice que bloqueaste y cuenta tu voto así.
+
 **El conflicto de intereses** está en «Otros actos», «Declarar un conflicto de intereses». Decláralo antes de que se cierre la votación. Las reglas de tu órgano dicen qué pasa después: por ejemplo, que no votas en ese asunto o que no cuentas para el quórum.
 
 ## Antes de firmar, comprueba

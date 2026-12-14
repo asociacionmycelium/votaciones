@@ -26,7 +26,7 @@ La página que firma está en la instancia, en una dirección como `https://<ins
 
 ## Votar u oponerse
 
-- **Votar:** en «Qué quieres firmar», elige «Votar». Lee el texto de la propuesta, elige tu voto y sigue los pasos de arriba. Solo se puede votar mientras la votación está abierta.
+- **Votar:** en «Qué quieres firmar», elige «Votar». Lee el texto de la propuesta, elige tu voto y sigue los pasos de arriba. Solo se puede votar mientras la votación está abierta. Las opciones son las que tienen las reglas de tu órgano; si tienen el bloqueo, la página dice al lado cómo cuenta.
 - **Oponerte al procedimiento escrito**, si las reglas de tu órgano lo permiten: elige «Oponerme al procedimiento escrito». Si se oponen bastantes miembros, el asunto pasa a una reunión.
 - **En una reunión**, si la hay: a la hora convocada, la página te ofrece firmar tu asistencia y, si te vas antes, tu salida.
 - **Si el asunto no se vota** (por ejemplo, un informe del que se da cuenta), la página lo dice en «Lo que te toca». Lee el texto. Mientras dure la deliberación, puedes oponerte igual que en un asunto que se vota. Cuando acaba la deliberación, la instancia da cuenta de la última versión del texto y escribe el acta.
