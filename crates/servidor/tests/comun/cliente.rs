@@ -294,6 +294,11 @@ impl Cliente {
         tipos(&self.exportacion().await)
     }
 
+    /// La passkey del miembro en la composición, antes de constituir el órgano.
+    pub fn con_passkey_en_la_composicion(&mut self, miembro: &str, passkey: Arc<Passkey>) {
+        self.miembros.iter_mut().find(|(m, _, _)| *m == miembro).unwrap().2 = passkey;
+    }
+
     /// La passkey con la que firma y entra ahora un miembro.
     pub fn passkey(&self, miembro: &str) -> Arc<Passkey> {
         if let Some(p) = self.actuales.lock().unwrap().get(miembro) {

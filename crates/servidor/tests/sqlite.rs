@@ -294,6 +294,12 @@ async fn cambios_de_composicion() {
 }
 
 #[tokio::test]
+async fn passkey_eddsa() {
+    let dir = Directorio::nuevo();
+    comun::extremo::passkey_eddsa(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn sustitucion_en_el_acta() {
     let dir = Directorio::nuevo();
     comun::extremo::sustitucion_en_el_acta(dir.sqlite()).await;

@@ -53,6 +53,14 @@ impl<A: Almacen + 'static> Prueba<A> {
     pub fn con_config(almacen: A, config: Config) -> Prueba<A> {
         Prueba::con_sellador(almacen, config, SinPrueba)
     }
+
+    /// Como [`Prueba::nueva`], con otra passkey del miembro en la composición
+    /// con la que se constituye el órgano.
+    pub fn con_passkey(almacen: A, miembro: &str, passkey: Arc<Passkey>) -> Prueba<A> {
+        let mut p = Prueba::nueva(almacen);
+        p.cliente.con_passkey_en_la_composicion(miembro, passkey);
+        p
+    }
 }
 
 impl<A: Almacen + Clone + 'static> Prueba<A> {
@@ -759,6 +767,33 @@ pub async fn procedimiento_escrito<A: Almacen + 'static, S: Sellador + 'static>(
     // La tarea de avance encuentra el asunto.
     assert_eq!(p.estado.almacen.asuntos(ORGANO).await.unwrap(), [ASUNTO]);
     (exp, acta)
+}
+
+/// Una passkey EdDSA (Ed25519, D53): M2 constituye el órgano, vota y levanta
+/// el acta con ella. La instancia la acepta, porque su configuración lleva
+/// EdDSA, y el verificador da el asunto por bueno con su aviso (D21).
+pub async fn passkey_eddsa<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::con_passkey(almacen, "M2", Arc::new(Passkey::ed25519()));
+    assert!(p.config.algoritmos.iter().any(|a| a == "EdDSA"));
+    let (exp, acta) = procedimiento_escrito(&p).await;
+    let censo = exp["entradas"][0]["contenido"]["acto"]["censo"].as_array().unwrap();
+    let m2 = censo.iter().find(|m| m["miembro"] == "M2").unwrap();
+    assert_eq!(m2["credenciales"][0]["alg"], "EdDSA");
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    sin_fallos(&informe);
+    tiene(
+        &informe,
+        "registro del órgano, entrada 0 (constitucion): firma de M2 con webauthn",
+    );
+    tiene(&informe, "entrada 4 (voto): firma de M2 con webauthn");
+    assert!(
+        informe
+            .avisos
+            .iter()
+            .any(|a| a.contains("de M2 con EdDSA: algoritmo en cuestión")),
+        "{:#?}",
+        informe.avisos
+    );
 }
 
 /// El libro de actas (R15, R16, D47). El acta visada entra en el libro de su
