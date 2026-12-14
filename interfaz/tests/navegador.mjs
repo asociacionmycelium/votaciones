@@ -823,7 +823,10 @@ async function principal() {
     const html = Buffer.from(await r.arrayBuffer());
     assert.equal(r.headers.get("content-encoding"), null);
     assert.equal(sha256(html).toString("hex"), sumas["firmar.html"], "la página servida no es la de SHA256SUMS");
-    assert.equal(r.headers.get("repr-digest"), `sha-256=:${sha256(html).toString("base64")}:`);
+    // Repr-Digest solo va sin comprimir. Un proxy que pide la página comprimida
+    // al origen y la descomprime la entrega sin él (D56): en remoto puede faltar.
+    const repr = r.headers.get("repr-digest");
+    if (!remoto || repr !== null) assert.equal(repr, `sha-256=:${sha256(html).toString("base64")}:`);
     // fetch decodifica solo: aquí se comprueba lo decodificado. Comprimida no
     // lleva Repr-Digest: un proxy que la descomprime lo dejaría pasar.
     const rc = await fetch(pagina, { headers: { "accept-encoding": "br, gzip" } });
