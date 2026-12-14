@@ -145,6 +145,23 @@ function puertoLibre() {
 }
 
 /** Pregunta hasta que `comprobar` da algo que no es falso, o se acaba el tiempo. */
+/**
+ * Un fichero descargado, cuando Chrome ha terminado de escribirlo: existe
+ * antes de tener su contenido. Si es JSON, cuando se lee entero; si no,
+ * `false`.
+ * @param {string} ruta
+ */
+function descargaCompleta(ruta) {
+  try {
+    const b = readFileSync(ruta);
+    if (b.length === 0) return false;
+    if (ruta.endsWith(".json")) JSON.parse(b.toString("utf8"));
+    return b;
+  } catch {
+    return false;
+  }
+}
+
 async function esperar(descripcion, limite, comprobar, cada = 500) {
   const fin = Date.now() + limite;
   let ultimo;
@@ -791,13 +808,7 @@ async function principal() {
     ]) {
       const fichero = `${ORGANO}-${id}-${final_}`;
       await pestana.clic(boton);
-      const bytes = await esperar(`la descarga de ${fichero}`, ESPERA_PAGINA, () => {
-        try {
-          return readFileSync(join(dir, fichero));
-        } catch {
-          return false;
-        }
-      });
+      const bytes = await esperar(`la descarga de ${fichero}`, ESPERA_PAGINA, () => descargaCompleta(join(dir, fichero)));
       if (original) assert.ok(bytes.equals(Buffer.from(await (await lector.leer(original)).arrayBuffer())), `${fichero}: no son los bytes de la instancia`);
       writeFileSync(join(dirFicheros, `${prefijo}-${final_}`), bytes);
     }
@@ -1556,13 +1567,9 @@ async function principal() {
       ["#boton-descargar-recibos", `${ORGANO}-${ASUNTO}-recibos.json`, "recibos", null],
     ]) {
       await pestana.clic(boton);
-      descargado[clave] = await esperar(`la descarga de ${fichero}`, ESPERA_PAGINA, () => {
-        try {
-          return readFileSync(join(descargas, fichero));
-        } catch {
-          return false;
-        }
-      });
+      descargado[clave] = await esperar(`la descarga de ${fichero}`, ESPERA_PAGINA, () =>
+        descargaCompleta(join(descargas, fichero)),
+      );
       if (original) {
         const bytes = Buffer.from(await (await asunto.leer(original)).arrayBuffer());
         assert.ok(descargado[clave].equals(bytes), `${fichero}: no son los bytes de la instancia`);
@@ -1592,13 +1599,9 @@ async function principal() {
     await pestana.clic(`#libro-lista button[data-organo=${JSON.stringify(ORGANO)}]`);
     const libro = JSON.parse(
       (
-        await esperar("la descarga del libro de actas", ESPERA_PAGINA, () => {
-          try {
-            return readFileSync(join(descargas, `${ORGANO}-libro-de-actas.json`));
-          } catch {
-            return false;
-          }
-        })
+        await esperar("la descarga del libro de actas", ESPERA_PAGINA, () =>
+          descargaCompleta(join(descargas, `${ORGANO}-libro-de-actas.json`)),
+        )
       ).toString("utf8"),
     );
     assert.equal(libro.formato, "votaciones/v1/libro");
