@@ -40,7 +40,7 @@ test("los dos ejemplos verifican con su acta y la confianza de prueba", () => {
 
 test("cada manipulación da el primer fallo del índice", () => {
   const { casos } = JSON.parse(readFileSync(join(ejemplos, "manipulaciones/indice.json"), "utf8"));
-  assert.equal(casos.length, 49);
+  assert.equal(casos.length, 52);
   for (const caso of casos) {
     // Los del registro del órgano y los de los recibos se verifican con los
     // suyos: la página todavía no los pide, así que se llama al núcleo directamente.
@@ -245,7 +245,7 @@ test("con el libro de actas, el acta borrada se coteja y el resumen lo dice (D52
 
 test("los avisos de los ejemplos y de las manipulaciones son todos de un tipo conocido", () => {
   const { casos } = JSON.parse(readFileSync(join(ejemplos, "manipulaciones/indice.json"), "utf8"));
-  const ficheros = ["v1-a1.json", "v2-a1.json", "v3-a1.json", "v4-a1.json", "v5-a1.json", "v6-a1.json", "v7-a1.json", "v8-a1.json", ...casos.map((c) => `manipulaciones/${c.fichero}`)];
+  const ficheros = ["v1-a1.json", "v2-a1.json", "v3-a1.json", "v4-a1.json", "v5-a1.json", "v6-a1.json", "v7-a1.json", "v8-a1.json", "v9-a1.json", ...casos.map((c) => `manipulaciones/${c.fichero}`)];
   for (const f of ficheros) {
     const r = informeDe(verificar, leer(f), null, confianza);
     for (const g of gruposDeAvisos(r.avisos)) assert.ok(!g.clave.startsWith("otro:"), `${f}: ${g.avisos[0]}`);

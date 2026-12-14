@@ -26,6 +26,9 @@ jsonschema = { version = "0.64.1", default-features = false }
 sha2 = "0.11.3"
 base64 = "0.23.1"
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8"] }
+# P-384 para los certificados ECDSA (D54): la misma familia que p256. Revisados RustSec y
+# GitHub el 14/12/2026, sin avisos de p384, ecdsa ni primeorder.
+p384 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8"] }
 rsa = { version = "0.10.0", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
 x509-cert = { version = "0.3.1", default-features = false }
 der = { version = "0.8.3", features = ["alloc", "oid"] }

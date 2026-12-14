@@ -2,10 +2,15 @@
 //! «Actos firmados»): passkey (WebAuthn) y certificado (CMS).
 
 use const_oid::ObjectIdentifier;
-use const_oid::db::rfc5912::{ID_SHA_256, RSA_ENCRYPTION, SHA_256_WITH_RSA_ENCRYPTION};
+use const_oid::db::rfc5912::{
+    ECDSA_WITH_SHA_256, ECDSA_WITH_SHA_384, ID_EC_PUBLIC_KEY, ID_SHA_256, ID_SHA_384, RSA_ENCRYPTION, SECP_256_R_1,
+    SECP_384_R_1, SHA_256_WITH_RSA_ENCRYPTION, SHA_384_WITH_RSA_ENCRYPTION,
+};
 use der::{Decode, Encode};
 use p256::ecdsa::signature::Verifier;
+use p256::ecdsa::signature::hazmat::PrehashVerifier;
 use serde_json::Value;
+use sha2::Digest;
 use x509_cert::Certificate;
 use x509_cert::ext::pkix::{BasicConstraints, KeyUsage};
 
@@ -163,23 +168,93 @@ fn verificar_ed25519(spki: &[u8], mensaje: &[u8], firma: &[u8]) -> Result<(), Fa
         .map_err(|_| Fallo::new("firma WebAuthn no válida"))
 }
 
-/// Comprueba una firma RSA PKCS#1 v1.5 con SHA-256.
-fn verificar_rsa(spki: &spki::SubjectPublicKeyInfoOwned, mensaje: &[u8], firma: &[u8]) -> Result<(), Fallo> {
-    use rsa::signature::Verifier as _;
-    if spki.algorithm.oid != RSA_ENCRYPTION {
-        return Err(Fallo::new(
-            "clave que no es RSA: este verificador todavía no la implementa",
-        ));
+/// Una clave de certificado que este verificador implementa (D54).
+const CLAVE_NO_IMPLEMENTADA: &str =
+    "clave del certificado que este verificador no implementa (RSA, ECDSA con P-256 o P-384)";
+
+/// El algoritmo de la clave pública de un certificado, en SPKI (D54): `RSA`,
+/// `ES256` (ECDSA con P-256, en cuestión: D21) o `ECDSA-P384`. Son los
+/// nombres de `algoritmos` en la configuración de la instancia. Cualquier
+/// otra clave es un fallo.
+pub fn algoritmo_de_clave(spki_der: &[u8]) -> Result<&'static str, Fallo> {
+    let spki =
+        spki::SubjectPublicKeyInfoRef::try_from(spki_der).map_err(|_| Fallo::new("clave pública mal codificada"))?;
+    if spki.algorithm.oid == RSA_ENCRYPTION {
+        return Ok("RSA");
     }
-    let der = spki.to_der().map_err(|_| Fallo::new("clave pública mal codificada"))?;
-    let spki_ref = spki::SubjectPublicKeyInfoRef::try_from(der.as_slice())
-        .map_err(|_| Fallo::new("clave pública mal codificada"))?;
-    let clave = rsa::PublicKey::try_from(spki_ref).map_err(|_| Fallo::new("clave RSA no válida"))?;
-    let verificador = rsa::pkcs1v15::VerifyingKey::<rsa::sha2::Sha256>::new(clave);
-    let firma = rsa::pkcs1v15::Signature::try_from(firma).map_err(|_| Fallo::new("firma RSA mal formada"))?;
-    verificador
-        .verify(mensaje, &firma)
-        .map_err(|_| Fallo::new("firma RSA no válida"))
+    if spki.algorithm.oid == ID_EC_PUBLIC_KEY {
+        match spki.algorithm.parameters_oid() {
+            Ok(curva) if curva == SECP_256_R_1 => return Ok("ES256"),
+            Ok(curva) if curva == SECP_384_R_1 => return Ok("ECDSA-P384"),
+            _ => {}
+        }
+    }
+    Err(Fallo::new(CLAVE_NO_IMPLEMENTADA))
+}
+
+/// El resumen de una firma con certificado (D54).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resumen {
+    Sha256,
+    Sha384,
+}
+
+impl Resumen {
+    fn de(&self, mensaje: &[u8]) -> Vec<u8> {
+        match self {
+            Resumen::Sha256 => sha2::Sha256::digest(mensaje).to_vec(),
+            Resumen::Sha384 => sha2::Sha384::digest(mensaje).to_vec(),
+        }
+    }
+}
+
+/// Comprueba una firma con la clave de un certificado: RSA PKCS#1 v1.5, o
+/// ECDSA con P-256 o P-384 en DER, con el resumen dado (D54).
+fn verificar_con_clave(spki_der: &[u8], resumen: Resumen, mensaje: &[u8], firma: &[u8]) -> Result<(), Fallo> {
+    let no_valida = || Fallo::new("firma no válida");
+    match algoritmo_de_clave(spki_der)? {
+        "RSA" => {
+            use rsa::signature::Verifier as _;
+            let spki = spki::SubjectPublicKeyInfoRef::try_from(spki_der)
+                .map_err(|_| Fallo::new("clave pública mal codificada"))?;
+            let clave = rsa::PublicKey::try_from(spki).map_err(|_| Fallo::new("clave RSA no válida"))?;
+            let firma = rsa::pkcs1v15::Signature::try_from(firma).map_err(|_| Fallo::new("firma RSA mal formada"))?;
+            match resumen {
+                Resumen::Sha256 => rsa::pkcs1v15::VerifyingKey::<rsa::sha2::Sha256>::new(clave).verify(mensaje, &firma),
+                Resumen::Sha384 => rsa::pkcs1v15::VerifyingKey::<rsa::sha2::Sha384>::new(clave).verify(mensaje, &firma),
+            }
+            .map_err(|_| no_valida())
+        }
+        "ES256" => {
+            let clave = <p256::ecdsa::VerifyingKey as p256::pkcs8::DecodePublicKey>::from_public_key_der(spki_der)
+                .map_err(|_| Fallo::new("clave P-256 no válida"))?;
+            let firma = p256::ecdsa::Signature::from_der(firma).map_err(|_| Fallo::new("firma ECDSA mal formada"))?;
+            clave
+                .verify_prehash(&resumen.de(mensaje), &firma)
+                .map_err(|_| no_valida())
+        }
+        _ => {
+            let clave = <p384::ecdsa::VerifyingKey as p384::pkcs8::DecodePublicKey>::from_public_key_der(spki_der)
+                .map_err(|_| Fallo::new("clave P-384 no válida"))?;
+            let firma = p384::ecdsa::Signature::from_der(firma).map_err(|_| Fallo::new("firma ECDSA mal formada"))?;
+            clave
+                .verify_prehash(&resumen.de(mensaje), &firma)
+                .map_err(|_| no_valida())
+        }
+    }
+}
+
+/// El algoritmo de firma de CMS o de X.509 cuadra con la clave y el resumen
+/// (D54): con RSA, `rsaEncryption` o `sha256/384WithRSAEncryption`; con
+/// ECDSA, `ecdsa-with-SHA256/384`. La firma de un certificado no admite
+/// `rsaEncryption` solo (`con_rsa_solo`).
+fn algoritmo_cuadra(firma: ObjectIdentifier, clave: &str, resumen: Resumen, con_rsa_solo: bool) -> bool {
+    match (clave, resumen) {
+        ("RSA", Resumen::Sha256) => firma == SHA_256_WITH_RSA_ENCRYPTION || (con_rsa_solo && firma == RSA_ENCRYPTION),
+        ("RSA", Resumen::Sha384) => firma == SHA_384_WITH_RSA_ENCRYPTION || (con_rsa_solo && firma == RSA_ENCRYPTION),
+        (_, Resumen::Sha256) => firma == ECDSA_WITH_SHA_256,
+        (_, Resumen::Sha384) => firma == ECDSA_WITH_SHA_384,
+    }
 }
 
 fn vigente(cert: &Certificate, cuando: i64) -> bool {
@@ -201,10 +276,25 @@ fn encadena(cert: &Certificate, confianza: &Confianza, cuando: i64) -> Result<()
     if !es_ac {
         return Err(Fallo::new("el ancla de confianza no es una autoridad de certificación"));
     }
-    if cert.signature_algorithm().oid != SHA_256_WITH_RSA_ENCRYPTION {
+    let alg = cert.signature_algorithm().oid;
+    let resumen = if alg == SHA_256_WITH_RSA_ENCRYPTION || alg == ECDSA_WITH_SHA_256 {
+        Resumen::Sha256
+    } else if alg == SHA_384_WITH_RSA_ENCRYPTION || alg == ECDSA_WITH_SHA_384 {
+        Resumen::Sha384
+    } else {
         return Err(Fallo::new(
             "el certificado está firmado con un algoritmo que este verificador no implementa",
         ));
+    };
+    let ancla_der = ancla
+        .tbs_certificate()
+        .subject_public_key_info()
+        .to_der()
+        .map_err(|_| Fallo::new("certificado mal codificado"))?;
+    let no_vale = || Fallo::new("la firma de la autoridad sobre el certificado no es válida");
+    let clave_ancla = algoritmo_de_clave(&ancla_der).map_err(|_| no_vale())?;
+    if !algoritmo_cuadra(alg, clave_ancla, resumen, false) {
+        return Err(no_vale());
     }
     let tbs = cert
         .tbs_certificate()
@@ -214,8 +304,7 @@ fn encadena(cert: &Certificate, confianza: &Confianza, cuando: i64) -> Result<()
         .signature()
         .as_bytes()
         .ok_or_else(|| Fallo::new("firma del certificado mal codificada"))?;
-    verificar_rsa(ancla.tbs_certificate().subject_public_key_info(), &tbs, firma)
-        .map_err(|_| Fallo::new("la firma de la autoridad sobre el certificado no es válida"))?;
+    verificar_con_clave(&ancla_der, resumen, &tbs, firma).map_err(|_| no_vale())?;
     if !vigente(cert, cuando) || !vigente(ancla, cuando) {
         return Err(Fallo::new("el certificado no estaba vigente en la fecha del acto"));
     }
@@ -232,8 +321,8 @@ fn encadena(cert: &Certificate, confianza: &Confianza, cuando: i64) -> Result<()
 /// `credencial` si es una passkey, o su certificado. `miembro` es su entrada
 /// en el censo de un asunto o en la composición del registro del órgano.
 ///
-/// Devuelve el algoritmo de la passkey, para avisar de los que están en
-/// cuestión (D21).
+/// Devuelve el algoritmo de la passkey o de la clave del certificado, para
+/// avisar de los que están en cuestión (D21, D54).
 pub fn verificar_firma_de_miembro(
     acto: &Value,
     firma: &Value,
@@ -271,7 +360,7 @@ pub fn verificar_firma_de_miembro(
             let mut primero = None;
             for cred in &credenciales {
                 match verificar_certificado(&contenido_firmado, firma, cred, confianza, cuando) {
-                    Ok(()) => return Ok(None),
+                    Ok(alg) => return Ok(Some(alg.to_string())),
                     Err(f) => {
                         primero.get_or_insert(f);
                     }
@@ -285,6 +374,8 @@ pub fn verificar_firma_de_miembro(
 
 /// Certificado: firma CMS separada sobre `JCS(acto)`, del certificado del
 /// censo, que encadena con una autoridad de `confianza` en la fecha del acto.
+/// La clave es RSA, o ECDSA con P-256 o P-384, y el resumen SHA-256 o SHA-384
+/// (D54). Devuelve el algoritmo de la clave (`algoritmo_de_clave`).
 ///
 /// Hoy solo admite CMS sin atributos firmados, que es lo que lleva el ejemplo.
 /// CAdES-B, el de producción, lleva atributos firmados: está pendiente.
@@ -294,7 +385,7 @@ pub fn verificar_certificado(
     credencial: &Value,
     confianza: &Confianza,
     cuando: i64,
-) -> Result<(), Fallo> {
+) -> Result<&'static str, Fallo> {
     let cms_der = binario(firma, "cms")?;
     let info = cms::content_info::ContentInfo::from_der(&cms_der).map_err(|_| Fallo::new("la firma no es CMS"))?;
     if info.content_type != const_oid::db::rfc5911::ID_SIGNED_DATA {
@@ -316,15 +407,11 @@ pub fn verificar_certificado(
             "firma CMS con atributos firmados (CAdES): este verificador todavía no la implementa",
         ));
     }
-    if firmante.digest_alg.oid != ID_SHA_256 {
-        return Err(Fallo::new("la firma CMS no usa SHA-256"));
-    }
-    let alg: ObjectIdentifier = firmante.signature_algorithm.oid;
-    if alg != RSA_ENCRYPTION && alg != SHA_256_WITH_RSA_ENCRYPTION {
-        return Err(Fallo::new(
-            "la firma CMS usa un algoritmo que este verificador no implementa",
-        ));
-    }
+    let resumen = match firmante.digest_alg.oid {
+        o if o == ID_SHA_256 => Resumen::Sha256,
+        o if o == ID_SHA_384 => Resumen::Sha384,
+        _ => return Err(Fallo::new("la firma CMS no usa SHA-256 ni SHA-384")),
+    };
 
     let cert_der = binario(credencial, "certificado")?;
     let cert = Certificate::from_der(&cert_der).map_err(|_| Fallo::new("el certificado del censo no es X.509"))?;
@@ -338,11 +425,19 @@ pub fn verificar_certificado(
     {
         return Err(Fallo::new("el certificado firmante no es el del censo"));
     }
-    verificar_rsa(
-        cert.tbs_certificate().subject_public_key_info(),
-        contenido,
-        firmante.signature.as_bytes(),
-    )
-    .map_err(|_| Fallo::new("firma con certificado no válida"))?;
-    encadena(&cert, confianza, cuando)
+    let spki_der = cert
+        .tbs_certificate()
+        .subject_public_key_info()
+        .to_der()
+        .map_err(|_| Fallo::new("certificado mal codificado"))?;
+    let clave = algoritmo_de_clave(&spki_der)?;
+    if !algoritmo_cuadra(firmante.signature_algorithm.oid, clave, resumen, true) {
+        return Err(Fallo::new(
+            "la firma CMS usa un algoritmo que este verificador no implementa",
+        ));
+    }
+    verificar_con_clave(&spki_der, resumen, contenido, firmante.signature.as_bytes())
+        .map_err(|_| Fallo::new("firma con certificado no válida"))?;
+    encadena(&cert, confianza, cuando)?;
+    Ok(clave)
 }

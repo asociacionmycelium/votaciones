@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` a `v8-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json` a `v9-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -160,6 +160,78 @@ fn una_clave_ed25519_de_orden_pequeno_no_vale() {
 }
 
 #[test]
+fn v9_verifica_con_un_certificado_ecdsa() {
+    // V9: M3 firma con un certificado ECDSA P-384 (SHA-384) de una AC ECDSA P-256
+    // la constitución y su voto (D54).
+    let informe = con_sus_recibos("v9", &leer("v9-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        "registro del órgano, entrada 0 (constitucion): firma de M3 con certificado",
+        "entrada 7 (voto): firma de M3 con certificado",
+        "acta firmada: levanta, visa",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m.contains(esperado)),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+    // P-384 no está en cuestión (D21): no se avisa de M3.
+    assert!(
+        !informe.avisos.iter().any(|a| a.contains("M3")),
+        "{:#?}",
+        informe.avisos
+    );
+}
+
+#[test]
+fn el_algoritmo_de_la_clave_de_un_certificado() {
+    // D54: RSA, ECDSA con P-256 (ES256, con aviso) o con P-384; otra clave es un
+    // fallo, el mismo que da el script (`certificado_p521_no_vale`).
+    use votaciones_registro::firmas::algoritmo_de_clave;
+    use votaciones_registro::formato::de_b64u;
+    let censo_de = |variante: &str| -> Vec<Value> {
+        let exp: Value = serde_json::from_slice(&leer(&format!("{variante}-a1.json"))).unwrap();
+        exp["entradas"][0]["contenido"]["acto"]["censo"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let spki_del_certificado = |miembro: &Value| -> Vec<u8> {
+        use der::{Decode, Encode};
+        let der = de_b64u(miembro["credenciales"][0]["certificado"].as_str().unwrap()).unwrap();
+        let cert = x509_cert::Certificate::from_der(&der).unwrap();
+        cert.tbs_certificate().subject_public_key_info().to_der().unwrap()
+    };
+    let m3 = |variante: &str| censo_de(variante).into_iter().find(|m| m["miembro"] == "M3").unwrap();
+    assert_eq!(algoritmo_de_clave(&spki_del_certificado(&m3("v1"))).unwrap(), "RSA");
+    assert_eq!(
+        algoritmo_de_clave(&spki_del_certificado(&m3("v9"))).unwrap(),
+        "ECDSA-P384"
+    );
+    let m1 = censo_de("v1").into_iter().find(|m| m["miembro"] == "M1").unwrap();
+    let p256 = de_b64u(m1["credenciales"][0]["clave_publica"].as_str().unwrap()).unwrap();
+    assert_eq!(algoritmo_de_clave(&p256).unwrap(), "ES256");
+    // Una clave P-521 (id-ecPublicKey, secp521r1) y una Ed25519.
+    let mut p521 = hex("30819b301006072a8648ce3d020106052b810400230381860004");
+    p521.resize(p521.len() + 132, 1);
+    let ed25519 = [hex("302a300506032b6570032100"), vec![1; 32]].concat();
+    for clave in [p521, ed25519] {
+        assert_eq!(
+            algoritmo_de_clave(&clave).unwrap_err().0,
+            "clave del certificado que este verificador no implementa (RSA, ECDSA con P-256 o P-384)"
+        );
+    }
+}
+
+fn hex(texto: &str) -> Vec<u8> {
+    (0..texto.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&texto[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+#[test]
 fn el_ejemplo_en_sesion_verifica() {
     // V2: M2 se opone, el asunto pasa a sesión y se adopta con M1 y M2 presentes.
     let informe = verificar(&leer("v2-a1.json"), Some(&leer("v2-a1-acta.txt")), &confianza());
@@ -223,7 +295,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 49);
+    assert_eq!(casos.len(), 52);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
@@ -750,6 +822,8 @@ fn los_ejemplos_verifican_con_sus_recibos() {
         ("v5", 3),
         ("v6", 6),
         ("v7", 6),
+        ("v8", 6),
+        ("v9", 6),
     ];
     for (variante, cuantos) in variantes {
         let informe = con_sus_recibos(variante, &leer(&format!("{variante}-a1-recibos.json")));
