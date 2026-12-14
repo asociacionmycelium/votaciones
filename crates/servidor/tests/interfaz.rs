@@ -1,15 +1,18 @@
 //! La página que firma (D31): el servidor la sirve solo si su hash es el
-//! publicado, con su CSP en la cabecera y su hash en `Repr-Digest`.
+//! publicado, con su CSP en la cabecera y su hash en `Repr-Digest`, y
+//! comprimida si se pide (D56).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use std::io::Read;
+
+use axum::http::{Method, Request, StatusCode, header};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 use votaciones_registro::formato::{hex, sha256};
-use votaciones_servidor::interfaz::{self, FIRMAR, Pagina, RUTA_FIRMAR};
+use votaciones_servidor::interfaz::{self, Codificacion, FIRMAR, Pagina, RUTA_FIRMAR};
 
 const CSP: &str = "default-src 'none'; script-src 'sha256-AAAA' 'wasm-unsafe-eval'; connect-src 'self'";
 
@@ -46,8 +49,100 @@ async fn sirve_la_pagina_con_su_csp_y_su_hash() {
     assert_eq!(h[header::CACHE_CONTROL], "no-cache, no-transform");
     assert_eq!(h[header::REFERRER_POLICY], "no-referrer");
     assert_eq!(h["repr-digest"], format!("sha-256=:{}:", STANDARD.encode(sha)).as_str());
+    assert_eq!(h[header::VARY], "Accept-Encoding");
+    assert!(h.get(header::CONTENT_ENCODING).is_none());
     let cuerpo = respuesta.into_body().collect().await.unwrap().to_bytes();
     assert_eq!(cuerpo.as_ref(), html.as_slice());
+}
+
+/// Una página de prueba más grande, para que comprimir se note.
+fn pagina_grande() -> Vec<u8> {
+    let relleno = "<p>Lo que se firma es lo que se enseña.</p>".repeat(2000);
+    format!(
+        "<!DOCTYPE html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"></head><body>{relleno}</body></html>"
+    )
+    .into_bytes()
+}
+
+async fn pedir(pagina: &Pagina, metodo: Method, accept: Option<&str>) -> (axum::http::HeaderMap, Vec<u8>) {
+    let mut peticion = Request::builder().method(metodo).uri(RUTA_FIRMAR);
+    if let Some(a) = accept {
+        peticion = peticion.header(header::ACCEPT_ENCODING, a);
+    }
+    let respuesta = interfaz::rutas(pagina.clone())
+        .oneshot(peticion.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(respuesta.status(), StatusCode::OK);
+    let h = respuesta.headers().clone();
+    let cuerpo = respuesta.into_body().collect().await.unwrap().to_bytes().to_vec();
+    (h, cuerpo)
+}
+
+fn repr_digest(bytes: &[u8]) -> String {
+    format!("sha-256=:{}:", STANDARD.encode(sha256(bytes)))
+}
+
+#[tokio::test]
+async fn sirve_la_pagina_comprimida_si_se_pide() {
+    let html = pagina_grande();
+    let pagina = Pagina::desde_bytes(html.clone(), &hex(&sha256(&html))).unwrap();
+
+    // Brotli: lo que se decodifica es la página publicada, y Repr-Digest es el
+    // de los bytes comprimidos (RFC 9530).
+    let (h, cuerpo) = pedir(&pagina, Method::GET, Some("gzip, deflate, br, zstd")).await;
+    assert_eq!(h[header::CONTENT_ENCODING], "br");
+    assert_eq!(h[header::VARY], "Accept-Encoding");
+    assert_eq!(h[header::CACHE_CONTROL], "no-cache, no-transform");
+    assert_eq!(h["repr-digest"], repr_digest(&cuerpo).as_str());
+    assert_eq!(cuerpo, pagina.bytes(Codificacion::Brotli));
+    assert!(
+        cuerpo.len() * 10 < html.len(),
+        "brotli: {} de {}",
+        cuerpo.len(),
+        html.len()
+    );
+    let mut decodificado = Vec::new();
+    brotli::Decompressor::new(cuerpo.as_slice(), 4096)
+        .read_to_end(&mut decodificado)
+        .unwrap();
+    assert_eq!(decodificado, html);
+
+    // Gzip, si no se acepta brotli.
+    let (h, cuerpo) = pedir(&pagina, Method::GET, Some("gzip, br;q=0")).await;
+    assert_eq!(h[header::CONTENT_ENCODING], "gzip");
+    assert_eq!(h["repr-digest"], repr_digest(&cuerpo).as_str());
+    let mut decodificado = Vec::new();
+    flate2::read::GzDecoder::new(cuerpo.as_slice())
+        .read_to_end(&mut decodificado)
+        .unwrap();
+    assert_eq!(decodificado, html);
+
+    // Sin ninguna de las dos, los bytes publicados con su hash.
+    let (h, cuerpo) = pedir(&pagina, Method::GET, Some("deflate, zstd")).await;
+    assert!(h.get(header::CONTENT_ENCODING).is_none());
+    assert_eq!(h["repr-digest"], repr_digest(&html).as_str());
+    assert_eq!(cuerpo, html);
+
+    // HEAD da las mismas cabeceras que GET, sin cuerpo.
+    for accept in [None, Some("br"), Some("gzip")] {
+        let (get, _) = pedir(&pagina, Method::GET, accept).await;
+        let (head, cuerpo) = pedir(&pagina, Method::HEAD, accept).await;
+        assert!(cuerpo.is_empty());
+        for nombre in ["content-encoding", "repr-digest", "vary", "content-length"] {
+            assert_eq!(get.get(nombre), head.get(nombre), "{accept:?}: {nombre}");
+        }
+    }
+}
+
+#[test]
+fn comprimir_da_siempre_los_mismos_bytes() {
+    let html = pagina_grande();
+    let a = Pagina::desde_bytes(html.clone(), &hex(&sha256(&html))).unwrap();
+    let b = Pagina::desde_bytes(html.clone(), &hex(&sha256(&html))).unwrap();
+    for c in [Codificacion::Identidad, Codificacion::Brotli, Codificacion::Gzip] {
+        assert_eq!(a.bytes(c), b.bytes(c), "{c:?}");
+    }
 }
 
 #[test]

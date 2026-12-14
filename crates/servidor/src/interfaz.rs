@@ -8,14 +8,22 @@
 //! en `Repr-Digest` (RFC 9530), para compararlo con `curl -sI`, y
 //! `Cache-Control: no-transform`, para que el proxy de delante no la cambie.
 //!
+//! La comprime una vez al arrancar, en brotli y gzip, y la sirve con la
+//! codificación que pide `Accept-Encoding` (D56). Sin `Accept-Encoding`, como
+//! `curl` sin `--compressed`, la sirve sin codificar, con el hash publicado en
+//! `Repr-Digest`. Comprimida, `Repr-Digest` es el SHA-256 de los bytes
+//! comprimidos (RFC 9530: va sobre la representación, con su codificación), y
+//! lo que decodifica el navegador es la página publicada.
+//!
 //! El servidor no compone la página ni mete datos en ella: los datos llegan
 //! por la API. Es la misma para todas las instancias de una versión.
 
+use std::io::Write;
 use std::path::Path;
-use std::sync::Arc;
 
 use axum::Router;
-use axum::http::{HeaderValue, header};
+use axum::body::Bytes;
+use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use base64::Engine;
@@ -44,17 +52,94 @@ fn publicado_en<'a>(sumas: &'a str, nombre: &str) -> Option<&'a str> {
         .map(|(h, _)| h)
 }
 
-/// Una página lista para servir: sus bytes, su hash y su CSP.
+/// Cómo va codificada la página en una respuesta (D56).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Codificacion {
+    /// Sin codificar: los bytes publicados.
+    Identidad,
+    /// Brotli (`br`).
+    Brotli,
+    /// Gzip (`gzip`).
+    Gzip,
+}
+
+/// La codificación de la página para un `Accept-Encoding`.
+///
+/// Brotli antes que gzip si las dos valen lo mismo; con `q=0`, o sin
+/// `Accept-Encoding`, sin codificar. `*` vale para las que no se nombran. Un
+/// `q` que no se entiende cuenta como 0. Nunca da 406: sin codificar vale
+/// siempre, aunque se pida `identity;q=0`.
+pub fn codificacion_preferida(accept_encoding: Option<&str>) -> Codificacion {
+    let Some(valor) = accept_encoding else {
+        return Codificacion::Identidad;
+    };
+    let (mut br, mut gzip, mut resto) = (None, None, None);
+    for elemento in valor.split(',') {
+        let mut partes = elemento.split(';');
+        let nombre = partes.next().unwrap_or("").trim().to_ascii_lowercase();
+        let mut q = 1.0_f32;
+        for parametro in partes {
+            if let Some((clave, v)) = parametro.split_once('=')
+                && clave.trim().eq_ignore_ascii_case("q")
+            {
+                q = v
+                    .trim()
+                    .parse()
+                    .ok()
+                    .filter(|q: &f32| (0.0..=1.0).contains(q))
+                    .unwrap_or(0.0);
+            }
+        }
+        match nombre.as_str() {
+            "br" => br = Some(q),
+            "gzip" | "x-gzip" => gzip = Some(q),
+            "*" => resto = Some(q),
+            _ => {}
+        }
+    }
+    let br = br.or(resto).unwrap_or(0.0);
+    let gzip = gzip.or(resto).unwrap_or(0.0);
+    if br > 0.0 && br >= gzip {
+        Codificacion::Brotli
+    } else if gzip > 0.0 {
+        Codificacion::Gzip
+    } else {
+        Codificacion::Identidad
+    }
+}
+
+/// Unos bytes de la página, con su `Repr-Digest`.
+#[derive(Debug, Clone)]
+struct Variante {
+    cuerpo: Bytes,
+    digest: HeaderValue,
+}
+
+impl Variante {
+    fn de(cuerpo: Vec<u8>) -> Result<Variante, String> {
+        let digest = HeaderValue::from_str(&format!("sha-256=:{}:", STANDARD.encode(sha256(&cuerpo))))
+            .map_err(|_| "su hash no vale como cabecera".to_string())?;
+        Ok(Variante {
+            cuerpo: cuerpo.into(),
+            digest,
+        })
+    }
+}
+
+/// Una página lista para servir: sus bytes, sin codificar y comprimidos, su
+/// hash y su CSP.
 #[derive(Debug, Clone)]
 pub struct Pagina {
-    html: Arc<[u8]>,
+    identidad: Variante,
+    brotli: Variante,
+    gzip: Variante,
     sha256: [u8; 32],
     csp: HeaderValue,
-    digest: HeaderValue,
 }
 
 impl Pagina {
     /// La página de unos bytes, si su SHA-256 es `esperado` (en hexadecimal).
+    /// La comprime en brotli y gzip (D56).
     pub fn desde_bytes(html: Vec<u8>, esperado: &str) -> Result<Pagina, String> {
         let sha = sha256(&html);
         if hex(&sha) != esperado {
@@ -67,13 +152,14 @@ impl Pagina {
         let csp = csp_de(texto).ok_or("no tiene su CSP")?;
         let csp = HeaderValue::from_str(&format!("{csp}; frame-ancestors 'none'"))
             .map_err(|_| "su CSP no vale como cabecera".to_string())?;
-        let digest = HeaderValue::from_str(&format!("sha-256=:{}:", STANDARD.encode(sha)))
-            .map_err(|_| "su hash no vale como cabecera".to_string())?;
+        let brotli = Variante::de(comprimir_brotli(&html)?)?;
+        let gzip = Variante::de(comprimir_gzip(&html)?)?;
         Ok(Pagina {
-            html: html.into(),
+            identidad: Variante::de(html)?,
+            brotli,
+            gzip,
             sha256: sha,
             csp,
-            digest,
         })
     }
 
@@ -88,6 +174,53 @@ impl Pagina {
     pub fn sha256_hex(&self) -> String {
         hex(&self.sha256)
     }
+
+    /// Los bytes de la página con una codificación.
+    pub fn bytes(&self, codificacion: Codificacion) -> &[u8] {
+        &self.variante(codificacion).cuerpo
+    }
+
+    fn variante(&self, codificacion: Codificacion) -> &Variante {
+        match codificacion {
+            Codificacion::Identidad => &self.identidad,
+            Codificacion::Brotli => &self.brotli,
+            Codificacion::Gzip => &self.gzip,
+        }
+    }
+}
+
+/// Lo que pesa la página con cada codificación, para el arranque.
+pub fn tamanos(p: &Pagina) -> String {
+    format!(
+        "{} bytes; brotli {}; gzip {}",
+        p.bytes(Codificacion::Identidad).len(),
+        p.bytes(Codificacion::Brotli).len(),
+        p.bytes(Codificacion::Gzip).len()
+    )
+}
+
+/// Brotli con calidad 9 y la ventana más grande (24 bits), una vez al
+/// arrancar (D56). Con la página de v0.10.0 (5,2 MB) da 1,47 MB en 0,5 s; la
+/// calidad 11 daría 1,34 MB en 6 s, y el arranque se nota con `Recreate`.
+fn comprimir_brotli(html: &[u8]) -> Result<Vec<u8>, String> {
+    let params = brotli::enc::BrotliEncoderParams {
+        quality: 9,
+        lgwin: 24,
+        size_hint: html.len(),
+        ..Default::default()
+    };
+    let mut salida = Vec::new();
+    brotli::BrotliCompress(&mut &html[..], &mut salida, &params)
+        .map_err(|e| format!("no se puede comprimir en brotli: {e}"))?;
+    Ok(salida)
+}
+
+/// Gzip con el nivel más alto (9), sin nombre ni fecha en la cabecera.
+fn comprimir_gzip(html: &[u8]) -> Result<Vec<u8>, String> {
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    gz.write_all(html)
+        .and_then(|()| gz.finish())
+        .map_err(|e| format!("no se puede comprimir en gzip: {e}"))
 }
 
 /// La CSP de la etiqueta `<meta>` de la página.
@@ -101,34 +234,45 @@ fn csp_de(html: &str) -> Option<&str> {
 pub fn rutas(pagina: Pagina) -> Router {
     Router::new().route(
         RUTA_FIRMAR,
-        get(move || {
+        get(move |cabeceras: HeaderMap| {
             let p = pagina.clone();
-            async move { servir(&p) }
+            async move { servir(&p, &cabeceras) }
         }),
     )
 }
 
-fn servir(p: &Pagina) -> Response {
-    (
-        [
-            (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/html; charset=utf-8"),
-            ),
-            (header::CONTENT_SECURITY_POLICY, p.csp.clone()),
-            (header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
-            // `no-transform`: un proxy o una CDN no reescribe la página (scripts
-            // inyectados, correos ofuscados), que dejaría de dar su hash (D35).
-            (
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("no-cache, no-transform"),
-            ),
-            (header::REFERRER_POLICY, HeaderValue::from_static("no-referrer")),
-            (header::HeaderName::from_static("repr-digest"), p.digest.clone()),
-        ],
-        p.html.to_vec(),
-    )
-        .into_response()
+fn servir(p: &Pagina, peticion: &HeaderMap) -> Response {
+    let accept = peticion.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok());
+    let codificacion = codificacion_preferida(accept);
+    let v = p.variante(codificacion);
+    let mut cabeceras = HeaderMap::new();
+    cabeceras.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    match codificacion {
+        Codificacion::Identidad => {}
+        Codificacion::Brotli => {
+            cabeceras.insert(header::CONTENT_ENCODING, HeaderValue::from_static("br"));
+        }
+        Codificacion::Gzip => {
+            cabeceras.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        }
+    }
+    // La respuesta cambia con `Accept-Encoding`: una caché no da una por otra.
+    cabeceras.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    cabeceras.insert(header::CONTENT_SECURITY_POLICY, p.csp.clone());
+    cabeceras.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    // `no-transform`: un proxy o una CDN no reescribe la página (scripts
+    // inyectados, correos ofuscados), que dejaría de dar su hash (D35), ni
+    // cambia su codificación (D56).
+    cabeceras.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-transform"),
+    );
+    cabeceras.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    cabeceras.insert(header::HeaderName::from_static("repr-digest"), v.digest.clone());
+    (cabeceras, v.cuerpo.clone()).into_response()
 }
 
 #[cfg(test)]
@@ -143,6 +287,34 @@ mod tests {
         // Los de esta versión tienen las tres líneas.
         for nombre in ["votaciones_wasm_bg.wasm", "verificar.html", FIRMAR] {
             assert_eq!(publicado(nombre).map(str::len), Some(64), "{nombre}");
+        }
+    }
+
+    #[test]
+    fn la_codificacion_sale_de_accept_encoding() {
+        use Codificacion::*;
+        for (accept, esperada) in [
+            (None, Identidad),
+            (Some(""), Identidad),
+            (Some("identity"), Identidad),
+            (Some("gzip"), Gzip),
+            (Some("x-gzip"), Gzip),
+            (Some("br"), Brotli),
+            (Some("gzip, deflate, br, zstd"), Brotli),
+            (Some("GZIP, BR"), Brotli),
+            (Some("br;q=0, gzip"), Gzip),
+            (Some("br;q=0.5, gzip;q=0.8"), Gzip),
+            (Some("br;q=0.8, gzip;q=0.8"), Brotli),
+            (Some("br ; Q=0.9 , gzip;q=1"), Gzip),
+            (Some("br;q=0, gzip;q=0"), Identidad),
+            (Some("identity;q=0"), Identidad),
+            (Some("*"), Brotli),
+            (Some("gzip, *;q=0"), Gzip),
+            (Some("br;q=abc, gzip"), Gzip),
+            (Some("br;q=2"), Identidad),
+            (Some("deflate, zstd"), Identidad),
+        ] {
+            assert_eq!(codificacion_preferida(accept), esperada, "{accept:?}");
         }
     }
 

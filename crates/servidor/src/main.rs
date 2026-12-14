@@ -79,7 +79,11 @@ fn comprobar(ruta: &Path) -> Result<(), String> {
     }
     if let Some(ruta) = &config.interfaz_firmar {
         let pagina = Pagina::cargar_firmar(ruta)?;
-        println!("página que firma: SHA-256 {}", pagina.sha256_hex());
+        println!(
+            "página que firma: SHA-256 {}, {}",
+            pagina.sha256_hex(),
+            interfaz::tamanos(&pagina)
+        );
     }
     for organo in &config.organos {
         println!(
@@ -209,9 +213,10 @@ async fn servir<A: Almacen + 'static, S: Sellador + 'static>(
     let mut app = rutas(estado);
     if let Some(p) = pagina {
         eprintln!(
-            "votaciones-servidor: sirve la página que firma en http://{escucha}{} (SHA-256 {})",
+            "votaciones-servidor: sirve la página que firma en http://{escucha}{} (SHA-256 {}, {})",
             interfaz::RUTA_FIRMAR,
-            p.sha256_hex()
+            p.sha256_hex(),
+            interfaz::tamanos(&p)
         );
         app = app.merge(interfaz::rutas(p));
     }
