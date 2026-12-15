@@ -607,6 +607,7 @@ fn reglas_para_la_pagina(fichero: &str, yaml: &str, reglas: &Reglas) -> Value {
                 json!({
                     "se_vota": t.se_vota,
                     "admite_procedimiento_escrito": t.admite_procedimiento_escrito.unwrap_or(true),
+                    "acuse": t.acuse,
                 }),
             )
         })

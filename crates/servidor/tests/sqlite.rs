@@ -360,6 +360,12 @@ async fn dar_cuenta_por_escrito() {
 }
 
 #[tokio::test]
+async fn acuse_de_lectura() {
+    let dir = Directorio::nuevo();
+    comun::extremo::acuse_de_lectura(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn dar_cuenta_pasa_a_sesion() {
     let dir = Directorio::nuevo();
     comun::extremo::dar_cuenta_pasa_a_sesion(dir.sqlite()).await;

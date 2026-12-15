@@ -275,8 +275,20 @@ pub async fn dar_cuenta_por_escrito<A: Almacen + 'static>(almacen: A) {
     let (codigo, cuerpo) = p.post("propuesta", &json!({ "texto": texto })).await;
     assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
 
-    // No admite votos, ni se abre una votación en sesión.
+    // Sus reglas no piden acuse de lectura (D59): el verificador lo rechaza.
     let sha = sha256_hex(texto.as_bytes());
+    let v2 = hash_entrada(&p.exportacion().await["entradas"][2]["cabecera"]).unwrap();
+    let (codigo, cuerpo) = p
+        .acto(
+            "enterado",
+            "M1",
+            json!({ "entrada_version": v2, "version": "v2", "sha256_texto": sha }),
+        )
+        .await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
+    assert!(cuerpo.to_string().contains("no pide acuse de lectura"), "{cuerpo}");
+
+    // No admite votos, ni se abre una votación en sesión.
     let (codigo, cuerpo) = p
         .acto(
             "voto",
@@ -354,6 +366,110 @@ pub async fn dar_cuenta_por_escrito<A: Almacen + 'static>(almacen: A) {
     // La capa no vuelve a escribir.
     p.a_las(30 * DIA);
     assert_eq!(p.avanzar().await, 0);
+}
+
+/// El acuse de lectura de un asunto que no se vota (D59). Las reglas lo
+/// piden en `dar_cuenta`. Cada acuse cita la última versión del texto, una
+/// vez por miembro; el fin no lo espera, y después ya no se admite. El acta
+/// dice quién firmó el de la versión del fin, quién solo el de una anterior y
+/// quién ninguno.
+pub async fn acuse_de_lectura<A: Almacen + 'static>(almacen: A) {
+    let mut con_acuse = config();
+    let org = con_acuse.organos.iter_mut().find(|o| o.id == ORGANO).unwrap();
+    let sin = "  dar_cuenta: { se_vota: false }\n";
+    assert!(org.yaml.contains(sin));
+    org.yaml = org.yaml.replace(sin, "  dar_cuenta: { se_vota: false, acuse: true }\n");
+    org.reglas = votaciones_reglas::cargar(&org.yaml).unwrap();
+    let p = Prueba::con_config(almacen, con_acuse);
+    p.constituir_antes_de_t0().await;
+    let (codigo, cuerpo) = p.abrir_de_tipo("dar_cuenta", p.t0 + 3 * DIA, None, None).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    // La página sabe que el tipo pide acuse.
+    let (codigo, organo) = p.al_organo_como("M2", "GET", "", None).await;
+    assert_eq!(codigo, StatusCode::OK, "{organo}");
+    assert_eq!(organo["reglas"]["tipos_de_asunto"]["dar_cuenta"]["acuse"], true);
+    assert_eq!(organo["reglas"]["tipos_de_asunto"]["acuerdo"]["acuse"], false);
+
+    let acuse = |entrada: &str, version: &str, texto: &str| json!({ "entrada_version": entrada, "version": version, "sha256_texto": sha256_hex(texto.as_bytes()) });
+    // Sin una versión del texto, no hay nada que acusar.
+    let (codigo, cuerpo) = p.acto("enterado", "M1", acuse(&"00".repeat(32), "v1", "nada")).await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "{cuerpo}");
+
+    p.a_las(5 * 60);
+    let borrador = "Primer borrador del informe.";
+    let (codigo, cuerpo) = p.post("propuesta", &json!({ "texto": borrador })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    let v1 = hash_entrada(&p.exportacion().await["entradas"][1]["cabecera"]).unwrap();
+
+    // M1 y M2 acusan la v1; dos veces la misma, no.
+    p.a_las(HORA);
+    for miembro in ["M1", "M2"] {
+        let (codigo, cuerpo) = p.acto("enterado", miembro, acuse(&v1, "v1", borrador)).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{miembro}: {cuerpo}");
+    }
+    let (codigo, cuerpo) = p.acto("enterado", "M1", acuse(&v1, "v1", borrador)).await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "{cuerpo}");
+    assert!(cuerpo.to_string().contains("ya está firmado"), "{cuerpo}");
+
+    // Con la v2, el acuse de la v1 ya no se admite; el de la v2, sí.
+    p.a_las(DIA);
+    let texto = "Informe de la Tesorería sobre las cuentas del primer trimestre (datos inventados).";
+    let (codigo, cuerpo) = p.post("propuesta", &json!({ "texto": texto })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    let v2 = hash_entrada(&p.exportacion().await["entradas"][4]["cabecera"]).unwrap();
+    p.a_las(DIA + HORA);
+    let (codigo, cuerpo) = p.acto("enterado", "M3", acuse(&v1, "v1", borrador)).await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "{cuerpo}");
+    assert!(cuerpo.to_string().contains("última versión"), "{cuerpo}");
+    // Con otro texto que el de la versión que cita, lo rechaza el verificador.
+    let (codigo, cuerpo) = p.acto("enterado", "M1", acuse(&v2, "v2", borrador)).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
+    assert!(cuerpo.to_string().contains("no es sobre el texto"), "{cuerpo}");
+    let (codigo, cuerpo) = p.acto("enterado", "M1", acuse(&v2, "v2", texto)).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    // El fin llega en deliberacion_hasta, sin esperar el acuse de M3; después, no se admite.
+    p.a_las(3 * DIA);
+    let avance = p.avance().await;
+    assert!(avance.avisos.is_empty(), "{avance:?}");
+    p.a_las(3 * DIA + 10 * 60);
+    let (codigo, cuerpo) = p.acto("enterado", "M3", acuse(&v2, "v2", texto)).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
+    assert!(cuerpo.to_string().contains("ya terminó sin votación"), "{cuerpo}");
+
+    let acta = p.firmar_acta(3 * DIA + HORA).await;
+    let texto_acta = String::from_utf8(acta.clone()).unwrap();
+    for linea in [
+        "Texto del que se da cuenta: versión v2 (entrada 4 del registro)",
+        "Acuse de lectura de la versión v2: M1, presidencia. Solo de una versión anterior: M2, secretaria. \
+         Sin acuse: M3, tesoreria.",
+        "Resultado: se da cuenta; el asunto no se vota.",
+    ] {
+        assert!(texto_acta.contains(linea), "falta «{linea}»:\n{texto_acta}");
+    }
+    assert_eq!(
+        p.tipos().await,
+        [
+            "apertura",
+            "version_propuesta",
+            "enterado",
+            "enterado",
+            "version_propuesta",
+            "enterado",
+            "fin_sin_votacion",
+            "acta",
+            "firma_acta",
+            "firma_acta"
+        ]
+    );
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    sin_fallos(&informe);
+    tiene(&informe, "entrada 5 (enterado): firma de M1 con webauthn");
+    tiene(&informe, "nivel 2: plazos de los acuses de lectura");
+    tiene(&informe, "acta firmada: levanta, visa");
+    p.volcar("acuse_de_lectura", &exp, &acta).await;
 }
 
 /// Un asunto que no se vota pasa a sesión por oposición (D46). En

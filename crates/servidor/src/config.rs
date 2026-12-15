@@ -164,8 +164,8 @@ impl Categoria {
         match tipo {
             "version_propuesta" | "lectura_deliberacion" => Some(Categoria::Deliberacion),
             "apertura" | "conflicto" | "oposicion" | "convocatoria" | "asistencia" | "retirada" | "delegacion"
-            | "voto" | "firma_acta" | "credencial" | "constitucion" | "alta_credencial" | "baja_credencial"
-            | "composicion" | "clave_instancia" => Some(Categoria::Actos),
+            | "voto" | "enterado" | "firma_acta" | "credencial" | "constitucion" | "alta_credencial"
+            | "baja_credencial" | "composicion" | "clave_instancia" => Some(Categoria::Actos),
             "fin_procedimiento_escrito"
             | "apertura_votacion"
             | "cierre"

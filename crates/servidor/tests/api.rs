@@ -180,7 +180,7 @@ async fn el_organo_da_la_instancia_y_las_reglas_de_la_apertura() {
     );
     assert_eq!(
         cuerpo["reglas"]["tipos_de_asunto"]["acuerdo"],
-        json!({ "se_vota": true, "admite_procedimiento_escrito": true })
+        json!({ "se_vota": true, "admite_procedimiento_escrito": true, "acuse": false })
     );
     assert_eq!(cuerpo["reglas"]["procedimiento_escrito"]["permitido"], true);
     assert_eq!(

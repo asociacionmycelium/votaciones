@@ -179,6 +179,63 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
     let como = reglas.voto.bloqueo_cuenta_como;
     let convertida = |k: &str, o: OpcionDeVoto| cuenta(k) + if como == Some(o) { bloqueos } else { 0 };
 
+    // El acuse de lectura (D59): si el tipo de asunto lo pide, el acta dice
+    // siempre quién firmó el de la versión del fin, quién solo el de una
+    // anterior y quién ninguno. Va detrás del texto del que se da cuenta.
+    let tipo_de_asunto = apertura
+        .pointer("/asunto_detalle/tipo_de_asunto")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let pide_acuse = reglas.tipos_de_asunto.get(tipo_de_asunto).is_some_and(|t| t.acuse);
+    let linea_de_acuses = || -> Option<String> {
+        let fin = sin_votacion?;
+        if !pide_acuse {
+            return None;
+        }
+        let de_la_version = fin.get("entrada_version").and_then(Value::as_str);
+        let mut del_fin = BTreeSet::new();
+        let mut de_otra = BTreeSet::new();
+        for acto in actos_de("enterado") {
+            let Some(m) = acto.get("miembro").and_then(Value::as_str) else {
+                continue;
+            };
+            if acto.get("entrada_version").and_then(Value::as_str) == de_la_version {
+                del_fin.insert(m);
+            } else {
+                de_otra.insert(m);
+            }
+        }
+        let miembros = censo.iter().filter_map(|m| m.get("miembro").and_then(Value::as_str));
+        let solo_de_otra: Vec<&str> = miembros
+            .clone()
+            .filter(|m| !del_fin.contains(m) && de_otra.contains(m))
+            .collect();
+        let sin: Vec<&str> = miembros
+            .filter(|m| !del_fin.contains(m) && !de_otra.contains(m))
+            .collect();
+        let version = fin.get("version").and_then(Value::as_str).unwrap_or("?");
+        let mut l = format!(
+            "Acuse de lectura de la versión {version}: {}.",
+            lista_de(
+                censo
+                    .iter()
+                    .filter_map(|m| m.get("miembro").and_then(Value::as_str))
+                    .filter(|m| del_fin.contains(m))
+                    .map(cargo_de)
+            )
+        );
+        if !solo_de_otra.is_empty() {
+            let _ = write!(
+                l,
+                " Solo de una versión anterior: {}.",
+                lista_de(solo_de_otra.into_iter().map(cargo_de))
+            );
+        }
+        let _ = write!(l, " Sin acuse: {}.", lista_de(sin.into_iter().map(cargo_de)));
+        Some(l)
+    };
+    let mut acuses_escritos = false;
+
     let mut t = String::new();
     let _ = writeln!(t, "Acta del asunto {asunto} · {nombre}");
     let _ = writeln!(t, "(Borrador generado por la plataforma a partir del registro.)");
@@ -227,6 +284,10 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
                     t,
                     "Texto del que se da cuenta: versión {version} (entrada {n} del registro), SHA-256 {sha}."
                 );
+                if let Some(l) = linea_de_acuses() {
+                    let _ = writeln!(t, "{l}");
+                    acuses_escritos = true;
+                }
             }
             "voto_de_cada_miembro" if sin_votacion.is_some() => {
                 let _ = writeln!(t, "Votos: {NO_APLICA}.");
@@ -338,6 +399,9 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
             "referencia_de_integridad" => {}
             otro => return Err(format!("contenido mínimo del acta desconocido: {otro}")),
         }
+    }
+    if !acuses_escritos && let Some(l) = linea_de_acuses() {
+        let _ = writeln!(t, "{l}");
     }
     let visa = reglas
         .acta

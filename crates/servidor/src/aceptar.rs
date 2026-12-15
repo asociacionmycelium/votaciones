@@ -45,6 +45,7 @@ pub const TIPOS_FIRMADOS: &[&str] = &[
     "retirada",
     "delegacion",
     "voto",
+    "enterado",
     "firma_acta",
 ];
 
@@ -151,6 +152,13 @@ pub async fn aceptar_acto<A: Almacen>(
         ronda_abierta(&entradas_actuales, contenido, fecha)?;
     }
 
+    // D59: un acuse de lectura cita la última versión del texto, y cada
+    // miembro firma una vez el de cada versión. Que el tipo de asunto lo pida
+    // y que el asunto no haya terminado lo comprueba el verificador.
+    if tipo == "enterado" {
+        acuse_de_la_ultima_version(&entradas_actuales, contenido)?;
+    }
+
     // D50: una firma del acta que cita el registro del órgano cita su última
     // posición, en un asunto que lo cita. El verificador comprueba después que
     // en ella quien firma tiene el cargo de su papel (paso 9).
@@ -231,6 +239,39 @@ pub async fn aceptar_acto<A: Almacen>(
     )
     .await?;
     Ok(cabecera)
+}
+
+/// Un acuse de lectura (D59) cita la última versión del texto, y quien lo
+/// firma no ha firmado ya el de esa versión. Si no, 409: se vuelve a leer el
+/// asunto y, si hace falta, se firma otra vez.
+fn acuse_de_la_ultima_version(entradas: &[Value], contenido: &Value) -> Result<(), Rechazo> {
+    let tipo_de = |e: &Value| e.pointer("/cabecera/tipo").and_then(Value::as_str).map(str::to_string);
+    let ultima = entradas
+        .iter()
+        .rev()
+        .find(|e| tipo_de(e).as_deref() == Some("version_propuesta"))
+        .and_then(|e| e.get("cabecera"))
+        .map(hash_entrada)
+        .transpose()
+        .map_err(|e| Rechazo::Peticion(e.0))?;
+    let cita = contenido.pointer("/acto/entrada_version").and_then(Value::as_str);
+    if ultima.is_none() || cita != ultima.as_deref() {
+        return Err(Rechazo::Conflicto(
+            "el acuse de lectura no cita la última versión del texto: vuelve a leer el asunto y firma otra vez".into(),
+        ));
+    }
+    let miembro = contenido.pointer("/acto/miembro");
+    let repetido = entradas.iter().any(|e| {
+        tipo_de(e).as_deref() == Some("enterado")
+            && e.pointer("/contenido/acto/miembro") == miembro
+            && e.pointer("/contenido/acto/entrada_version").and_then(Value::as_str) == cita
+    });
+    if repetido {
+        return Err(Rechazo::Conflicto(
+            "ya está firmado el acuse de lectura de esta versión del texto".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Los tipos de entrada que escribe la capa, sin firma propia (D27). La

@@ -103,6 +103,7 @@ con_postgres!(reglas_que_cambian_con_el_asunto_abierto, |a| {
 });
 con_postgres!(voto_de_bloqueo, |a| comun::extremo::voto_de_bloqueo(a));
 con_postgres!(dar_cuenta_por_escrito, |a| comun::extremo::dar_cuenta_por_escrito(a));
+con_postgres!(acuse_de_lectura, |a| comun::extremo::acuse_de_lectura(a));
 con_postgres!(dar_cuenta_pasa_a_sesion, |a| comun::extremo::dar_cuenta_pasa_a_sesion(
     a
 ));
