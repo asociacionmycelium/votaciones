@@ -374,6 +374,11 @@ fn verificar_en(
     let mut en_cuestion: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut oposiciones_validas: BTreeMap<String, usize> = BTreeMap::new();
     let mut convocatorias_validas: BTreeMap<String, usize> = BTreeMap::new();
+    // Las versiones de la propuesta que puede citar un acuse de lectura (D59): hash de la entrada -> número
+    let versiones: BTreeMap<&str, usize> = (0..entradas.len())
+        .filter(|j| tipos[*j] == "version_propuesta")
+        .map(|j| (cabezas[j].as_str(), j))
+        .collect();
     // Para el nivel 2: lo que pasó y cuándo, con la fecha de la cabecera (D23)
     let fecha_de = |i: usize| -> String {
         entradas[i]
@@ -515,6 +520,17 @@ fn verificar_en(
                 if tipo == "firma_acta" && ultima_acta.is_some_and(|u| vista < u) {
                     return Err(Fallo::new("quien firma el acta no vio su entrada"));
                 }
+                if tipo == "enterado" {
+                    let j = acto
+                        .get("entrada_version")
+                        .and_then(Value::as_str)
+                        .and_then(|h| versiones.get(h))
+                        .filter(|j| **j < i)
+                        .ok_or_else(|| Fallo::new("el acuse no cita una versión anterior de la propuesta"))?;
+                    if vista < *j {
+                        return Err(Fallo::new("quien acusa no vio la versión que cita"));
+                    }
+                }
                 if matches!(tipo, "asistencia" | "retirada" | "delegacion") {
                     let convocatoria = acto
                         .get("convocatoria")
@@ -553,6 +569,21 @@ fn verificar_en(
                 }
                 votos_validos.insert(cabezas[i].clone(), (i, acto));
             }
+            if tipo == "enterado" {
+                let j = acto
+                    .get("entrada_version")
+                    .and_then(Value::as_str)
+                    .and_then(|h| versiones.get(h))
+                    .copied()
+                    .unwrap_or_default();
+                if let Some(citada) = entradas[j].get("contenido").filter(|c| !c.is_null())
+                    && ["version", "sha256_texto"]
+                        .iter()
+                        .any(|k| citada.get(k).is_none() || citada.get(k) != acto.get(k))
+                {
+                    return Err(Fallo::new("el acuse no es sobre el texto de la versión que cita"));
+                }
+            }
             if tipo == "delegacion" {
                 if miembro.get("voto").and_then(Value::as_bool) != Some(true) {
                     return Err(Fallo::new("delega quien no tiene voto"));
@@ -587,6 +618,7 @@ fn verificar_en(
                 };
                 match tipo {
                     "conflicto" => hechos.conflictos.push(fechado),
+                    "enterado" => hechos.acuses.push(fechado),
                     "oposicion" => {
                         oposiciones_validas.insert(cabezas[i].clone(), i);
                         hechos.oposiciones.push(fechado);
@@ -658,13 +690,27 @@ fn verificar_en(
 
     // El fin sin votación de un asunto que no se vota (D46): uno solo, sin
     // votaciones, votos ni cierres, con el texto de la última versión anterior.
+    // Los acuses de lectura (D59), solo en un asunto sin votación y antes de su fin.
     let termina_sin_votacion = tipos.contains(&"fin_sin_votacion");
+    let tiene_votacion = tipos
+        .iter()
+        .any(|t| matches!(*t, "apertura_votacion" | "voto" | "cierre"));
     let mut primer_fin_sin_votacion = None;
     for (i, e) in entradas.iter().enumerate() {
         let tipo = tipos[i];
         if termina_sin_votacion && matches!(tipo, "apertura_votacion" | "voto" | "cierre") {
             inf.fallos
                 .push(format!("entrada {i} ({tipo}): el asunto termina sin votación"));
+        }
+        if tipo == "enterado" {
+            if tiene_votacion {
+                inf.fallos.push(format!(
+                    "entrada {i} (enterado): el asunto tiene votación: no admite acuses de lectura"
+                ));
+            } else if primer_fin_sin_votacion.is_some() {
+                inf.fallos
+                    .push(format!("entrada {i} (enterado): el asunto ya terminó sin votación"));
+            }
         }
         if tipo != "fin_sin_votacion" {
             continue;

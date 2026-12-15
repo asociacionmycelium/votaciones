@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` a `v11-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json` a `v12-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -447,7 +447,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 59);
+    assert_eq!(casos.len(), 64);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
@@ -635,6 +635,52 @@ fn v5_termina_sin_votacion() {
         !informe.avisos.iter().any(|a| a.contains("nivel 2")),
         "{:#?}",
         informe.avisos
+    );
+}
+
+#[test]
+fn v12_lleva_los_acuses_de_lectura() {
+    // Como V5, con unas reglas que piden el acuse (D59): M1 acusa la v1 y la v2, M3
+    // la v2 y M2 ninguna. El fin llega igual, y el nivel 2 comprueba los acuses.
+    let informe = con_sus_recibos("v12", &leer("v12-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        "entrada 2 (enterado): firma de M1 con webauthn",
+        "entrada 5 (enterado): firma de M1 con webauthn",
+        "entrada 6 (enterado): firma de M3 con certificado",
+        "entrada 7 (fin_sin_votacion): se da cuenta de la versión v2; el asunto termina sin votación",
+        "nivel 2: plazos de los acuses de lectura",
+        "acta firmada: levanta, visa",
+        "paso 10: el registro del órgano cierra el asunto en su último sello",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m == esperado),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+    assert!(
+        !informe.avisos.iter().any(|a| a.contains("nivel 2")),
+        "{:#?}",
+        informe.avisos
+    );
+}
+
+#[test]
+fn un_acuse_que_no_cita_una_version_es_un_fallo() {
+    // Sin una versión anterior que citar, el acuse no vale (D59). Se cambia el acto
+    // y su firma deja de valer, pero el fallo de la cita va antes.
+    let mut exp: Value = serde_json::from_slice(&leer("v12-a1.json")).unwrap();
+    let acto = &mut exp["entradas"][2]["contenido"]["acto"];
+    acto["entrada_version"] = Value::String("00".repeat(32));
+    let informe = verificar(&serde_json::to_vec(&exp).unwrap(), None, &confianza());
+    assert!(
+        informe
+            .fallos
+            .iter()
+            .any(|f| f == "entrada 2 (enterado): el acuse no cita una versión anterior de la propuesta"),
+        "{:#?}",
+        informe.fallos
     );
 }
 
@@ -977,6 +1023,8 @@ fn los_ejemplos_verifican_con_sus_recibos() {
         ("v8", 6),
         ("v9", 6),
         ("v10", 6),
+        ("v11", 6),
+        ("v12", 6),
     ];
     for (variante, cuantos) in variantes {
         let informe = con_sus_recibos(variante, &leer(&format!("{variante}-a1-recibos.json")));

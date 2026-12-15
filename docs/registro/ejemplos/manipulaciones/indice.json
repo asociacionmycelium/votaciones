@@ -650,6 +650,61 @@
       "libro": null,
       "nivel": 2,
       "primer_fallo": "cierre 8: nivel 2: M3 vota una opción que las reglas no tienen"
+    },
+    {
+      "fichero": "60-v12-acuse-despues-del-fin.json",
+      "descripcion": "con el asunto terminado sin votación, sin acta: añadir después del fin una copia del acuse de M3, con su firma, y rehacer la cadena",
+      "original": "v12-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 8 (enterado): el asunto ya terminó sin votación"
+    },
+    {
+      "fichero": "61-v12-acuse-de-otro-texto.json",
+      "descripcion": "M1 firma el acuse de la versión v1 con el SHA-256 del texto de la v2",
+      "original": "v12-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 2 (enterado): el acuse no es sobre el texto de la versión que cita"
+    },
+    {
+      "fichero": "62-v12-acuse-sin-ver-la-version.json",
+      "descripcion": "M3 firma el acuse de la versión v2 con la cabeza que había antes de esa versión",
+      "original": "v12-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 6 (enterado): quien acusa no vio la versión que cita"
+    },
+    {
+      "fichero": "63-v12-votacion-con-acuses.json",
+      "descripcion": "con el asunto en curso, sin acta: abrir una votación en un asunto que ya tiene acuses de lectura",
+      "original": "v12-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 2 (enterado): el asunto tiene votación: no admite acuses de lectura"
+    },
+    {
+      "fichero": "64-v12-acuse-sin-reglas.json",
+      "descripcion": "los acuses de V12 en un asunto cuyas reglas no piden el acuse de lectura",
+      "original": "v12-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 2,
+      "primer_fallo": "nivel 2: plazos: el tipo de asunto «dar_cuenta» no pide acuse de lectura"
     }
   ]
 }

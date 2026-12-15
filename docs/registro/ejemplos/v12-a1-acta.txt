@@ -1,0 +1,16 @@
+Acta del asunto A-1 · Junta de prueba · Asociación de Ejemplo
+(Ejemplo con datos inventados.)
+
+Sistema seguido: procedimiento escrito y sin sesión. Ningún miembro se opuso
+  al procedimiento dentro del plazo (días 0 a 3).
+Asunto: informe de la Tesorería sobre las cuentas del primer trimestre.
+Texto del que se da cuenta: versión v2 (entrada 4 del registro).
+Acuse de lectura de la versión v2: M1, Presidencia; M3, Tesorería.
+  Sin acuse: M2, Secretaría.
+Votos: no aplica, porque el asunto no se vota.
+Exclusiones por conflicto de intereses: ninguna.
+Quórum: no aplica, porque el asunto no se vota.
+Resultado: se da cuenta; el asunto no se vota.
+Fecha del último voto: no aplica, porque el asunto no se vota.
+Levanta el acta: la Secretaría (M2). Visto bueno: la Presidencia (M1).
+Integridad: registro fe079a051f70bd2260ffc78e8a084febf3b43cc4e33550696e944be199d9918c · sello 889cf5c7e651688fd82aa169d32a23399589a18ba3c9583e154aa6e00983c11d

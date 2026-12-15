@@ -15,9 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use votaciones_reglas::{
-    ActoFechado, Calculo, Comprobacion, ConvocatoriaLeida, DelegacionDeVoto, Entrada, FinPorOposicion,
+    ActoFechado, AcusesLeidos, Calculo, Comprobacion, ConvocatoriaLeida, DelegacionDeVoto, Entrada, FinPorOposicion,
     FinSinVotacionEnSesion, FormaDeSesion, MiembroDelCenso, Modalidad, NumeroDeConvocatoria, OpcionDeVoto,
-    ProcedimientoEscritoLeido, Reglas, SesionLeida, VotacionEnSesion, VotacionEscrita, calcular,
+    ProcedimientoEscritoLeido, Reglas, SesionLeida, VotacionEnSesion, VotacionEscrita, calcular, comprobar_acuses,
     comprobar_procedimiento_escrito, comprobar_sesion,
 };
 
@@ -107,6 +107,8 @@ pub(crate) struct Hechos<'a> {
     pub cierres: Vec<CierreLeido<'a>>,
     /// Los fines sin votación de un asunto que no se vota (D46).
     pub fines_sin_votacion: Vec<AperturaLeida<'a>>,
+    /// Los acuses de lectura válidos (D59).
+    pub acuses: Vec<Fechado>,
     /// Las firmas del acta (R9).
     pub firmas_acta: Vec<FirmaDelActa>,
     /// Si se verifica con el registro del órgano: el paso 9 comprueba el
@@ -129,6 +131,7 @@ impl<'a> Hechos<'a> {
             votaciones: Vec::new(),
             cierres: Vec::new(),
             fines_sin_votacion: Vec::new(),
+            acuses: Vec::new(),
             firmas_acta: Vec::new(),
             con_registro_organo: false,
         }
@@ -139,6 +142,7 @@ impl<'a> Hechos<'a> {
             && self.votaciones.is_empty()
             && self.fines.is_empty()
             && self.fines_sin_votacion.is_empty()
+            && self.acuses.is_empty()
             && self.convocatorias.is_empty()
             && self.oposiciones.is_empty()
             && self.firmas_acta.is_empty())
@@ -533,6 +537,16 @@ pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'
             &format!("de la sesión convocada en la entrada {}", c.i),
             comprobar_sesion(reglas, &sesion),
         );
+    }
+
+    // Los acuses de lectura (D59), por escrito o en sesión: hasta el fin sin votación
+    if !h.acuses.is_empty() {
+        let acuses = AcusesLeidos {
+            tipo_de_asunto: tipo_de_asunto.to_string(),
+            acuses: fechados(&h.acuses, usize::MAX),
+            fin_sin_votacion: h.fines_sin_votacion.first().map(|x| x.fecha.clone()),
+        };
+        anotar(inf, "de los acuses de lectura", comprobar_acuses(reglas, &acuses));
     }
 
     // Las rondas van seguidas en todo el asunto (D28). La primera ronda que se
