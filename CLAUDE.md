@@ -12,7 +12,7 @@ Plataforma libre de deliberación, votación y acuerdos verificables para cualqu
 7. **Contexto de la primera organización usuaria:** usa la skill `instancia-mycelium`. Lee esas fuentes; no las copies aquí.
 8. **Backlog (D8):** issues con una sola `prioridad-1..4` y épicas con sub-issues. Al empezar sin tarea, skill `revisar-backlog`; al terminar, skill `cerrar-sesion`.
 
-## Estado a 14/12/2026
+## Estado a 15/12/2026
 Decisiones D1–D58 y requisitos R1–R20. Backlog: épicas #1 «Primera prueba de un acuerdo de extremo a extremo» y #29 «Acuerdos reales con valor de libro de actas»; hechas #2–#6, #11–#13, #15, #16, #18, #19, #22, #25, #26, #28, #31, #33, #34, #36, #37, #38, #39, #30, #40, #41, #42, #43 y #21. Lo hecho en código:
 - el núcleo en Rust (D20), en `crates/`:
   - el motor de reglas: el esquema, la semántica, el resultado con datos abstractos (D22) y los plazos;
