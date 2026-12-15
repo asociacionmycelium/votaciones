@@ -1,6 +1,6 @@
 {
   "formato": "votaciones/v1/casos-plazos",
-  "nota": "Casos de la comprobación de plazos (nivel 2): procedimiento escrito, oposición, convocatoria de una sesión y asuntos que terminan sin votación (D46). Cada caso usa un fichero de ../ejemplos/ y, en el procedimiento escrito, un censo de «censos». Un caso sin «errores» o sin «avisos» espera una lista vacía. Datos inventados.",
+  "nota": "Casos de la comprobación de plazos (nivel 2): procedimiento escrito, oposición, convocatoria de una sesión, asuntos que terminan sin votación (D46) y sus acuses de lectura (D59). Cada caso usa un fichero de ../ejemplos/ y, en el procedimiento escrito, un censo de «censos». Un caso de «acuses» lleva los acuses válidos según el nivel 1, de un asunto por escrito o en sesión. Un caso sin «errores» o sin «avisos» espera una lista vacía. Datos inventados.",
   "censos": {
     "junta": [
       { "miembro": "M1", "cargo": "presidencia", "voto": true },
@@ -452,6 +452,65 @@
         "fin_sin_votacion": { "convocatoria": "primera", "fecha": "2026-03-06T18:20:00Z" }
       },
       "errores": ["el tipo de asunto «acuerdo» se vota: no puede terminar sin votación"]
+    },
+    {
+      "nombre": "V12: dos acuses de lectura antes del fin sin votación (D59)",
+      "reglas": "junta-de-prueba-b.yaml",
+      "acuses": {
+        "tipo_de_asunto": "dar_cuenta",
+        "acuses": [
+          { "miembro": "M1", "fecha": "2026-03-02T10:00:00Z" },
+          { "miembro": "M1", "fecha": "2026-03-04T10:00:00Z" },
+          { "miembro": "M3", "fecha": "2026-03-04T12:00:00Z" }
+        ],
+        "fin_sin_votacion": "2026-03-05T09:00:00Z"
+      }
+    },
+    {
+      "nombre": "Un acuse de lectura antes de que el asunto termine",
+      "reglas": "junta-de-prueba-b.yaml",
+      "acuses": {
+        "tipo_de_asunto": "dar_cuenta",
+        "acuses": [{ "miembro": "M2", "fecha": "2026-03-03T10:00:00Z" }]
+      }
+    },
+    {
+      "nombre": "Un acuse de lectura en el mismo momento del fin vale",
+      "reglas": "junta-de-prueba-b.yaml",
+      "acuses": {
+        "tipo_de_asunto": "dar_cuenta",
+        "acuses": [{ "miembro": "M2", "fecha": "2026-03-05T09:00:00Z" }],
+        "fin_sin_votacion": "2026-03-05T09:00:00Z"
+      }
+    },
+    {
+      "nombre": "Un acuse de lectura después del fin sin votación",
+      "reglas": "junta-de-prueba-b.yaml",
+      "acuses": {
+        "tipo_de_asunto": "dar_cuenta",
+        "acuses": [{ "miembro": "M2", "fecha": "2026-03-05T09:01:00Z" }],
+        "fin_sin_votacion": "2026-03-05T09:00:00Z"
+      },
+      "errores": ["el acuse de lectura de M2 es posterior al fin sin votación"]
+    },
+    {
+      "nombre": "Un acuse de lectura en un tipo de asunto que no lo pide",
+      "reglas": "junta-de-prueba-a.yaml",
+      "acuses": {
+        "tipo_de_asunto": "dar_cuenta",
+        "acuses": [{ "miembro": "M1", "fecha": "2026-03-04T10:00:00Z" }],
+        "fin_sin_votacion": "2026-03-05T09:00:00Z"
+      },
+      "errores": ["el tipo de asunto «dar_cuenta» no pide acuse de lectura"]
+    },
+    {
+      "nombre": "Un acuse de lectura en un tipo de asunto que se vota",
+      "reglas": "junta-de-prueba-b.yaml",
+      "acuses": {
+        "tipo_de_asunto": "acuerdo",
+        "acuses": [{ "miembro": "M1", "fecha": "2026-03-04T10:00:00Z" }]
+      },
+      "errores": ["el tipo de asunto «acuerdo» no pide acuse de lectura"]
     }
   ]
 }

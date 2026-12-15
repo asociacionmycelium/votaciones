@@ -185,3 +185,30 @@ fn lectores_del_libro_de_actas() {
     );
     assert!(cargar(&repetido).is_err());
 }
+
+#[test]
+fn acuse_de_lectura_solo_en_un_tipo_que_no_se_vota() {
+    // B pide el acuse en `dar_cuenta` (D59); A no lo pide.
+    let junta = cargar(JUNTA_B).unwrap();
+    assert!(junta.tipos_de_asunto["dar_cuenta"].acuse);
+    assert!(!junta.tipos_de_asunto["acuerdo"].acuse);
+    assert!(!cargar(JUNTA_A).unwrap().tipos_de_asunto["dar_cuenta"].acuse);
+    // En un tipo que se vota, el esquema no lo admite.
+    let yaml = cambiar(
+        JUNTA_B,
+        "acuerdo: { se_vota: true }",
+        "acuerdo: { se_vota: true, acuse: true }",
+    );
+    let errores = cargar(&yaml).unwrap_err();
+    assert!(
+        errores.iter().all(|e| matches!(e, Error::Esquema { .. })),
+        "{errores:?}"
+    );
+    // `acuse: false` en un tipo que se vota tampoco: el campo es solo de los que no se votan.
+    let yaml = cambiar(
+        JUNTA_B,
+        "acuerdo: { se_vota: true }",
+        "acuerdo: { se_vota: true, acuse: false }",
+    );
+    assert!(cargar(&yaml).is_err());
+}

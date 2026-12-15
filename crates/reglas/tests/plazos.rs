@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 use votaciones_reglas::{
-    ProcedimientoEscritoLeido, SesionLeida, cargar, comprobar_procedimiento_escrito, comprobar_sesion,
+    AcusesLeidos, ProcedimientoEscritoLeido, SesionLeida, cargar, comprobar_acuses, comprobar_procedimiento_escrito,
+    comprobar_sesion,
 };
 
 fn modelo() -> PathBuf {
@@ -35,6 +36,11 @@ fn los_casos_dan_lo_esperado() {
         let yaml = leer(modelo().join("ejemplos").join(caso["reglas"].as_str().unwrap()));
         let reglas = cargar(&yaml).unwrap_or_else(|e| panic!("{nombre}: {e:?}"));
         let obtenido = match (caso.get("procedimiento_escrito"), caso.get("sesion")) {
+            (None, None) if caso.get("acuses").is_some() => {
+                let leidos: AcusesLeidos =
+                    serde_json::from_value(caso["acuses"].clone()).unwrap_or_else(|e| panic!("{nombre}: {e}"));
+                comprobar_acuses(&reglas, &leidos)
+            }
             (Some(escrito), None) => {
                 let mut escrito = escrito.clone();
                 if let Some(censo) = escrito["censo"].as_str() {
@@ -49,7 +55,7 @@ fn los_casos_dan_lo_esperado() {
                     serde_json::from_value(sesion.clone()).unwrap_or_else(|e| panic!("{nombre}: {e}"));
                 comprobar_sesion(&reglas, &leida)
             }
-            _ => panic!("{nombre}: tiene que llevar «procedimiento_escrito» o «sesion»"),
+            _ => panic!("{nombre}: tiene que llevar «procedimiento_escrito», «sesion» o «acuses»"),
         };
         assert_eq!(obtenido.errores, lista(caso.get("errores")), "{nombre}: errores");
         assert_eq!(obtenido.avisos, lista(caso.get("avisos")), "{nombre}: avisos");

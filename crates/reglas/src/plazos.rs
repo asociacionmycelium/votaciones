@@ -141,6 +141,20 @@ pub struct SesionLeida {
     pub fin_sin_votacion: Option<FinSinVotacionEnSesion>,
 }
 
+/// Los acuses de lectura de un asunto que no se vota (D59).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcusesLeidos {
+    /// El tipo de asunto, uno de `tipos_de_asunto`.
+    pub tipo_de_asunto: String,
+    /// Los acuses válidos según el nivel 1.
+    #[serde(default)]
+    pub acuses: Vec<ActoFechado>,
+    /// Cuándo termina sin votación, si ya terminó, por escrito o en sesión.
+    #[serde(default)]
+    pub fin_sin_votacion: Option<String>,
+}
+
 // ---------------------------------------------------------------------------
 // Salida
 // ---------------------------------------------------------------------------
@@ -409,6 +423,44 @@ pub fn comprobar_procedimiento_escrito(reglas: &Reglas, e: &ProcedimientoEscrito
             "el procedimiento escrito termina por oposición, y las oposiciones en plazo ({en_plazo}) no llegan al mínimo ({})",
             oposicion.minimo
         ));
+    }
+    c
+}
+
+/// Comprueba los acuses de lectura (D59): el tipo de asunto los pide, y
+/// ninguno es posterior al fin sin votación.
+pub fn comprobar_acuses(reglas: &Reglas, a: &AcusesLeidos) -> Comprobacion {
+    let mut c = Comprobacion::default();
+    if a.acuses.is_empty() {
+        return c;
+    }
+    let Some(t) = tipo(reglas, &a.tipo_de_asunto, &mut c) else {
+        return c;
+    };
+    if !t.acuse {
+        c.errores.push(format!(
+            "el tipo de asunto «{}» no pide acuse de lectura",
+            a.tipo_de_asunto
+        ));
+        return c;
+    }
+    let fin = match &a.fin_sin_votacion {
+        Some(f) => match leer_fecha(&mut c, f) {
+            Some(x) => Some(x),
+            None => return c,
+        },
+        None => None,
+    };
+    for acuse in &a.acuses {
+        let Some(fecha) = leer_fecha(&mut c, &acuse.fecha) else {
+            return c;
+        };
+        if fin.is_some_and(|f| fecha > f) {
+            c.errores.push(format!(
+                "el acuse de lectura de {} es posterior al fin sin votación",
+                acuse.miembro
+            ));
+        }
     }
     c
 }

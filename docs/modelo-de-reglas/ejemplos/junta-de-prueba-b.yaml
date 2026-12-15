@@ -13,7 +13,7 @@ organo:
 cargos: [presidencia, secretaria, tesoreria]
 
 tipos_de_asunto:
-  dar_cuenta: { se_vota: false }
+  dar_cuenta: { se_vota: false, acuse: true }
   acuerdo: { se_vota: true }
 
 # R1

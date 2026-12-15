@@ -455,6 +455,8 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["se_vota"],
+      "if": { "properties": { "se_vota": { "const": true } } },
+      "then": { "not": { "required": ["acuse"] } },
       "properties": {
         "se_vota": { "type": "boolean", "description": "false para un asunto del que solo se da cuenta." },
         "mayoria": { "$ref": "#/$defs/mayoria", "description": "Mayoría propia de este tipo, en lugar de la del órgano." },
@@ -466,6 +468,10 @@
         "admite_procedimiento_escrito": {
           "type": "boolean",
           "description": "false si este tipo de asunto no se puede decidir por procedimiento escrito, aunque el órgano lo permita."
+        },
+        "acuse": {
+          "type": "boolean",
+          "description": "true si cada miembro del censo firma el acuse de lectura del texto del que se da cuenta, hasta que el asunto termina sin votación (D59). Un acuse que falta no impide el fin, y el acta dice quién lo firmó. Solo en un tipo que no se vota."
         }
       }
     }

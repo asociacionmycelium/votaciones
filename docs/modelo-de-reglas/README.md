@@ -28,7 +28,7 @@ Todos los ejemplos son inventados.
 |---|---|---|
 | `organo` | — | Identificador, nombre y órgano superior, al que se elevan los asuntos |
 | `cargos` | — | Cargos a los que se refieren las reglas |
-| `tipos_de_asunto` | R4 | Si un tipo de asunto se vota. Puede llevar su propia mayoría y su propio empate, exigir una convocatoria específica o excluir el procedimiento escrito |
+| `tipos_de_asunto` | R4 | Si un tipo de asunto se vota. Puede llevar su propia mayoría y su propio empate, exigir una convocatoria específica o excluir el procedimiento escrito. Uno que no se vota puede pedir el acuse de lectura de cada miembro (`acuse`, D59) |
 | `modalidades` | R1 | Formas de sesión y procedimiento escrito: oposición y plazos mínimos |
 | `convocatoria` | R2 | Quién convoca, antelación, canales, reunión sin convocatoria, segunda convocatoria, petición de puntos |
 | `quorum` | R3 | Base, umbral, mínimo de personas, quórum en segunda convocatoria y quién asiste en el procedimiento escrito |
@@ -109,6 +109,8 @@ Un tipo de asunto con `admite_procedimiento_escrito: false` solo se decide en se
 
 **Un tipo de asunto que no se vota** (`se_vota: false`, por ejemplo para dar cuenta) sigue los pasos 1 a 3, pero no tiene votación (D46). Cuando acaba la deliberación, y nunca antes de `plazos_minimos.deliberacion`, el procedimiento termina sin votación, con la última versión del texto. Si las oposiciones llegan al mínimo antes, se aplica `oposicion.efecto`, como en un asunto que se vota. En sesión, el punto se trata sin votación y lo termina quien convocó.
 
+**El acuse de lectura** (`acuse: true`, D59, solo en un tipo que no se vota): cada miembro del censo, vote o no, firma que conoce el texto (el acto `enterado`). Lo puede firmar desde que se lee una versión hasta que el asunto termina sin votación, por escrito o en sesión, y cita la versión que ha leído. Un acuse que falta no impide el fin, y no hay plazo aparte. El acta dice quién firmó el acuse de la última versión, quién solo el de una anterior y quién no lo firmó. Sin `acuse`, el tipo no admite acuses.
+
 ### Plazos
 
 El motor comprueba también los plazos de un asunto, con datos abstractos como en el cálculo del resultado: quién hace cada cosa y cuándo (D22). Las fechas son RFC 3339 en UTC. Da la lista de lo que las reglas no admiten y avisa de lo que no puede comprobar. Los casos están en [`casos/plazos.json`](casos/plazos.json).
@@ -128,6 +130,8 @@ El motor comprueba también los plazos de un asunto, con datos abstractos como e
 - Nadie firma su asistencia antes de la hora de la sesión, y ninguna votación se abre antes de la hora de su convocatoria.
 - Un tipo de asunto que no se vota no abre votaciones, y termina sin votación, no antes de la hora de su convocatoria (D46). Un tipo que se vota no termina sin votación.
 - Si el tipo de asunto pide una convocatoria específica, el motor avisa: todavía no se comprueba.
+
+**Los acuses de lectura** (D59), por escrito o en sesión: el tipo de asunto tiene `acuse: true`, y ningún acuse es posterior al fin sin votación. Un acuse en el mismo momento del fin vale.
 
 ### Conflicto de intereses
 
