@@ -23,6 +23,7 @@ Da igual quién firme primero. Si las reglas no piden visto bueno, basta con la 
 - el voto de cada miembro, si el voto es nominal, y la fecha del último;
 - las exclusiones por conflicto de intereses y las oposiciones al procedimiento escrito;
 - el quórum, el recuento y el resultado. En un asunto que no se vota, «se da cuenta» y «no aplica» en lo que no se vota;
+- si las reglas piden el acuse de lectura, quién lo firmó de la última versión, quién solo de una anterior y quién no lo firmó (D59);
 - quién levanta el acta y quién la visa;
 - la línea «Integridad», con la cabeza del registro y un sello.
 

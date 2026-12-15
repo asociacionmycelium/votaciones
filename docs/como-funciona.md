@@ -73,13 +73,13 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 
 ## Qué funciona hoy y qué falta
 
-*Estado a 14/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, y la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas.
+*Estado a 15/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, y la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas.
 
 **Funciona:**
 - crear passkeys y constituir el órgano desde la página;
 - decidir por escrito de principio a fin: abrir el asunto, la propuesta, votar, el cierre, el recuento con las reglas y el acta firmada por los cargos que piden las reglas: la instancia no acepta la firma de otro cargo, y la verificación la da como fallo. Si quien tiene el cargo no puede firmar, su sustituto firma el acta de los asuntos abiertos cuando quien da fe registra la sustitución en el órgano (D50);
 - votar con bloqueo, si las reglas lo tienen: queda como bloqueo en el recuento y en el acta, y para el resultado cuenta como dicen las reglas, en contra o abstención (D57);
-- dar cuenta por escrito de un asunto que no se vota, como un informe: se abre desde la página, sin votación, y al acabar la deliberación la instancia da cuenta del texto y escribe el acta (D46);
+- dar cuenta por escrito de un asunto que no se vota, como un informe: se abre desde la página, sin votación, y al acabar la deliberación la instancia da cuenta del texto y escribe el acta (D46). Si las reglas lo piden, cada miembro firma que ha leído el texto, y el acta dice quién lo firmó y quién no (D59);
 - la oposición al procedimiento escrito, que lleva el asunto a una reunión, y la reunión desde la página: quien la convoca según las reglas firma la convocatoria (y la vuelve a convocar si hace falta) y, llegada la hora, abre y cierra la votación o termina el punto si no se vota;
 - añadir, sustituir y dar de baja passkeys;
 - comprobar las firmas de los dos tipos de passkey que dan hoy los dispositivos, ES256 y EdDSA, con un aviso, porque los dos algoritmos están en cuestión. La página crea passkeys ES256, y una EdDSA hecha fuera de la página también vale (D21, D53);
@@ -92,7 +92,6 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - que la página que firma cargue rápido en el móvil: la instancia la envía comprimida, con unos 1,5 MB en lugar de 5, y lo que recibe el navegador es la misma página publicada (D56).
 
 **Falta:**
-- que cada miembro firme que ha leído un asunto del que se da cuenta, si las reglas lo piden ([#35](https://github.com/asociacionmycelium/votaciones/issues/35));
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
 - los votos en papel o a mano alzada ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
