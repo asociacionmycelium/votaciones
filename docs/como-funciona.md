@@ -97,7 +97,8 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
 - entrar con la cuenta de la organización, además de con passkey ([#23](https://github.com/asociacionmycelium/votaciones/issues/23));
 - los avisos por correo de los cambios del órgano ([#24](https://github.com/asociacionmycelium/votaciones/issues/24));
-- las passkeys poscuánticas (ML-DSA), cuando los dispositivos las den ([#14](https://github.com/asociacionmycelium/votaciones/issues/14)).
+- las passkeys poscuánticas (ML-DSA), cuando los dispositivos las den ([#14](https://github.com/asociacionmycelium/votaciones/issues/14));
+- descargar la página de verificación de un sitio que no controla quien opera la instancia: hoy hay que construirla desde el código, o que te la mande alguien con su SHA-256 publicado ([#44](https://github.com/asociacionmycelium/votaciones/issues/44)).
 
 ## Dónde seguir leyendo
 
