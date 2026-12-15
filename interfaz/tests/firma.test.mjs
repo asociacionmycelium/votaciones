@@ -14,6 +14,8 @@ import {
   actosQueTocan,
   seVotaElAsunto,
   votacionAbierta,
+  pideAcuseElAsunto,
+  acusoLaUltimaVersion,
   loQueTeToca,
   papelEnElActa,
   papelesDelActa,
@@ -94,7 +96,7 @@ test("arma cada acto de miembro de los ejemplos igual que el script de referenci
   // challenge que firmó la passkey del ejemplo.
   let comprobados = 0;
   const tipos = new Set();
-  for (const ejemplo of ["v1-a1.json", "v2-a1.json", "v6-a1.json"]) {
+  for (const ejemplo of ["v1-a1.json", "v2-a1.json", "v6-a1.json", "v12-a1.json"]) {
     const exp = exportacion(ejemplo);
     exp.entradas.forEach((entrada, n) => {
       const { acto, firma } = entrada.contenido ?? {};
@@ -111,7 +113,7 @@ test("arma cada acto de miembro de los ejemplos igual que el script de referenci
     });
   }
   assert.ok(comprobados >= 6, `solo ${comprobados} actos`);
-  for (const t of ["voto", "oposicion", "asistencia", "firma_acta"]) assert.ok(tipos.has(t), t);
+  for (const t of ["voto", "oposicion", "asistencia", "firma_acta", "enterado"]) assert.ok(tipos.has(t), t);
 });
 
 test("el voto lleva la ronda y el texto de la última votación, y ese texto está en el registro", () => {
@@ -857,7 +859,7 @@ test("por escrito, la oposición está a la vista y la sesión plegada", () => {
   // Con la votación abierta (v1: la entrada 4 la abre).
   const { principales, otros } = actosQueTocan(hasta("v1-a1.json", 5), "tesoreria", REGLAS_CON_ACTA);
   assert.deepEqual(principales, ["voto", "oposicion"]);
-  assert.deepEqual(otros, ["conflicto", "asistencia", "retirada", "firma_acta"]);
+  assert.deepEqual(otros, ["conflicto", "asistencia", "retirada", "firma_acta", "enterado"]);
 });
 
 test("el voto está a la vista solo con la votación abierta", () => {
@@ -904,7 +906,7 @@ test("en sesión, la asistencia y la retirada están a la vista y la oposición 
   // Con el acta escrita, la votación ya está cerrada.
   const { principales, otros } = actosQueTocan(exportacion("v2-a1.json"), "presidencia", REGLAS_CON_ACTA);
   assert.deepEqual(principales, ["asistencia", "retirada", "firma_acta"]);
-  assert.deepEqual(otros, ["voto", "oposicion", "conflicto"]);
+  assert.deepEqual(otros, ["voto", "oposicion", "conflicto", "enterado"]);
   assert.ok(actosQueTocan(hasta("v2-a1.json", 8), "presidencia", REGLAS_CON_ACTA).principales.includes("voto"));
 });
 
@@ -1003,6 +1005,59 @@ test("lo que le toca en un asunto que no se vota (D46)", () => {
   assert.equal(de({ vota: false }), "En este asunto no se vota: se da cuenta de un texto. Léelo.");
   assert.match(de({ cargo: "secretaria" }), /Levantar el acta/);
   assert.match(de({ cargo: "presidencia" }), /Visar el acta/);
+  // Sin acuse en las reglas, no se habla de él (D59).
+  assert.doesNotMatch(de({}), /acuse/);
+  assert.match(de({ acuse: true }), /Firmar el acuse de lectura cuando hayas leído el texto/);
+  assert.match(de({ acuse: true, vota: false }), /Firmar el acuse de lectura/);
+});
+
+/** Las reglas de V12: `dar_cuenta` pide el acuse de lectura (D59). */
+const REGLAS_CON_ACUSE = {
+  ...REGLAS_CON_ACTA,
+  tipos_de_asunto: { ...REGLAS_CON_ACTA.tipos_de_asunto, dar_cuenta: { se_vota: false, admite_procedimiento_escrito: true, acuse: true } },
+};
+
+test("el acuse de lectura está a la vista mientras no se ha firmado el de la última versión (D59)", () => {
+  // V12: 1 v1, 2 acuse de M1 (v1), 3 lectura, 4 v2, 5 y 6 acuses de M1 y M3 (v2), 7 fin sin votación.
+  const v12 = (n) => hasta("v12-a1.json", n);
+  assert.equal(pideAcuseElAsunto(v12(1), REGLAS_CON_ACUSE), true);
+  assert.equal(pideAcuseElAsunto(v12(1), REGLAS_CON_ACTA), false);
+  assert.equal(pideAcuseElAsunto(hasta("v1-a1.json", 1), REGLAS_CON_ACUSE), false);
+  assert.equal(pideAcuseElAsunto(v12(1), undefined), false);
+  // Sin texto todavía, no; con la v1, sí.
+  assert.ok(!actosQueTocan(v12(1), "presidencia", REGLAS_CON_ACUSE, "M1").principales.includes("enterado"));
+  assert.deepEqual(actosQueTocan(v12(2), "presidencia", REGLAS_CON_ACUSE, "M1").principales, ["oposicion", "enterado"]);
+  // M1 ya firmó el de la v1: se le pliega; a M3, no.
+  assert.equal(acusoLaUltimaVersion(v12(3), "M1"), true);
+  assert.ok(actosQueTocan(v12(3), "presidencia", REGLAS_CON_ACUSE, "M1").otros.includes("enterado"));
+  assert.ok(actosQueTocan(v12(3), "tesoreria", REGLAS_CON_ACUSE, "M3").principales.includes("enterado"));
+  // Con la v2, M1 vuelve a tenerlo a la vista hasta que la firma.
+  assert.equal(acusoLaUltimaVersion(v12(5), "M1"), false);
+  assert.ok(actosQueTocan(v12(5), "presidencia", REGLAS_CON_ACUSE, "M1").principales.includes("enterado"));
+  assert.ok(!actosQueTocan(v12(6), "presidencia", REGLAS_CON_ACUSE, "M1").principales.includes("enterado"));
+  // M2 no lo firmó: lo tiene a la vista hasta el fin, y después ya no.
+  assert.ok(actosQueTocan(v12(7), "secretaria", REGLAS_CON_ACUSE, "M2").principales.includes("enterado"));
+  assert.ok(!actosQueTocan(v12(8), "secretaria", REGLAS_CON_ACUSE, "M2").principales.includes("enterado"));
+  // Sin acuse en las reglas, plegado.
+  assert.ok(actosQueTocan(v12(2), "presidencia", REGLAS_CON_ACTA, "M1").otros.includes("enterado"));
+});
+
+test("el acuse de lectura cita la última versión, y su frase y sus rechazos se entienden (D59)", () => {
+  const exp = hasta("v12-a1.json", 5);
+  const campos = camposDe(exp, nucleo, "enterado", {});
+  assert.equal(campos.entrada_version, hashEntrada(JSON.stringify(exp.entradas[4].cabecera)));
+  assert.equal(campos.version, "v2");
+  assert.equal(campos.sha256_texto, exp.entradas[4].contenido.sha256_texto);
+  assert.throws(() => camposDe(hasta("v12-a1.json", 1), nucleo, "enterado", {}), /ningún texto/);
+  const acto = exportacion("v12-a1.json").entradas[6].contenido.acto;
+  assert.match(resumenDeActo(acto).join("\n"), /^M3 firma que conoce la versión v2 del texto de arriba \(acuse de lectura/);
+  const fallo = (t) => ({ error: "el acto no se acepta", fallos: [t] });
+  assert.match(mensajeDeRechazo(422, fallo("nivel 2: plazos: el tipo de asunto «dar_cuenta» no pide acuse de lectura")), /no piden el acuse/);
+  assert.match(mensajeDeRechazo(422, fallo("entrada 8 (enterado): el asunto ya terminó sin votación")), /llega tarde/);
+  assert.match(mensajeDeRechazo(422, fallo("entrada 5 (enterado): el acuse no es sobre el texto de la versión que cita")), /vuelve a cargar/);
+  const conflicto = (e) => mensajeDeRechazo(409, { error: `conflicto: ${e}` });
+  assert.match(conflicto("el acuse de lectura no cita la última versión del texto: vuelve a leer el asunto y firma otra vez"), /versión nueva/);
+  assert.match(conflicto("ya está firmado el acuse de lectura de esta versión del texto"), /Ya habías firmado/);
 });
 
 /**

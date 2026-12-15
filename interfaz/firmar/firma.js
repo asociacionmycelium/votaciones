@@ -45,6 +45,7 @@ export const ACTOS_DE_MIEMBRO = /** @type {const} */ ([
   "asistencia",
   "retirada",
   "firma_acta",
+  "enterado",
 ]);
 
 /** @typedef {typeof ACTOS_DE_MIEMBRO[number]} ActoDeMiembro */
@@ -213,6 +214,8 @@ export function textoDeVersion(exportacion, sha256Texto) {
  *
  * - voto: la ronda y el texto de la última `apertura_votacion`, y la opción;
  * - asistencia y retirada: la última `convocatoria`;
+ * - enterado: la última `version_propuesta`, con el hash de su entrada, su
+ *   versión y el SHA-256 de su texto (D59);
  * - firma_acta: el SHA-256 del acta, que la página calcula del texto que
  *   enseña, y el papel. Si quien firma tiene el cargo del papel en el
  *   registro del órgano y no en el censo, la posición que cita (D50,
@@ -246,6 +249,15 @@ export function camposDe(exportacion, nucleo, tipo, eleccion) {
         sha256_acta: eleccion.sha256Acta,
         papel: eleccion.papel,
         ...(eleccion.registroOrgano ? { registro_organo: { n: eleccion.registroOrgano.n, cabeza: eleccion.registroOrgano.cabeza } } : {}),
+      };
+    }
+    case "enterado": {
+      const v = ultimaDeTipo(exportacion, "version_propuesta");
+      if (!v) throw new Error("todavía no hay ningún texto del que acusar recibo");
+      return {
+        entrada_version: nucleo.hashEntrada(JSON.stringify(v.cabecera)),
+        version: v.contenido.version,
+        sha256_texto: v.contenido.sha256_texto,
       };
     }
     case "oposicion":
@@ -565,7 +577,7 @@ export function entradaConHuella(exportacion, nucleo, huellaHex) {
  * @property {string | null} [da_fe_vigente] el cargo que da fe de las passkeys según el registro del órgano (D51)
  * @property {PosicionDelOrgano | null} registro_organo
  * @property {{ fichero: string, yaml: string, version_esquema: number, cargos: string[],
- *   tipos_de_asunto: Record<string, { se_vota: boolean, admite_procedimiento_escrito: boolean }>,
+ *   tipos_de_asunto: Record<string, { se_vota: boolean, admite_procedimiento_escrito: boolean, acuse?: boolean }>,
  *   procedimiento_escrito: { permitido: boolean, plazos_minimos: { deliberacion: string, votacion: string } | null,
  *     oposicion_hasta?: "hasta_abrir_votacion" | "hasta_cerrar_votacion" | null },
  *   voto?: { opciones: OpcionDeVoto[], bloqueo_cuenta_como?: "en_contra" | "abstencion" | null },
@@ -1584,13 +1596,17 @@ export function citaParaElActa(papel, miembro, censo, posicion, reglas) {
  * - La firma del acta, a la vista cuando hay acta, para el cargo que la
  *   levanta o la visa (para todos si las reglas no lo dicen).
  * - El conflicto de intereses, plegado.
+ * - El acuse de lectura (D59), a la vista si el tipo de asunto lo pide, hay
+ *   un texto y el asunto no ha terminado, mientras `miembro` no haya firmado
+ *   el de la última versión.
  *
  * @param {Json} exportacion
  * @param {string | null | undefined} cargo
  * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {string | null} [miembro] quien ha entrado
  * @returns {{ principales: ActoDeMiembro[], otros: ActoDeMiembro[] }}
  */
-export function actosQueTocan(exportacion, cargo, reglas) {
+export function actosQueTocan(exportacion, cargo, reglas, miembro = null) {
   const apertura = aperturaDe(exportacion);
   const porEscrito = apertura?.modalidad === "procedimiento_escrito" && !ultimaDeTipo(exportacion, "fin_procedimiento_escrito");
   const enSesion = Boolean(ultimaDeTipo(exportacion, "convocatoria"));
@@ -1615,6 +1631,11 @@ export function actosQueTocan(exportacion, cargo, reglas) {
     asistencia: enSesion,
     retirada: enSesion,
     firma_acta: acta,
+    enterado:
+      pideAcuseElAsunto(exportacion, reglas) &&
+      Boolean(ultimaDeTipo(exportacion, "version_propuesta")) &&
+      !ultimaDeTipo(exportacion, "fin_sin_votacion") &&
+      !(miembro && acusoLaUltimaVersion(exportacion, miembro)),
   };
   return {
     principales: ACTOS_DE_MIEMBRO.filter((t) => aLaVista[t]),
@@ -1640,6 +1661,42 @@ export function seVotaElAsunto(exportacion, reglas) {
     return true;
   }
   return typeof tipo !== "string" || reglas?.tipos_de_asunto?.[tipo]?.se_vota !== false;
+}
+
+/**
+ * Si el tipo de asunto de la apertura pide el acuse de lectura (D59), según
+ * las reglas. Si no se sabe, false: sin `acuse: true`, la instancia no lo
+ * acepta.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @returns {boolean}
+ */
+export function pideAcuseElAsunto(exportacion, reglas) {
+  let tipo;
+  try {
+    tipo = aperturaDe(exportacion)?.asunto_detalle?.tipo_de_asunto;
+  } catch {
+    return false;
+  }
+  return typeof tipo === "string" && reglas?.tipos_de_asunto?.[tipo]?.acuse === true;
+}
+
+/**
+ * Si `miembro` ya firmó el acuse de lectura de la última versión del texto
+ * (D59): uno suyo con la versión y el SHA-256 de esa versión.
+ *
+ * @param {Json} exportacion
+ * @param {string} miembro
+ * @returns {boolean}
+ */
+export function acusoLaUltimaVersion(exportacion, miembro) {
+  const v = ultimaDeTipo(exportacion, "version_propuesta")?.contenido;
+  if (!v) return false;
+  return entradasDe(exportacion).some((e) => {
+    const acto = e?.cabecera?.tipo === "enterado" ? e?.contenido?.acto : null;
+    return acto?.miembro === miembro && acto.version === v.version && acto.sha256_texto === v.sha256_texto;
+  });
 }
 
 /**
@@ -1826,8 +1883,9 @@ export function laSesion(exportacion, yo, cargo, reglas, ahora) {
  *
  * @param {{ miembro: string, cargo?: string | null, vota: boolean, operador: boolean,
  *   reglas?: InfoOrgano["reglas"], constituido: boolean, faltaMiFirma: boolean,
- *   salio?: string[] | null, claveNueva?: boolean, seVota?: boolean, convoca?: boolean, daFe?: string | null,
- *   daFeNuevo?: string | null }} p `salio`: los asuntos abiertos en
+ *   salio?: string[] | null, claveNueva?: boolean, seVota?: boolean, acuse?: boolean, convoca?: boolean,
+ *   daFe?: string | null, daFeNuevo?: string | null }} p `acuse`: si el asunto pide el acuse de lectura (D59);
+ *   `salio`: los asuntos abiertos en
  *   cuyo censo sigue quien salió del órgano (D42); `claveNueva`: si la instancia tiene una
  *   clave que el órgano no ha autorizado (D43); `seVota`: false dentro de un asunto que no
  *   se vota (D46); `convoca`: si su cargo convoca la sesión (R2); `daFe`: el cargo que da fe según el
@@ -1846,6 +1904,7 @@ export function loQueTeToca({
   salio = null,
   claveNueva = false,
   seVota = true,
+  acuse = false,
   convoca = false,
   daFe = null,
   daFeNuevo = null,
@@ -1878,6 +1937,11 @@ export function loQueTeToca({
           ? "Votar en cada asunto abierto. Mientras se decide por escrito, también puedes oponerte a que se decida así."
           : "Seguir los asuntos abiertos. En este órgano no votas.",
     );
+    if (!seVota && acuse) {
+      lineas.push(
+        "Firmar el acuse de lectura cuando hayas leído el texto: dice que lo conoces. Si llega una versión nueva antes de que termine el asunto, firma también la nueva: el acta dice quién firmó el de la última.",
+      );
+    }
     const papel = papelEnElActa(cargo, reglas);
     if (papel === "levanta") lineas.push("Levantar el acta de cada asunto: cuando la instancia la escribe, la lees y la firmas.");
     if (papel === "visa") lineas.push("Visar el acta de cada asunto: cuando la instancia la escribe, la lees y la firmas para dar tu visto bueno.");
@@ -2039,6 +2103,8 @@ export function resumenDeActo(acto, reglas) {
     }
     case "oposicion":
       return [`${quien} se opone a que el asunto se decida por procedimiento escrito.`];
+    case "enterado":
+      return [`${quien} firma que conoce la versión ${acto.version ?? "?"} del texto de arriba (acuse de lectura, SHA-256 ${acto.sha256_texto ?? "?"}).`];
     case "conflicto":
       return [`${quien} declara un conflicto de intereses en este asunto${efectoDelConflicto(reglas)}`];
     case "convocatoria": {
@@ -2133,6 +2199,13 @@ export function mensajeDeRechazo(estado, cuerpo) {
     if (/convoca quien no tiene un cargo que pueda convocar/.test(primero)) return "Según las reglas, tu cargo no convoca la sesión.";
     if (/no se reúne en sesión/.test(primero)) return "Las reglas del órgano no admiten esa forma de sesión: elige otra.";
     if (/no se vota: no admite votos/.test(primero)) return "En este asunto no se vota: se da cuenta del texto. Tu voto no entra.";
+    if (/no pide acuse de lectura/.test(primero)) return "Las reglas no piden el acuse de lectura en este asunto: no hace falta firmarlo.";
+    if (/\(enterado\): el asunto ya terminó sin votación/.test(primero)) {
+      return "El asunto ya terminó: tu acuse de lectura llega tarde y no entra.";
+    }
+    if (/el acuse no es sobre el texto de la versión que cita/.test(primero)) {
+      return "El acuse no es sobre el texto de la versión que cita: vuelve a cargar la página y fírmalo otra vez.";
+    }
     const papel = /firma el acta como quien la (levanta|visa) sin el cargo que piden las reglas \(«([^»]+)»\)/.exec(primero);
     if (papel) return `Según las reglas, el acta la ${papel[1]} el cargo «${papel[2]}»: tu firma no entra.`;
     if (/firma el acta como quien la visa, y las reglas no piden visto bueno/.test(primero)) {
@@ -2192,6 +2265,12 @@ export function mensajeDeRechazo(estado, cuerpo) {
     if (/ya está constituido/.test(error)) return "El órgano ya está constituido. Vuelve a cargar la página.";
     if (/la firma del acta cita una posición del registro del órgano .* que no es la última/.test(error)) {
       return "El registro del órgano ha cambiado desde que cargaste la página: vuelve a cargarla y firma el acta otra vez.";
+    }
+    if (/el acuse de lectura no cita la última versión del texto/.test(error)) {
+      return "Ha llegado una versión nueva del texto: vuelve a cargar la página, léela y firma el acuse de esa.";
+    }
+    if (/ya está firmado el acuse de lectura de esta versión/.test(error)) {
+      return "Ya habías firmado el acuse de lectura de esta versión: no hace falta otra vez.";
     }
     if (/asuntos terminados que todavía no están cerrados/.test(error)) {
       return "Un asunto del órgano acaba de terminar y la instancia todavía no lo ha cerrado. Espera un par de minutos y envíalo otra vez.";

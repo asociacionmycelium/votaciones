@@ -405,16 +405,23 @@ function escribirConfig(puerto, credencialDeOperador) {
   const docs = join(raiz, "docs");
   // Las reglas rápidas piden 72 horas de antelación para convocar, como las
   // del modelo, y dev las usa así. Para recorrer la sesión en minutos, esta
-  // instancia lleva una copia con un minuto, con otro nombre.
+  // instancia lleva una copia con un minuto, con otro nombre. La copia pide
+  // también el acuse de lectura en `dar_cuenta` (D59), que dev no pide.
   const rapidas = readFileSync(join(raiz, "crates/servidor/ejemplos/junta-de-prueba-rapida.yaml"), "utf8");
   const ANTELACION = "antelacion_minima: PT72H";
   if (!rapidas.includes(ANTELACION)) throw new Error(`las reglas rápidas ya no llevan «${ANTELACION}»: revisa la copia de navegador.mjs`);
+  const DAR_CUENTA = "dar_cuenta: { se_vota: false }";
+  if (!rapidas.includes(DAR_CUENTA)) throw new Error(`las reglas rápidas ya no llevan «${DAR_CUENTA}»: revisa la copia de navegador.mjs`);
   const reglas = join(temporal, "junta-de-prueba-sesion.yaml");
   writeFileSync(
     reglas,
     rapidas
-      .replace(/^# Reglas de la Junta de prueba con plazos de minutos/, "# Copia de la prueba en navegador: la antelación de la convocatoria, de un minuto.\n$&")
-      .replace(ANTELACION, "antelacion_minima: PT1M"),
+      .replace(
+        /^# Reglas de la Junta de prueba con plazos de minutos/,
+        "# Copia de la prueba en navegador: la antelación de la convocatoria, de un minuto, y el acuse de lectura en dar_cuenta.\n$&",
+      )
+      .replace(ANTELACION, "antelacion_minima: PT1M")
+      .replace(DAR_CUENTA, "dar_cuenta: { se_vota: false, acuse: true }"),
   );
   const texto = `# Instancia local de la prueba en navegador (interfaz/tests/navegador.mjs). Datos inventados.
 instancia:
@@ -1057,6 +1064,11 @@ async function principal() {
     const tipoCuenta =
       Object.entries(infoReglas.tipos_de_asunto).find(([, t]) => t.se_vota === false && t.admite_procedimiento_escrito)?.[0] ?? null;
     if (!remoto) assert.equal(tipoCuenta, "dar_cuenta");
+    // En local, el tipo pide el acuse de lectura (D59); en dev, según sus reglas.
+    const acuseCuenta = Boolean(tipoCuenta && infoReglas.tipos_de_asunto[tipoCuenta].acuse);
+    if (!remoto) assert.equal(acuseCuenta, true);
+    /** @param {string[]} t los tipos sin el acuse */
+    const conAcuse = (t) => (acuseCuenta ? [...t.slice(0, 2), "enterado", ...t.slice(2)] : t);
     if (tipoCuenta) {
       await entrarComo(pestana, urlCuenta, "M1", idDe("M1"), (e) => e.startsWith("Listo. El asunto no está abierto"));
       const deliberacionCuenta = new Date(Math.ceil((Date.now() + 90_000) / 1000) * 1000);
@@ -1098,7 +1110,7 @@ async function principal() {
         teToca: document.getElementById("te-toca-lista").textContent,
       })`);
       assert.ok(!tipos(await cuenta.exportacion()).includes("fin_sin_votacion"), `${CUENTA} terminó antes de que M3 lo viera`);
-      assert.deepEqual(vista.principales, ["oposicion"]);
+      assert.deepEqual(vista.principales, acuseCuenta ? ["oposicion", "enterado"] : ["oposicion"]);
       assert.ok(vista.otros.includes("voto"), vista.otros.join(", "));
       assert.match(vista.teToca, /En este asunto no se vota: se da cuenta de un texto/);
       await pestana.clic('input[name="tipo"][value="voto"]');
@@ -1107,6 +1119,22 @@ async function principal() {
         "En este asunto no se vota: se da cuenta del texto.",
       );
       paso(`${CUENTA}: abierto sin votación; M3 ve la oposición y no el voto`);
+      if (acuseCuenta) {
+        // M3 lee el texto y firma su acuse de lectura (D59); después se le pliega.
+        assert.match(vista.teToca, /Firmar el acuse de lectura/);
+        await pestana.clic('input[name="tipo"][value="enterado"]');
+        assert.equal(await esperar("el texto que acusa M3", ESPERA_PAGINA, () => pestana.texto("texto-acuse")), TEXTO_CUENTA);
+        assert.match(await pestana.texto("version-acuse"), /^Versión v1\. Firmas que conoces este texto/);
+        const { acto: acuse, resumen: resumenAcuse } = await prepararYFirmar(pestana, `acuse de lectura de ${CUENTA} (M3)`);
+        assert.equal(acuse.tipo, "enterado");
+        assert.equal(acuse.version, "v1");
+        assert.equal(acuse.sha256_texto, sha256(TEXTO_CUENTA).toString("hex"));
+        assert.match(resumenAcuse.join("\n"), /^M3 firma que conoce la versión v1 del texto de arriba/);
+        assert.ok(!tipos(await cuenta.exportacion()).includes("fin_sin_votacion"), `${CUENTA} terminó antes del acuse de M3`);
+        await entrarComo(pestana, urlCuenta, "M3", idDe("M3"), (e) => e.startsWith("Listo. Elige qué firmas"));
+        assert.deepEqual(await pestana.evaluar(`[...document.querySelectorAll("#tipos input")].map((i) => i.value)`), ["oposicion"]);
+        paso(`${CUENTA}: M3 firma el acuse de lectura y deja de tenerlo a la vista`);
+      }
     } else {
       paso("las reglas del órgano no tienen un tipo de asunto que no se vote: sin el segundo asunto");
     }
@@ -1315,9 +1343,12 @@ async function principal() {
       // El asunto que no se vota: al acabar la deliberación, la instancia da
       // cuenta del texto y escribe el acta (D46). M2 la levanta y M1 la visa.
       await esperar(`el acta de ${CUENTA}`, ESPERA_CAPA, async () => tipos(await cuenta.exportacion()).includes("acta"), 2000);
-      assert.deepEqual(tipos(await cuenta.exportacion()), ["apertura", "version_propuesta", "fin_sin_votacion", "acta"]);
+      assert.deepEqual(tipos(await cuenta.exportacion()), conAcuse(["apertura", "version_propuesta", "fin_sin_votacion", "acta"]));
       const actaCuenta = await cuenta.acta();
       assert.match(actaCuenta, /Resultado: se da cuenta; el asunto no se vota\./);
+      if (acuseCuenta) {
+        assert.match(actaCuenta, /Acuse de lectura de la versión v1: M3, tesoreria\. Sin acuse: M1, presidencia; M2, secretaria\./);
+      }
       // Cita el texto del que se da cuenta por su SHA-256 (D46).
       assert.ok(actaCuenta.includes(`SHA-256 ${sha256(TEXTO_CUENTA).toString("hex")}`), actaCuenta);
       for (const [miembro, papel] of [
@@ -1336,11 +1367,14 @@ async function principal() {
       await esperar(`el cierre de ${CUENTA} en el registro del órgano`, ESPERA_CAPA, async () =>
         (await leerRegistro()).entradas.some((e) => e.cabecera.tipo === "asunto_cerrado" && e.contenido.asunto === CUENTA),
       2000);
-      assert.deepEqual(tipos(await cuenta.exportacion()), ["apertura", "version_propuesta", "fin_sin_votacion", "acta", "firma_acta", "firma_acta"]);
+      assert.deepEqual(
+        tipos(await cuenta.exportacion()),
+        conAcuse(["apertura", "version_propuesta", "fin_sin_votacion", "acta", "firma_acta", "firma_acta"]),
+      );
       // La exportación, el acta y los recibos, descargados desde la página.
       const recibosCuenta = await descargarAsunto(CUENTA, "dar-cuenta", cuenta);
-      // Un recibo por acto firmado: la apertura y las dos firmas del acta.
-      assert.equal(recibosCuenta.recibos.length, 3);
+      // Un recibo por acto firmado: la apertura, el acuse si lo hay y las dos firmas del acta.
+      assert.equal(recibosCuenta.recibos.length, acuseCuenta ? 4 : 3);
       paso(`${CUENTA}: se da cuenta del texto, el acta firmada y el asunto cerrado`);
     }
 

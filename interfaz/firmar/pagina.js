@@ -93,6 +93,7 @@ import {
   resumenDeActo,
   textoDeVersion,
   seVotaElAsunto,
+  pideAcuseElAsunto,
   segundosDeDuracion,
   ultimaDeTipo,
   loQueTeToca,
@@ -127,6 +128,7 @@ const NOMBRES_DE_ACTO = {
   asistencia: "Firmar mi asistencia a la sesión",
   retirada: "Firmar que me voy de la sesión",
   firma_acta: "Firmar el acta",
+  enterado: "Firmar el acuse de lectura del texto",
   pegado: "Otro acto (pegar el JSON)",
 };
 
@@ -138,6 +140,7 @@ const NOMBRES_DE_ENTRADA = /** @type {Record<string, string>} */ ({
   apertura_votacion: "se abrió la votación",
   voto: "un voto",
   oposicion: "una oposición al procedimiento escrito",
+  enterado: "un acuse de lectura del texto",
   conflicto: "un conflicto de intereses",
   fin_procedimiento_escrito: "el asunto pasó a sesión",
   fin_sin_votacion: "terminó la deliberación: se dio cuenta del texto",
@@ -490,6 +493,7 @@ function pintarTeToca() {
     salio: misAsuntosDeSalida(),
     claveNueva: claveNuevaSinFirmar(organoActual.info),
     seVota: exportacionActual ? seVotaElAsunto(exportacionActual, reglas) : true,
+    acuse: exportacionActual ? pideAcuseElAsunto(exportacionActual, reglas) : false,
     convoca: convocaElCargo(cargo, reglas),
     daFe: cargoQueDaFe(organoActual.info),
     daFeNuevo: cargoQueDaFePorRegistrar(organoActual.info),
@@ -954,7 +958,7 @@ function cargoParaElActa() {
 function pintarTipos() {
   const elegido = tipoElegido();
   const { principales, otros } = exportacionActual
-    ? actosQueTocan(exportacionActual, cargoParaElActa(), reglasEnUso())
+    ? actosQueTocan(exportacionActual, cargoParaElActa(), reglasEnUso(), quienSoy().yo)
     : { principales: [], otros: [] };
   const opcion = (/** @type {string} */ t) => {
     const etiqueta = crear("label");
@@ -995,6 +999,7 @@ async function pintarDetalle() {
   const acta = elementoFirma("detalle-acta", HTMLElement);
   voto.hidden = tipo !== "voto";
   acta.hidden = tipo !== "firma_acta";
+  elementoFirma("detalle-acuse", HTMLElement).hidden = tipo !== "enterado";
   elementoFirma("detalle-pegado", HTMLElement).hidden = tipo !== "pegado";
   elementoFirma("revisar", HTMLElement).hidden = true;
   preparado = null;
@@ -1014,6 +1019,25 @@ async function pintarDetalle() {
       const sha = t === null ? null : await sha256Hex(new TextEncoder().encode(t));
       texto.textContent =
         t === null ? "El registro no trae el texto de esta versión." : sha === v.contenido.sha256_texto ? t : "El texto del registro no da su SHA-256: no votes.";
+    }
+  }
+  if (tipo === "enterado" && exportacionActual) {
+    // El texto de la última versión, que es el que se acusa (D59).
+    const v = ultimaDeTipo(exportacionActual, "version_propuesta");
+    const version = elementoFirma("version-acuse", HTMLElement);
+    const texto = elementoFirma("texto-acuse", HTMLElement);
+    if (!pideAcuseElAsunto(exportacionActual, reglasEnUso())) {
+      version.textContent = "Las reglas no piden el acuse de lectura en este asunto.";
+      texto.textContent = "";
+    } else if (!v) {
+      version.textContent = "Todavía no hay ningún texto.";
+      texto.textContent = "";
+    } else {
+      version.textContent = `Versión ${v.contenido.version}. Firmas que conoces este texto (SHA-256 ${v.contenido.sha256_texto}):`;
+      const t = typeof v.contenido.texto === "string" ? v.contenido.texto : null;
+      const sha = t === null ? null : await sha256Hex(new TextEncoder().encode(t));
+      texto.textContent =
+        t === null ? "El registro no trae el texto de esta versión." : sha === v.contenido.sha256_texto ? t : "El texto del registro no da su SHA-256: no firmes.";
     }
   }
   if (tipo === "firma_acta") {
