@@ -31,4 +31,5 @@ Tu passkey de quien opera está en `operadores`, en la configuración. Con ella 
 
 - Si la instancia rechaza algo, la página da el motivo en palabras sencillas. Si un miembro te manda una captura, el motivo está ahí.
 - Si un miembro dice que la página no es la publicada, no le pidas que firme: compara el hash que sirve la instancia con `interfaz/SHA256SUMS` de la versión desplegada.
+- Si un miembro te pide la página de verificación, envíale el enlace de la release de la versión desplegada, que la lleva desde la siguiente a la v0.12.0 ([de dónde sacarla](../guia-de-miembros.md#de-dónde-sacar-la-página-de-verificación)). Que no dependa de ti es lo que le deja comprobar tu trabajo.
 - Si la verificación de un asunto dice que algo no cuadra, no lo arregles a mano en la base de datos: cualquier cambio rompe la cadena. Guarda las copias de seguridad y avisa al órgano.

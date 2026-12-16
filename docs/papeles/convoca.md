@@ -27,7 +27,7 @@ Solo abre y cierra la votación **quien firmó la última convocatoria**. Si otr
 ## Después
 
 1. Cuando la instancia escribe el acta, quien la levanta y quien la visa la firman (la [guía del acta](acta.md)).
-2. En «Guardar una copia», descarga el asunto, el acta y quién forma el órgano, y ábrelos en la página de verificación (`verificar.html`). El recuento tiene que salir igual con las reglas y la asistencia.
+2. En «Guardar una copia», descarga el asunto, el acta y quién forma el órgano, y ábrelos en la página de verificación (`verificar.html`, [de dónde sacarla](../guia-de-miembros.md#de-dónde-sacar-la-página-de-verificación)). El recuento tiene que salir igual con las reglas y la asistencia.
 
 ## Si algo no cuadra
 

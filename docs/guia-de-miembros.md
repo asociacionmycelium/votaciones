@@ -94,6 +94,15 @@ Quien abre un asunto entra, escribe su identificador en «Abrir un asunto o firm
 
 En «Guardar una copia» descarga el asunto, el acta, quién forma el órgano y tus justificantes. Con ellos, cualquiera puede comprobar el asunto sin la instancia en la página de verificación (`verificar.html`), que se abre en el navegador sin conexión. Avisa si dice que algo no cuadra.
 
+### De dónde sacar la página de verificación
+
+No hace falta que te la dé quien opera la instancia: así compruebas su trabajo con una herramienta que no sale de él.
+
+1. Mira la versión de la instancia en el pie de la página que firma (por ejemplo, `v0.13.0`).
+2. Descarga `verificar.html` de la release de esa versión, en las [releases del repositorio](https://github.com/asociacionmycelium/votaciones/releases). Cada release lleva la página construida desde el código de su versión, con el fichero `SHA256SUMS`. Las releases hasta la v0.12.0 no la llevan: para ellas, pide a quien opera la instancia que te la mande, y haz igual el paso 3.
+3. Comprueba que es la publicada. Calcula su SHA-256 (en Linux, `sha256sum verificar.html`; en macOS, `shasum -a 256 verificar.html`; en Windows, `certutil -hashfile verificar.html SHA256`). Tiene que dar los 64 caracteres de la línea de `verificar.html` del fichero `interfaz/SHA256SUMS` del código, en esa versión: `https://github.com/asociacionmycelium/votaciones/blob/<versión>/interfaz/SHA256SUMS`. Si no coinciden, no te fíes de lo que diga y avisa.
+4. Guárdala con tus copias. Se abre sin conexión, también si la instancia ya no está.
+
 ## El libro de actas
 
 Cada acta visada queda en el libro de actas de su órgano. Lo leen los miembros del órgano, los de los órganos que dicen sus reglas (por ejemplo, la asamblea puede leer el libro de la junta) y quien opera la instancia.

@@ -31,7 +31,7 @@ Cuando entras en la página que firma, «Lo que te toca» te dice qué hacer en 
 ## Después
 
 1. En «Guardar una copia», descarga el asunto, el acta, quién forma el órgano y tus justificantes.
-2. Ábrelos en la página de verificación (`verificar.html`), sin conexión. Tiene que dar el asunto por bueno y decir que tus justificantes coinciden.
+2. Ábrelos en la página de verificación (`verificar.html`), sin conexión. Se descarga de la release de la versión de la instancia, en GitHub ([de dónde sacarla](../guia-de-miembros.md#de-dónde-sacar-la-página-de-verificación)). Tiene que dar el asunto por bueno y decir que tus justificantes coinciden.
 3. Guarda los ficheros. Tus justificantes prueban que la instancia aceptó lo que firmaste, aunque después lo quitara.
 
 Cada vez que entras, «Desde tu última visita» te dice qué ha cambiado en el órgano: passkeys nuevas o dadas de baja, quién entra y quién sale.

@@ -32,7 +32,7 @@ Votar en línea ya es fácil. Lo que añade esta plataforma es:
 | **La instancia** | El servidor de una organización. Guarda el registro de cada órgano y de cada asunto, aplica las reglas, cuenta los votos y escribe el acta. | Todos, a través de la página que firma. |
 | **La página que firma** | La página web de la instancia (`/firmar`). Con ella entras con tu passkey, ves lo que te toca y lo firmas. | Los miembros y quien opera la instancia. |
 | **Las reglas del órgano** | Un fichero con el quórum, las mayorías, los plazos, qué cargo levanta el acta, etc. Cada organización escribe las suyas. | Quien opera la instancia lo instala; los miembros lo pueden leer. |
-| **La página de verificación** | Una página (`verificar.html`) que se abre en tu navegador **sin conexión**. Comprueba un asunto con los ficheros que descargaste. Hay también un programa que hace lo mismo, `votaciones-verificar`. | Cualquiera que tenga los ficheros. |
+| **La página de verificación** | Una página (`verificar.html`) que se abre en tu navegador **sin conexión**. Comprueba un asunto con los ficheros que descargaste. Se descarga de la release de cada versión en GitHub, no de la instancia. Hay también un programa que hace lo mismo, `votaciones-verificar`. | Cualquiera que tenga los ficheros. |
 | **El sello en el tiempo** | Una prueba de que el registro existía en un momento y no ha cambiado después. Se ancla en Bitcoin con OpenTimestamps, sin ningún dato personal. | Lo hace la instancia sola; lo comprueba la verificación. |
 
 ## El recorrido de un acuerdo
@@ -73,7 +73,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 
 ## Qué funciona hoy y qué falta
 
-*Estado a 15/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, y la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas.
+*Estado a 16/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, y la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas.
 
 **Funciona:**
 - crear passkeys y constituir el órgano desde la página;
@@ -86,6 +86,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - comprobar las firmas con un certificado electrónico de clave RSA o ECDSA (P-256 y P-384), con un aviso si es P-256, como en las passkeys (D54), también en el formato CAdES-B que dan las aplicaciones de firma (D55);
 - que alguien entre o salga del órgano, o cambie de cargo, cambiar la clave con la que firma la instancia y cambiar qué cargo da fe de las passkeys, también desde la página (D42, D43, D51);
 - los justificantes, los sellos en el tiempo y la verificación sin conexión, en la página y en el programa;
+- descargar la página de verificación de un sitio que no controla quien opera la instancia: la release de cada versión en GitHub la lleva, construida desde el código de esa versión y comprobada con su SHA-256 publicado. Las releases la llevan desde la siguiente a la v0.12.0 (D60);
 - el libro de actas de cada órgano: cada acta visada queda guardada con sus pruebas, con su propio plazo de conservación, y se lee y se descarga entero desde la página, en JSON y en HTML. Lo leen los miembros del órgano y los de los órganos que digan sus reglas, por ejemplo la asamblea (D47). Cuando el contenido de un asunto ya se ha borrado por su plazo, su acta y sus firmas se comprueban sin la instancia con la copia del libro (D52);
 - cambiar las reglas de un órgano sin esperar a que se cierren sus asuntos: cada asunto sigue hasta el final con las reglas que citó al abrirse, también en la página, y las nuevas valen para los que se abran después (D48, D49);
 - una instancia que se despliega con una imagen de contenedor;
@@ -98,7 +99,6 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - entrar con la cuenta de la organización, además de con passkey ([#23](https://github.com/asociacionmycelium/votaciones/issues/23));
 - los avisos por correo de los cambios del órgano ([#24](https://github.com/asociacionmycelium/votaciones/issues/24));
 - las passkeys poscuánticas (ML-DSA), cuando los dispositivos las den ([#14](https://github.com/asociacionmycelium/votaciones/issues/14));
-- descargar la página de verificación de un sitio que no controla quien opera la instancia: hoy hay que construirla desde el código, o que te la mande alguien con su SHA-256 publicado ([#44](https://github.com/asociacionmycelium/votaciones/issues/44));
 - que nadie pueda bloquear la entrada pidiendo muchos retos desde una sola dirección: hoy el tope es para todos juntos, y conviene un límite por dirección delante de la instancia ([#46](https://github.com/asociacionmycelium/votaciones/issues/46)).
 
 ## Dónde seguir leyendo

@@ -36,5 +36,5 @@ Si la organización cambia en sus reglas **qué cargo** da fe, por ejemplo tras 
 ## Después y si algo no cuadra
 
 - Cada vez que entras, mira «Desde tu última visita». Dice cada alta, baja y cambio, y con la firma de quién. Si ves uno que no has firmado tú, avisa a los demás miembros: alguien ha podido firmar con una passkey que no es la suya.
-- Después de cada envío, la página vuelve a leer el registro del órgano, lo verifica en tu dispositivo y busca lo que firmaste. Además, en un asunto, «Guardar una copia» descarga quién forma el órgano: la página de verificación (`verificar.html`) lo comprueba con el asunto, con cada alta, baja y cambio y sus firmas.
+- Después de cada envío, la página vuelve a leer el registro del órgano, lo verifica en tu dispositivo y busca lo que firmaste. Además, en un asunto, «Guardar una copia» descarga quién forma el órgano: la página de verificación (`verificar.html`, [de dónde sacarla](../guia-de-miembros.md#de-dónde-sacar-la-página-de-verificación)) lo comprueba con el asunto, con cada alta, baja y cambio y sus firmas.
 - Si un miembro te avisa de que no reconoce una passkey suya, dala de baja con el motivo «la han robado» y, después, dale de alta otra comprobando por otra vía que es suya.

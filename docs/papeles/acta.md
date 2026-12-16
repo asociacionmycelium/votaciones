@@ -27,7 +27,7 @@ Da igual quién firme primero. Si las reglas no piden visto bueno, basta con la 
 - quién levanta el acta y quién la visa;
 - la línea «Integridad», con la cabeza del registro y un sello.
 
-**Que las cuentas salen.** Lo más seguro es comprobarlo antes de firmar: en «Guardar una copia», descarga el asunto, el acta y quién forma el órgano, y ábrelos en la página de verificación (`verificar.html`), sin conexión. Comprueba el recuento con las reglas y que el acta es la del registro. Si dice que algo no cuadra, no firmes.
+**Que las cuentas salen.** Lo más seguro es comprobarlo antes de firmar: en «Guardar una copia», descarga el asunto, el acta y quién forma el órgano, y ábrelos en la página de verificación (`verificar.html`, [de dónde sacarla](../guia-de-miembros.md#de-dónde-sacar-la-página-de-verificación)), sin conexión. Comprueba el recuento con las reglas y que el acta es la del registro. Si dice que algo no cuadra, no firmes.
 
 **Tu papel.** La página solo ofrece el papel que las reglas dan a tu cargo. Si ofrece otro, o si no ofrece ninguno y tu cargo es el que levanta o visa el acta, no firmes y avisa a quien opera la instancia. La instancia rechaza una firma con un papel que no es el de tu cargo, y la verificación da esa firma como fallo.
 
