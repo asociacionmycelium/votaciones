@@ -225,6 +225,26 @@ pub struct ProcedimientoEscrito {
     pub oposicion: Option<Oposicion>,
     /// Plazos mínimos, si está permitido.
     pub plazos_minimos: Option<PlazosMinimos>,
+    /// Qué pasa con una ronda sin quórum (D61). Sin él, el asunto termina sin
+    /// acuerdo.
+    #[serde(default)]
+    pub si_no_hay_quorum: Option<SiNoHayQuorum>,
+}
+
+/// Qué pasa con una ronda por escrito que no llega al quórum (R3, D61).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SiNoHayQuorum {
+    /// Repetir la ronda en el mismo procedimiento.
+    pub repetir: RepetirSinQuorum,
+}
+
+/// Cuántas veces se repite una ronda sin quórum.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepetirSinQuorum {
+    /// Cuántas veces, como mucho.
+    pub veces: u32,
 }
 
 /// Quién puede oponerse al procedimiento escrito, hasta cuándo y con qué efecto.

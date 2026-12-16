@@ -84,6 +84,7 @@ fn organo(n: usize, a_favor: usize, en_contra: usize) -> Entrada {
         excluidos: Default::default(),
         modalidad: Modalidad::ProcedimientoEscrito,
         repeticiones_hechas: 0,
+        repeticiones_sin_quorum: 0,
         votos,
     }
 }

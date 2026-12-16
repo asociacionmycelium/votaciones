@@ -29,7 +29,7 @@ Todos los ejemplos son inventados.
 | `organo` | — | Identificador, nombre y órgano superior, al que se elevan los asuntos |
 | `cargos` | — | Cargos a los que se refieren las reglas |
 | `tipos_de_asunto` | R4 | Si un tipo de asunto se vota. Puede llevar su propia mayoría y su propio empate, exigir una convocatoria específica o excluir el procedimiento escrito. Uno que no se vota puede pedir el acuse de lectura de cada miembro (`acuse`, D59) |
-| `modalidades` | R1 | Formas de sesión y procedimiento escrito: oposición y plazos mínimos |
+| `modalidades` | R1, R3 | Formas de sesión y procedimiento escrito: oposición, plazos mínimos y, opcional, si se repite la ronda sin quórum (`si_no_hay_quorum`, D61) |
 | `convocatoria` | R2 | Quién convoca, antelación, canales, reunión sin convocatoria, segunda convocatoria, petición de puntos |
 | `quorum` | R3 | Base, umbral, mínimo de personas, quórum en segunda convocatoria y quién asiste en el procedimiento escrito |
 | `mayoria` | R4 | Umbral de votos a favor y sobre qué base se calcula |
@@ -44,14 +44,14 @@ Todos los ejemplos son inventados.
 
 El motor de reglas ([`crates/reglas`](../../crates/reglas)) calcula el resultado de cada ronda de votación con estos datos: el censo del asunto (quién es miembro, su cargo y si vota), quién declaró un conflicto, la modalidad (en sesión, quién asiste y las delegaciones) y el voto de cada miembro. No sabe de dónde viene cada dato ni supone un tamaño de órgano (D22). Lo hace en este orden:
 
-1. **Comprueba la entrada.** Si las reglas no la admiten, no hay resultado, sino un error. Por ejemplo: un voto de quien no tiene voto, está excluido o no asiste; una delegación no permitida; una modalidad que el órgano no tiene; o más repeticiones por empate de las que permite la cadena.
+1. **Comprueba la entrada.** Si las reglas no la admiten, no hay resultado, sino un error. Por ejemplo: un voto de quien no tiene voto, está excluido o no asiste; una delegación no permitida; una modalidad que el órgano no tiene; o más repeticiones por empate de las que permite la cadena, o por falta de quórum de las que permite `si_no_hay_quorum`. Las dos se cuentan aparte (D61).
 2. **Todos afectados.** Si todos los miembros con voto declararon un conflicto, se aplica `si_todos_afectados` sin votación.
 3. **Convierte el bloqueo** en lo que dice `voto.bloqueo_cuenta_como`, antes de contar nada.
-4. **Quórum.** Si no se cumple, el resultado es `sin_quorum`: no hay acuerdo. Qué se hace después (otra convocatoria, otra ronda) no lo decide el cálculo.
+4. **Quórum.** Si no se cumple, el resultado es `sin_quorum`: no hay acuerdo. Por escrito, si las reglas tienen `si_no_hay_quorum` y quedan repeticiones, el resultado es `repetir` (D61). Qué más se hace después (otra convocatoria, otro asunto) no lo decide el cálculo.
 5. **Mayoría.** Si se cumple, el acuerdo se adopta.
 6. **Empate.** Si hay empate, se aplica la cadena. Si no, la propuesta se rechaza.
 
-El resultado es `adoptado`, `rechazado`, `sin_quorum`, `repetir` o `elevado`, con su motivo: la mayoría, el voto de calidad, el empate o que todos están afectados. Los casos de [`casos/resultado.json`](casos/resultado.json) dan la entrada y el resultado esperado de cada situación, con los ejemplos de esta carpeta.
+El resultado es `adoptado`, `rechazado`, `sin_quorum`, `repetir` o `elevado`, con su motivo: la mayoría, el voto de calidad, el empate, la falta de quórum (solo en `repetir`) o que todos están afectados. Los casos de [`casos/resultado.json`](casos/resultado.json) dan la entrada y el resultado esperado de cada situación, con los ejemplos de esta carpeta.
 
 ### Quórum
 
@@ -104,6 +104,7 @@ Hay empate cuando no se adopta el acuerdo y los votos a favor y en contra son ig
 2. **Deliberación**, que dura al menos `plazos_minimos.deliberacion`. Durante ese tiempo, quien dice `oposicion.quien` puede oponerse al procedimiento.
 3. Si llegan `oposicion.minimo` oposiciones dentro del plazo (`oposicion.plazo`), el procedimiento termina sin votación y se aplica `oposicion.efecto`: el asunto pasa a sesión o decae.
 4. Si no, se abre la **votación** sobre la versión vigente, que dura al menos `plazos_minimos.votacion`.
+5. Si la votación no llega al quórum, el asunto termina sin acuerdo. Con `si_no_hay_quorum: { repetir: { veces: N } }`, opcional, se vota otra vez, en el mismo procedimiento, hasta N veces, como una repetición por empate: sobre la última versión y durante, al menos, `plazos_minimos.votacion`. Agotadas las repeticiones, termina sin acuerdo (D61). Sin el campo no se repite: no es un valor por defecto, porque no supone ninguna regla de unos estatutos.
 
 Un tipo de asunto con `admite_procedimiento_escrito: false` solo se decide en sesión.
 
@@ -118,7 +119,7 @@ El motor comprueba también los plazos de un asunto, con datos abstractos como e
 **En el procedimiento escrito:**
 - La primera votación se abre cuando ha pasado, como poco, `plazos_minimos.deliberacion` desde la apertura del asunto.
 - Cada votación dura, como poco, `plazos_minimos.votacion`, desde que se abre hasta su plazo (`hasta`). No se cierra antes de ese plazo, y un voto de después no se cuenta.
-- Una ronda nueva por empate se abre después de cerrar la anterior.
+- Una ronda nueva, por empate o por falta de quórum (D61), se abre después de cerrar la anterior.
 - Cada oposición es de quien dice `oposicion.quien` y llega dentro de `oposicion.plazo`: desde la apertura hasta que se abre la primera votación, o hasta que se cierra la última. Con `miembros_con_voto_en_el_asunto`, no puede oponerse quien declaró antes un conflicto.
 - Si las oposiciones en plazo llegan a `oposicion.minimo`, el procedimiento termina sin resultado y se aplica `oposicion.efecto`. Con `hasta_abrir_votacion` no se abre la votación; con `hasta_cerrar_votacion` no se cierra con un resultado. Sin ese mínimo, el procedimiento no puede terminar por oposición.
 - **Sin votación** (`se_vota: false`, D46): no se abre ninguna votación, y el procedimiento termina sin votación cuando ha pasado, como poco, `plazos_minimos.deliberacion` desde la apertura. Las oposiciones valen hasta ese fin, con los dos plazos de `oposicion.plazo`. Si llegan al mínimo, no puede terminar sin votación por escrito. Un tipo que se vota no puede terminar sin votación.

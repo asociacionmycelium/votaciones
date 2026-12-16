@@ -438,13 +438,29 @@
             "deliberacion": { "$ref": "#/$defs/duracion" },
             "votacion": { "$ref": "#/$defs/duracion" }
           }
+        },
+        "si_no_hay_quorum": {
+          "description": "R3 (D61). Opcional: qué pasa si una ronda por escrito no llega al quórum. Sin él, el asunto termina sin acuerdo. Con repetir, la ronda se vota otra vez en el mismo procedimiento, con la votación mínima, hasta «veces» veces; después termina sin acuerdo.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repetir"],
+          "properties": {
+            "repetir": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["veces"],
+              "properties": {
+                "veces": { "type": "integer", "minimum": 1 }
+              }
+            }
+          }
         }
       },
       "if": { "properties": { "permitido": { "const": true } } },
       "then": {
         "additionalProperties": false,
         "required": ["oposicion", "plazos_minimos"],
-        "properties": { "permitido": true, "oposicion": true, "plazos_minimos": true }
+        "properties": { "permitido": true, "oposicion": true, "plazos_minimos": true, "si_no_hay_quorum": true }
       },
       "else": {
         "additionalProperties": false,

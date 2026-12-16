@@ -212,3 +212,31 @@ fn acuse_de_lectura_solo_en_un_tipo_que_no_se_vota() {
     );
     assert!(cargar(&yaml).is_err());
 }
+
+#[test]
+fn repetir_sin_quorum_solo_con_veces() {
+    // B repite una vez la ronda sin quórum (D61); A no dice nada y no repite.
+    let junta = cargar(JUNTA_B).unwrap();
+    let repetir = junta.modalidades.procedimiento_escrito.si_no_hay_quorum.unwrap();
+    assert_eq!(repetir.repetir.veces, 1);
+    assert!(
+        cargar(JUNTA_A)
+            .unwrap()
+            .modalidades
+            .procedimiento_escrito
+            .si_no_hay_quorum
+            .is_none()
+    );
+    for (a, que) in [
+        ("repetir: { veces: 0 }", "veces 0"),
+        ("repetir: { veces: 1, cuando: mismo_procedimiento }", "cuando"),
+        ("terminar: true", "otra regla"),
+    ] {
+        let yaml = cambiar(JUNTA_B, "repetir: { veces: 1 }", a);
+        let errores = cargar(&yaml).expect_err(que);
+        assert!(
+            errores.iter().all(|e| matches!(e, Error::Esquema { .. })),
+            "{que}: {errores:?}"
+        );
+    }
+}

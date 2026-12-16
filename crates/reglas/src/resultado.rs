@@ -38,6 +38,10 @@ pub struct Entrada {
     /// Cuántas veces se ha repetido ya la votación por empate.
     #[serde(default)]
     pub repeticiones_hechas: u32,
+    /// Cuántas veces se ha repetido ya la votación por falta de quórum en el
+    /// procedimiento escrito (D61). Se cuentan aparte de las del empate.
+    #[serde(default)]
+    pub repeticiones_sin_quorum: u32,
     /// El voto que cuenta de cada miembro.
     pub votos: BTreeMap<String, OpcionDeVoto>,
 }
@@ -135,6 +139,8 @@ pub enum Motivo {
     Empate,
     /// Todos los miembros con voto declararon un conflicto.
     TodosAfectados,
+    /// No hubo quórum en una ronda por escrito (D61).
+    SinQuorum,
 }
 
 /// El resultado de la ronda.
@@ -153,10 +159,12 @@ pub enum Resultado {
     },
     /// No hay quórum: no hay acuerdo.
     SinQuorum,
-    /// Empate: se vota otra vez.
+    /// Se vota otra vez: por empate o por falta de quórum (D61).
     Repetir {
         /// Cuándo.
         cuando: CuandoRepetir,
+        /// Por qué: `empate` o `sin_quorum`.
+        motivo: Motivo,
     },
     /// El asunto pasa al órgano superior.
     Elevado {
@@ -334,6 +342,20 @@ pub fn calcular(reglas: &Reglas, e: &Entrada) -> Result<Calculo, ErrorCalculo> {
             e.repeticiones_hechas
         ));
     }
+    // Las repeticiones por falta de quórum (D61). Se cuentan en todo el asunto:
+    // también en una sesión que sigue a un procedimiento escrito.
+    let repeticiones_sin_quorum_posibles = reglas
+        .modalidades
+        .procedimiento_escrito
+        .si_no_hay_quorum
+        .as_ref()
+        .map_or(0, |s| s.repetir.veces);
+    if e.repeticiones_sin_quorum > repeticiones_sin_quorum_posibles {
+        return error(format!(
+            "{} repeticiones por falta de quórum, y las reglas permiten {repeticiones_sin_quorum_posibles}",
+            e.repeticiones_sin_quorum
+        ));
+    }
 
     // Todos afectados: no hay votación
     if con_voto.iter().all(|m| e.excluidos.contains(*m)) {
@@ -405,10 +427,20 @@ pub fn calcular(reglas: &Reglas, e: &Entrada) -> Result<Calculo, ErrorCalculo> {
         cumple: cumple_quorum,
     };
     if !cumple_quorum {
+        // Por escrito, se repite si las reglas lo piden y quedan repeticiones (D61).
+        let repite = matches!(e.modalidad, Modalidad::ProcedimientoEscrito)
+            && e.repeticiones_sin_quorum < repeticiones_sin_quorum_posibles;
         return Ok(Calculo {
             quorum: Some(quorum),
             mayoria: None,
-            resultado: Resultado::SinQuorum,
+            resultado: if repite {
+                Resultado::Repetir {
+                    cuando: CuandoRepetir::MismoProcedimiento,
+                    motivo: Motivo::SinQuorum,
+                }
+            } else {
+                Resultado::SinQuorum
+            },
         });
     }
 
@@ -461,7 +493,10 @@ pub fn calcular(reglas: &Reglas, e: &Entrada) -> Result<Calculo, ErrorCalculo> {
         match regla {
             ReglaEmpate::Repetir { veces, cuando } => {
                 if restantes < *veces {
-                    return con(Resultado::Repetir { cuando: *cuando });
+                    return con(Resultado::Repetir {
+                        cuando: *cuando,
+                        motivo: Motivo::Empate,
+                    });
                 }
                 restantes -= veces;
             }

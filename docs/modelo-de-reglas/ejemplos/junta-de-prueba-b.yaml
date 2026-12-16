@@ -29,6 +29,8 @@ modalidades:
     plazos_minimos:
       deliberacion: P3D
       votacion: P2D
+    si_no_hay_quorum:                         # R3 (D61): sin quórum, se vota otra vez
+      repetir: { veces: 1 }
 
 # R2
 convocatoria:

@@ -325,12 +325,28 @@ pub(crate) fn calcular_cierre(
         }
         _ => Modalidad::ProcedimientoEscrito,
     };
+    // Las repeticiones se cuentan por los cierres anteriores que mandan
+    // repetir: con el quórum cumplido, por empate; sin él, por falta de quórum
+    // (D61). No por el número de la ronda: una ronda por escrito que deja
+    // abierta la oposición (D28) no es una repetición.
+    let (mut por_empate, mut sin_quorum) = (0u32, 0u32);
+    for anterior in h.cierres.iter().filter(|x| x.i < c.i) {
+        if anterior.cierre.get("resultado").and_then(Value::as_str) != Some("repetir") {
+            continue;
+        }
+        if anterior.cierre.pointer("/quorum/cumple").and_then(Value::as_bool) == Some(false) {
+            sin_quorum = sin_quorum.saturating_add(1);
+        } else {
+            por_empate = por_empate.saturating_add(1);
+        }
+    }
     let entrada = Entrada {
         tipo_de_asunto: b.tipo_de_asunto.clone(),
         censo: b.censo.clone(),
         excluidos,
         modalidad,
-        repeticiones_hechas: u32::try_from(c.ronda - 1).unwrap_or(u32::MAX),
+        repeticiones_hechas: por_empate,
+        repeticiones_sin_quorum: sin_quorum,
         votos,
     };
     calcular(reglas, &entrada).map_err(|e| NoCalculado::Fallo(e.to_string()))
@@ -881,6 +897,114 @@ mod tests {
         assert_eq!(inf.ok.len(), 3);
     }
 
+    /// La Junta A con `si_no_hay_quorum`: repite una vez la ronda sin quórum (D61).
+    fn junta_que_repite_sin_quorum() -> String {
+        let de = "      votacion: P2D\n";
+        assert_eq!(JUNTA_A.matches(de).count(), 1);
+        JUNTA_A.replace(
+            de,
+            "      votacion: P2D\n    si_no_hay_quorum: { repetir: { veces: 1 } }\n",
+        )
+    }
+
+    /// Dos rondas por escrito: en la primera vota solo M1, y la segunda cierra con `segunda`.
+    fn sin_quorum_y_otra_ronda<'a>(
+        a: &'a Value,
+        rondas: &'a [Value],
+        primera: &'a Value,
+        segunda: &'a Value,
+        votos_segunda: &[(&str, &str)],
+    ) -> Hechos<'a> {
+        let mut h = escrito_v1(
+            a,
+            rondas,
+            vec![
+                leido(8, 1, primera, &[("M1", "a_favor")]),
+                leido(12, 2, segunda, votos_segunda),
+            ],
+        );
+        h.cierres[1].fecha = "2026-03-09T10:00:00Z".into();
+        h.cierres[1].fechas_votos = votos_segunda
+            .iter()
+            .map(|(m, _)| ((*m).to_string(), "2026-03-08T10:00:00Z".to_string()))
+            .collect();
+        h
+    }
+
+    fn dos_rondas_escritas() -> [Value; 2] {
+        [
+            ronda_escrita(1, "2026-03-05T09:00:00Z", "2026-03-07T09:00:00Z"),
+            ronda_escrita(2, "2026-03-07T10:00:00Z", "2026-03-09T10:00:00Z"),
+        ]
+    }
+
+    #[test]
+    fn sin_quorum_se_repite_si_las_reglas_lo_piden() {
+        let (a, rondas) = (apertura("procedimiento_escrito"), dos_rondas_escritas());
+        let primera = json!({ "quorum": { "base": 3, "asistentes": 1, "cumple": false }, "resultado": "repetir" });
+        let segunda = cierre(3, 3, true, true, "adoptado");
+        let inf = informe(
+            &junta_que_repite_sin_quorum(),
+            &sin_quorum_y_otra_ronda(&a, &rondas, &primera, &segunda, V1),
+        );
+        assert!(inf.fallos.is_empty(), "{:?}", inf.fallos);
+        assert!(
+            inf.ok
+                .iter()
+                .any(|m| m == "cierre 8: nivel 2: el resultado «repetir» es el que dan las reglas")
+        );
+    }
+
+    #[test]
+    fn sin_quorum_otra_vez_termina_el_asunto() {
+        let (a, rondas) = (apertura("procedimiento_escrito"), dos_rondas_escritas());
+        let primera = json!({ "quorum": { "base": 3, "asistentes": 1, "cumple": false }, "resultado": "repetir" });
+        let segunda = json!({ "quorum": { "base": 3, "asistentes": 1, "cumple": false }, "resultado": "repetir" });
+        let inf = informe(
+            &junta_que_repite_sin_quorum(),
+            &sin_quorum_y_otra_ronda(&a, &rondas, &primera, &segunda, &[("M2", "a_favor")]),
+        );
+        assert_eq!(
+            inf.fallos,
+            ["cierre 12: nivel 2: según las reglas, el resultado es «sin_quorum», no «repetir»"]
+        );
+    }
+
+    #[test]
+    fn sin_la_opcion_no_se_repite_sin_quorum() {
+        let (a, rondas) = (apertura("procedimiento_escrito"), dos_rondas_escritas());
+        let primera = json!({ "quorum": { "base": 3, "asistentes": 1, "cumple": false }, "resultado": "repetir" });
+        let segunda = cierre(3, 3, true, true, "adoptado");
+        let inf = informe(JUNTA_A, &sin_quorum_y_otra_ronda(&a, &rondas, &primera, &segunda, V1));
+        assert!(
+            inf.fallos
+                .iter()
+                .any(|m| m == "cierre 8: nivel 2: según las reglas, el resultado es «sin_quorum», no «repetir»"),
+            "{:?}",
+            inf.fallos
+        );
+    }
+
+    #[test]
+    fn la_repeticion_sin_quorum_no_gasta_la_del_empate() {
+        // La Junta A repite una vez por empate: la ronda 2 empata tras una
+        // repetición por falta de quórum, y se repite otra vez (D61).
+        let (a, rondas) = (apertura("procedimiento_escrito"), dos_rondas_escritas());
+        let primera = json!({ "quorum": { "base": 3, "asistentes": 1, "cumple": false }, "resultado": "repetir" });
+        let segunda = cierre(3, 2, true, false, "repetir");
+        let inf = informe(
+            &junta_que_repite_sin_quorum(),
+            &sin_quorum_y_otra_ronda(
+                &a,
+                &rondas,
+                &primera,
+                &segunda,
+                &[("M1", "a_favor"), ("M2", "en_contra")],
+            ),
+        );
+        assert!(inf.fallos.is_empty(), "{:?}", inf.fallos);
+    }
+
     #[test]
     fn el_voto_de_un_excluido_se_detecta() {
         let a = apertura("procedimiento_escrito");
@@ -1117,6 +1241,22 @@ mod tests {
             "{:?}",
             inf.ok
         );
+    }
+
+    #[test]
+    fn un_empate_en_la_sesion_tras_una_ronda_escrita_se_repite() {
+        // La ronda por escrito que deja abierta la oposición (D28) no es una
+        // repetición: el empate de la primera ronda en sesión se repite, como
+        // dicen las reglas de la Junta A, y no se eleva (D61).
+        let yaml = JUNTA_A.replace("plazo: hasta_abrir_votacion", "plazo: hasta_cerrar_votacion");
+        let (a, conv) = (apertura("procedimiento_escrito"), convocatoria("telematica"));
+        let escrita = ronda_escrita(1, "2026-03-05T09:00:00Z", "2026-03-07T09:00:00Z");
+        let av = json!({ "ronda": 2, "convocatoria": "primera" });
+        let c = cierre(3, 2, true, false, "repetir");
+        let mut h = sesion_tras_una_ronda_escrita(&a, &conv, &escrita, &av, &c, 2);
+        h.cierres[0].votos = votos(&[("M1", "a_favor"), ("M2", "en_contra")]);
+        let inf = informe(&yaml, &h);
+        assert!(inf.fallos.is_empty(), "{:?}", inf.fallos);
     }
 
     #[test]

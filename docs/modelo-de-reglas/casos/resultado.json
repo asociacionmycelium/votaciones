@@ -83,7 +83,7 @@
       "esperado": {
         "quorum": { "base": 2, "asistentes": 2, "cumple": true },
         "mayoria": { "base": 2, "a_favor": 1, "en_contra": 1, "abstencion": 0, "cumple": false },
-        "resultado": "repetir", "cuando": "mismo_procedimiento"
+        "resultado": "repetir", "cuando": "mismo_procedimiento", "motivo": "empate"
       }
     },
     {
@@ -246,7 +246,7 @@
       "esperado": {
         "quorum": { "base": 12, "asistentes": 4, "cumple": true },
         "mayoria": { "base": 4, "a_favor": 2, "en_contra": 2, "abstencion": 0, "cumple": false },
-        "resultado": "repetir", "cuando": "mismo_procedimiento"
+        "resultado": "repetir", "cuando": "mismo_procedimiento", "motivo": "empate"
       }
     },
     {
@@ -406,6 +406,79 @@
         "votos": { "S1": "a_favor" }
       },
       "error": "el órgano no admite el procedimiento escrito"
+    },
+    {
+      "nombre": "Junta B, por escrito: vota solo uno de tres y las reglas piden repetir sin quórum (D61)",
+      "reglas": "junta-de-prueba-b.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta",
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor" }
+      },
+      "esperado": {
+        "quorum": { "base": 3, "asistentes": 1, "cumple": false },
+        "resultado": "repetir", "cuando": "mismo_procedimiento", "motivo": "sin_quorum"
+      }
+    },
+    {
+      "nombre": "Junta B, por escrito: tras repetir una vez, sin quórum otra vez, termina sin acuerdo (D61)",
+      "reglas": "junta-de-prueba-b.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta",
+        "modalidad": { "tipo": "procedimiento_escrito" }, "repeticiones_sin_quorum": 1,
+        "votos": { "M2": "a_favor" }
+      },
+      "esperado": {
+        "quorum": { "base": 3, "asistentes": 1, "cumple": false },
+        "resultado": "sin_quorum"
+      }
+    },
+    {
+      "nombre": "Junta B: dos repeticiones sin quórum no las permiten las reglas (D61)",
+      "reglas": "junta-de-prueba-b.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta",
+        "modalidad": { "tipo": "procedimiento_escrito" }, "repeticiones_sin_quorum": 2,
+        "votos": { "M1": "a_favor" }
+      },
+      "error": "2 repeticiones por falta de quórum, y las reglas permiten 1"
+    },
+    {
+      "nombre": "Junta A: sin si_no_hay_quorum, ninguna repetición sin quórum vale (D61)",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta",
+        "modalidad": { "tipo": "procedimiento_escrito" }, "repeticiones_sin_quorum": 1,
+        "votos": { "M1": "a_favor", "M2": "a_favor" }
+      },
+      "error": "1 repeticiones por falta de quórum, y las reglas permiten 0"
+    },
+    {
+      "nombre": "Junta B, en sesión: sin quórum no se repite, solo por escrito (D61)",
+      "reglas": "junta-de-prueba-b.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta",
+        "modalidad": { "tipo": "sesion", "convocatoria": "primera", "presentes": ["M1"] },
+        "votos": { "M1": "a_favor" }
+      },
+      "esperado": {
+        "quorum": { "base": 3, "asistentes": 1, "cumple": false },
+        "resultado": "sin_quorum"
+      }
+    },
+    {
+      "nombre": "Junta B: tras una repetición sin quórum, el empate lo decide la Presidencia; las repeticiones se cuentan aparte (D61)",
+      "reglas": "junta-de-prueba-b.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "excluidos": ["M3"],
+        "modalidad": { "tipo": "procedimiento_escrito" }, "repeticiones_sin_quorum": 1,
+        "votos": { "M1": "a_favor", "M2": "en_contra" }
+      },
+      "esperado": {
+        "quorum": { "base": 2, "asistentes": 2, "cumple": true },
+        "mayoria": { "base": 2, "a_favor": 1, "en_contra": 1, "abstencion": 0, "cumple": false },
+        "resultado": "adoptado", "motivo": "voto_de_calidad"
+      }
     }
   ]
 }
