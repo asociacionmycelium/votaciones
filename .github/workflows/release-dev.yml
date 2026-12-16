@@ -7,6 +7,10 @@
 #   validar-qa   -> .claude/qa-reports/vX.Y.Z.md (APTO, NO APTO o NO CONCLUYENTE)
 #   release-prod -> mismo digest -> overlay de prod, solo con el informe APTO
 #
+# Después, el job paginas (release-paginas.yml, D60) construye desde la etiqueta la página de
+# verificación y la adjunta a la release con SHA256SUMS. No frena el bump de dev: si falla, se
+# relanza release-paginas a mano, y release-prod no pasa una release sin esos adjuntos.
+#
 # Los manifiestos viven en un repositorio GitOps aparte. Su nombre y la llave de despliegue van
 # en SECRETOS (GITOPS_REPO, GITOPS_SSH_KEY), no en variables: los logs de este repositorio son
 # públicos y solo los secretos salen enmascarados. Por lo mismo, nada imprime el remoto ni enlaza
@@ -182,3 +186,14 @@ jobs:
         run: |
           echo "::warning::ENABLE_BUMP no vale 'true': la imagen y la release están, pero dev no se ha tocado"
           echo "- ⚠️ **dev sin tocar**: ENABLE_BUMP no vale 'true'" >> "$GITHUB_STEP_SUMMARY"
+
+  # La página de verificación en la release (D60): después, porque necesita la release.
+  paginas:
+    name: la página de verificación en la release
+    needs: promociona
+    permissions:
+      contents: write # los adjuntos de la release
+    uses: ./.github/workflows/release-paginas.yml
+    with:
+      version: ${{ inputs.version }}
+      subir: true

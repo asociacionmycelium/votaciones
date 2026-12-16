@@ -1,0 +1,133 @@
+# Adjunta a la release vX.Y.Z la página de verificación (D60, #44): verificar.html y
+# interfaz/SHA256SUMS. Los construye desde la etiqueta, en x86_64 (D30), y solo los sube si lo
+# construido da los hashes de interfaz/SHA256SUMS de esa etiqueta. No reemplaza un adjunto: si ya
+# está, exige que dé el mismo SHA-256.
+#
+#   release-dev   -> llama a este workflow con subir: true, al crear la release
+#   a mano        -> subir: false (por defecto) construye y compara sin subir nada;
+#                    subir: true reintenta la subida de una release que se quedó sin adjuntos
+#   release-prod  -> la puerta 6 no deja pasar una release sin los dos adjuntos
+#
+# firmar.html no se adjunta (D60): su hash ya va en SHA256SUMS, y fuera de la instancia no funciona.
+# Sin acciones de terceros: gh y sha256sum ya vienen en el runner.
+name: release-paginas
+run-name: release-paginas ${{ inputs.version }}
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Versión de la release (vX.Y.Z)"
+        required: true
+        type: string
+      subir:
+        description: "Subir los adjuntos a la release"
+        required: true
+        type: boolean
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versión de la release (vX.Y.Z)"
+        required: true
+        type: string
+      subir:
+        description: "Subir los adjuntos (si no, solo construye y compara)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  paginas:
+    name: la página de verificación en la release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # subir los adjuntos a la release
+    steps:
+      - name: Comprueba la petición
+        env:
+          # Por env y no interpolado en el script: es texto libre.
+          VERSION: ${{ inputs.version }}
+          SUBIR: ${{ inputs.subir }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Llamado desde release-dev, GITHUB_REF es el de release-dev: main. A mano, también se
+          # exige main, para que lo que construye y sube sea el workflow revisado.
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::release-paginas solo se lanza desde main"; exit 1
+          fi
+          if ! printf '%s' "$VERSION" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::versión no válida: '$VERSION' (se espera vX.Y.Z)"; exit 1
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" >/dev/null 2>&1; then
+            echo "::error::no existe la etiqueta $VERSION"; exit 1
+          fi
+          if [ "$SUBIR" = "true" ] && ! gh release view "$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::no existe la release $VERSION"; exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "SUBIR=$SUBIR" >> "$GITHUB_ENV"
+          printf '# release-paginas %s\n\n' "$VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+      # El código de la etiqueta, no el de main: el adjunto sale de lo que la versión nombra.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.version }}
+          persist-credentials: false
+
+      - name: toolchain de rust-toolchain.toml
+        run: rustup toolchain install && rustc -vV
+      - name: wasm-bindgen, de la versión de Cargo.toml
+        run: cargo install --locked "wasm-bindgen-cli@$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' Cargo.toml)"
+
+      - name: la página y el .wasm dan los hashes de interfaz/SHA256SUMS de la etiqueta
+        run: |
+          set -euo pipefail
+          interfaz/construir.sh --comprobar
+          {
+            echo '| fichero | SHA-256 |'
+            echo '|---|---|'
+            printf '| verificar.html | %s |\n' "\`$(sha256sum target/interfaz/verificar.html | cut -d' ' -f1)\`"
+            printf '| SHA256SUMS | %s |\n' "\`$(sha256sum interfaz/SHA256SUMS | cut -d' ' -f1)\`"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sube los adjuntos
+        if: env.SUBIR == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          declare -A ruta=([verificar.html]=target/interfaz/verificar.html [SHA256SUMS]=interfaz/SHA256SUMS)
+          hay=$(gh release view "$VERSION" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for nombre in verificar.html SHA256SUMS; do
+            if printf '%s\n' "$hay" | grep -Fqx "$nombre"; then
+              echo "- $nombre ya estaba en la release" >> "$GITHUB_STEP_SUMMARY"
+            else
+              gh release upload "$VERSION" -R "$GITHUB_REPOSITORY" "${ruta[$nombre]}"
+              echo "- $nombre subido" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          # Lo que queda en la release, sea de ahora o de antes, tiene que ser lo construido.
+          descargado="$RUNNER_TEMP/adjuntos"
+          rm -rf "$descargado"
+          gh release download "$VERSION" -R "$GITHUB_REPOSITORY" -p verificar.html -p SHA256SUMS -D "$descargado"
+          for nombre in verificar.html SHA256SUMS; do
+            if ! cmp -s "$descargado/$nombre" "${ruta[$nombre]}"; then
+              echo "::error::el $nombre de la release $VERSION no es el construido desde la etiqueta"
+              echo "- ❌ $nombre de la release distinto del construido" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          done
+          echo "- ✅ los adjuntos de $VERSION son los construidos desde la etiqueta" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sin subir
+        if: env.SUBIR != 'true'
+        run: |
+          echo "- sin subir: solo se ha construido y comparado" >> "$GITHUB_STEP_SUMMARY"

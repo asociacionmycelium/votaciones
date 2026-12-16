@@ -6,7 +6,8 @@
 #   2. existe .claude/qa-reports/vX.Y.Z.md en main y su veredicto es exactamente APTO;
 #   3. el overlay de dev declara esa versión con el mismo digest que la etiqueta de GHCR;
 #   4. la imagen trae amd64 y arm64;
-#   5. la versión va hacia delante respecto a la de prod.
+#   5. la versión va hacia delante respecto a la de prod;
+#   6. la release lleva la página de verificación y SHA256SUMS, construidos desde la etiqueta (D60).
 #
 # El informe lo escribe la skill validar-qa. El repositorio GitOps y su llave van en SECRETOS,
 # como en release-dev (ver allí por qué). El bump está apagado mientras ENABLE_BUMP no valga 'true'.
@@ -140,6 +141,31 @@ jobs:
             echo "::error::prod corre $actual y $VERSION es anterior"; exit 1
           fi
           echo "| 5 · dirección | ✅ $actual → $VERSION |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "6 · La release lleva la página de verificación"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Los miembros la descargan de aquí para comprobar la instancia (D60): ninguna versión
+          # llega a prod sin ella. El hash se coteja con SHA256SUMS de git en la etiqueta, no con
+          # el adjunto.
+          adjuntos="$RUNNER_TEMP/adjuntos"
+          rm -rf "$adjuntos"
+          if ! gh release download "$VERSION" -R "$GITHUB_REPOSITORY" -p verificar.html -p SHA256SUMS -D "$adjuntos" 2>/dev/null \
+             || [ ! -f "$adjuntos/verificar.html" ] || [ ! -f "$adjuntos/SHA256SUMS" ]; then
+            echo "| 6 · página de verificación | ❌ la release no lleva verificar.html y SHA256SUMS: relanza release-paginas con subir |" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::la release $VERSION no lleva verificar.html y SHA256SUMS"; exit 1
+          fi
+          gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/$GITHUB_REPOSITORY/contents/interfaz/SHA256SUMS?ref=$VERSION" > "$RUNNER_TEMP/SHA256SUMS-etiqueta"
+          esperado=$(awk '$2 == "verificar.html" {print $1}' "$RUNNER_TEMP/SHA256SUMS-etiqueta")
+          adjunto=$(sha256sum "$adjuntos/verificar.html" | cut -d' ' -f1)
+          if [ -z "$esperado" ] || [ "$adjunto" != "$esperado" ] || ! cmp -s "$adjuntos/SHA256SUMS" "$RUNNER_TEMP/SHA256SUMS-etiqueta"; then
+            echo "| 6 · página de verificación | ❌ los adjuntos no son los de la etiqueta |" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::los adjuntos de $VERSION no dan los hashes de interfaz/SHA256SUMS de la etiqueta"; exit 1
+          fi
+          echo "| 6 · página de verificación | ✅ $adjunto |" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Escribe la versión y el digest en prod
         if: vars.ENABLE_BUMP == 'true'
