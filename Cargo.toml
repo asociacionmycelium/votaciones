@@ -22,7 +22,9 @@ serde = { version = "1.0", features = ["derive"] }
 # pila con un JSON de entrada preparado, y la API lee JSON de fuera.
 serde_json = "1.0.157"
 serde-saphyr = "2.2.0"
-jsonschema = { version = "0.64.1", default-features = false }
+# 0.66 ya no trae getrandom 0.3: con ella en el árbol, `ahash` resolvía dos
+# getrandom y el .wasm no compilaba (E0464, #53).
+jsonschema = { version = "0.66.1", default-features = false }
 sha2 = "0.11.3"
 base64 = "0.23.1"
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8"] }
@@ -55,7 +57,7 @@ wasm-bindgen = "=0.2.130"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 tokio-postgres = "0.7.19"
-getrandom = "0.4.3"
+getrandom = "0.4.4"
 # API HTTP (D26): solo HTTP/1.1, sin TLS ni HTTP/2 (D24). RustSec, a 05/12/2026, no
 # tiene avisos de 2025-2026 para axum, hyper, http, httparse ni tower; h2 (RUSTSEC-2026-0258)
 # no entra en el árbol.
