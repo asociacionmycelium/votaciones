@@ -195,6 +195,31 @@ export function ultimaDeTipo(exportacion, tipo) {
 }
 
 /**
+ * Por qué se vota otra vez en la última ronda: el cierre anterior a su
+ * apertura, si dice `repetir`. Con el quórum sin cumplir es una ronda por
+ * escrito sin quórum (D61); con él cumplido, un empate (R6). Sin un cierre
+ * que repita (la primera ronda, o la primera en sesión tras el procedimiento
+ * escrito, D28), null.
+ * @param {Json} exportacion
+ * @returns {"sin_quorum" | "empate" | null}
+ */
+export function motivoDeLaRonda(exportacion) {
+  const entradas = Array.isArray(exportacion?.entradas) ? exportacion.entradas : [];
+  let i = entradas.length - 1;
+  while (i >= 0 && entradas[i]?.cabecera?.tipo !== "apertura_votacion") i--;
+  for (let j = i - 1; j >= 0; j--) {
+    const tipo = entradas[j]?.cabecera?.tipo;
+    if (tipo === "cierre") {
+      const cierre = entradas[j]?.contenido;
+      if (cierre?.resultado !== "repetir") return null;
+      return cierre?.quorum?.cumple === false ? "sin_quorum" : "empate";
+    }
+    if (tipo === "apertura_votacion" || tipo === "fin_procedimiento_escrito") return null;
+  }
+  return null;
+}
+
+/**
  * El texto de una versión de la propuesta, por su SHA-256.
  *
  * @param {Json} exportacion

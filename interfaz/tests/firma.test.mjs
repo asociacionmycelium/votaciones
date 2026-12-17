@@ -77,6 +77,7 @@ import {
   peticionDeFirma,
   recordarPasskey,
   textoDeVersion,
+  motivoDeLaRonda,
 } from "../firmar/firma.js";
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -1483,4 +1484,25 @@ test("los libros de actas que se enlazan: el del órgano de la página primero (
     ["junta"],
   );
   assert.equal(librosParaEnlazar(["a b"], "x")[0].html, "/v1/organos/a%20b/libro.html");
+});
+
+test("motivoDeLaRonda dice si la ronda se repite por falta de quórum o por empate (D61, R6)", () => {
+  const apertura = (/** @type {number} */ ronda) => ({ cabecera: { tipo: "apertura_votacion" }, contenido: { ronda } });
+  const cierre = (/** @type {string} */ resultado, /** @type {boolean} */ cumple) => ({
+    cabecera: { tipo: "cierre" },
+    contenido: { resultado, quorum: { cumple } },
+  });
+  assert.equal(motivoDeLaRonda({ entradas: [] }), null);
+  assert.equal(motivoDeLaRonda({ entradas: [apertura(1)] }), null);
+  assert.equal(motivoDeLaRonda({ entradas: [apertura(1), cierre("repetir", false), apertura(2)] }), "sin_quorum");
+  assert.equal(motivoDeLaRonda({ entradas: [apertura(1), cierre("repetir", true), apertura(2)] }), "empate");
+  // Con la ronda 2 abierta y votos dentro, sigue siendo la de la repetición.
+  const conVoto = [apertura(1), cierre("repetir", false), apertura(2), { cabecera: { tipo: "voto" }, contenido: {} }];
+  assert.equal(motivoDeLaRonda({ entradas: conVoto }), "sin_quorum");
+  // La primera ronda en sesión tras una ronda por escrito sin cierre (D28) no repite nada.
+  const sesion = [apertura(1), { cabecera: { tipo: "fin_procedimiento_escrito" }, contenido: {} }, apertura(2)];
+  assert.equal(motivoDeLaRonda({ entradas: sesion }), null);
+  // Un cierre que no repite, antes de un asunto que sigue, tampoco.
+  assert.equal(motivoDeLaRonda({ entradas: [apertura(1), cierre("adoptado", true), apertura(2)] }), null);
+  assert.equal(motivoDeLaRonda(hasta("v1-a1.json", 9)), null);
 });

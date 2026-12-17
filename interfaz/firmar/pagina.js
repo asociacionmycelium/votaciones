@@ -96,6 +96,7 @@ import {
   pideAcuseElAsunto,
   segundosDeDuracion,
   ultimaDeTipo,
+  motivoDeLaRonda,
   loQueTeToca,
   papelesDelActaEnElAsunto,
   papelEnElActa,
@@ -1014,7 +1015,14 @@ async function pintarDetalle() {
       ronda.textContent = "Todavía no hay ninguna votación abierta.";
       texto.textContent = "";
     } else {
-      ronda.textContent = `Ronda ${v.contenido.ronda}. Votas este texto (SHA-256 ${v.contenido.sha256_texto}):`;
+      const motivo = motivoDeLaRonda(exportacionActual);
+      const porque =
+        motivo === "sin_quorum"
+          ? " La ronda anterior no tuvo quórum: se vota otra vez."
+          : motivo === "empate"
+            ? " La ronda anterior terminó en empate: se vota otra vez."
+            : "";
+      ronda.textContent = `Ronda ${v.contenido.ronda}.${porque} Votas este texto (SHA-256 ${v.contenido.sha256_texto}):`;
       const t = textoDeVersion(exportacionActual, v.contenido.sha256_texto);
       const sha = t === null ? null : await sha256Hex(new TextEncoder().encode(t));
       texto.textContent =
