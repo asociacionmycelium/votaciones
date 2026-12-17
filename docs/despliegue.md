@@ -89,6 +89,8 @@ El servidor habla HTTP/1.1 sin TLS (D24). Escucha en `0.0.0.0:8080`, y el TLS lo
 - **no cambiar el HTML de `/firmar`**. Si lo cambia (un script inyectado, correos ofuscados, enlaces reescritos), la página deja de dar su hash y la CSP la rompe. El servidor envía `Cache-Control: no-transform`, pero no todas las funciones de una CDN lo respetan: hay que apagar las que reescriben el HTML para ese origen;
 - **no estropear la compresión de `/firmar`** (D56). El servidor la comprime en brotli o gzip según el `Accept-Encoding` que recibe, con `Vary: Accept-Encoding` y sin `Repr-Digest`, y sin `Accept-Encoding` la da sin codificar, con el hash publicado en `Repr-Digest`. Hay proxies que piden siempre compresión al origen y la descomprimen para el cliente que no la pide, aunque esté `no-transform`: entonces `Repr-Digest` no llega, y está bien. Lo que tiene que llegar, con compresión o sin ella, es la página publicada: compruébalo con las órdenes de «Comprobar la instancia», abajo.
 
+**Un límite por IP para entrar**, como defensa en profundidad: en `POST /v1/sesion/reto` y `POST /v1/sesion`, por ejemplo unas decenas de peticiones por minuto y dirección. La instancia no lo necesita para que nadie bloquee la entrada: pedir un reto no guarda nada, y solo se apunta como gastado cuando entra una passkey que la instancia conoce (D62). Lo que frena el límite es una avalancha de peticiones que gaste CPU y red. Si varios miembros entran desde la misma red, ponlo alto: cada entrada son dos peticiones.
+
 Quien termina el TLS ve todo el tráfico, también qué acto firma cada seudónimo. La verificación no depende de él (D14), pero la confidencialidad del voto ante quien opera la instancia sí: cada organización elige el proxy sabiéndolo.
 
 ## Las copias de seguridad

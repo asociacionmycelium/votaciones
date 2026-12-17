@@ -140,6 +140,7 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 | E2 | Suplantar la web para conseguir una firma | La passkey está atada al origen (WebAuthn), y el verificador comprueba el origen de la apertura | Una firma con certificado no está atada a un origen. Firma un JSON que dice su asunto, y la persona tiene que leerlo |
 | E3 | Interceptar las comunicaciones | TLS. Las firmas no dependen del transporte | — |
 | E4 | Leer los votos o pedir las rutas de la capa sin ser miembro | El inicio de sesión con passkey y los permisos de cada ruta, calculados con el registro (D34). La cookie con `SameSite=Strict` y la comprobación de `Origin` | Quien robe una sesión la usa hasta que caduca, a las 8 horas, o hasta que su dueño sale |
+| E5 | Dejar a los miembros sin entrar pidiendo retos de inicio de sesión sin parar | Pedir un reto no guarda nada: lleva su caducidad y un HMAC con una clave que solo tiene el proceso, y solo se apunta como gastado cuando entra una passkey que la instancia conoce (D62). No hay un tope que llenar | Una avalancha de peticiones gasta CPU y red. La frena el proxy de delante, con un límite por IP ([guía de despliegue](despliegue.md#el-proxy-de-delante)) |
 
 ## 4. Riesgos que se aceptan
 
