@@ -55,7 +55,7 @@ wasm-bindgen = "=0.2.130"
 # postgres-protocol 0.6.12 (RUSTSEC-2026-0179 y -0180) y tokio distinto de 1.54.0
 # (RUSTSEC-2026-0384).
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time"] }
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 tokio-postgres = "0.7.19"
 getrandom = "0.4.4"
 # API HTTP (D26): solo HTTP/1.1, sin TLS ni HTTP/2 (D24). RustSec, a 05/12/2026, no
