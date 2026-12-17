@@ -1164,6 +1164,93 @@ pub async fn empate_repite_la_votacion<A: Almacen + 'static>(almacen: A) {
     sin_fallos(&p.verificar(&exp, None).await);
 }
 
+/// Un procedimiento escrito sin quórum con unas reglas que lo repiten una vez
+/// (D61, R3): la API da `si_no_hay_quorum` a la página, el primer cierre
+/// manda repetir con el quórum sin cumplir, la ronda 2 dura la votación
+/// mínima y, sin quórum otra vez, el asunto termina sin acuerdo y con acta.
+/// Todo verifica.
+pub async fn sin_quorum_repite_la_votacion<A: Almacen + 'static>(almacen: A) {
+    let mut repite = config();
+    let org = repite.organos.iter_mut().find(|o| o.id == ORGANO).unwrap();
+    let plazos = "    plazos_minimos:\n      deliberacion: P3D\n      votacion: P2D\n";
+    assert!(org.yaml.contains(plazos));
+    org.yaml = org.yaml.replace(
+        plazos,
+        &format!("{plazos}    si_no_hay_quorum: {{ repetir: {{ veces: 1 }} }}\n"),
+    );
+    org.reglas = votaciones_reglas::cargar(&org.yaml).unwrap();
+    let p = Prueba::con_config(almacen, repite);
+    let (codigo, cuerpo) = p.abrir().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    // La página que firma sabe que una ronda sin quórum se repite.
+    let (codigo, organo) = p.al_organo_como("M1", "GET", "", None).await;
+    assert_eq!(codigo, StatusCode::OK, "{organo}");
+    assert_eq!(
+        organo["reglas"]["procedimiento_escrito"]["si_no_hay_quorum"],
+        json!({ "repetir": { "veces": 1 } })
+    );
+    let (codigo, del_asunto) = p
+        .al_organo_como("M1", "GET", &format!("asuntos/{ASUNTO}/reglas"), None)
+        .await;
+    assert_eq!(codigo, StatusCode::OK, "{del_asunto}");
+    assert_eq!(
+        del_asunto["reglas"]["procedimiento_escrito"],
+        organo["reglas"]["procedimiento_escrito"]
+    );
+
+    p.a_las(HORA);
+    let (codigo, _) = p.post("propuesta", &json!({ "texto": "Propuesta de prueba." })).await;
+    assert_eq!(codigo, StatusCode::CREATED);
+    p.a_las(3 * DIA);
+    p.avanzar().await;
+    // Vota uno de tres: el quórum pide más de la mitad.
+    p.a_las(4 * DIA);
+    assert_eq!(p.votar("M1", "a_favor").await.0, StatusCode::CREATED);
+    p.a_las(5 * DIA);
+    // El cierre que manda repetir, su sello, la apertura de la ronda 2 y su sello.
+    assert_eq!(p.avanzar().await, 4);
+    let exp = p.exportacion().await;
+    let entradas = exp["entradas"].as_array().unwrap();
+    let cierre = entradas.iter().find(|e| e["cabecera"]["tipo"] == "cierre").unwrap();
+    assert_eq!(cierre["contenido"]["resultado"], "repetir");
+    assert_eq!(cierre["contenido"]["quorum"]["cumple"], false);
+    let ronda2 = entradas.last().unwrap();
+    assert_eq!(ronda2["cabecera"]["tipo"], "apertura_votacion");
+    assert_eq!(ronda2["contenido"]["ronda"], 2);
+    assert_eq!(ronda2["contenido"]["hasta"], fecha_rfc3339(p.t0 + 7 * DIA).unwrap());
+
+    // En la ronda 2 vota otro, y tampoco hay quórum: ya no se repite.
+    p.a_las(6 * DIA);
+    assert_eq!(p.votar("M3", "en_contra").await.0, StatusCode::CREATED);
+    p.a_las(7 * DIA);
+    p.avanzar().await;
+    let exp = p.exportacion().await;
+    let cierres: Vec<&Value> = exp["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["cabecera"]["tipo"] == "cierre")
+        .collect();
+    assert_eq!(cierres.len(), 2);
+    assert_eq!(cierres[1]["contenido"]["ronda"], 2);
+    assert_eq!(cierres[1]["contenido"]["resultado"], "sin_quorum");
+
+    let acta = p.firmar_acta(7 * DIA + 2 * HORA).await;
+    let texto_acta = String::from_utf8(acta.clone()).unwrap();
+    assert!(
+        texto_acta.contains("sin quórum, no hay acuerdo"),
+        "el acta no dice el resultado:\n{texto_acta}"
+    );
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    sin_fallos(&informe);
+    tiene(&informe, "nivel 2: el resultado «repetir» es el que dan las reglas");
+    tiene(&informe, "nivel 2: el resultado «sin_quorum» es el que dan las reglas");
+    tiene(&informe, "acta firmada: levanta, visa");
+    p.volcar("sin_quorum_repite_la_votacion", &exp, &acta).await;
+}
+
 impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
     /// Un voto cuando todavía no hay ninguna votación abierta.
     async fn votar_sin_votacion(&self) -> (StatusCode, Value) {

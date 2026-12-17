@@ -629,6 +629,11 @@ fn reglas_para_la_pagina(fichero: &str, yaml: &str, reglas: &Reglas) -> Value {
             "permitido": escrito.permitido,
             "plazos_minimos": plazos,
             "oposicion_hasta": escrito.oposicion.as_ref().map(|o| o.plazo),
+            // Cuántas veces se repite una ronda sin quórum (D61): la página
+            // que firma lo dice, y no lo confunde con un empate.
+            "si_no_hay_quorum": escrito.si_no_hay_quorum.as_ref().map(|s| json!({
+                "repetir": { "veces": s.repetir.veces },
+            })),
         },
         // Quién da fe de las altas y bajas de credenciales (D37): la página
         // que firma lo necesita para saber qué firma falta.

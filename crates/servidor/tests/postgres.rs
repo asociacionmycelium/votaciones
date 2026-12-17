@@ -111,6 +111,9 @@ con_postgres!(
     empate_repite_la_votacion,
     |a| comun::extremo::empate_repite_la_votacion(a)
 );
+con_postgres!(sin_quorum_repite_la_votacion, |a| {
+    comun::extremo::sin_quorum_repite_la_votacion(a)
+});
 con_postgres!(la_votacion_abre_tarde, |a| comun::extremo::la_votacion_abre_tarde(a));
 con_postgres!(la_deliberacion_dura_el_minimo, |a| {
     comun::extremo::la_deliberacion_dura_el_minimo(a)

@@ -195,6 +195,12 @@ async fn empate_repite_la_votacion() {
 }
 
 #[tokio::test]
+async fn sin_quorum_repite_la_votacion() {
+    let dir = Directorio::nuevo();
+    comun::extremo::sin_quorum_repite_la_votacion(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn la_votacion_abre_tarde() {
     let dir = Directorio::nuevo();
     comun::extremo::la_votacion_abre_tarde(dir.sqlite()).await;
