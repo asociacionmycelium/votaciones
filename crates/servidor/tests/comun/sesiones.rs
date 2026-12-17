@@ -110,6 +110,20 @@ pub async fn entrar_con_passkey<A: Almacen + 'static>(almacen: A) {
         assert!(r["error"].as_str().unwrap().contains(esperado), "{esperado}: {r}");
     }
 
+    // D62: una aserción que no vale no gasta el reto, y M1 entra después con
+    // él. Un reto con un byte cambiado no vale: lleva el HMAC de la instancia.
+    let n = nonce(&p).await;
+    let (codigo, _, _) = entrar_con(&p, &otra.entrar(&n, origen, rp_id)).await;
+    assert_eq!(codigo, StatusCode::UNAUTHORIZED);
+    let (codigo, _, r) = entrar_con(&p, &m1.entrar(&n, origen, rp_id)).await;
+    assert_eq!(codigo, StatusCode::OK, "{r}");
+    let mut cambiado = de_b64u(&nonce(&p).await).unwrap();
+    cambiado[3] ^= 1;
+    let cambiado = votaciones_registro::formato::b64u(&cambiado);
+    let (codigo, _, r) = entrar_con(&p, &m1.entrar(&cambiado, origen, rp_id)).await;
+    assert_eq!(codigo, StatusCode::UNAUTHORIZED, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("el reto no vale"), "{r}");
+
     // El reto caduca a los 5 minutos.
     let n = nonce(&p).await;
     p.a_las(6 * 60);

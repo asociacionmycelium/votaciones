@@ -1,7 +1,11 @@
 //! El inicio de sesión y los permisos de cada ruta (R10, D34).
 //!
 //! **Entrar con passkey.** `POST /v1/sesion/reto` da un nonce de 32 bytes, de
-//! un solo uso, que caduca a los 5 minutos. La página firma con la passkey el
+//! un solo uso, que caduca a los 5 minutos. El nonce lleva su caducidad y un
+//! HMAC con una clave aleatoria que solo está en memoria (D62): pedirlo no
+//! guarda nada, y nadie puede llenar la memoria ni dejar a los demás sin
+//! entrar pidiendo retos. Se apunta como gastado solo cuando una passkey que
+//! la instancia conoce entra con él. La página firma con la passkey el
 //! reto `H("votaciones/v1/sesion", nonce)`, que no es nunca la huella de un
 //! acto (A14), y lo envía a `POST /v1/sesion` con la aserción. Entra una
 //! credencial que está en `operadores`, en la composición de un órgano o en el
@@ -22,6 +26,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use aws_lc_rs::{constant_time, hmac};
+
 use axum::Json;
 use axum::extract::{FromRequestParts, State};
 use axum::http::request::Parts;
@@ -41,9 +47,6 @@ use crate::sellador::Sellador;
 pub const RETO_SEGUNDOS: i64 = 5 * 60;
 /// Cuánto dura una sesión: 8 horas.
 pub const SESION_SEGUNDOS: i64 = 8 * 60 * 60;
-/// Cuántos retos sin usar se guardan como mucho. Pasado el límite, no se dan
-/// más hasta que caduquen.
-const RETOS_MAXIMOS: usize = 10_000;
 /// El nombre de la cookie de la sesión.
 pub const COOKIE: &str = "votaciones_sesion";
 
@@ -68,34 +71,83 @@ struct Sesion {
     caduca: i64,
 }
 
-/// Los retos y las sesiones vivas, en memoria (D34).
-#[derive(Debug, Default)]
+/// Los retos gastados y las sesiones vivas, en memoria (D34, D62).
 pub struct Sesiones {
-    retos: Mutex<HashMap<[u8; 32], i64>>,
+    /// La clave del HMAC de los retos: aleatoria, de este proceso. Sin fuente
+    /// de azar no hay clave, y nadie entra.
+    clave_retos: Result<hmac::Key, &'static str>,
+    /// Los retos con los que ya ha entrado alguien, hasta que caducan.
+    gastados: Mutex<HashMap<[u8; 32], i64>>,
     sesiones: Mutex<HashMap<[u8; 32], Sesion>>,
 }
 
-impl Sesiones {
-    fn reto_nuevo(&self, ahora: i64) -> Result<[u8; 32], &'static str> {
-        let mut retos = self.retos.lock().map_err(|_| "cerrojo envenenado")?;
-        retos.retain(|_, caduca| *caduca > ahora);
-        if retos.len() >= RETOS_MAXIMOS {
-            return Err("demasiados retos sin usar: vuelve a intentarlo en unos minutos");
+impl Default for Sesiones {
+    fn default() -> Sesiones {
+        Sesiones {
+            clave_retos: aleatorio().map(|azar| hmac::Key::new(hmac::HMAC_SHA256, &azar)),
+            gastados: Mutex::default(),
+            sesiones: Mutex::default(),
         }
-        let nonce = aleatorio()?;
-        retos.insert(nonce, ahora + RETO_SEGUNDOS);
+    }
+}
+
+impl std::fmt::Debug for Sesiones {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sesiones").finish_non_exhaustive()
+    }
+}
+
+/// Lo que va en un reto antes del HMAC: la caducidad (8 bytes) y 8 de azar.
+const RETO_DATOS: usize = 16;
+
+impl Sesiones {
+    /// Un reto nuevo (D62): la caducidad en segundos Unix (big-endian), 8
+    /// bytes de azar y los 16 primeros del HMAC-SHA256 de lo anterior. No se
+    /// guarda nada.
+    fn reto_nuevo(&self, ahora: i64) -> Result<[u8; 32], &'static str> {
+        let clave = self.clave_retos.as_ref().map_err(|e| *e)?;
+        let azar = aleatorio()?;
+        let mut nonce = [0u8; 32];
+        nonce[..8].copy_from_slice(&(ahora + RETO_SEGUNDOS).to_be_bytes());
+        nonce[8..RETO_DATOS].copy_from_slice(&azar[..8]);
+        let mac = hmac::sign(clave, &nonce[..RETO_DATOS]);
+        nonce[RETO_DATOS..].copy_from_slice(&mac.as_ref()[..32 - RETO_DATOS]);
         Ok(nonce)
     }
 
-    /// Gasta el reto: vale una sola vez, aunque la aserción no valga.
+    /// Si el reto lo dio esta instancia y no ha caducado. No dice si ya se
+    /// ha usado: eso lo dice [`Sesiones::gastar_reto`], con la aserción
+    /// comprobada.
+    fn reto_vale(&self, nonce: &[u8], ahora: i64) -> bool {
+        let (Ok(nonce), Ok(clave)) = (<[u8; 32]>::try_from(nonce), self.clave_retos.as_ref()) else {
+            return false;
+        };
+        let mac = hmac::sign(clave, &nonce[..RETO_DATOS]);
+        if constant_time::verify_slices_are_equal(&mac.as_ref()[..32 - RETO_DATOS], &nonce[RETO_DATOS..]).is_err() {
+            return false;
+        }
+        let mut caduca = [0u8; 8];
+        caduca.copy_from_slice(&nonce[..8]);
+        let caduca = i64::from_be_bytes(caduca);
+        caduca > ahora && caduca <= ahora + RETO_SEGUNDOS
+    }
+
+    /// Gasta un reto que vale, después de comprobar la aserción: vale una sola
+    /// vez. Una aserción que no vale no lo gasta, y así solo una passkey que
+    /// la instancia conoce apunta algo en memoria.
     fn gastar_reto(&self, nonce: &[u8], ahora: i64) -> bool {
         let Ok(clave) = <[u8; 32]>::try_from(nonce) else {
             return false;
         };
-        let Ok(mut retos) = self.retos.lock() else {
+        let Ok(mut gastados) = self.gastados.lock() else {
             return false;
         };
-        retos.remove(&clave).is_some_and(|caduca| caduca > ahora)
+        gastados.retain(|_, caduca| *caduca > ahora);
+        if gastados.contains_key(&clave) {
+            return false;
+        }
+        gastados.insert(clave, ahora + RETO_SEGUNDOS);
+        true
     }
 
     /// Abre una sesión para una identidad ya comprobada y da su token, el
@@ -530,7 +582,7 @@ pub async fn reto<A: Almacen + 'static, S: Sellador + 'static>(
     };
     match estado.sesiones.reto_nuevo(ahora) {
         Ok(nonce) => Json(json!({ "nonce": b64u(&nonce), "caduca_en": RETO_SEGUNDOS })).into_response(),
-        Err(m) => error(StatusCode::SERVICE_UNAVAILABLE, m),
+        Err(m) => crate::api::interno(m),
     }
 }
 
@@ -587,11 +639,14 @@ pub async fn entrar<A: Almacen + 'static, S: Sellador + 'static>(
             "petición no válida: faltan «nonce» o «credencial»",
         );
     };
-    if !estado.sesiones.gastar_reto(&nonce, ahora) {
-        return error(
+    let reto_no_vale = || {
+        error(
             StatusCode::UNAUTHORIZED,
             "no se ha podido entrar: el reto no vale o ha caducado, vuelve a intentarlo",
-        );
+        )
+    };
+    if !estado.sesiones.reto_vale(&nonce, ahora) {
+        return reto_no_vale();
     }
     let credencial = match credencial(&estado, id).await {
         Ok(Some(c)) => c,
@@ -610,6 +665,9 @@ pub async fn entrar<A: Almacen + 'static, S: Sellador + 'static>(
     let reto = reto_de_sesion(&nonce);
     if let Err(f) = verificar_asercion(&reto, "el reto de la sesión", &cuerpo, &credencial, &instancia) {
         return error(StatusCode::UNAUTHORIZED, &format!("no se ha podido entrar: {}", f.0));
+    }
+    if !estado.sesiones.gastar_reto(&nonce, ahora) {
+        return reto_no_vale();
     }
     let identidad = Identidad::Passkey(id.to_string());
     let token = match estado.sesiones.abrir(identidad.clone(), ahora) {
@@ -694,4 +752,48 @@ pub async fn salir<A: Almacen + 'static, S: Sellador + 'static>(
         r.headers_mut().insert(header::SET_COOKIE, v);
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// D62: pedir retos no guarda nada, así que no hay tope que llenar.
+    #[test]
+    fn pedir_retos_no_guarda_nada() {
+        let s = Sesiones::default();
+        for _ in 0..20_000 {
+            s.reto_nuevo(1_000).unwrap();
+        }
+        assert!(s.gastados.lock().unwrap().is_empty());
+        let n = s.reto_nuevo(1_000).unwrap();
+        assert!(s.reto_vale(&n, 1_000));
+    }
+
+    /// Un reto vale solo si lo dio esta instancia, sin cambiar un byte, y
+    /// hasta que caduca. Se gasta una sola vez.
+    #[test]
+    fn el_reto_y_su_hmac() {
+        let s = Sesiones::default();
+        let n = s.reto_nuevo(1_000).unwrap();
+        assert!(s.reto_vale(&n, 1_000 + RETO_SEGUNDOS - 1));
+        assert!(!s.reto_vale(&n, 1_000 + RETO_SEGUNDOS));
+        for i in [0, 8, 16, 31] {
+            let mut otro = n;
+            otro[i] ^= 1;
+            assert!(!s.reto_vale(&otro, 1_000), "byte {i}");
+        }
+        assert!(!s.reto_vale(&n[..31], 1_000));
+        // El de otro proceso (otra clave) no vale: un reinicio los invalida.
+        assert!(!Sesiones::default().reto_vale(&n, 1_000));
+        // Una caducidad más lejos de lo que da la instancia no vale, aunque
+        // el HMAC cuadre.
+        assert!(!s.reto_vale(&n, 1_000 - 1));
+        assert!(s.gastar_reto(&n, 1_000));
+        assert!(!s.gastar_reto(&n, 1_000));
+        // Los gastados se olvidan al caducar.
+        s.gastar_reto(&s.reto_nuevo(2_000).unwrap(), 2_000);
+        assert_eq!(s.gastados.lock().unwrap().len(), 1);
+    }
 }
