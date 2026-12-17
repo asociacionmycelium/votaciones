@@ -73,11 +73,12 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 
 ## Qué funciona hoy y qué falta
 
-*Estado a 16/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, y la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas.
+*Estado a 17/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, y la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas.
 
 **Funciona:**
 - crear passkeys y constituir el órgano desde la página;
 - decidir por escrito de principio a fin: abrir el asunto, la propuesta, votar, el cierre, el recuento con las reglas y el acta firmada por los cargos que piden las reglas: la instancia no acepta la firma de otro cargo, y la verificación la da como fallo. Si quien tiene el cargo no puede firmar, su sustituto firma el acta de los asuntos abiertos cuando quien da fe registra la sustitución en el órgano (D50);
+- volver a votar por escrito cuando no ha votado bastante gente, si las reglas lo piden: la ronda sin quórum se repite las veces que digan, y la página dice que se repite por falta de quórum y no por empate (D61);
 - votar con bloqueo, si las reglas lo tienen: queda como bloqueo en el recuento y en el acta, y para el resultado cuenta como dicen las reglas, en contra o abstención (D57);
 - dar cuenta por escrito de un asunto que no se vota, como un informe: se abre desde la página, sin votación, y al acabar la deliberación la instancia da cuenta del texto y escribe el acta (D46). Si las reglas lo piden, cada miembro firma que ha leído el texto, y el acta dice quién lo firmó y quién no (D59);
 - la oposición al procedimiento escrito, que lleva el asunto a una reunión, y la reunión desde la página: quien la convoca según las reglas firma la convocatoria (y la vuelve a convocar si hace falta) y, llegada la hora, abre y cierra la votación o termina el punto si no se vota;
@@ -90,6 +91,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - el libro de actas de cada órgano: cada acta visada queda guardada con sus pruebas, con su propio plazo de conservación, y se lee y se descarga entero desde la página, en JSON y en HTML. Lo leen los miembros del órgano y los de los órganos que digan sus reglas, por ejemplo la asamblea (D47). Cuando el contenido de un asunto ya se ha borrado por su plazo, su acta y sus firmas se comprueban sin la instancia con la copia del libro (D52);
 - cambiar las reglas de un órgano sin esperar a que se cierren sus asuntos: cada asunto sigue hasta el final con las reglas que citó al abrirse, también en la página, y las nuevas valen para los que se abran después (D48, D49);
 - una instancia que se despliega con una imagen de contenedor;
+- que nadie deje a los demás sin entrar pidiendo retos de inicio de sesión sin parar: pedir un reto no guarda nada en la instancia (D62);
 - que la página que firma cargue rápido en el móvil: la instancia la envía comprimida, con unos 1,5 MB en lugar de 5, y lo que recibe el navegador es la misma página publicada (D56).
 
 **Falta:**
@@ -98,8 +100,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
 - entrar con la cuenta de la organización, además de con passkey ([#23](https://github.com/asociacionmycelium/votaciones/issues/23));
 - los avisos por correo de los cambios del órgano ([#24](https://github.com/asociacionmycelium/votaciones/issues/24));
-- las passkeys poscuánticas (ML-DSA), cuando los dispositivos las den ([#14](https://github.com/asociacionmycelium/votaciones/issues/14));
-- que nadie pueda bloquear la entrada pidiendo muchos retos desde una sola dirección: hoy el tope es para todos juntos, y conviene un límite por dirección delante de la instancia ([#46](https://github.com/asociacionmycelium/votaciones/issues/46)).
+- las passkeys poscuánticas (ML-DSA), cuando los dispositivos las den ([#14](https://github.com/asociacionmycelium/votaciones/issues/14)).
 
 ## Dónde seguir leyendo
 
