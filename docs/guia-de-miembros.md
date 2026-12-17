@@ -87,7 +87,7 @@ Quien abre un asunto entra, escribe su identificador en «Abrir un asunto o firm
 
 ## Quien opera la instancia
 
-- **El borrador de la constitución:** cada miembro te manda un enlace. Al abrirlo con tu sesión, la página lo pone en una fila de «Preparar el borrador». Elige su cargo y si vota, y pulsa «Preparar la constitución». No lo firmas tú: lo firma cada miembro.
+- **El borrador de la constitución:** cada miembro te manda un enlace. Al abrirlo con tu sesión, la página lo pone en una fila de «Preparar el borrador». Elige su cargo y si vota, y pulsa «Preparar la constitución». La página propone una fila por cada cargo de las reglas: si un cargo no está ocupado, deja su fila vacía o pulsa «Quitar». No lo firmas tú: lo firma cada miembro.
 - **La propuesta de cada asunto:** en «Enviar la propuesta», pega el texto y envíalo.
 - **El libro de actas:** lees el de cada órgano de la instancia, en «El libro de actas».
 

@@ -78,6 +78,7 @@ import {
   recordarPasskey,
   textoDeVersion,
   motivoDeLaRonda,
+  filaVacia,
 } from "../firmar/firma.js";
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -1505,4 +1506,12 @@ test("motivoDeLaRonda dice si la ronda se repite por falta de quórum o por empa
   // Un cierre que no repite, antes de un asunto que sigue, tampoco.
   assert.equal(motivoDeLaRonda({ entradas: [apertura(1), cierre("adoptado", true), apertura(2)] }), null);
   assert.equal(motivoDeLaRonda(hasta("v1-a1.json", 9)), null);
+});
+
+test("filaVacia: la fila de un cargo sin ocupar no cuenta, una a medias sí (#45)", () => {
+  assert.equal(filaVacia({ envio: "", miembro: "", cargo: null }), true);
+  assert.equal(filaVacia({ envio: "  \n", miembro: " ", cargo: "" }), true);
+  assert.equal(filaVacia({ envio: "https://x/firmar?organo=o#envio=e", miembro: "", cargo: null }), false);
+  assert.equal(filaVacia({ envio: "", miembro: "M4", cargo: null }), false);
+  assert.equal(filaVacia({ envio: "", miembro: "", cargo: "vocalia" }), false);
 });

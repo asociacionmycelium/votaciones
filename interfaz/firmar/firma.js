@@ -803,6 +803,19 @@ export function plazosMinimosDe(info) {
  */
 
 /**
+ * Si una fila del borrador de la constitución está vacía del todo: sin lo
+ * que ha mandado el miembro, sin seudónimo y sin cargo. La página propone
+ * una fila por cargo de las reglas, y la de un cargo que no está ocupado se
+ * queda así: no cuenta (#45). Una fila a medias sí cuenta, y da su error.
+ *
+ * @param {{ envio: string, miembro: string, cargo: string | null }} fila
+ * @returns {boolean}
+ */
+export function filaVacia(fila) {
+  return !fila.envio.trim() && !fila.miembro.trim() && !fila.cargo;
+}
+
+/**
  * La composición del órgano desde las filas del formulario, con lo que se
  * puede comprobar sin el servidor: seudónimos, cargos y algoritmos.
  *

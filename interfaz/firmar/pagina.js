@@ -97,6 +97,7 @@ import {
   segundosDeDuracion,
   ultimaDeTipo,
   motivoDeLaRonda,
+  filaVacia,
   loQueTeToca,
   papelesDelActaEnElAsunto,
   papelEnElActa,
@@ -1328,12 +1329,23 @@ function pintarTipoDeApertura() {
  */
 function filasDeLaComposicion() {
   const filas = [...document.querySelectorAll("#constituir-composicion .censo-fila")];
-  return filas.map((fila, i) => {
-    const valor = (/** @type {string} */ selector) => {
-      const e = fila.querySelector(selector);
-      return e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement || e instanceof HTMLSelectElement ? e : null;
-    };
-    const envio = valor(".envio")?.value ?? "";
+  const valor = (/** @type {Element} */ fila, /** @type {string} */ selector) => {
+    const e = fila.querySelector(selector);
+    return e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement || e instanceof HTMLSelectElement ? e : null;
+  };
+  // Las filas vacías del todo (la de un cargo sin ocupar) no cuentan (#45).
+  const rellenas = filas
+    .map((fila, i) => ({ fila, i }))
+    .filter(
+      ({ fila }) =>
+        !filaVacia({
+          envio: valor(fila, ".envio")?.value ?? "",
+          miembro: valor(fila, ".seudonimo")?.value ?? "",
+          cargo: valor(fila, ".cargo")?.value || null,
+        }),
+    );
+  return rellenas.map(({ fila, i }) => {
+    const envio = valor(fila, ".envio")?.value ?? "";
     if (!envio.trim()) throw new Error(`falta lo que ha mandado el miembro de la fila ${i + 1}`);
     let leido;
     try {
@@ -1341,10 +1353,10 @@ function filasDeLaComposicion() {
     } catch (e) {
       throw new Error(`fila ${i + 1}: ${mensajeDe(e)}`);
     }
-    const vota = valor(".vota");
+    const vota = valor(fila, ".vota");
     return {
-      miembro: (valor(".seudonimo")?.value ?? "").trim(),
-      cargo: valor(".cargo")?.value || null,
+      miembro: (valor(fila, ".seudonimo")?.value ?? "").trim(),
+      cargo: valor(fila, ".cargo")?.value || null,
       voto: vota instanceof HTMLInputElement ? vota.checked : true,
       credencial: leido.credencial,
     };
