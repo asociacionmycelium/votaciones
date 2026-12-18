@@ -39,14 +39,21 @@ env:
 jobs:
   nucleo:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     # PostgreSQL para la batería del almacenamiento (D24). Solo hay datos
-    # inventados, y la contraseña es la de este contenedor de pruebas.
+    # inventados, y la contraseña es la de este contenedor de pruebas. Sale de
+    # su copia en GHCR, con el mismo digest que en Docker Hub (imagen/espejo.txt).
     services:
       postgres:
-        image: postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+        image: ghcr.io/asociacionmycelium/espejo/postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
         env:
           POSTGRES_PASSWORD: prueba-inventada
           POSTGRES_DB: votaciones_pruebas
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
         ports:
           - 5432:5432
         options: >-

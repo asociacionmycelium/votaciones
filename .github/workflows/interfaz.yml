@@ -63,11 +63,18 @@ jobs:
           node --version
           node --test interfaz/tests/*.test.mjs
 
-  # El mismo contenedor que interfaz/README.md da para construir en otro sistema.
+  # El mismo contenedor que interfaz/README.md da para construir en otro sistema,
+  # de su copia en GHCR, con el mismo digest que en Docker Hub (imagen/espejo.txt).
   reproducible-contenedor:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     container:
-      image: rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578
+      image: ghcr.io/asociacionmycelium/espejo/rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: python3
