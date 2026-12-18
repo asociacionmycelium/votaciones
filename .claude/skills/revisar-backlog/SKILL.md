@@ -10,7 +10,7 @@ description: Revisa todas las issues abiertas de `asociacionmycelium/votaciones`
 > - **No hay hoja de ruta aparte.** Las épicas dicen qué falta para cada objetivo (D8).
 > - **Lo que más daña es publicar lo que no se debe.** Un dato personal, un dato o su hash en una cadena pública (D6), una cita legal sin cotejar.
 >
-> El repositorio es **público**: lo que se lee y lo que se propone escribir en una issue se publica. Se trabaja directo en `main`, sin worktree.
+> El repositorio es **público**: lo que se lee y lo que se propone escribir en una issue se publica. Se trabaja en una rama y se entra en `main` por PR (ruleset `main-por-pr`), sin worktree.
 
 Qué va dónde, para no mezclar:
 
@@ -164,7 +164,7 @@ Cuando confirme, entra en plan mode con esa issue. Ya la has leído entera con l
 - guardia y revisor, para lo que se publica;
 - verificador legal, para lo legal.
 
-**Sin worktree:** se trabaja directo en `main`, con commits pequeños y firmados (igual que en `cerrar-sesion`).
+**Sin worktree:** se trabaja en una rama, con commits pequeños y firmados, y se entra en `main` por PR con squash (igual que en `cerrar-sesion`).
 
 ## Qué no hacer
 

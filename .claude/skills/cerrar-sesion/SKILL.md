@@ -88,12 +88,16 @@ git -C "$REPO" config core.hooksPath                             # .githooks; si
 ## 4. Consolidar
 
 ```bash
-git -C "$REPO" status -sb; git -C "$REPO" push origin main
+git -C "$REPO" status -sb; git -C "$REPO" push -u origin "$(git -C "$REPO" branch --show-current)"
+gh pr create -R asociacionmycelium/votaciones --base main --fill   # y, con el CI en verde:
+gh pr merge <N> -R asociacionmycelium/votaciones --squash --admin
+git -C "$REPO" switch main && git -C "$REPO" pull --ff-only
 gh run list -R asociacionmycelium/votaciones --limit 1 --json headSha,conclusion,status \
   --jq '.[] | "\(.headSha[0:7]) \(.status) \(.conclusion)"'
 ```
 
-- El repositorio termina **limpio, en `main` y sin `[ahead N]`**. Se trabaja directamente sobre `main`, con commits pequeños y firmados, mensajes en español y la atribución de la sesión.
+- `main` solo admite PR (ruleset `main-por-pr`): se trabaja en una rama, con commits pequeños y firmados, mensajes en español y la atribución de la sesión, y se fusiona con squash (lo firma GitHub; el merge commit y el rebase no pasan las reglas). Ver «Antes de cada push» en `CLAUDE.md`.
+- El repositorio termina **limpio, en `main`, igual que `origin/main` y sin ramas de la sesión por fusionar**.
 - El CI `guardia` del último commit está en `success`. Si está en marcha, espera con `gh run watch <id> --exit-status`.
 - Si hay PRs de Dependabot abiertas (`gh pr list -R asociacionmycelium/votaciones`), díselo a la persona. Actualizan acciones fijadas por SHA y se pueden mezclar desde la web, porque GitHub firma esos commits. Cualquier otro PR externo no se acepta (D3).
 
@@ -108,7 +112,7 @@ gh api repos/asociacionmycelium/votaciones/rules/branches/main --jq '"votaciones
 Lo esperado:
 - la 2FA es obligatoria;
 - los miembros no pueden crear repositorios, ni borrarlos, ni cambiar su visibilidad;
-- en `main` están las reglas `deletion, non_fast_forward, required_linear_history, required_signatures`.
+- en `main` están las reglas `deletion, non_fast_forward, required_linear_history, required_signatures, pull_request`.
 
 Si algo ha cambiado sin que se haya decidido, avisa. Lo que este token no puede leer (Actions, tokens personales, apps OAuth) solo se comprueba en la web.
 
