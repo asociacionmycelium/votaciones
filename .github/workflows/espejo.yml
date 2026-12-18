@@ -1,0 +1,36 @@
+# Copia a GHCR las imágenes de Docker Hub que usan el CI y la imagen del servidor
+# (#52): Docker Hub limita las descargas sin cuenta, y los runners de GitHub
+# comparten direcciones. La lista y el porqué están en imagen/espejo.txt; la
+# copia tiene el mismo digest que el original, o el workflow falla.
+#
+# Solo a mano: cuando cambia imagen/espejo.txt, antes de cambiar las referencias.
+# Una copia que ya está no se vuelve a bajar.
+#
+# Sin acciones de terceros: docker y buildx ya vienen en el runner.
+name: espejo
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  espejo:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Entra en GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Copia con el mismo digest
+        run: imagen/espejo.sh
+      - name: Sale de GHCR
+        if: always()
+        run: docker logout ghcr.io
