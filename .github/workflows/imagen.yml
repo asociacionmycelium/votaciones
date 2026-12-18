@@ -51,8 +51,11 @@ concurrency:
 
 env:
   IMAGEN: ghcr.io/asociacionmycelium/votaciones-servidor
-  # BuildKit para el build multiarquitectura, fijado por digest.
-  BUILDKIT: moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+  # BuildKit para el build multiarquitectura, fijado por digest. Sale de su copia
+  # en GHCR, con el mismo digest que en Docker Hub (imagen/espejo.txt, #52), como
+  # la imagen de Rust y el frontend de imagen/Dockerfile: por eso se entra en GHCR
+  # también en los PR.
+  BUILDKIT: ghcr.io/asociacionmycelium/espejo/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
   # En main, cada job sube por digest la imagen que construye.
   PUBLICA: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
 
@@ -70,20 +73,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Builder multiarquitectura
-        run: docker buildx create --name multi --driver docker-container --driver-opt "image=$BUILDKIT" --use
       - name: Entra en GHCR
-        if: env.PUBLICA == 'true'
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Builder multiarquitectura
+        run: docker buildx create --name multi --driver docker-container --driver-opt "image=$BUILDKIT" --use
       - name: Construye
         id: construye
         run: imagen/construir-ci.sh amd64 votaciones-servidor:prueba
       - name: Arranca como en un clúster
         run: imagen/probar.sh votaciones-servidor:prueba
       - name: Sale de GHCR
-        if: always() && env.PUBLICA == 'true'
+        if: always()
         run: docker logout ghcr.io
 
   # La compilación cruzada a arm64 también en los PR: un fallo de arm64 no se
@@ -100,18 +102,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Builder multiarquitectura
-        run: docker buildx create --name multi --driver docker-container --driver-opt "image=$BUILDKIT" --use
       - name: Entra en GHCR
-        if: env.PUBLICA == 'true'
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Builder multiarquitectura
+        run: docker buildx create --name multi --driver docker-container --driver-opt "image=$BUILDKIT" --use
       - name: Construye
         id: construye
         run: imagen/construir-ci.sh arm64
       - name: Sale de GHCR
-        if: always() && env.PUBLICA == 'true'
+        if: always()
         run: docker logout ghcr.io
 
   publica:

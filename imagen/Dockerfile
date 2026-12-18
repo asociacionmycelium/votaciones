@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=ghcr.io/asociacionmycelium/espejo/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # check=skip=FromPlatformFlagConstDisallowed
 #
 # La imagen del servidor (D35): el programa `votaciones-servidor` y la página que
@@ -11,13 +11,16 @@
 # imagen: se montan en /config, /datos y /secretos (docs/despliegue.md).
 #
 # Las entradas van fijadas: las imágenes base por digest, la versión de Rust por
-# rust-toolchain.toml y las dependencias por Cargo.lock (--locked). La imagen no
+# rust-toolchain.toml y las dependencias por Cargo.lock (--locked). La de Rust y
+# el frontend de la primera línea salen de su copia en GHCR, con el mismo digest
+# que en Docker Hub (imagen/espejo.txt, #52); con --build-arg RUST=rust:… y el
+# mismo digest, sale lo mismo de Docker Hub. La imagen no
 # sale si la página que firma no da el hash de interfaz/SHA256SUMS.
 
 # La base final lleva glibc, libgcc y los certificados raíz del sistema, que usa
 # el cliente de OpenTimestamps (D29). Su digest cambia cuando Debian actualiza
 # paquetes: se renueva a mano, con su commit.
-ARG RUST=rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578
+ARG RUST=ghcr.io/asociacionmycelium/espejo/rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578
 ARG BASE=gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea
 
 # La página que firma, siempre en x86_64: su hash publicado es el de una

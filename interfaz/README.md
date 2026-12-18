@@ -65,6 +65,8 @@ git archive HEAD | docker run --rm -i --platform linux/amd64 \
     interfaz/construir.sh --comprobar'
 ```
 
+El CI usa la misma imagen desde su copia en GHCR (`ghcr.io/asociacionmycelium/espejo/rust`, con el mismo digest), porque Docker Hub limita las descargas sin cuenta (`imagen/espejo.txt`). Con el digest, las dos son la misma imagen.
+
 Para comprobar los tipos en local, sin instalar npm, en un contenedor desechable:
 
 ```bash
