@@ -73,7 +73,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 
 ## Qué funciona hoy y qué falta
 
-*Estado a 21/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, y la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas.
+*Estado a 21/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas, y la [#62](https://github.com/asociacionmycelium/votaciones/issues/62), la interfaz para el uso diario.
 
 **Funciona:**
 - crear passkeys y constituir el órgano desde la página;
@@ -95,6 +95,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - que la página que firma cargue rápido en el móvil: la instancia la envía comprimida, con unos 1,5 MB en lugar de 5, y lo que recibe el navegador es la misma página publicada (D56).
 
 **Falta:**
+- una interfaz para el uso diario: un inicio donde cada miembro ve sus órganos, los asuntos abiertos y lo que le toca, sin tener que conocer la dirección de cada asunto, y unas páginas más limpias y con el mismo aspecto. Está decidido cómo (D64) y hay una [maqueta](maquetas/uso-diario.html) ([#62](https://github.com/asociacionmycelium/votaciones/issues/62));
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
 - los votos en papel o a mano alzada ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
