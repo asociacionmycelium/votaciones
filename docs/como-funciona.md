@@ -92,10 +92,11 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - cambiar las reglas de un órgano sin esperar a que se cierren sus asuntos: cada asunto sigue hasta el final con las reglas que citó al abrirse, también en la página, y las nuevas valen para los que se abran después (D48, D49);
 - una instancia que se despliega con una imagen de contenedor;
 - que nadie deje a los demás sin entrar pidiendo retos de inicio de sesión sin parar: pedir un reto no guarda nada en la instancia (D62);
-- que la página que firma cargue rápido en el móvil: la instancia la envía comprimida, con unos 1,5 MB en lugar de 5, y lo que recibe el navegador es la misma página publicada (D56).
+- que la página que firma cargue rápido en el móvil: la instancia la envía comprimida, con unos 1,5 MB en lugar de 5, y lo que recibe el navegador es la misma página publicada (D56);
+- ver un asunto de un vistazo: arriba, en qué momento está (deliberación, votación o reunión, y acta) y cuánto queda; al lado, cómo va y lo que ha pasado; y destacado, lo que le queda por firmar a quien ha entrado. Está en el código y llega con la próxima versión ([#63](https://github.com/asociacionmycelium/votaciones/issues/63), D64).
 
 **Falta:**
-- una interfaz para el uso diario: un inicio donde cada miembro ve sus órganos, los asuntos abiertos y lo que le toca, sin tener que conocer la dirección de cada asunto, y unas páginas más limpias y con el mismo aspecto. Está decidido cómo (D64) y hay una [maqueta](maquetas/uso-diario.html) ([#62](https://github.com/asociacionmycelium/votaciones/issues/62));
+- el resto de la interfaz para el uso diario: un inicio donde cada miembro ve sus órganos, los asuntos abiertos y lo que le toca, sin tener que conocer la dirección de cada asunto, la página de cada órgano, y el mismo aspecto en la página de verificación y en el libro de actas. Está decidido cómo (D64) y hay una [maqueta](maquetas/uso-diario.html) ([#62](https://github.com/asociacionmycelium/votaciones/issues/62));
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
 - los votos en papel o a mano alzada ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
