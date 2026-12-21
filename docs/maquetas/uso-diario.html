@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maqueta: interfaz para el uso diario</title>
+<style>
+:root {
+  --fondo: #EEF2F0;
+  --papel: #FFFFFF;
+  --tinta: #1B2925;
+  --tinta-suave: #5A6B65;
+  --raya: #D5DDD9;
+  --sello: #0E5E4E;        /* lo hecho y la acción principal */
+  --sello-claro: #DCEBE6;
+  --plazo: #A85F08;        /* lo que tiene fecha y te espera */
+  --plazo-claro: #FBEFD9;
+  --contra: #9C3527;
+  --fuente: Seravek, "Gill Sans Nova", Ubuntu, Calibri, "DejaVu Sans", sans-serif;
+  --mono: ui-monospace, "DejaVu Sans Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html { font-size: 17px; }
+body { margin: 0; background: var(--fondo); color: var(--tinta); font-family: var(--fuente); line-height: 1.5; }
+a { color: var(--sello); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--plazo); outline-offset: 2px; }
+h1, h2, h3, p { margin: 0; }
+
+/* La barra de la maqueta: no es parte del diseño */
+.maqueta { background: #2B2B2B; color: #EEE; padding: .5rem 1rem; display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; font-size: .8rem; }
+.maqueta span { margin-right: .5rem; opacity: .8; }
+.maqueta button { font: inherit; color: inherit; background: none; border: 1px solid #777; border-radius: 4px; padding: .2rem .7rem; cursor: pointer; }
+.maqueta button[aria-pressed="true"] { background: #EEE; color: #222; border-color: #EEE; }
+
+/* La cabecera de la aplicación */
+.cabecera { background: var(--papel); border-bottom: 1px solid var(--raya); }
+.cabecera-dentro { max-width: 60rem; margin: 0 auto; padding: .75rem 1.25rem; display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.marca { font-weight: 700; font-size: 1.05rem; color: var(--tinta); text-decoration: none; }
+.migas { color: var(--tinta-suave); font-size: .9rem; flex: 1; }
+.migas a { color: inherit; }
+.quien { font-size: .9rem; color: var(--tinta-suave); }
+.quien strong { color: var(--tinta); }
+.boton-discreto { font: inherit; font-size: .85rem; background: none; border: 1px solid var(--raya); border-radius: 6px; padding: .25rem .7rem; color: var(--tinta); cursor: pointer; }
+
+main { max-width: 60rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+.pantalla[hidden] { display: none; }
+.titulo { font-size: 2rem; line-height: 1.15; font-weight: 700; letter-spacing: -.01em; }
+.subtitulo { color: var(--tinta-suave); margin-top: .35rem; max-width: 62ch; }
+.bloque { margin-top: 2.5rem; }
+.bloque > h2 { font-size: 1.15rem; font-weight: 700; margin-bottom: .75rem; }
+.bloque > h2 small { font-weight: 400; color: var(--tinta-suave); font-size: .9rem; margin-left: .4rem; }
+
+/* El recorrido del asunto: la pieza central del diseño */
+.recorrido { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.tramo { min-width: 0; }
+.tramo .barra { height: 10px; background: var(--raya); border-radius: 2px; position: relative; overflow: visible; }
+.tramo.hecho .barra { background: var(--sello); }
+.tramo.ahora .barra { background: linear-gradient(to right, var(--plazo) var(--avance, 50%), var(--raya) var(--avance, 50%)); }
+.tramo.ahora .barra::after { content: ""; position: absolute; left: var(--avance, 50%); top: -5px; width: 4px; height: 20px; background: var(--tinta); border-radius: 2px; transform: translateX(-2px); }
+.tramo .nombre { display: block; margin-top: .5rem; font-weight: 700; font-size: .95rem; }
+.tramo .cuando { display: block; font-size: .85rem; color: var(--tinta-suave); }
+.tramo.ahora .nombre { color: var(--plazo); }
+.tramo.falta .nombre { color: var(--tinta-suave); font-weight: 400; }
+.recorrido.mini { width: 6.5rem; flex: none; }
+.recorrido.mini .tramo, .recorrido.mini .barra { display: block; }
+.recorrido.mini .barra { height: 6px; }
+.recorrido.mini .barra::after { display: none; }
+
+/* Filas: lo que te toca y los asuntos */
+.filas { background: var(--papel); border: 1px solid var(--raya); border-radius: 10px; overflow: hidden; }
+.fila { display: grid; grid-template-columns: 1fr auto; gap: .25rem 1.25rem; align-items: center; padding: 1rem 1.25rem; border-top: 1px solid var(--raya); }
+.fila:first-child { border-top: 0; }
+.fila .que { font-weight: 700; font-size: 1.05rem; }
+.fila .que a { color: var(--tinta); text-decoration: none; }
+.fila .que a:hover { text-decoration: underline; }
+.fila .donde { color: var(--tinta-suave); font-size: .9rem; display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
+.fila .lado { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: .4rem; }
+.queda { font-size: .85rem; font-weight: 700; color: var(--plazo); background: var(--plazo-claro); border-radius: 4px; padding: .1rem .5rem; white-space: nowrap; }
+.queda.tranquilo { color: var(--tinta-suave); background: var(--fondo); font-weight: 400; }
+.te-toca .fila { border-left: 5px solid var(--plazo); }
+.boton { display: inline-block; font: inherit; font-weight: 700; background: var(--sello); color: #FFF; border: 0; border-radius: 6px; padding: .5rem 1.1rem; text-decoration: none; cursor: pointer; white-space: nowrap; }
+.boton:hover { background: #0A4A3D; }
+.boton.grande { font-size: 1.1rem; padding: .7rem 1.6rem; }
+.boton.segundo { background: none; color: var(--sello); border: 1.5px solid var(--sello); }
+.vacio { padding: 1.25rem; color: var(--tinta-suave); }
+
+/* Órganos en el inicio */
+.organos { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; }
+.organo { background: var(--papel); border: 1px solid var(--raya); border-radius: 10px; padding: 1.1rem 1.25rem; }
+.organo h3 { font-size: 1.15rem; }
+.organo h3 a { color: var(--tinta); }
+.organo .cargo { color: var(--tinta-suave); font-size: .9rem; }
+.organo ul { list-style: none; padding: 0; margin: .8rem 0 0; font-size: .95rem; }
+.organo li { padding: .15rem 0; }
+
+/* Dos columnas en el asunto */
+.asunto-rejilla { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 2rem; margin-top: 2rem; align-items: start; }
+.panel { background: var(--papel); border: 1px solid var(--raya); border-radius: 10px; padding: 1.25rem 1.4rem; }
+.panel + .panel { margin-top: 1.25rem; }
+.panel > h2 { font-size: 1.15rem; margin-bottom: .6rem; }
+.panel.accion { border: 2px solid var(--plazo); }
+.opciones { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin: 1rem 0; }
+.opciones label { border: 1.5px solid var(--raya); border-radius: 8px; padding: .7rem .5rem; text-align: center; font-weight: 700; cursor: pointer; }
+.opciones input { position: absolute; opacity: 0; }
+.opciones label:has(input:checked) { border-color: var(--sello); background: var(--sello-claro); color: var(--sello); }
+.opciones label:has(input:focus-visible) { outline: 3px solid var(--plazo); outline-offset: 2px; }
+.frase { background: var(--fondo); border-radius: 6px; padding: .7rem .9rem; margin-bottom: 1rem; font-size: .95rem; }
+.texto-propuesta { font-size: 1rem; max-width: 65ch; }
+.texto-propuesta p + p { margin-top: .7rem; }
+.nota { font-size: .85rem; color: var(--tinta-suave); margin-top: .6rem; }
+.huella { font-family: var(--mono); font-size: .78rem; overflow-wrap: anywhere; color: var(--tinta-suave); }
+details { margin-top: .8rem; font-size: .9rem; }
+summary { cursor: pointer; color: var(--sello); }
+.verifica { display: flex; gap: .6rem; align-items: baseline; font-size: .92rem; }
+.verifica::before { content: "✓"; color: var(--sello); font-weight: 700; }
+
+/* Lo que ha pasado */
+.historia { list-style: none; margin: 0; padding: 0; font-size: .92rem; }
+.historia li { display: grid; grid-template-columns: 5.2rem 1fr; gap: .75rem; padding: .45rem 0; border-top: 1px solid var(--raya); }
+.historia li:first-child { border-top: 0; }
+.historia time { color: var(--tinta-suave); }
+
+/* Miembros */
+.tabla { width: 100%; border-collapse: collapse; font-size: .95rem; }
+.tabla th { text-align: left; font-weight: 400; color: var(--tinta-suave); font-size: .85rem; padding: .3rem 0; }
+.tabla td { padding: .45rem 0; border-top: 1px solid var(--raya); }
+
+/* Entrar */
+.entrar { max-width: 26rem; margin: 4rem auto 0; text-align: center; }
+.entrar .panel { text-align: left; margin-top: 1.5rem; }
+
+@media (max-width: 46rem) {
+  html { font-size: 16px; }
+  .titulo { font-size: 1.6rem; }
+  .asunto-rejilla { grid-template-columns: 1fr; }
+  .fila { grid-template-columns: 1fr; }
+  .fila .lado { align-items: flex-start; flex-direction: row; align-items: center; }
+  .historia li { grid-template-columns: 1fr; gap: 0; }
+}
+</style>
+</head>
+<body>
+
+<div class="maqueta" role="toolbar" aria-label="Pantallas de la maqueta">
+  <span>Maqueta con datos inventados</span>
+  <button data-ir="entrar">Entrar</button>
+  <button data-ir="inicio">Inicio</button>
+  <button data-ir="organo">Un órgano</button>
+  <button data-ir="asunto">Un asunto</button>
+</div>
+
+<header class="cabecera">
+  <div class="cabecera-dentro">
+    <a class="marca" href="#inicio" data-ir="inicio">Votaciones</a>
+    <nav class="migas" id="migas" aria-label="Dónde estás"></nav>
+    <span class="quien" id="quien">Has entrado como <strong>M2</strong></span>
+    <button class="boton-discreto" id="salir" data-ir="entrar">Salir</button>
+  </div>
+</header>
+
+<main>
+
+<!-- ===================== ENTRAR ===================== -->
+<section class="pantalla" id="entrar" hidden>
+  <div class="entrar">
+    <h1 class="titulo">Votaciones</h1>
+    <p class="subtitulo">Los acuerdos de tus órganos: leer, votar y firmar.</p>
+    <div class="panel">
+      <button class="boton grande" data-ir="inicio" style="width:100%">Entrar con mi passkey</button>
+      <p class="nota">Tu passkey es la huella, la cara o el PIN de tu móvil o tu ordenador. No hay contraseña.</p>
+      <details>
+        <summary>Es mi primera vez</summary>
+        <p style="margin-top:.5rem">Crea tu passkey y manda el enlace a quien lleva la instancia. Cuando te añada, entras aquí.</p>
+        <p style="margin-top:.6rem"><a class="boton segundo" href="#">Crear mi passkey</a></p>
+      </details>
+    </div>
+    <p class="nota"><a href="#">Comprobar que esta página es la publicada</a></p>
+  </div>
+</section>
+
+<!-- ===================== INICIO ===================== -->
+<section class="pantalla" id="inicio">
+  <h1 class="titulo">Tienes tres cosas pendientes</h1>
+  <p class="subtitulo">La primera vence mañana a las 18:00.</p>
+
+  <div class="bloque">
+    <h2>Te toca</h2>
+    <div class="filas te-toca">
+      <div class="fila">
+        <div>
+          <p class="que"><a href="#asunto" data-ir="asunto">Votar «Presupuesto de 2027»</a></p>
+          <p class="donde">Junta de prueba, asunto A-12
+            <span class="recorrido mini" aria-label="En votación"><span class="tramo hecho"><span class="barra"></span></span><span class="tramo ahora" style="--avance:70%"><span class="barra"></span></span><span class="tramo"><span class="barra"></span></span></span>
+          </p>
+        </div>
+        <div class="lado"><span class="queda">Queda 1 día</span><a class="boton" href="#asunto" data-ir="asunto">Votar</a></div>
+      </div>
+      <div class="fila">
+        <div>
+          <p class="que"><a href="#">Firmar el acta de «Cambio de banco»</a></p>
+          <p class="donde">Junta de prueba, asunto A-10. Levantas el acta como Secretaría.
+            <span class="recorrido mini" aria-label="En el acta"><span class="tramo hecho"><span class="barra"></span></span><span class="tramo hecho"><span class="barra"></span></span><span class="tramo ahora" style="--avance:40%"><span class="barra"></span></span></span>
+          </p>
+        </div>
+        <div class="lado"><span class="queda tranquilo">Sin plazo</span><a class="boton" href="#">Firmar el acta</a></div>
+      </div>
+      <div class="fila">
+        <div>
+          <p class="que"><a href="#">Leer «Informe de tesorería del tercer trimestre»</a></p>
+          <p class="donde">Junta de prueba, asunto A-13. No se vota: se da cuenta y firmas que lo has leído.
+            <span class="recorrido mini" aria-label="En deliberación"><span class="tramo ahora" style="--avance:30%"><span class="barra"></span></span><span class="tramo"><span class="barra"></span></span><span class="tramo"><span class="barra"></span></span></span>
+          </p>
+        </div>
+        <div class="lado"><span class="queda">Quedan 5 días</span><a class="boton segundo" href="#">Leer y acusar</a></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bloque">
+    <h2>En marcha <small>sin nada tuyo pendiente</small></h2>
+    <div class="filas">
+      <div class="fila">
+        <div>
+          <p class="que"><a href="#">«Calendario de reuniones de 2027»</a></p>
+          <p class="donde">Asamblea de prueba, asunto B-4. Ya has votado.
+            <span class="recorrido mini" aria-label="En votación"><span class="tramo hecho"><span class="barra"></span></span><span class="tramo ahora" style="--avance:20%"><span class="barra"></span></span><span class="tramo"><span class="barra"></span></span></span>
+          </p>
+        </div>
+        <div class="lado"><span class="queda tranquilo">Cierra el 29 de diciembre</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bloque">
+    <h2>Tus órganos</h2>
+    <div class="organos">
+      <div class="organo">
+        <h3><a href="#organo" data-ir="organo">Junta de prueba</a></h3>
+        <p class="cargo">Eres M2, Secretaría. Votas y das fe.</p>
+        <ul>
+          <li>3 asuntos abiertos, 3 te esperan</li>
+          <li><a href="#">Libro de actas</a>, 9 actas</li>
+        </ul>
+      </div>
+      <div class="organo">
+        <h3><a href="#">Asamblea de prueba</a></h3>
+        <p class="cargo">Eres M2, vocal. Votas.</p>
+        <ul>
+          <li>1 asunto abierto, ninguno te espera</li>
+          <li><a href="#">Libro de actas</a>, 2 actas</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="bloque">
+    <h2>Desde tu última visita</h2>
+    <div class="filas">
+      <div class="fila"><div><p>M3 dio de alta una passkey nueva en la Junta de prueba.</p><p class="donde">Ayer a las 19:42</p></div></div>
+      <div class="fila"><div><p>Se visó el acta de «Seguro de responsabilidad civil» y entró en el libro de actas.</p><p class="donde">El 18 de diciembre</p></div><div class="lado"><a href="#">Ver el acta</a></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== ÓRGANO ===================== -->
+<section class="pantalla" id="organo" hidden>
+  <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;flex-wrap:wrap">
+    <div>
+      <h1 class="titulo">Junta de prueba</h1>
+      <p class="subtitulo">Eres M2, Secretaría. Votas, levantas las actas y das fe de las passkeys.</p>
+    </div>
+    <a class="boton" href="#">Abrir un asunto</a>
+  </div>
+
+  <div class="bloque">
+    <h2>Asuntos abiertos</h2>
+    <div class="filas">
+      <div class="fila">
+        <div>
+          <p class="que"><a href="#asunto" data-ir="asunto">A-12, «Presupuesto de 2027»</a></p>
+          <p class="donde">En votación, ronda 1. Han votado 1 de 3.
+            <span class="recorrido mini"><span class="tramo hecho"><span class="barra"></span></span><span class="tramo ahora" style="--avance:70%"><span class="barra"></span></span><span class="tramo"><span class="barra"></span></span></span></p>
+        </div>
+        <div class="lado"><span class="queda">Te toca votar, queda 1 día</span></div>
+      </div>
+      <div class="fila">
+        <div>
+          <p class="que"><a href="#">A-13, «Informe de tesorería del tercer trimestre»</a></p>
+          <p class="donde">En deliberación. No se vota.
+            <span class="recorrido mini"><span class="tramo ahora" style="--avance:30%"><span class="barra"></span></span><span class="tramo"><span class="barra"></span></span><span class="tramo"><span class="barra"></span></span></span></p>
+        </div>
+        <div class="lado"><span class="queda">Te toca leerlo, quedan 5 días</span></div>
+      </div>
+      <div class="fila">
+        <div>
+          <p class="que"><a href="#">A-10, «Cambio de banco»</a></p>
+          <p class="donde">Aprobado por 3 a 0. Falta el acta.
+            <span class="recorrido mini"><span class="tramo hecho"><span class="barra"></span></span><span class="tramo hecho"><span class="barra"></span></span><span class="tramo ahora" style="--avance:40%"><span class="barra"></span></span></span></p>
+        </div>
+        <div class="lado"><span class="queda">Te toca firmar el acta</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bloque">
+    <h2>Libro de actas <small>los acuerdos terminados</small></h2>
+    <div class="filas">
+      <div class="fila"><div><p class="que"><a href="#">A-9, «Seguro de responsabilidad civil»</a></p><p class="donde">Aprobado por 2 a 1. Acta visada el 18 de diciembre.</p></div><div class="lado"><a href="#">Acta</a></div></div>
+      <div class="fila"><div><p class="que"><a href="#">A-8, «Memoria de actividades»</a></p><p class="donde">Se dio cuenta. Acta visada el 11 de diciembre.</p></div><div class="lado"><a href="#">Acta</a></div></div>
+      <div class="fila"><div><p><a href="#">Ver las 9 actas del libro</a></p></div><div class="lado"><a href="#">Descargar el libro</a></div></div>
+    </div>
+  </div>
+
+  <div class="bloque">
+    <h2>Quién está</h2>
+    <div class="panel">
+      <table class="tabla">
+        <thead><tr><th>Miembro</th><th>Cargo</th><th>Vota</th><th>Passkeys</th></tr></thead>
+        <tbody>
+          <tr><td>M1</td><td>Presidencia</td><td>Sí</td><td>1</td></tr>
+          <tr><td>M2 (tú)</td><td>Secretaría</td><td>Sí</td><td>2</td></tr>
+          <tr><td>M3</td><td>Tesorería</td><td>Sí</td><td>2</td></tr>
+        </tbody>
+      </table>
+      <details>
+        <summary>Gestionar passkeys y composición</summary>
+        <p style="margin-top:.5rem">Añadir una passkey mía. Dar de alta la de otro miembro. Dar de baja una. Cambiar la composición. Firmar un cambio que me han mandado.</p>
+      </details>
+      <details>
+        <summary>Reglas del órgano y registro para verificar</summary>
+        <p style="margin-top:.5rem">Las reglas en vigor, y la descarga del registro del órgano.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== ASUNTO ===================== -->
+<section class="pantalla" id="asunto" hidden>
+  <h1 class="titulo">Presupuesto de 2027</h1>
+  <p class="subtitulo">Asunto A-12 de la Junta de prueba. Acuerdo ordinario, por escrito.</p>
+
+  <div class="bloque" style="margin-top:1.75rem">
+    <div class="recorrido" aria-label="El recorrido del asunto">
+      <div class="tramo hecho"><div class="barra"></div><span class="nombre">Deliberación</span><span class="cuando">Del 14 al 19 de diciembre</span></div>
+      <div class="tramo ahora" style="--avance:70%"><div class="barra"></div><span class="nombre">Votación, queda 1 día</span><span class="cuando">Hasta mañana, 22 de diciembre, a las 18:00</span></div>
+      <div class="tramo falta"><div class="barra"></div><span class="nombre">Acta</span><span class="cuando">La firman Secretaría y Presidencia</span></div>
+    </div>
+  </div>
+
+  <div class="asunto-rejilla">
+    <div>
+      <div class="panel accion">
+        <h2>Te toca votar</h2>
+        <p>Votas la versión 2 de la propuesta, la que tienes abajo.</p>
+        <div class="opciones" role="radiogroup" aria-label="Tu voto">
+          <label><input type="radio" name="voto" checked> A favor</label>
+          <label><input type="radio" name="voto"> En contra</label>
+          <label><input type="radio" name="voto"> Abstención</label>
+        </div>
+        <p class="frase">Vas a firmar: <strong>M2 vota a favor</strong> de la versión 2 de «Presupuesto de 2027», en la ronda 1.</p>
+        <button class="boton grande">Firmar mi voto con la passkey</button>
+        <p class="nota">El voto no se puede cambiar después de firmarlo.</p>
+        <details>
+          <summary>Lo que firma tu passkey, con detalle</summary>
+          <p class="huella" style="margin-top:.5rem">Huella del acto: 7c1e9a40 b3d2f6a8 5e0c44d1 9a7be203 61f8c5d7 02ab93e4 d4c6170f 8e35b9a2</p>
+        </details>
+        <details>
+          <summary>Otros actos: oponerme al procedimiento escrito, declarar un conflicto de intereses</summary>
+        </details>
+      </div>
+
+      <div class="panel">
+        <h2>La propuesta, versión 2</h2>
+        <div class="texto-propuesta">
+          <p>Se aprueba el presupuesto de 2027, con unos ingresos previstos de 4.200 euros y unos gastos previstos de 3.950 euros, según el desglose adjunto.</p>
+          <p>La Tesorería informará a la Junta cada trimestre de las desviaciones mayores del diez por ciento en cualquier partida.</p>
+        </div>
+        <p class="verifica" style="margin-top:.9rem">El texto coincide con el que quedó registrado.</p>
+        <details>
+          <summary>Versiones anteriores y huella del texto</summary>
+          <p class="huella" style="margin-top:.5rem">SHA-256: 4a90c2e1 77b05d3f e812a6c9 0d5f3b71 c6e4a208 9b1d7f35 2e80c4a6 f3197d5b</p>
+        </details>
+      </div>
+    </div>
+
+    <aside>
+      <div class="panel">
+        <h2>Cómo va</h2>
+        <p>Han votado 1 de 3 miembros. El resultado se sabe al cerrar la votación.</p>
+        <p class="nota">Hace falta que voten 2 para que haya quórum.</p>
+      </div>
+      <div class="panel">
+        <h2>Lo que ha pasado</h2>
+        <ol class="historia">
+          <li><time>Hoy 09:14</time><span>M1 votó.</span></li>
+          <li><time>19 dic</time><span>Se abrió la votación de la versión 2.</span></li>
+          <li><time>17 dic</time><span>Llegó la versión 2 de la propuesta.</span></li>
+          <li><time>14 dic</time><span>Llegó la versión 1 de la propuesta.</span></li>
+          <li><time>14 dic</time><span>M1 abrió el asunto.</span></li>
+        </ol>
+      </div>
+      <div class="panel">
+        <h2>Para comprobarlo</h2>
+        <p class="verifica">El registro verifica. Comprobado ahora, en tu navegador.</p>
+        <p class="verifica">Aún no has firmado nada en este asunto. Cuando firmes, aquí estará tu recibo.</p>
+        <details>
+          <summary>Guardar una copia para verificar fuera</summary>
+          <p style="margin-top:.5rem"><a href="#">Registro del asunto</a>, <a href="#">registro del órgano</a>, <a href="#">mis recibos</a>. Se comprueban con la página de verificación, sin conexión.</p>
+        </details>
+      </div>
+    </aside>
+  </div>
+</section>
+
+</main>
+
+<script>
+const migas = {
+  entrar: "",
+  inicio: "Inicio",
+  organo: '<a href="#inicio" data-ir="inicio">Inicio</a> / Junta de prueba',
+  asunto: '<a href="#inicio" data-ir="inicio">Inicio</a> / <a href="#organo" data-ir="organo">Junta de prueba</a> / A-12',
+};
+function ir(id) {
+  if (!migas.hasOwnProperty(id)) id = "inicio";
+  for (const p of document.querySelectorAll(".pantalla")) p.hidden = p.id !== id;
+  for (const b of document.querySelectorAll(".maqueta button")) b.setAttribute("aria-pressed", String(b.dataset.ir === id));
+  document.getElementById("migas").innerHTML = migas[id];
+  document.getElementById("quien").hidden = document.getElementById("salir").hidden = id === "entrar";
+  history.replaceState(null, "", "#" + id);
+  scrollTo(0, 0);
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-ir]");
+  if (a) { e.preventDefault(); ir(a.dataset.ir); }
+  else if (e.target.closest('a[href="#"]')) e.preventDefault();
+});
+ir(location.hash.slice(1) || "inicio");
+</script>
+</body>
+</html>
