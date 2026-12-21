@@ -598,6 +598,27 @@ function api(base, cookie, id = ASUNTO) {
 }
 
 /**
+ * El texto de la propuesta está a la vista en el asunto (#57), con su versión
+ * y su SHA-256, y no está escondido.
+ *
+ * @param {Pestana} pestana
+ * @param {string} texto
+ * @param {RegExp} version lo que dice la línea de la versión
+ */
+async function propuestaALaVista(pestana, texto, version) {
+  const visto = await esperar("el texto de la propuesta en el asunto", ESPERA_PAGINA, async () => {
+    const v = await pestana.evaluar(`({
+      escondida: document.getElementById("propuesta-asunto").hidden,
+      version: document.getElementById("version-propuesta-asunto").textContent,
+      texto: document.getElementById("texto-propuesta-asunto").textContent,
+    })`);
+    return !v.escondida && v.texto === texto ? v : null;
+  });
+  assert.match(visto.version, version);
+  assert.ok(visto.version.includes(`SHA-256 ${sha256(Buffer.from(texto, "utf8")).toString("hex")}`), visto.version);
+}
+
+/**
  * Entra en la página con la passkey de `quien` (D34), si no ha entrado ya:
  * sale de la sesión que haya, elige su passkey y la firma el reto. Al final,
  * la página está en `url` y lista.
@@ -1057,6 +1078,8 @@ async function principal() {
       return e === "Propuesta registrada.";
     });
     assert.deepEqual(tipos(await asunto.exportacion()), ["apertura", "version_propuesta"]);
+    // El texto se ve en el asunto antes de que se abra la votación (#57).
+    await propuestaALaVista(pestana, TEXTO, /^Versión .*(la última hasta ahora|Es el texto que se vota)/);
 
     // El asunto que no se vota (D46): un tipo de las reglas que no se vota y
     // admite el procedimiento escrito. En local, `dar_cuenta`.
@@ -1113,6 +1136,7 @@ async function principal() {
       assert.deepEqual(vista.principales, acuseCuenta ? ["oposicion", "enterado"] : ["oposicion"]);
       assert.ok(vista.otros.includes("voto"), vista.otros.join(", "));
       assert.match(vista.teToca, /En este asunto no se vota: se da cuenta de un texto/);
+      await propuestaALaVista(pestana, TEXTO_CUENTA, /^Versión .*la última hasta ahora\. Se da cuenta de la última versión/);
       await pestana.clic('input[name="tipo"][value="voto"]');
       assert.equal(
         await esperar("el detalle del voto", ESPERA_PAGINA, () => pestana.texto("ronda-voto")),

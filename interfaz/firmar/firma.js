@@ -234,6 +234,47 @@ export function textoDeVersion(exportacion, sha256Texto) {
 }
 
 /**
+ * La propuesta que se enseña en el asunto (#57): el texto que fija la última
+ * `apertura_votacion` o el `fin_sin_votacion` (`fijada`), o, si no hay ninguno
+ * o llegó una versión después (un asunto que pasa a sesión, D28), la última
+ * `version_propuesta` hasta ahora. Con el contenido borrado (R17), versión,
+ * SHA-256 y texto son null; si solo falta el texto, también. Quien lo pinta
+ * coteja el texto con `sha256`. Sin ninguna versión, null.
+ *
+ * @param {Json} exportacion
+ * @returns {{ version: string | null, sha256: string | null, texto: string | null, fijada: "apertura_votacion" | "fin_sin_votacion" | null } | null}
+ */
+export function propuestaDelAsunto(exportacion) {
+  const entradas = entradasDe(exportacion);
+  let fija = -1;
+  let ultimaVersion = -1;
+  entradas.forEach((e, i) => {
+    const tipo = e?.cabecera?.tipo;
+    if (tipo === "apertura_votacion" || tipo === "fin_sin_votacion") fija = i;
+    if (tipo === "version_propuesta") ultimaVersion = i;
+  });
+  if (fija >= 0 && fija > ultimaVersion) {
+    const c = entradas[fija]?.contenido;
+    const sha256 = typeof c?.sha256_texto === "string" ? c.sha256_texto : null;
+    return {
+      version: typeof c?.version === "string" || typeof c?.version === "number" ? String(c.version) : null,
+      sha256,
+      texto: sha256 === null ? null : textoDeVersion(exportacion, sha256),
+      fijada: entradas[fija].cabecera.tipo,
+    };
+  }
+  if (ultimaVersion < 0) return null;
+  const c = entradas[ultimaVersion]?.contenido;
+  const sha256 = typeof c?.sha256_texto === "string" ? c.sha256_texto : null;
+  return {
+    version: typeof c?.version === "string" || typeof c?.version === "number" ? String(c.version) : null,
+    sha256,
+    texto: sha256 !== null && typeof c?.texto === "string" ? c.texto : null,
+    fijada: null,
+  };
+}
+
+/**
  * Los campos propios de cada acto (`docs/registro/README.md`, «Campos de cada
  * acto»), sacados de la exportación y de lo que elige quien firma.
  *
@@ -1969,10 +2010,10 @@ export function loQueTeToca({
     lineas.push(
       !seVota
         ? vota
-          ? "En este asunto no se vota: se da cuenta de un texto. Léelo. Mientras dure la deliberación, puedes oponerte a que se trate por escrito."
-          : "En este asunto no se vota: se da cuenta de un texto. Léelo."
+          ? "En este asunto no se vota: se da cuenta de un texto. Léelo en «La propuesta». Mientras dure la deliberación, puedes oponerte a que se trate por escrito."
+          : "En este asunto no se vota: se da cuenta de un texto. Léelo en «La propuesta»."
         : vota
-          ? "Votar en cada asunto abierto. Mientras se decide por escrito, también puedes oponerte a que se decida así."
+          ? "Leer la propuesta de cada asunto abierto, en «La propuesta», y votarla cuando se abra la votación. Mientras se decide por escrito, también puedes oponerte a que se decida así."
           : "Seguir los asuntos abiertos. En este órgano no votas.",
     );
     if (!seVota && acuse) {
