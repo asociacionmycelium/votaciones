@@ -7,138 +7,76 @@
 <meta name="referrer" content="no-referrer">
 <title>Firmar en un asunto</title>
 <style>
-:root {
-  --papel: #f6f8f7;
-  --tinta: #182531;
-  --tinta-suave: #4a5a68;
-  --regla: #cfd8d5;
-  --bien: #1d6b47;
-  --mal: #a12a2e;
-  --aviso: #6f5300;
-  --foco: #2457a6;
-  --texto: "Charter", "Bitstream Charter", "Iowan Old Style", "Sitka Text", "Source Serif 4", Cambria, Georgia, serif;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
-  color-scheme: light;
-}
-* { box-sizing: border-box; }
-/* Lo escondido se esconde también donde el estilo pone otro display. */
-[hidden] { display: none !important; }
-html { background: var(--papel); color: var(--tinta); }
-html.soltando { outline: 3px dashed var(--foco); outline-offset: -12px; }
-body {
-  margin: 0 auto;
-  max-width: 44rem;
-  padding: 3rem 1.25rem 4rem;
-  font: 1.0625rem/1.6 var(--texto);
-  /* Las huellas, las claves y los enlaces son una sola palabra muy larga: en
-     el móvil, sin esto, la página se sale de la pantalla. */
-  overflow-wrap: break-word;
-}
-h1 { font-size: 2.1rem; line-height: 1.15; font-weight: 700; margin: 0 0 .75rem; letter-spacing: -.01em; }
-h2 { font-size: 1.3rem; margin: 2.5rem 0 .75rem; font-weight: 700; }
-h3 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; font-weight: 700; }
-p { margin: 0 0 1rem; }
-.entrada { color: var(--tinta-suave); max-width: 38rem; }
-code, .huella { font-family: var(--mono); font-size: .8125rem; }
+/* ESTILO_COMUN */
 
-.ficheros { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--regla); }
-.ficheros > li { padding: 1rem 0; border-bottom: 1px solid var(--regla); display: grid; gap: .35rem; }
-.ficheros label { font-weight: 700; }
-.ficheros .para { color: var(--tinta-suave); font-size: .9375rem; }
-.ficheros .fila { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
-.info { display: grid; gap: .1rem; min-width: 0; }
-.info .nombre { font-weight: 600; overflow-wrap: anywhere; }
-.info .huella { color: var(--tinta-suave); overflow-wrap: anywhere; }
-.info .vacio { color: var(--tinta-suave); font-style: italic; }
-input[type="file"] { font: inherit; font-size: .9375rem; max-width: 100%; }
-button {
-  font: inherit; font-size: .9375rem; color: var(--tinta); background: transparent;
-  border: 1px solid var(--tinta-suave); border-radius: 3px; padding: .15rem .6rem; cursor: pointer;
+/* Lo propio de la página que firma. */
+html.soltando { outline: 3px dashed var(--plazo); outline-offset: -12px; }
+#estado { color: var(--tinta-suave); font-size: .92rem; margin: .5rem 0 1.25rem; }
+#estado:empty { display: none; }
+
+/* En un asunto, dos columnas: lo que toca hacer y, al lado, cómo va. Fuera
+   de un asunto, una sola, con lo que te toca primero. */
+.rejilla { display: flex; flex-direction: column; margin-top: 1.5rem; }
+.rejilla > .principal, .rejilla > .lateral { display: contents; }
+.rejilla #te-toca, .rejilla #novedades { order: -1; }
+body.en-asunto .rejilla { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 0 2rem; align-items: start; }
+body.en-asunto .rejilla > .principal, body.en-asunto .rejilla > .lateral { display: block; min-width: 0; }
+body.en-asunto #entrada-pagina { display: none; }
+@media (max-width: 46rem) {
+  body.en-asunto .rejilla { display: flex; flex-direction: column; }
 }
-:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
 
-#estado { margin-top: 1rem; color: var(--tinta-suave); font-size: .9375rem; }
-
-#resultado { margin-top: 2rem; }
-.sello {
-  display: inline-block;
-  margin: .5rem 0 1.25rem;
-  padding: .45rem 1.4rem .5rem;
-  font-size: 2rem; font-weight: 700; letter-spacing: .02em;
-  border: 3px double currentColor; border-radius: 6px;
-  transform: rotate(-2deg);
-  animation: estampar .28s ease-out both;
-}
-.sello.bien { color: var(--bien); }
-.sello.mal { color: var(--mal); }
-@keyframes estampar { from { transform: rotate(-2deg) scale(1.12); opacity: 0; } to { transform: rotate(-2deg) scale(1); opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .sello { animation: none; } }
-.resumen { font-size: 1.125rem; }
-.fallos, .avisos, .ok ul { padding-left: 1.4rem; margin: 0 0 1rem; }
-.fallos li, .avisos li, .ok li { margin: .3rem 0; overflow-wrap: anywhere; }
-.fallos li { color: var(--mal); }
-.fallos li.primero { font-weight: 700; }
-.avisos li { color: var(--aviso); }
-.nota { color: var(--tinta-suave); font-size: .9375rem; margin-bottom: .4rem; }
-details.ok { margin-top: 1.5rem; }
-details.ok summary { cursor: pointer; font-weight: 700; }
-
-footer { margin-top: 3.5rem; padding-top: 1rem; border-top: 1px solid var(--regla); color: var(--tinta-suave); font-size: .9375rem; }
-footer .huella { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
-
-@media (max-width: 30rem) {
-  body { padding-top: 2rem; }
-  h1 { font-size: 1.75rem; }
-  .sello { font-size: 1.6rem; }
-}
-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-legend { font-weight: 700; padding: 0; margin-bottom: .35rem; }
-.opciones { display: flex; flex-wrap: wrap; gap: .35rem 1.1rem; }
-.opciones label { font-weight: 400; display: inline-flex; gap: .35rem; align-items: baseline; }
-select, textarea, input[type="text"] { font: inherit; font-size: .9375rem; color: var(--tinta); background: #fff; border: 1px solid var(--tinta-suave); border-radius: 3px; padding: .25rem .4rem; max-width: 100%; }
-textarea { width: 100%; min-height: 9rem; font-family: var(--mono); font-size: .8125rem; }
-.pasos { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--regla); }
-.pasos > li { padding: 1rem 0; border-bottom: 1px solid var(--regla); display: grid; gap: .5rem; }
+.lista { margin: 0 0 .5rem; padding-left: 1.1rem; }
+.lista li { margin: .3rem 0; }
+.lista-censo { margin: .25rem 0 .5rem; padding-left: 1.2rem; }
+.pasos { margin: 0 0 1rem; padding: 0; list-style: none; }
+.pasos > li { padding: .8rem 0; border-top: 1px solid var(--raya); display: grid; gap: .5rem; }
+.pasos > li:first-child { border-top: 0; padding-top: 0; }
 /* Llevan huellas de 64 caracteres: dentro de la rejilla de .pasos, break-word
    no basta, porque no cambia el ancho mínimo. */
 .dato, .texto-propuesta { overflow-wrap: anywhere; }
-.dato { color: var(--tinta-suave); font-size: .9375rem; }
-.dato strong { color: var(--tinta); }
-.texto-propuesta { white-space: pre-wrap; border-left: 3px solid var(--regla); padding: .25rem 0 .25rem .9rem; margin: 0; }
-pre.acto { font-family: var(--mono); font-size: .8125rem; background: #fff; border: 1px solid var(--regla); padding: .75rem; overflow-x: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.huella-grande { font-family: var(--mono); font-size: 1.15rem; line-height: 1.7; letter-spacing: .04em; word-spacing: .3em; overflow-wrap: anywhere; border: 2px solid var(--tinta); padding: .6rem .8rem; margin: 0; background: #fff; }
-button.principal { font-weight: 700; padding: .45rem 1.1rem; border-width: 2px; border-color: var(--tinta); }
-button:disabled { opacity: .5; cursor: default; }
-.error { color: var(--mal); }
-.resumen-acto { font-size: 1.125rem; margin: 0 0 .5rem; }
+.texto-propuesta { white-space: pre-wrap; max-width: 65ch; border-left: 3px solid var(--raya); padding: .25rem 0 .25rem .9rem; margin: 0 0 .8rem; }
+#propuesta-asunto .texto-propuesta { border-left: 0; padding-left: 0; font-size: 1.02rem; }
+.resumen-acto { font-size: 1.1rem; overflow-wrap: anywhere; }
 .resumen-acto p { margin: 0 0 .35rem; }
-details.plegado, details.guia { margin: .75rem 0 1rem; }
-details.plegado summary, details.guia summary { cursor: pointer; font-weight: 700; }
-details.guia { padding: .6rem .9rem; background: #fff; border: 1px solid var(--regla); border-radius: 3px; }
-details.guia[open] summary { margin-bottom: .5rem; }
+.resumen-acto p:last-child { margin-bottom: 0; }
+pre.acto { font-family: var(--mono); font-size: .8rem; background: var(--fondo); border: 1px solid var(--raya); border-radius: 6px; padding: .75rem; overflow-x: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.huella-grande { font-family: var(--mono); font-size: 1.1rem; line-height: 1.7; letter-spacing: .04em; word-spacing: .3em; overflow-wrap: anywhere; border: 2px solid var(--tinta); border-radius: 6px; padding: .6rem .8rem; margin: 0 0 .8rem; background: var(--papel); }
+.enlace { font-family: var(--mono); font-size: .75rem; color: var(--tinta-suave); overflow-wrap: anywhere; max-height: 4.6em; overflow-y: auto; background: var(--fondo); border: 1px solid var(--raya); border-radius: 6px; padding: .4rem .6rem; margin: 0 0 .5rem; }
 .ordenes { margin: 0 0 .75rem; padding-left: 1.2rem; }
 .ordenes li { margin: .3rem 0; }
 .ordenes code { overflow-wrap: anywhere; }
-.censo-fila { border: 1px solid var(--regla); background: #fff; border-radius: 3px; padding: .6rem .75rem; margin: .5rem 0; display: grid; gap: .4rem; }
+.censo-fila { border: 1px solid var(--raya); background: var(--fondo); border-radius: 8px; padding: .6rem .75rem; margin: .5rem 0; display: grid; gap: .4rem; }
 .censo-fila textarea { min-height: 5rem; }
 .censo-fila .fila { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
-.censo-fila .aviso-fila { color: var(--mal); font-size: .9375rem; margin: 0; }
+.censo-fila .aviso-fila { color: var(--contra); font-size: .92rem; margin: 0; }
 .plazos { display: grid; gap: .35rem; }
 .plazos > span { display: contents; }
-.lista-censo { margin: .25rem 0 .5rem; padding-left: 1.2rem; }
-input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
-.tecnico { font-family: var(--mono); font-size: .8125rem; color: var(--tinta-suave); overflow-wrap: anywhere; }
-#resultado .bien, #resultado .mal { font-weight: 700; }
-.enlace { font-family: var(--mono); font-size: .75rem; color: var(--tinta-suave); overflow-wrap: anywhere; max-height: 4.6em; overflow-y: auto; background: #fff; border: 1px solid var(--regla); padding: .4rem .6rem; margin: 0 0 .5rem; }
+#resultado .resumen { font-size: 1.05rem; }
+#descargas button { display: block; width: 100%; text-align: left; margin: 0 0 .4rem; }
+.bloque-huella { display: block; margin-top: .15rem; }
+/* La sesión, en una línea: quién ha entrado y «Salir». */
+#sesion { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding-top: .8rem; padding-bottom: .8rem; }
+#sesion > * { margin: 0; }
+#sesion > #sesion-quien { flex: 1 1 20rem; }
+#sesion > #sesion-asuntos, #sesion > #entrar { flex: 1 1 100%; }
+#otras-cosas { margin-top: 1rem; }
+details.guia > summary { font-size: 1.05rem; }
 </style>
 </head>
 <body>
+<header class="cabecera">
+<div class="cabecera-dentro">
+<span class="marca">Votaciones</span>
+<nav class="migas" id="migas" aria-label="Dónde estás"></nav>
+</div>
+</header>
 <main>
-<h1>Firmar en el órgano</h1>
-<p class="entrada">Aquí los miembros del órgano firman con su passkey: la constitución del órgano, sus votos y el acta de cada asunto. Antes de firmar, la página te dice en una frase qué vas a firmar. Después comprueba, en este dispositivo y sin fiarse de la instancia, que lo que ha guardado es exactamente lo que firmaste.</p>
+<h1 id="titulo-asunto">Firmar en el órgano</h1>
+<p class="entrada" id="entrada-pagina">Aquí los miembros del órgano firman con su passkey: la constitución del órgano, sus votos y el acta de cada asunto. Antes de firmar, la página te dice en una frase qué vas a firmar. Después comprueba, en este dispositivo y sin fiarse de la instancia, que lo que ha guardado es exactamente lo que firmaste.</p>
 <p id="estado" role="status">Cargando el núcleo…</p>
 
-<details class="guia" id="alta">
+<details class="guia panel" id="alta">
 <summary>¿Es tu primera vez? Crea tu passkey</summary>
 <p class="entrada">Una passkey es la llave con la que entras y firmas en esta instancia. Se crea en tu dispositivo (el móvil o el ordenador, con su huella, su cara o su PIN) y no sale de él. Al crearla, la página te da un enlace con tu seudónimo y la parte pública de la passkey, que no da acceso a nada. Mándaselo, por correo o por mensaje, a quien prepara la constitución del órgano. Si el órgano ya está constituido y has perdido tu passkey, mándaselo a quien da fe de las passkeys.</p>
 <p><label for="seudonimo">Tu seudónimo en el órgano</label><br><input type="text" id="seudonimo" autocomplete="off" aria-describedby="seudonimo-ayuda"></p>
@@ -156,7 +94,7 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 </div>
 </details>
 
-<section id="sesion" aria-label="Tu sesión">
+<section class="panel" id="sesion" aria-label="Tu sesión">
 <p class="dato" id="sesion-quien">Para ver el órgano y firmar en él, entra con tu passkey. Entrar no firma nada en el órgano.</p>
 <ul class="lista-censo" id="sesion-asuntos" hidden></ul>
 <div id="entrar">
@@ -166,147 +104,16 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 <p><button type="button" id="boton-salir" hidden>Salir</button></p>
 </section>
 
-<section id="te-toca" hidden>
-<h2>Lo que te toca</h2>
-<ul class="lista-censo" id="te-toca-lista"></ul>
-</section>
-
-<section id="novedades" hidden>
-<h2>Desde tu última visita</h2>
-<p class="dato" id="novedades-intro"></p>
-<ul class="lista-censo" id="novedades-lista"></ul>
-</section>
-
 <section id="asunto" aria-label="El asunto" hidden>
-<h2 id="titulo-asunto">El asunto</h2>
-<p class="dato" id="datos-asunto"></p>
-<div id="propuesta-asunto" hidden>
-<h3>La propuesta</h3>
-<p class="dato" id="version-propuesta-asunto"></p>
-<p class="texto-propuesta" id="texto-propuesta-asunto"></p>
-</div>
+<p class="subtitulo" id="datos-asunto"></p>
+<ol class="recorrido" id="recorrido-asunto" aria-label="El recorrido del asunto" hidden></ol>
 </section>
 
-<section id="constituir" hidden>
-<h2>Constituir el órgano</h2>
-<p class="entrada">El órgano todavía no está constituido en esta instancia. Lo constituyen todos sus miembros firmando lo mismo: quién es miembro, con qué cargo, si vota y con qué passkey, y la clave con la que la instancia firma los justificantes (recibos) de lo que guarda. Quien opera la instancia prepara el borrador, y cada miembro lo firma cuando quiere, desde su dispositivo. Con la última firma, el órgano queda constituido y ya se pueden abrir asuntos.</p>
-<div id="constituir-borrador" hidden>
-<h3>El borrador de la constitución</h3>
-<div class="resumen-acto" id="borrador-resumen"></div>
-<p class="dato" id="borrador-firmas"></p>
-<p class="dato" id="constituir-como"></p>
-<p id="constituir-elegir"><label for="constituir-quien">Quién firma</label><br><select id="constituir-quien"></select></p>
-<p><button type="button" id="boton-constitucion">Preparar mi firma</button></p>
-</div>
-<details class="plegado" id="constituir-nuevo" hidden>
-<summary>Preparar el borrador</summary>
-<p class="dato" id="constituir-aviso"></p>
-<p class="dato">Cada miembro crea su passkey en esta página («¿Es tu primera vez? Crea tu passkey», arriba) y te manda un enlace. Si lo abres, la página lo pone en una fila. También puedes pegar aquí el enlace o el texto de cada uno, en su fila. Si un cargo no está ocupado, deja su fila vacía o pulsa «Quitar».</p>
-<div id="constituir-composicion"></div>
-<p><button type="button" id="boton-anadir-miembro">Añadir un miembro</button></p>
-<p><button type="button" id="boton-preparar-constitucion">Preparar la constitución</button></p>
-</details>
-</section>
-
-<section id="ir" hidden>
-<h2>Abrir un asunto o firmar en él</h2>
-<p class="entrada">El órgano está constituido. Escribe el identificador del asunto: si no está abierto, la página te deja abrirlo; si lo está, firmar en él.</p>
-<p><label for="ir-asunto">Identificador del asunto</label><br><input type="text" id="ir-asunto" autocomplete="off"></p>
-<p><button type="button" id="boton-ir">Ir al asunto</button></p>
-</section>
-
-<section id="abrir" hidden>
-<h2>Abrir el asunto</h2>
-<p class="entrada">El asunto todavía no está abierto. Quien lo abre rellena esto y lo firma con su passkey. La apertura cita el registro del órgano: el censo es su composición, y no se puede cambiar.</p>
-<ol class="pasos">
-  <li>
-    <label for="abrir-titulo">Título del asunto</label>
-    <input type="text" id="abrir-titulo" autocomplete="off">
-  </li>
-  <li>
-    <label for="abrir-tipo">Tipo de asunto</label>
-    <select id="abrir-tipo"></select>
-    <p class="dato" id="abrir-modo">Se decide por procedimiento escrito, sin reunión. Las reglas del órgano dicen qué pasa si alguien se opone.</p>
-  </li>
-  <li class="plazos">
-    <label for="abrir-deliberacion">La deliberación acaba el</label>
-    <input type="datetime-local" step="1" id="abrir-deliberacion">
-    <span id="abrir-campo-votacion">
-    <label for="abrir-votacion">La votación acaba el</label>
-    <input type="datetime-local" step="1" id="abrir-votacion">
-    </span>
-    <p class="dato" id="abrir-minimos"></p>
-  </li>
-  <li>
-    <span class="etiqueta"><strong>El censo</strong></span>
-    <p class="dato" id="abrir-cita"></p>
-    <ul class="lista-censo" id="abrir-censo"></ul>
-  </li>
-  <li>
-    <label for="abrir-quien">Quién abre el asunto</label>
-    <select id="abrir-quien"></select>
-    <p class="dato">Firma la apertura con su passkey, en este dispositivo.</p>
-  </li>
-</ol>
-<p><button type="button" id="boton-abrir">Preparar la apertura</button></p>
-<details class="plegado">
-<summary>Otra apertura: pegar el JSON</summary>
-<p class="dato">Para una apertura que este formulario no arma, por ejemplo en sesión.</p>
-<label for="abrir-pegado">La apertura, en JSON</label>
-<textarea id="abrir-pegado" spellcheck="false"></textarea>
-<p><button type="button" id="boton-abrir-pegado">Preparar la apertura pegada</button></p>
-</details>
-</section>
-
-<section id="propuesta" hidden>
-<h2>Enviar la propuesta</h2>
-<p class="entrada">Mientras no haya herramienta de deliberación, quien opera la instancia envía aquí el texto de la propuesta. Queda en el registro del asunto con el origen «manual», y la votación se abre sobre la última versión.</p>
-<p><label for="propuesta-texto">El texto de la propuesta</label><br><textarea id="propuesta-texto" spellcheck="true"></textarea></p>
-<p><button type="button" id="boton-propuesta">Enviar la propuesta</button></p>
-</section>
-
-<section id="sesion-asunto" hidden>
-<h2>La sesión</h2>
-<p id="sesion-reconvocar" hidden><button type="button" id="boton-reconvocar">Volver a convocar</button></p>
-<div id="sesion-convocar" hidden>
-<p class="entrada" id="convocar-entrada">El asunto pasa a sesión. Convócala: cada miembro firmará su asistencia a la hora convocada, y tú abrirás y cerrarás la votación.</p>
-<ol class="pasos">
-  <li>
-    <label for="convocar-forma">Forma de la sesión</label>
-    <select id="convocar-forma"></select>
-  </li>
-  <li class="plazos">
-    <label for="convocar-primera">Primera convocatoria</label>
-    <input type="datetime-local" step="1" id="convocar-primera">
-    <span id="convocar-campo-segunda">
-    <label for="convocar-segunda">Segunda convocatoria (si la hay)</label>
-    <input type="datetime-local" step="1" id="convocar-segunda">
-    </span>
-    <p class="dato" id="convocar-minimos"></p>
-  </li>
-  <li>
-    <fieldset>
-      <legend>Por dónde se envía</legend>
-      <div class="opciones" id="convocar-canales"></div>
-    </fieldset>
-  </li>
-</ol>
-<p><button type="button" id="boton-convocar">Preparar la convocatoria</button></p>
-</div>
-<div id="sesion-votacion" hidden>
-<p class="entrada" id="sesion-estado"></p>
-<p id="sesion-campo-convocatoria" hidden><label for="sesion-convocatoria">Convocatoria</label>
-<select id="sesion-convocatoria"></select></p>
-<p>
-<button type="button" id="boton-sesion-abrir" hidden>Abrir la votación</button>
-<button type="button" id="boton-sesion-cerrar" hidden>Cerrar la votación</button>
-<button type="button" id="boton-sesion-terminar" hidden>Terminar el punto: se da cuenta del texto</button>
-</p>
-</div>
-</section>
-
-<section id="preparar" hidden>
-<h2>Qué vas a firmar</h2>
+<div class="rejilla" id="rejilla">
+<div class="principal">
+<section class="panel accion" id="preparar" hidden>
+<h2 id="preparar-titulo">Qué vas a firmar</h2>
+<p class="dato" id="preparar-nada" hidden>Ahora no te toca nada en este asunto. Si hace falta, el acto está en «Otros actos».</p>
 <p class="dato" id="firmas-como"></p>
 <ol class="pasos">
   <li id="elegir-miembro" hidden>
@@ -352,12 +159,11 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
     </div>
   </li>
 </ol>
-<p><button type="button" id="boton-preparar">Ver lo que vas a firmar</button></p>
+<p><button type="button" class="principal" id="boton-preparar">Ver lo que vas a firmar</button></p>
 </section>
-
-<section id="revisar" hidden>
+<section class="panel accion" id="revisar" hidden>
 <h2>Revisa antes de firmar</h2>
-<div class="resumen-acto" id="resumen-acto"></div>
+<div class="resumen-acto frase" id="resumen-acto"></div>
 <p class="dato">Si la frase dice lo que quieres firmar, pulsa «Firmar con mi passkey». Tu dispositivo te pedirá la huella, la cara o el PIN.</p>
 <details class="plegado">
 <summary>Para comprobarlo con detalle: lo que firma tu passkey</summary>
@@ -369,24 +175,172 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 </details>
 <p><button type="button" class="principal" id="boton-firmar">Firmar con mi passkey</button></p>
 </section>
+<section class="panel" id="resultado" aria-live="polite" aria-label="Resultado" hidden></section>
+<section class="panel" id="sesion-asunto" hidden>
+<h2>La sesión</h2>
+<p id="sesion-reconvocar" hidden><button type="button" id="boton-reconvocar">Volver a convocar</button></p>
+<div id="sesion-convocar" hidden>
+<p class="entrada" id="convocar-entrada">El asunto pasa a sesión. Convócala: cada miembro firmará su asistencia a la hora convocada, y tú abrirás y cerrarás la votación.</p>
+<ol class="pasos">
+  <li>
+    <label for="convocar-forma">Forma de la sesión</label>
+    <select id="convocar-forma"></select>
+  </li>
+  <li class="plazos">
+    <label for="convocar-primera">Primera convocatoria</label>
+    <input type="datetime-local" step="1" id="convocar-primera">
+    <span id="convocar-campo-segunda">
+    <label for="convocar-segunda">Segunda convocatoria (si la hay)</label>
+    <input type="datetime-local" step="1" id="convocar-segunda">
+    </span>
+    <p class="dato" id="convocar-minimos"></p>
+  </li>
+  <li>
+    <fieldset>
+      <legend>Por dónde se envía</legend>
+      <div class="opciones" id="convocar-canales"></div>
+    </fieldset>
+  </li>
+</ol>
+<p><button type="button" id="boton-convocar">Preparar la convocatoria</button></p>
+</div>
+<div id="sesion-votacion" hidden>
+<p class="entrada" id="sesion-estado"></p>
+<p id="sesion-campo-convocatoria" hidden><label for="sesion-convocatoria">Convocatoria</label>
+<select id="sesion-convocatoria"></select></p>
+<p>
+<button type="button" id="boton-sesion-abrir" hidden>Abrir la votación</button>
+<button type="button" id="boton-sesion-cerrar" hidden>Cerrar la votación</button>
+<button type="button" id="boton-sesion-terminar" hidden>Terminar el punto: se da cuenta del texto</button>
+</p>
+</div>
+</section>
+<section class="panel" id="propuesta-asunto" aria-labelledby="propuesta-asunto-titulo" hidden>
+<h2 id="propuesta-asunto-titulo">La propuesta</h2>
+<p class="dato" id="version-propuesta-asunto"></p>
+<p class="texto-propuesta" id="texto-propuesta-asunto"></p>
+</section>
+<section class="panel" id="propuesta" hidden>
+<h2>Enviar la propuesta</h2>
+<p class="entrada">Mientras no haya herramienta de deliberación, quien opera la instancia envía aquí el texto de la propuesta. Queda en el registro del asunto con el origen «manual», y la votación se abre sobre la última versión.</p>
+<p><label for="propuesta-texto">El texto de la propuesta</label><br><textarea id="propuesta-texto" spellcheck="true"></textarea></p>
+<p><button type="button" id="boton-propuesta">Enviar la propuesta</button></p>
+</section>
+<section class="panel" id="constituir" hidden>
+<h2>Constituir el órgano</h2>
+<p class="entrada">El órgano todavía no está constituido en esta instancia. Lo constituyen todos sus miembros firmando lo mismo: quién es miembro, con qué cargo, si vota y con qué passkey, y la clave con la que la instancia firma los justificantes (recibos) de lo que guarda. Quien opera la instancia prepara el borrador, y cada miembro lo firma cuando quiere, desde su dispositivo. Con la última firma, el órgano queda constituido y ya se pueden abrir asuntos.</p>
+<div id="constituir-borrador" hidden>
+<h3>El borrador de la constitución</h3>
+<div class="resumen-acto" id="borrador-resumen"></div>
+<p class="dato" id="borrador-firmas"></p>
+<p class="dato" id="constituir-como"></p>
+<p id="constituir-elegir"><label for="constituir-quien">Quién firma</label><br><select id="constituir-quien"></select></p>
+<p><button type="button" id="boton-constitucion">Preparar mi firma</button></p>
+</div>
+<details class="plegado" id="constituir-nuevo" hidden>
+<summary>Preparar el borrador</summary>
+<p class="dato" id="constituir-aviso"></p>
+<p class="dato">Cada miembro crea su passkey en esta página («¿Es tu primera vez? Crea tu passkey», arriba) y te manda un enlace. Si lo abres, la página lo pone en una fila. También puedes pegar aquí el enlace o el texto de cada uno, en su fila. Si un cargo no está ocupado, deja su fila vacía o pulsa «Quitar».</p>
+<div id="constituir-composicion"></div>
+<p><button type="button" id="boton-anadir-miembro">Añadir un miembro</button></p>
+<p><button type="button" id="boton-preparar-constitucion">Preparar la constitución</button></p>
+</details>
+</section>
+<section class="panel" id="ir" hidden>
+<h2>Abrir un asunto o firmar en él</h2>
+<p class="entrada">El órgano está constituido. Escribe el identificador del asunto: si no está abierto, la página te deja abrirlo; si lo está, firmar en él.</p>
+<p><label for="ir-asunto">Identificador del asunto</label><br><input type="text" id="ir-asunto" autocomplete="off"></p>
+<p><button type="button" id="boton-ir">Ir al asunto</button></p>
+</section>
+<section class="panel" id="abrir" hidden>
+<h2>Abrir el asunto</h2>
+<p class="entrada">El asunto todavía no está abierto. Quien lo abre rellena esto y lo firma con su passkey. La apertura cita el registro del órgano: el censo es su composición, y no se puede cambiar.</p>
+<ol class="pasos">
+  <li>
+    <label for="abrir-titulo">Título del asunto</label>
+    <input type="text" id="abrir-titulo" autocomplete="off">
+  </li>
+  <li>
+    <label for="abrir-tipo">Tipo de asunto</label>
+    <select id="abrir-tipo"></select>
+    <p class="dato" id="abrir-modo">Se decide por procedimiento escrito, sin reunión. Las reglas del órgano dicen qué pasa si alguien se opone.</p>
+  </li>
+  <li class="plazos">
+    <label for="abrir-deliberacion">La deliberación acaba el</label>
+    <input type="datetime-local" step="1" id="abrir-deliberacion">
+    <span id="abrir-campo-votacion">
+    <label for="abrir-votacion">La votación acaba el</label>
+    <input type="datetime-local" step="1" id="abrir-votacion">
+    </span>
+    <p class="dato" id="abrir-minimos"></p>
+  </li>
+  <li>
+    <span class="etiqueta"><strong>El censo</strong></span>
+    <p class="dato" id="abrir-cita"></p>
+    <ul class="lista-censo" id="abrir-censo"></ul>
+  </li>
+  <li>
+    <label for="abrir-quien">Quién abre el asunto</label>
+    <select id="abrir-quien"></select>
+    <p class="dato">Firma la apertura con su passkey, en este dispositivo.</p>
+  </li>
+</ol>
+<p><button type="button" id="boton-abrir">Preparar la apertura</button></p>
+<details class="plegado">
+<summary>Otra apertura: pegar el JSON</summary>
+<p class="dato">Para una apertura que este formulario no arma, por ejemplo en sesión.</p>
+<label for="abrir-pegado">La apertura, en JSON</label>
+<textarea id="abrir-pegado" spellcheck="false"></textarea>
+<p><button type="button" id="boton-abrir-pegado">Preparar la apertura pegada</button></p>
+</details>
+</section>
+</div>
 
-<section id="resultado" aria-live="polite" aria-label="Resultado" hidden></section>
-
-<section id="descargas" hidden>
+<aside class="lateral">
+<section class="panel" id="te-toca" hidden>
+<h2 id="te-toca-titulo">Lo que te toca</h2>
+<ul class="lista" id="te-toca-lista"></ul>
+</section>
+<section class="panel" id="como-va" hidden>
+<h2>Cómo va</h2>
+<ul class="lista" id="como-va-lista"></ul>
+</section>
+<section class="panel" id="historia" hidden>
+<h2>Lo que ha pasado</h2>
+<ol class="historia" id="historia-lista"></ol>
+</section>
+<section class="panel" id="novedades" hidden>
+<h2>Desde tu última visita</h2>
+<p class="dato" id="novedades-intro"></p>
+<ul class="lista" id="novedades-lista"></ul>
+</section>
+<section class="panel" id="descargas" hidden>
 <h2>Guardar una copia</h2>
-<p class="entrada">Con estos ficheros, cualquiera puede comprobar el asunto en la página de verificación, sin esta instancia: todo lo que pasó en el asunto (la exportación), el acta si la hay, y quién forma el órgano (el registro del órgano). Tus justificantes (recibos) los da la instancia cada vez que guarda algo que firmas, y prueban que lo aceptó. Esta página los guarda en este navegador, pero descárgalos y guárdalos tú.</p>
-<p><button type="button" id="boton-descargar-exportacion" hidden>Descargar el asunto (exportación)</button> <button type="button" id="boton-descargar-acta" hidden>Descargar el acta</button> <button type="button" id="boton-descargar-recibos" hidden>Descargar mis justificantes (recibos)</button> <button type="button" id="boton-descargar-organo" hidden>Descargar quién forma el órgano (registro del órgano)</button></p>
+<p class="dato">Descarga los ficheros y compruébalos con la página de verificación, sin esta instancia.</p>
+<p><button type="button" id="boton-descargar-exportacion" hidden>Descargar el asunto (exportación)</button>
+<button type="button" id="boton-descargar-acta" hidden>Descargar el acta</button>
+<button type="button" id="boton-descargar-recibos" hidden>Descargar mis justificantes (recibos)</button>
+<button type="button" id="boton-descargar-organo" hidden>Descargar quién forma el órgano (registro del órgano)</button></p>
+<details>
+<summary>Qué es cada fichero</summary>
+<p class="dato">Con estos ficheros, cualquiera puede comprobar el asunto en la página de verificación, sin esta instancia: todo lo que pasó en el asunto (la exportación), el acta si la hay, y quién forma el órgano (el registro del órgano). Tus justificantes (recibos) los da la instancia cada vez que guarda algo que firmas, y prueban que lo aceptó. Esta página los guarda en este navegador, pero descárgalos y guárdalos tú.</p>
+</details>
 </section>
-
-<section id="libro" hidden>
+<section class="panel" id="libro" hidden>
 <h2>El libro de actas</h2>
-<p class="entrada">Cada acta visada queda en el libro de actas de su órgano, con su SHA-256 y las firmas de quien la levanta y quien la visa. Lo leen los miembros del órgano, los de los órganos que dicen sus reglas y quien opera la instancia. Su SHA-256 es el del acta que descargas del asunto: así compruebas que es la misma.</p>
 <ul class="lista-censo" id="libro-lista"></ul>
+<details>
+<summary>Qué es el libro de actas</summary>
+<p class="dato">Cada acta visada queda en el libro de actas de su órgano, con su SHA-256 y las firmas de quien la levanta y quien la visa. Lo leen los miembros del órgano, los de los órganos que dicen sus reglas y quien opera la instancia. Su SHA-256 es el del acta que descargas del asunto: así compruebas que es la misma.</p>
+</details>
 </section>
+</aside>
+</div>
 
+<section class="bloque" id="otras-cosas-bloque" aria-labelledby="otras-cosas">
 <h2 id="otras-cosas">Otras cosas</h2>
 
-<section id="passkeys" hidden>
+<section class="panel" id="passkeys" hidden>
 <h3>Las passkeys y la composición del órgano</h3>
 <p class="entrada">Un miembro puede tener varias passkeys, por ejemplo una en el móvil y otra en el ordenador. Añadir una (un alta) lo firman dos personas: el titular, con la passkey nueva, y quien da fe de las passkeys (<span id="passkeys-da-fe"></span>). Quitar una (una baja) lo firma quien da fe, o el propio titular con otra passkey suya. Cada alta y cada baja queda en el registro del órgano y llega a los asuntos abiertos. La página la prepara y la firma, y te da un enlace que mandas a quien firma después, por el canal que uséis. Quien lo abre ve qué es y qué firma falta.</p>
 <p class="dato" id="passkeys-mias"></p>
@@ -448,7 +402,6 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 </details>
 </section>
 
-
 <details class="plegado" id="paquete-pegar">
 <summary>Firmar o enviar un alta, una baja o un cambio que te han mandado</summary>
 <p class="entrada">Lo más fácil es abrir el enlace que te han mandado: la página lo trae aquí sola. También puedes pegarlo. La página te enseña qué es, quién lo ha firmado ya y qué firma falta. Si has perdido tu única passkey, o si entras en el órgano, aquí firmas con tu passkey nueva sin entrar: el enlace que te da se lo devuelves a quien da fe de las passkeys, que lo envía.</p>
@@ -456,7 +409,7 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 <p><button type="button" id="boton-paquete-leer">Leerlo</button></p>
 </details>
 
-<section id="paquete" hidden>
+<section class="panel accion" id="paquete" hidden>
 <h3 id="paquete-titulo">El acto del registro del órgano</h3>
 <div class="resumen-acto" id="paquete-resumen"></div>
 <p class="dato" id="paquete-firmas"></p>
@@ -474,7 +427,7 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 </details>
 </section>
 
-<details class="guia" id="guia-hash">
+<details class="guia panel" id="guia-hash">
 <summary>Cómo comprobar que esta página es la publicada</summary>
 <p>Una página cambiada podría enseñarte un acto y firmar otro, así que esta página no se puede comprobar a sí misma. Hay que calcular el SHA-256 de lo que sirve la instancia con una herramienta del propio ordenador y compararlo con el publicado.</p>
 <ul class="ordenes">
@@ -484,6 +437,7 @@ input[type="datetime-local"] { font: inherit; font-size: .9375rem; }
 </ul>
 <p>El resultado son 64 letras y números. Tienen que ser los de la línea de <code>firmar.html</code> en el fichero <code>interfaz/SHA256SUMS</code> del repositorio de votaciones, en la versión que dice el pie de esta página. Si no coinciden, no firmes.</p>
 </details>
+</section>
 </main>
 
 <footer>

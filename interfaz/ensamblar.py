@@ -26,7 +26,8 @@ from pathlib import Path
 # Cada página: sus partes en el orden en que van en el módulo, con el fichero de
 # cada una (relativo a la raíz; el pegamento sale de target/wasm/web); los
 # imports de pagina.js, con la parte de la que importa cada uno; su plantilla, y
-# lo que añade a la CSP. Solo pagina.js importa.
+# lo que añade a la CSP. Solo pagina.js importa. Con "estilo", el estilo común
+# (D64) va en el sitio de ESTILO_COMUN, dentro del <style> de la plantilla.
 PAGINAS = {
     "verificar": {
         "partes": {
@@ -52,6 +53,7 @@ PAGINAS = {
             "./firma.js": "firma",
         },
         "plantilla": "interfaz/firmar/pagina.html",
+        "estilo": "interfaz/estilo.css",
         "csp": ["connect-src 'self'"],
     },
 }
@@ -63,6 +65,8 @@ RE_DECLARACION = re.compile(
     re.MULTILINE,
 )
 RE_HUECO = re.compile(r"\{\{([A-Z_]+)\}\}")
+# El sitio del estilo común en el <style> de una plantilla.
+ESTILO_COMUN = "/* ESTILO_COMUN */"
 
 
 def falla(mensaje: str) -> None:
@@ -133,6 +137,15 @@ def armar(raiz: Path, nombre: str, pagina: dict, wasm: bytes, pegamento: str, ve
         falla(f"{nombre}: el código tiene «</script»: rompería la página")
 
     plantilla = leer_texto(raiz / pagina["plantilla"])
+    if "estilo" in pagina:
+        if plantilla.count(ESTILO_COMUN) != 1:
+            falla(f"{pagina['plantilla']} tiene que tener «{ESTILO_COMUN}» una vez, dentro de su <style>")
+        comun = leer_texto(raiz / pagina["estilo"])
+        if "</style" in comun.lower():
+            falla(f"{pagina['estilo']} tiene «</style»: rompería la página")
+        plantilla = plantilla.replace(ESTILO_COMUN, comun.rstrip("\n"))
+    elif ESTILO_COMUN in plantilla:
+        falla(f"{pagina['plantilla']} pide el estilo común y su página no lo da")
     estilo = re.search(r"<style>(.*?)</style>", plantilla, re.DOTALL)
     if estilo is None or plantilla.count("<style>") != 1:
         falla(f"{pagina['plantilla']} tiene que tener un solo <style>")

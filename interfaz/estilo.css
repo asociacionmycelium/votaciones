@@ -1,0 +1,153 @@
+/* El estilo común de las páginas de la interfaz (D64): la que firma y, más
+   adelante, la de verificación y el libro de actas. Sin fuentes ni nada de
+   fuera (D30): la tipografía es la del sistema. ensamblar.py lo mete en el
+   estilo de cada página que lo pide, y la CSP lleva el hash del resultado. */
+:root {
+  --fondo: #eef2f0;
+  --papel: #ffffff;
+  --tinta: #1b2925;
+  --tinta-suave: #4f5f59;
+  --raya: #d5ddd9;
+  /* El borde de un control: 3:1 sobre el papel (WCAG 1.4.11). */
+  --raya-control: #7d8c86;
+  /* Lo hecho y la acción principal. */
+  --sello: #0e5e4e;
+  --sello-oscuro: #0a4a3d;
+  --sello-claro: #dcebe6;
+  /* Lo que tiene fecha y te espera. */
+  --plazo: #8f4f05;
+  --plazo-claro: #fbefd9;
+  --contra: #9c3527;
+  --fuente: Seravek, "Gill Sans Nova", Ubuntu, Calibri, system-ui, "DejaVu Sans", sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+/* Lo escondido se esconde también donde el estilo pone otro display. */
+[hidden] { display: none !important; }
+html { font-size: 17px; background: var(--fondo); color: var(--tinta); }
+body {
+  margin: 0;
+  font-family: var(--fuente);
+  line-height: 1.5;
+  /* Las huellas, las claves y los enlaces son una sola palabra muy larga: en
+     el móvil, sin esto, la página se sale de la pantalla. */
+  overflow-wrap: break-word;
+}
+a { color: var(--sello); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--plazo); outline-offset: 2px; }
+h1, h2, h3 { line-height: 1.2; }
+h1 { font-size: 2rem; font-weight: 700; letter-spacing: -.01em; margin: 0 0 .5rem; }
+h2 { font-size: 1.15rem; font-weight: 700; margin: 0 0 .6rem; }
+h3 { font-size: 1rem; font-weight: 700; margin: 1.25rem 0 .5rem; }
+p { margin: 0 0 .8rem; }
+code { font-family: var(--mono); font-size: .85em; }
+
+/* La cabecera y el cuerpo de la página. */
+.cabecera { background: var(--papel); border-bottom: 1px solid var(--raya); }
+.cabecera-dentro { max-width: 60rem; margin: 0 auto; padding: .75rem 1.25rem; display: flex; align-items: center; gap: .5rem 1rem; flex-wrap: wrap; }
+.marca { font-weight: 700; font-size: 1.05rem; color: var(--tinta); text-decoration: none; }
+.migas { color: var(--tinta-suave); font-size: .9rem; flex: 1; min-width: 0; }
+.migas a { color: inherit; }
+main { max-width: 60rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+.subtitulo, .entrada { color: var(--tinta-suave); max-width: 62ch; }
+.bloque { margin-top: 2rem; }
+
+/* Paneles: cada cosa en su caja. El de la acción, con el borde del plazo. */
+/* Las huellas son una sola palabra muy larga: dentro de un panel se cortan
+   donde haga falta, también en el móvil. */
+.panel { background: var(--papel); border: 1px solid var(--raya); border-radius: 10px; padding: 1.25rem 1.4rem; margin: 0 0 1.25rem; min-width: 0; overflow-wrap: anywhere; }
+.panel > :last-child { margin-bottom: 0; }
+.panel.accion { border: 2px solid var(--plazo); }
+
+/* Botones: el principal, lleno; los demás, con borde. */
+button, .boton {
+  font: inherit; font-size: .95rem; color: var(--sello); background: var(--papel);
+  border: 1.5px solid var(--sello); border-radius: 6px; padding: .4rem .9rem; cursor: pointer;
+  text-decoration: none; display: inline-block;
+}
+button:hover, .boton:hover { background: var(--sello-claro); }
+button.principal, .boton.principal { font-weight: 700; color: #fff; background: var(--sello); border-color: var(--sello); padding: .55rem 1.2rem; }
+button.principal:hover, .boton.principal:hover { background: var(--sello-oscuro); }
+button:disabled { opacity: .5; cursor: default; }
+select, textarea, input[type="text"], input[type="datetime-local"] {
+  font: inherit; font-size: .95rem; color: var(--tinta); background: var(--papel);
+  border: 1px solid var(--raya-control); border-radius: 6px; padding: .35rem .5rem; max-width: 100%;
+}
+textarea { width: 100%; min-height: 9rem; font-family: var(--mono); font-size: .82rem; }
+label { font-weight: 700; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+legend { font-weight: 700; padding: 0; margin-bottom: .4rem; }
+
+/* Las opciones: cada una, una casilla grande que se marca entera. */
+.opciones { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .5rem; margin: .25rem 0 .8rem; }
+.opciones label { position: relative; font-weight: 700; border: 1.5px solid var(--raya-control); border-radius: 8px; padding: .6rem .7rem; background: var(--papel); cursor: pointer; display: flex; gap: .45rem; align-items: baseline; }
+.opciones label:has(input:checked) { border-color: var(--sello); background: var(--sello-claro); color: var(--sello); }
+.opciones label:has(input:focus-visible) { outline: 3px solid var(--plazo); outline-offset: 2px; }
+.opciones input { accent-color: var(--sello); }
+
+/* Filas: listas de cosas con su lado derecho. */
+.filas { list-style: none; margin: 0 0 1rem; padding: 0; background: var(--papel); border: 1px solid var(--raya); border-radius: 10px; overflow: hidden; }
+.filas > li { padding: .8rem 1.1rem; border-top: 1px solid var(--raya); }
+.filas > li:first-child { border-top: 0; }
+.filas.te-toca > li { border-left: 5px solid var(--plazo); }
+.queda { font-size: .85rem; font-weight: 700; color: var(--plazo); background: var(--plazo-claro); border-radius: 4px; padding: .1rem .5rem; white-space: nowrap; }
+
+/* El recorrido de un asunto: un tramo por momento, el actual con su avance. */
+.recorrido { display: grid; grid-template-columns: repeat(var(--tramos, 3), minmax(0, 1fr)); gap: 4px; margin: 1.25rem 0 .5rem; padding: 0; list-style: none; }
+.tramo .barra { display: block; height: 10px; background: var(--raya); border-radius: 2px; position: relative; }
+.tramo.hecho .barra { background: var(--sello); }
+.tramo.ahora .barra { background: linear-gradient(to right, var(--plazo) var(--avance, 50%), var(--raya) var(--avance, 50%)); }
+.tramo.ahora .barra::after { content: ""; position: absolute; left: var(--avance, 50%); top: -5px; width: 4px; height: 20px; background: var(--tinta); border-radius: 2px; transform: translateX(-2px); }
+/* El de ahora sin plazo (una reunión): entero, sin la marca del avance. */
+.tramo.ahora.sin-plazo .barra { background: var(--plazo); }
+.tramo.ahora.sin-plazo .barra::after { display: none; }
+.tramo .nombre { display: block; margin-top: .5rem; font-weight: 700; font-size: .95rem; }
+.tramo .cuando { display: block; font-size: .85rem; color: var(--tinta-suave); }
+.tramo.ahora .nombre { color: var(--plazo); }
+.tramo.falta .nombre { color: var(--tinta-suave); font-weight: 400; }
+
+/* Textos pequeños: notas, datos técnicos y huellas. */
+.nota, .dato { color: var(--tinta-suave); font-size: .92rem; }
+.dato strong { color: var(--tinta); }
+.huella, .tecnico { font-family: var(--mono); font-size: .8rem; color: var(--tinta-suave); overflow-wrap: anywhere; }
+.frase { background: var(--fondo); border-radius: 6px; padding: .7rem .9rem; margin: 0 0 1rem; overflow-wrap: anywhere; }
+.verifica::before { content: "✓ "; color: var(--sello); font-weight: 700; }
+.error { color: var(--contra); }
+/* Lo que se lee con un lector de pantalla y no se ve. */
+.solo-lectores { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Lo plegado: lo técnico y lo que se usa poco, sin quitarlo. */
+details { margin: .75rem 0; }
+summary { cursor: pointer; color: var(--sello); font-weight: 700; }
+details[open] > summary { margin-bottom: .5rem; }
+
+/* Lo que ha pasado, de lo último a lo primero. */
+.historia { list-style: none; margin: 0; padding: 0; font-size: .92rem; }
+.historia li { display: grid; grid-template-columns: 6.5rem 1fr; gap: .75rem; padding: .4rem 0; border-top: 1px solid var(--raya); }
+.historia li:first-child { border-top: 0; }
+.historia time { color: var(--tinta-suave); }
+
+/* El sello del resultado: registrado, verifica o no. */
+.sello {
+  display: inline-block; margin: .25rem 0 1rem; padding: .4rem 1.3rem .45rem;
+  font-size: 1.8rem; font-weight: 700; letter-spacing: .02em;
+  border: 3px double currentColor; border-radius: 6px; transform: rotate(-2deg);
+  animation: estampar .28s ease-out both;
+}
+.sello.bien { color: var(--sello); }
+.sello.mal { color: var(--contra); }
+@keyframes estampar { from { transform: rotate(-2deg) scale(1.12); opacity: 0; } to { transform: rotate(-2deg) scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .sello { animation: none; } }
+
+footer { max-width: 60rem; margin: 0 auto; padding: 1rem 1.25rem 3rem; border-top: 1px solid var(--raya); color: var(--tinta-suave); font-size: .9rem; }
+footer .huella { display: block; margin-top: .25rem; }
+
+@media (max-width: 46rem) {
+  html { font-size: 16px; }
+  main { padding-top: 1.25rem; }
+  h1 { font-size: 1.6rem; }
+  .panel { padding: 1rem; }
+  .sello { font-size: 1.5rem; }
+  .historia li { grid-template-columns: 1fr; gap: 0; }
+}
