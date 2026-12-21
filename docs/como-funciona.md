@@ -42,7 +42,7 @@ Las reglas de cada órgano dicen qué cargo hace cada papel. Aquí se nombran lo
 1. **Crear la passkey.** Cada miembro abre la página, elige su seudónimo y crea su passkey. Manda el enlace que le da a quien prepara el órgano.
 2. **Constituir el órgano.** Quien opera la instancia prepara un borrador con los miembros, el cargo de cada uno y si vota. Cada miembro lo firma con su passkey cuando quiere. Con la última firma, el órgano queda constituido.
 3. **Abrir el asunto.** Un miembro abre el asunto con su título, su tipo y sus fechas. La página propone los plazos mínimos de las reglas. La lista de quien vota es la del órgano en ese momento.
-4. **Enviar la propuesta.** Quien opera la instancia sube el texto. Desde ese momento ese texto queda fijado: lo que se vota es exactamente eso.
+4. **Enviar la propuesta.** Quien opera la instancia sube el texto, y cada miembro lo lee en la página, en «La propuesta». Si cambia durante la deliberación, se sube la versión nueva. Lo que se vota es exactamente la última versión que haya cuando se abre la votación, y la página la enseña con su huella (SHA-256).
 5. **Votar u oponerse.** Cuando pasa el plazo de deliberación de las reglas, la instancia abre la votación sola. Cada miembro firma su voto con su passkey. Antes de firmar, la página le enseña en una frase lo que va a firmar. Si las reglas lo permiten, un miembro se puede **oponer** a decidir por escrito. Si se oponen bastantes, el asunto pasa a una reunión, con convocatoria, asistencia y votación.
 6. **Cerrar y contar.** La instancia cierra la votación sola, en la fecha prevista, y cuenta con las reglas: quórum, mayoría y qué pasa si hay empate o, por escrito, si no hay quórum. Si las reglas lo dicen, repite la votación.
 7. **El acta.** La instancia escribe el acta con lo que dicen las reglas. Quien la levanta y quien la visa la firman con su passkey.
@@ -73,7 +73,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 
 ## Qué funciona hoy y qué falta
 
-*Estado a 17/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, y la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas.
+*Estado a 21/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, y la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas.
 
 **Funciona:**
 - crear passkeys y constituir el órgano desde la página;
