@@ -55,6 +55,7 @@ import {
   armarActo,
   camposDe,
   laSesion,
+  enSesion,
   librosParaEnlazar,
   constitucionDesdeFormulario,
   convocaElCargo,
@@ -104,6 +105,12 @@ import {
   papelEnElActa,
   citaParaElActa,
   reglasParaElAsunto,
+  recorridoDelAsunto,
+  comoVaElAsunto,
+  historiaDelAsunto,
+  actosPendientes,
+  quedaHasta,
+  fechaCorta,
 } from "./firma.js";
 
 /**
@@ -134,27 +141,6 @@ const NOMBRES_DE_ACTO = {
   enterado: "Firmar el acuse de lectura del texto",
   pegado: "Otro acto (pegar el JSON)",
 };
-
-/** Lo último que ha pasado en el asunto, en palabras sencillas. */
-const NOMBRES_DE_ENTRADA = /** @type {Record<string, string>} */ ({
-  apertura: "se abrió el asunto",
-  version_propuesta: "una versión de la propuesta",
-  lectura_deliberacion: "lo que se ha dicho en la deliberación",
-  apertura_votacion: "se abrió la votación",
-  voto: "un voto",
-  oposicion: "una oposición al procedimiento escrito",
-  enterado: "un acuse de lectura del texto",
-  conflicto: "un conflicto de intereses",
-  fin_procedimiento_escrito: "el asunto pasó a sesión",
-  fin_sin_votacion: "terminó la deliberación: se dio cuenta del texto",
-  convocatoria: "la convocatoria de la sesión",
-  asistencia: "una asistencia a la sesión",
-  retirada: "alguien se fue de la sesión",
-  cierre: "se cerró la votación",
-  acta: "la instancia escribió el acta",
-  firma_acta: "una firma del acta",
-  credencial: "un alta o una baja de passkey",
-});
 
 /** El órgano y el asunto de la URL: `?organo=…&asunto=…`. Sin asunto, la
  * página constituye el órgano o lleva a un asunto. */
@@ -863,6 +849,10 @@ function pintarAsunto() {
   elementoFirma("boton-descargar-acta", HTMLButtonElement).hidden = !exp || !ultimaDeTipo(exp, "acta");
   elementoFirma("boton-descargar-recibos", HTMLButtonElement).hidden = !asunto || recibosGuardados().length === 0;
   elementoFirma("boton-descargar-organo", HTMLButtonElement).hidden = !constituido;
+  document.body.classList.toggle("en-asunto", Boolean(exp));
+  pintarMigas();
+  pintarRecorrido(exp);
+  pintarComoVa(exp);
   if (!asunto) return;
   if (!exp) {
     titulo.textContent = `${asunto} (todavía sin abrir)`;
@@ -873,14 +863,10 @@ function pintarAsunto() {
     return;
   }
   const apertura = aperturaDe(exp);
-  const ultima = exp.entradas[exp.entradas.length - 1].cabecera;
   titulo.textContent = apertura?.asunto_detalle?.titulo ?? asunto;
   const yo = miMiembro();
   datos.replaceChildren(
-    `Órgano ${organo}, asunto ${asunto}, por ${apertura.modalidad === "sesion" ? "sesión" : "procedimiento escrito"}. `,
-    "Lo último: ",
-    crear("strong", NOMBRES_DE_ENTRADA[ultima.tipo] ?? `«${ultima.tipo}»`),
-    `, el ${fechaLegible(ultima.fecha)}.`,
+    `Órgano ${organo}, asunto ${asunto}, por ${enSesion(exp) ? "sesión" : "procedimiento escrito"}.`,
     yo && !enElCenso() ? ` No estás en el censo de este asunto: no firmas en él.` : "",
   );
   elementoFirma("firmas-como", HTMLElement).textContent = enElCenso() ? `Firmas como ${yo}.` : "";
@@ -898,6 +884,100 @@ function pintarAsunto() {
   else if (elegido) miembros.value = elegido;
 }
 
+/** Dónde estás: el órgano y, si lo hay, el asunto. */
+function pintarMigas() {
+  const migas = elementoFirma("migas", HTMLElement);
+  if (!organo) {
+    migas.replaceChildren();
+    return;
+  }
+  const enlace = /** @type {HTMLAnchorElement} */ (crear("a", `Órgano ${organo}`));
+  enlace.href = `/firmar?${new URLSearchParams({ organo })}`;
+  migas.replaceChildren(...(asunto ? [enlace, ` › Asunto ${asunto}`] : [`Órgano ${organo}`]));
+}
+
+/**
+ * El recorrido del asunto (D64): cada tramo con su estado, su plazo y, en el
+ * de ahora, cuánto queda.
+ * @param {Json | null} exp
+ */
+function pintarRecorrido(exp) {
+  const lista = elementoFirma("recorrido-asunto", HTMLElement);
+  if (!exp) {
+    lista.hidden = true;
+    return;
+  }
+  const reglas = reglasEnUso();
+  const ahora = new Date();
+  const { tramos } = recorridoDelAsunto(exp, reglas, ahora);
+  const quienFirmaElActa = reglas?.acta
+    ? `La firma${reglas.acta.visa ? "n" : ""} ${[reglas.acta.levanta, reglas.acta.visa].filter(Boolean).join(" y ")}`
+    : "";
+  lista.style.setProperty("--tramos", String(tramos.length));
+  lista.replaceChildren(
+    ...tramos.map((t) => {
+      const li = crear("li", undefined, `tramo ${t.estado}`);
+      if (t.estado === "ahora") li.setAttribute("aria-current", "step");
+      if (t.avance !== null) li.style.setProperty("--avance", `${Math.round(t.avance * 100)}%`);
+      else li.classList.add("sin-plazo");
+      const queda = t.estado === "ahora" && t.hasta ? quedaHasta(t.hasta, ahora) : "";
+      const estado = { hecho: "hecho", ahora: "ahora", falta: "por venir" }[t.estado];
+      const cuando =
+        t.clave === "reunion"
+          ? t.desde
+            ? `Convocada para el ${fechaCorta(t.desde)}`
+            : t.estado === "ahora"
+              ? "Falta convocarla"
+              : ""
+          : t.clave === "acta"
+            ? quienFirmaElActa
+            : t.hasta
+              ? `Hasta el ${fechaCorta(t.hasta)}`
+              : "";
+      li.append(
+        crear("span", undefined, "barra"),
+        crear("span", queda ? `${t.nombre}, ${queda.charAt(0).toLowerCase()}${queda.slice(1)}` : t.nombre, "nombre"),
+        crear("span", ` (${estado})`, "solo-lectores"),
+        crear("span", cuando, "cuando"),
+      );
+      return li;
+    }),
+  );
+  lista.hidden = false;
+}
+
+/**
+ * Cómo va el asunto y lo que ha pasado en él, en palabras.
+ * @param {Json | null} exp
+ */
+function pintarComoVa(exp) {
+  const comoVa = elementoFirma("como-va", HTMLElement);
+  const historia = elementoFirma("historia", HTMLElement);
+  comoVa.hidden = !exp;
+  historia.hidden = !exp;
+  if (!exp) return;
+  elementoFirma("como-va-lista", HTMLElement).replaceChildren(...comoVaElAsunto(exp, reglasEnUso()).map((l) => crear("li", l)));
+  elementoFirma("historia-lista", HTMLElement).replaceChildren(
+    ...historiaDelAsunto(exp).map(({ fecha, frase }) => {
+      const li = crear("li");
+      const cuando = /** @type {HTMLTimeElement} */ (crear("time", fechaDeLaHistoria(fecha)));
+      cuando.dateTime = fecha;
+      li.append(cuando, crear("span", frase));
+      return li;
+    }),
+  );
+}
+
+/**
+ * Una fecha de «Lo que ha pasado», corta y en la hora de quien mira.
+ * @param {string} iso
+ */
+function fechaDeLaHistoria(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
 /**
  * El texto de la propuesta, a la vista en todo el asunto (#57): el que fija la
  * votación o el fin sin votación, o la última versión hasta ahora. Se coteja
@@ -913,6 +993,7 @@ async function pintarPropuesta(exp) {
   const p = propuestaDelAsunto(exp);
   /** @type {[string, string]} */
   let pintado;
+  let huella = "";
   if (!p) {
     pintado = [
       seVota
@@ -922,15 +1003,15 @@ async function pintarPropuesta(exp) {
     ];
   } else {
     const cual = p.version === null ? "La versión" : `Versión ${p.version}`;
-    const sha = p.sha256 === null ? "" : ` (SHA-256 ${p.sha256})`;
+    huella = p.sha256 === null ? "" : ` SHA-256 ${p.sha256}`;
     const que =
       p.fijada === "apertura_votacion"
-        ? `${cual}${sha}. Es el texto que se vota:`
+        ? `${cual}. Es el texto que se vota:`
         : p.fijada === "fin_sin_votacion"
-          ? `${cual}${sha}. Es el texto del que se da cuenta:`
+          ? `${cual}. Es el texto del que se da cuenta:`
           : seVota
-            ? `${cual}${sha}, la última hasta ahora. Se vota la última versión que haya cuando se abra la votación:`
-            : `${cual}${sha}, la última hasta ahora. Se da cuenta de la última versión que haya cuando termine la deliberación:`;
+            ? `${cual}, la última hasta ahora. Se vota la última versión que haya cuando se abra la votación:`
+            : `${cual}, la última hasta ahora. Se da cuenta de la última versión que haya cuando termine la deliberación:`;
     const calculado = p.texto === null ? null : await sha256Hex(new TextEncoder().encode(p.texto));
     pintado = [
       que,
@@ -942,7 +1023,7 @@ async function pintarPropuesta(exp) {
     ];
   }
   if (turno !== pinturaDeLaPropuesta) return;
-  version.textContent = pintado[0];
+  version.replaceChildren(pintado[0], ...(huella ? [crear("span", huella, "huella bloque-huella")] : []));
   texto.textContent = pintado[1];
   texto.hidden = pintado[1] === "";
   caja.hidden = false;
@@ -1015,6 +1096,29 @@ function cargoParaElActa() {
   return papelesDelActaEnElAsunto(yo, censo, organoActual?.info.registro_organo, reglas).length > 0 && typeof cargoHoy === "string" ? cargoHoy : cargo;
 }
 
+/** Lo que dice el título del bloque de firmar, por orden de prioridad. */
+const TITULOS_DE_LO_QUE_TOCA = /** @type {const} */ ([
+  ["firma_acta", "Te toca firmar el acta"],
+  ["voto", "Te toca votar"],
+  ["asistencia", "Te toca firmar tu asistencia a la sesión"],
+  ["enterado", "Te toca firmar el acuse de lectura"],
+  ["oposicion", "Puedes oponerte a que se decida por escrito"],
+]);
+
+/**
+ * El bloque de firmar (D64): destacado si queda algo que firmar, con lo más
+ * urgente en el título; si no, lo dice, y los actos siguen en «Otros actos».
+ * @param {readonly ActoDeMiembro[]} principales
+ */
+function pintarLoQueToca(principales) {
+  const pendientes = exportacionActual ? actosPendientes(exportacionActual, principales, quienSoy().yo) : [];
+  const titulo = TITULOS_DE_LO_QUE_TOCA.find(([t]) => pendientes.includes(t))?.[1];
+  const yaFirmado = principales.length > 0 && pendientes.length === 0;
+  elementoFirma("preparar-titulo", HTMLElement).textContent = titulo ?? (yaFirmado ? "Ya has firmado lo que te tocaba" : "Ahora no te toca nada");
+  elementoFirma("preparar", HTMLElement).classList.toggle("accion", Boolean(titulo));
+  elementoFirma("preparar-nada", HTMLElement).hidden = Boolean(titulo);
+}
+
 function pintarTipos() {
   const elegido = tipoElegido();
   const { principales, otros } = exportacionActual
@@ -1031,6 +1135,7 @@ function pintarTipos() {
     etiqueta.append(radio, ` ${NOMBRES_DE_ACTO[/** @type {keyof typeof NOMBRES_DE_ACTO} */ (t)]}`);
     return etiqueta;
   };
+  pintarLoQueToca(principales);
   elementoFirma("tipos", HTMLElement).replaceChildren(...principales.map(opcion));
   elementoFirma("tipos-otros", HTMLElement).replaceChildren(...[...otros, "pegado"].map(opcion));
   // Si lo elegido está plegado, el pliegue se abre para que se vea.

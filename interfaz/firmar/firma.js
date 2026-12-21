@@ -2064,6 +2064,422 @@ export function loQueTeToca({
 }
 
 // ---------------------------------------------------------------------------
+// El asunto de un vistazo (D64, #63): su recorrido, cómo va y lo que ha
+// pasado. Todo sale del registro del asunto y de sus reglas: la instancia no
+// dice en qué momento está.
+
+/** Lo que es cada entrada del registro de un asunto, en palabras. */
+export const NOMBRES_DE_ENTRADA = /** @type {Record<string, string>} */ ({
+  apertura: "se abrió el asunto",
+  version_propuesta: "una versión de la propuesta",
+  lectura_deliberacion: "lo que se ha dicho en la deliberación",
+  apertura_votacion: "se abrió la votación",
+  voto: "un voto",
+  oposicion: "una oposición al procedimiento escrito",
+  enterado: "un acuse de lectura del texto",
+  conflicto: "un conflicto de intereses",
+  fin_procedimiento_escrito: "el asunto pasó a sesión",
+  fin_sin_votacion: "terminó la deliberación: se dio cuenta del texto",
+  convocatoria: "la convocatoria de la sesión",
+  asistencia: "una asistencia a la sesión",
+  retirada: "alguien se fue de la sesión",
+  cierre: "se cerró la votación",
+  acta: "la instancia escribió el acta",
+  firma_acta: "una firma del acta",
+  credencial: "un alta o una baja de passkey",
+});
+
+/**
+ * Un tramo del recorrido de un asunto.
+ * @typedef {object} Tramo
+ * @property {"deliberacion" | "votacion" | "reunion" | "acta"} clave
+ * @property {string} nombre
+ * @property {"hecho" | "ahora" | "falta"} estado
+ * @property {string | null} desde cuándo empezó o empieza, si se sabe
+ * @property {string | null} hasta su plazo, si lo tiene
+ * @property {number | null} avance de 0 a 1, en el tramo de ahora con los dos extremos
+ */
+
+/** Los resultados de un cierre, como final de una frase. */
+const RESULTADOS = /** @type {Record<string, string>} */ ({
+  adoptado: "se adoptó el acuerdo",
+  rechazado: "se rechazó la propuesta",
+  sin_quorum: "no hubo quórum: no hay acuerdo",
+  elevado: "no lo decide este órgano: se eleva como dicen sus reglas",
+});
+
+/**
+ * La última votación que terminó con un resultado (un cierre que no dice
+ * `repetir`), o null.
+ * @param {Json} exportacion
+ * @returns {Json | null}
+ */
+function cierreConResultado(exportacion) {
+  const cierre = ultimaDeTipo(exportacion, "cierre");
+  return cierre && cierre.contenido?.resultado !== "repetir" ? cierre : null;
+}
+
+/**
+ * Los papeles del acta que faltan por firmar en la última acta: `levanta` y,
+ * si las reglas lo piden, `visa`. Sin reglas del acta, los dos. Las firmas
+ * dicen quién firmó con cada papel.
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @returns {{ firmadas: { papel: string, miembro: string }[], faltan: ("levanta" | "visa")[] } | null} null sin acta
+ */
+export function firmasDelActa(exportacion, reglas) {
+  const entradas = entradasDe(exportacion);
+  let i = entradas.length - 1;
+  while (i >= 0 && entradas[i]?.cabecera?.tipo !== "acta") i--;
+  if (i < 0) return null;
+  const firmadas = entradas
+    .slice(i + 1)
+    .filter((e) => e?.cabecera?.tipo === "firma_acta")
+    .map((e) => ({ papel: String(e?.contenido?.acto?.papel ?? ""), miembro: String(e?.contenido?.acto?.miembro ?? "") }));
+  /** @type {("levanta" | "visa")[]} */
+  const piden = reglas?.acta ? (reglas.acta.visa ? ["levanta", "visa"] : ["levanta"]) : ["levanta", "visa"];
+  // Con el contenido borrado (R17) no se sabe el papel: cada firma cuenta por uno.
+  const sinPapel = firmadas.filter((f) => f.papel === "").length;
+  const faltan = piden.filter((p) => !firmadas.some((f) => f.papel === p)).slice(sinPapel);
+  return { firmadas, faltan };
+}
+
+/**
+ * De los actos que tocan (`actosQueTocan`), los que `miembro` todavía no ha
+ * firmado: el voto de la ronda abierta, la asistencia a la última
+ * convocatoria, la firma de la última acta y la oposición. El acuse ya sale
+ * de `actosQueTocan` (D59). Sirve para decir qué queda pendiente, no para
+ * esconder actos: la instancia decide si acepta otro.
+ *
+ * @param {Json} exportacion
+ * @param {readonly ActoDeMiembro[]} actos
+ * @param {string | null | undefined} miembro
+ * @returns {ActoDeMiembro[]}
+ */
+export function actosPendientes(exportacion, actos, miembro) {
+  if (!miembro) return [...actos];
+  const entradas = entradasDe(exportacion);
+  /** Si `miembro` firmó una entrada de `tipo` después de la última de `desde` (o en todo el asunto). */
+  const firmo = (/** @type {string} */ tipo, /** @type {string | null} */ desde) => {
+    let i = 0;
+    if (desde) {
+      i = entradas.length - 1;
+      while (i >= 0 && entradas[i]?.cabecera?.tipo !== desde) i--;
+      if (i < 0) return false;
+    }
+    return entradas.slice(i).some((e) => e?.cabecera?.tipo === tipo && e?.contenido?.acto?.miembro === miembro);
+  };
+  /** @type {Partial<Record<ActoDeMiembro, boolean>>} */
+  const hecho = {
+    voto: firmo("voto", "apertura_votacion"),
+    asistencia: firmo("asistencia", "convocatoria"),
+    firma_acta: firmo("firma_acta", "acta"),
+    oposicion: firmo("oposicion", null),
+  };
+  return actos.filter((t) => !hecho[t]);
+}
+
+/**
+ * El recorrido de un asunto (D64): deliberación, votación y acta; sin votación
+ * si el asunto no se vota (D46); con la reunión si va en sesión, de entrada o
+ * porque la oposición lo llevó a sesión (D23, D28). Cada tramo dice si está
+ * hecho, si es el de ahora o si falta, con sus fechas. Un procedimiento
+ * escrito que decae deja la deliberación hecha y lo demás sin hacer, y
+ * `termino` lo dice.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {Date} ahora
+ * @returns {{ tramos: Tramo[], termino: "decae" | "acta" | null }}
+ */
+export function recorridoDelAsunto(exportacion, reglas, ahora) {
+  const entradas = entradasDe(exportacion);
+  const apertura = aperturaDe(exportacion);
+  const calendario = apertura?.calendario ?? {};
+  const fechaDe = (/** @type {Json | null} */ e) => (typeof e?.cabecera?.fecha === "string" ? e.cabecera.fecha : null);
+  const texto = (/** @type {unknown} */ x) => (typeof x === "string" ? x : null);
+  const hay = (/** @type {string} */ tipo) => ultimaDeTipo(exportacion, tipo);
+  const seVota = seVotaElAsunto(exportacion, reglas);
+  const fin = hay("fin_procedimiento_escrito");
+  const decae = fin?.contenido?.efecto === "decae";
+  const sesion = enSesion(exportacion);
+  const convocatoria = hay("convocatoria");
+  const terminado = Boolean(cierreConResultado(exportacion) || hay("fin_sin_votacion"));
+  const acta = firmasDelActa(exportacion, reglas);
+  const visada = acta !== null && acta.faltan.length === 0;
+
+  /** @type {Tramo[]} */
+  const tramos = [];
+  const deliberacionHecha = Boolean(hay("apertura_votacion") || hay("fin_sin_votacion") || fin || convocatoria);
+  tramos.push({
+    clave: "deliberacion",
+    nombre: "Deliberación",
+    estado: deliberacionHecha ? "hecho" : "ahora",
+    desde: fechaDe(entradas[0]),
+    hasta: texto(calendario.deliberacion_hasta),
+    avance: null,
+  });
+  if (sesion) {
+    tramos.push({
+      clave: "reunion",
+      nombre: seVota ? "Reunión y votación" : "Reunión",
+      estado: terminado ? "hecho" : deliberacionHecha && !decae ? "ahora" : "falta",
+      desde: texto(convocatoria?.contenido?.acto?.primera),
+      hasta: null,
+      avance: null,
+    });
+  } else if (seVota) {
+    const votacion = hay("apertura_votacion");
+    tramos.push({
+      clave: "votacion",
+      nombre: "Votación",
+      estado: terminado ? "hecho" : deliberacionHecha && !decae ? "ahora" : "falta",
+      desde: fechaDe(votacion) ?? texto(calendario.deliberacion_hasta),
+      hasta: texto(votacion?.contenido?.hasta) ?? texto(calendario.votacion_hasta),
+      avance: null,
+    });
+  }
+  tramos.push({
+    clave: "acta",
+    nombre: "Acta",
+    estado: visada ? "hecho" : terminado || acta ? "ahora" : "falta",
+    desde: fechaDe(hay("acta")),
+    hasta: null,
+    avance: null,
+  });
+
+  const t = ahora.getTime();
+  for (const tramo of tramos) {
+    if (tramo.estado !== "ahora" || !tramo.desde || !tramo.hasta) continue;
+    const desde = Date.parse(tramo.desde);
+    const hasta = Date.parse(tramo.hasta);
+    if (Number.isNaN(desde) || Number.isNaN(hasta) || hasta <= desde) continue;
+    tramo.avance = Math.min(1, Math.max(0, (t - desde) / (hasta - desde)));
+  }
+  return { tramos, termino: decae ? "decae" : visada ? "acta" : null };
+}
+
+/**
+ * Lo que queda hasta un plazo, en palabras cortas: «Queda 1 día», «Quedan 5
+ * horas». Pasado el plazo, «Ya ha pasado el plazo».
+ *
+ * @param {string} hasta
+ * @param {Date} ahora
+ * @returns {string}
+ */
+export function quedaHasta(hasta, ahora) {
+  const segundos = Math.floor((Date.parse(hasta) - ahora.getTime()) / 1000);
+  if (Number.isNaN(segundos)) return "";
+  if (segundos <= 0) return "Ya ha pasado el plazo";
+  /** @type {[number, string, string][]} */
+  const unidades = [
+    [86400, "día", "días"],
+    [3600, "hora", "horas"],
+    [60, "minuto", "minutos"],
+  ];
+  for (const [n, una, varias] of unidades) {
+    const q = Math.floor(segundos / n);
+    if (q >= 1) return q === 1 ? `Queda 1 ${una}` : `Quedan ${q} ${varias}`;
+  }
+  return "Queda menos de un minuto";
+}
+
+/**
+ * Una fecha corta, en la hora de quien mira: «22 de diciembre, a las 18:00».
+ * @param {string} iso
+ */
+export function fechaCorta(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const dia = d.toLocaleDateString("es-ES", { day: "numeric", month: "long" });
+  const hora = d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  return `${dia}, a las ${hora}`;
+}
+
+/**
+ * Cómo va el asunto, en frases cortas: quién ha votado, acusado, asistido o
+ * firmado el acta, y el resultado. Cuenta personas, no dice cómo vota nadie
+ * mientras la votación está abierta.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @returns {string[]}
+ */
+export function comoVaElAsunto(exportacion, reglas) {
+  const entradas = entradasDe(exportacion);
+  const censo = Array.isArray(aperturaDe(exportacion)?.censo) ? aperturaDe(exportacion).censo : [];
+  const conVoto = censo.filter((/** @type {Json} */ m) => m?.voto !== false).length;
+  /** @type {string[]} */
+  const lineas = [];
+  /** Los miembros distintos que firman entradas de un tipo desde la posición `desde`. */
+  const quienes = (/** @type {string} */ tipo, desde = 0) =>
+    new Set(
+      entradas
+        .slice(desde)
+        .filter((e) => e?.cabecera?.tipo === tipo)
+        .map((e) => e?.contenido?.acto?.miembro ?? `#${e?.cabecera?.n}`),
+    );
+  const posicion = (/** @type {string} */ tipo) => {
+    for (let i = entradas.length - 1; i >= 0; i--) if (entradas[i]?.cabecera?.tipo === tipo) return i;
+    return -1;
+  };
+
+  const fin = ultimaDeTipo(exportacion, "fin_procedimiento_escrito");
+  if (fin?.contenido?.efecto === "decae") {
+    lineas.push("Las oposiciones hicieron decaer el procedimiento escrito: el asunto terminó sin votación.");
+    return lineas;
+  }
+  const oposiciones = quienes("oposicion").size;
+  if (oposiciones && !fin) {
+    lineas.push(oposiciones === 1 ? "Hay 1 oposición al procedimiento escrito." : `Hay ${oposiciones} oposiciones al procedimiento escrito.`);
+  }
+  if (fin?.contenido?.efecto === "pasa_a_sesion") lineas.push("Por las oposiciones, el asunto se decide en sesión.");
+
+  const convocatoria = posicion("convocatoria");
+  if (convocatoria >= 0 && !cierreConResultado(exportacion) && !ultimaDeTipo(exportacion, "fin_sin_votacion")) {
+    const primera = entradas[convocatoria]?.contenido?.acto?.primera;
+    if (typeof primera === "string") lineas.push(`La sesión está convocada para el ${fechaCorta(primera)}.`);
+    const asistencias = quienes("asistencia", convocatoria).size;
+    lineas.push(`Han firmado su asistencia ${asistencias} de ${censo.length} miembros.`);
+  }
+
+  if (votacionAbierta(exportacion)) {
+    const apertura = posicion("apertura_votacion");
+    const ronda = entradas[apertura]?.contenido?.ronda;
+    const votos = quienes("voto", apertura).size;
+    lineas.push(
+      `${typeof ronda === "number" && ronda > 1 ? `Ronda ${ronda}: h` : "H"}an votado ${votos} de ${conVoto} miembros con voto. El resultado se sabe al cerrar la votación.`,
+    );
+  }
+  const cierre = cierreConResultado(exportacion);
+  if (cierre) {
+    const c = cierre.contenido ?? {};
+    const r = c.recuento ?? {};
+    const recuento = [
+      `${r.a_favor ?? 0} a favor`,
+      `${r.en_contra ?? 0} en contra`,
+      `${r.abstencion ?? 0} abstenciones`,
+      ...(typeof r.bloqueo === "number" ? [`${r.bloqueo} ${r.bloqueo === 1 ? "bloqueo" : "bloqueos"}`] : []),
+    ];
+    lineas.push(
+      typeof c.resultado === "string"
+        ? `La votación terminó: ${RESULTADOS[c.resultado] ?? `«${c.resultado}»`}. ${recuento.join(", ")}.`
+        : "La votación terminó. El registro ya no guarda su resultado.",
+    );
+  }
+  const finSinVotacion = ultimaDeTipo(exportacion, "fin_sin_votacion");
+  if (finSinVotacion) lineas.push(`Se dio cuenta de la versión ${finSinVotacion.contenido?.version ?? "final"} del texto.`);
+  if (pideAcuseElAsunto(exportacion, reglas)) {
+    const v = ultimaDeTipo(exportacion, "version_propuesta")?.contenido;
+    if (v) {
+      const acusan = censo.filter((/** @type {Json} */ m) => acusoLaUltimaVersion(exportacion, m.miembro)).length;
+      lineas.push(`Han firmado el acuse de lectura de la versión ${v.version} ${acusan} de ${censo.length} miembros.`);
+    }
+  }
+
+  const acta = firmasDelActa(exportacion, reglas);
+  if (acta) {
+    const firmadas = acta.firmadas.map((f) => (f.papel ? `${f.miembro} la ${f.papel === "levanta" ? "levantó" : "visó"}` : "una firma"));
+    const faltan = acta.faltan.map((p) => (p === "levanta" ? "quien la levanta" : "quien la visa"));
+    lineas.push(
+      faltan.length === 0
+        ? `El acta está firmada: ${firmadas.join(" y ")}.`
+        : firmadas.length === 0
+          ? `El acta está escrita. Falta que la firme ${faltan.join(" y ")}.`
+          : `El acta: ${firmadas.join(" y ")}. Falta ${faltan.join(" y ")}.`,
+    );
+  } else if (cierre || finSinVotacion) {
+    lineas.push("Falta que la instancia escriba el acta.");
+  }
+  if (lineas.length === 0) {
+    const versiones = entradas.filter((e) => e?.cabecera?.tipo === "version_propuesta").length;
+    lineas.push(versiones === 0 ? "Se está deliberando. Todavía no hay texto de la propuesta." : "Se está deliberando sobre la propuesta.");
+  }
+  return lineas;
+}
+
+/**
+ * Lo que ha pasado en el asunto, de lo último a lo primero, una frase por
+ * entrada. Con el contenido borrado (R17), lo que dice su tipo.
+ *
+ * @param {Json} exportacion
+ * @returns {{ fecha: string, frase: string }[]}
+ */
+export function historiaDelAsunto(exportacion) {
+  return entradasDe(exportacion)
+    .map((e) => ({ fecha: String(e?.cabecera?.fecha ?? ""), frase: fraseDeEntrada(e) }))
+    .reverse();
+}
+
+/**
+ * Una entrada del registro de un asunto en una frase.
+ * @param {Json} e
+ * @returns {string}
+ */
+function fraseDeEntrada(e) {
+  const tipo = String(e?.cabecera?.tipo ?? "");
+  const c = e?.contenido;
+  const acto = c?.acto;
+  const quien = typeof acto?.miembro === "string" ? acto.miembro : null;
+  const generica = () => {
+    const nombre = NOMBRES_DE_ENTRADA[tipo] ?? `una entrada «${tipo}»`;
+    return nombre.charAt(0).toUpperCase() + nombre.slice(1) + ".";
+  };
+  switch (tipo) {
+    case "apertura":
+      return quien ? `${quien} abrió el asunto.` : generica();
+    case "version_propuesta":
+      return c?.version !== undefined ? `Llegó la versión ${c.version} de la propuesta.` : "Llegó una versión de la propuesta.";
+    case "lectura_deliberacion":
+      return "Se guardó lo dicho en la deliberación.";
+    case "apertura_votacion":
+      return typeof c?.ronda === "number" && c.ronda > 1
+        ? `Se abrió la votación de la versión ${c.version}, ronda ${c.ronda}.`
+        : c?.version !== undefined
+          ? `Se abrió la votación de la versión ${c.version}.`
+          : generica();
+    case "voto":
+      return quien ? `${quien} votó.` : generica();
+    case "oposicion":
+      return quien ? `${quien} se opuso al procedimiento escrito.` : generica();
+    case "enterado":
+      return quien ? `${quien} firmó el acuse de lectura de la versión ${acto.version}.` : generica();
+    case "conflicto":
+      return quien ? `${quien} declaró un conflicto de intereses.` : generica();
+    case "fin_procedimiento_escrito":
+      return c?.efecto === "decae"
+        ? "Por las oposiciones, decayó el procedimiento escrito."
+        : c?.efecto === "pasa_a_sesion"
+          ? "Por las oposiciones, el asunto pasó a sesión."
+          : "Terminó el procedimiento escrito.";
+    case "fin_sin_votacion":
+      return c?.version !== undefined ? `Terminó la deliberación: se da cuenta de la versión ${c.version}.` : generica();
+    case "convocatoria":
+      return quien && typeof acto.primera === "string" ? `${quien} convocó la sesión para el ${fechaCorta(acto.primera)}.` : generica();
+    case "asistencia":
+      return quien ? `${quien} firmó su asistencia.` : generica();
+    case "retirada":
+      return quien ? `${quien} se fue de la sesión.` : generica();
+    case "cierre":
+      return c?.resultado === "repetir"
+        ? "Se cerró la votación: se repite."
+        : c?.resultado
+          ? `Se cerró la votación: ${RESULTADOS[c.resultado] ?? `«${c.resultado}»`}.`
+          : generica();
+    case "acta":
+      return "La instancia escribió el acta.";
+    case "firma_acta":
+      return quien ? `${quien} ${acto.papel === "visa" ? "visó" : "levantó"} el acta.` : generica();
+    case "credencial":
+      return acto?.miembro
+        ? `Se copió ${acto.tipo === "baja_credencial" ? "la baja" : "el alta"} de una passkey de ${acto.miembro}.`
+        : generica();
+    default:
+      return generica();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Lo que se firma, en una frase, y los errores en palabras sencillas (#20).
 
 /** Los nombres de cada opción de voto, para quien firma. */

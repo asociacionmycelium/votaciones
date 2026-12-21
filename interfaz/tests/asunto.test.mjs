@@ -1,0 +1,191 @@
+// El asunto de un vistazo en la página que firma (D64, #63): su recorrido,
+// cómo va, lo que ha pasado y lo que queda por firmar, con los ejemplos del
+// registro. No necesita el WebAssembly.
+//
+//   node --test interfaz/tests/*.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+import {
+  actosPendientes,
+  comoVaElAsunto,
+  firmasDelActa,
+  historiaDelAsunto,
+  quedaHasta,
+  recorridoDelAsunto,
+} from "../firmar/firma.js";
+
+const ejemplos = join(dirname(fileURLToPath(import.meta.url)), "../../docs/registro/ejemplos");
+const exportacion = (nombre) => JSON.parse(readFileSync(join(ejemplos, nombre), "utf8"));
+/** Las `n` primeras entradas de un ejemplo: el asunto en ese momento. */
+const hasta = (nombre, n) => {
+  const exp = exportacion(nombre);
+  exp.entradas = exp.entradas.slice(0, n);
+  return exp;
+};
+
+/** Lo que usan estas funciones de las reglas de la Junta de prueba A. */
+const REGLAS = {
+  tipos_de_asunto: {
+    acuerdo: { se_vota: true, admite_procedimiento_escrito: true },
+    dar_cuenta: { se_vota: false, admite_procedimiento_escrito: true },
+  },
+  procedimiento_escrito: { permitido: true, plazos_minimos: null, oposicion_hasta: "hasta_abrir_votacion" },
+  credenciales: { da_fe: "secretaria" },
+  acta: { levanta: "secretaria", visa: "presidencia" },
+};
+const CON_ACUSE = {
+  ...REGLAS,
+  tipos_de_asunto: { ...REGLAS.tipos_de_asunto, dar_cuenta: { se_vota: false, admite_procedimiento_escrito: true, acuse: true } },
+};
+
+/** El estado de cada tramo, por su clave. */
+const estados = (r) => Object.fromEntries(r.tramos.map((t) => [t.clave, t.estado]));
+
+test("el recorrido de un asunto por escrito que se vota, en cada momento (V1)", () => {
+  const enLaDeliberacion = new Date("2026-03-03T21:00:00Z");
+  const r = recorridoDelAsunto(hasta("v1-a1.json", 2), REGLAS, enLaDeliberacion);
+  assert.deepEqual(estados(r), { deliberacion: "ahora", votacion: "falta", acta: "falta" });
+  assert.equal(r.tramos[0].hasta, "2026-03-05T09:00:00Z");
+  assert.equal(r.tramos[0].avance, 0.5);
+  assert.equal(r.tramos[1].avance, null);
+  assert.equal(r.termino, null);
+
+  const votando = recorridoDelAsunto(hasta("v1-a1.json", 6), REGLAS, new Date("2026-03-06T09:00:00Z"));
+  assert.deepEqual(estados(votando), { deliberacion: "hecho", votacion: "ahora", acta: "falta" });
+  assert.equal(votando.tramos[1].desde, "2026-03-05T09:00:00Z");
+  assert.equal(votando.tramos[1].hasta, "2026-03-07T09:00:00Z");
+  assert.equal(votando.tramos[1].avance, 0.5);
+
+  // Cerrada la votación, el acta es lo de ahora, antes y después de escribirse.
+  for (const n of [9, 10, 11]) {
+    assert.deepEqual(estados(recorridoDelAsunto(hasta("v1-a1.json", n), REGLAS, new Date())), { deliberacion: "hecho", votacion: "hecho", acta: "ahora" });
+  }
+  const visada = recorridoDelAsunto(exportacion("v1-a1.json"), REGLAS, new Date());
+  assert.deepEqual(estados(visada), { deliberacion: "hecho", votacion: "hecho", acta: "hecho" });
+  assert.equal(visada.termino, "acta");
+  // Sin visto bueno en las reglas, basta quien la levanta.
+  const sinVisa = { ...REGLAS, acta: { levanta: "secretaria", visa: null } };
+  assert.equal(recorridoDelAsunto(hasta("v1-a1.json", 11), sinVisa, new Date()).termino, "acta");
+});
+
+test("el recorrido de un asunto que pasa a sesión tiene la reunión (V2)", () => {
+  const ahora = new Date("2026-03-03T10:30:00Z");
+  assert.deepEqual(estados(recorridoDelAsunto(hasta("v2-a1.json", 3), REGLAS, ahora)), { deliberacion: "ahora", votacion: "falta", acta: "falta" });
+  const aSesion = recorridoDelAsunto(hasta("v2-a1.json", 4), REGLAS, ahora);
+  assert.deepEqual(estados(aSesion), { deliberacion: "hecho", reunion: "ahora", acta: "falta" });
+  assert.equal(aSesion.tramos[1].nombre, "Reunión y votación");
+  assert.equal(aSesion.tramos[1].desde, null);
+  const convocada = recorridoDelAsunto(hasta("v2-a1.json", 5), REGLAS, ahora);
+  assert.equal(convocada.tramos[1].desde, "2026-03-06T18:00:00Z");
+  assert.deepEqual(estados(recorridoDelAsunto(hasta("v2-a1.json", 10), REGLAS, ahora)), { deliberacion: "hecho", reunion: "ahora", acta: "falta" });
+  assert.deepEqual(estados(recorridoDelAsunto(hasta("v2-a1.json", 11), REGLAS, ahora)), { deliberacion: "hecho", reunion: "hecho", acta: "ahora" });
+  assert.deepEqual(estados(recorridoDelAsunto(exportacion("v2-a1.json"), REGLAS, ahora)), { deliberacion: "hecho", reunion: "hecho", acta: "hecho" });
+});
+
+test("un asunto que no se vota no tiene votación, y uno que decae termina sin acta (D46)", () => {
+  const ahora = new Date("2026-03-04T09:00:00Z");
+  const v5 = recorridoDelAsunto(hasta("v5-a1.json", 4), REGLAS, ahora);
+  assert.deepEqual(estados(v5), { deliberacion: "ahora", acta: "falta" });
+  assert.deepEqual(estados(recorridoDelAsunto(hasta("v5-a1.json", 5), REGLAS, ahora)), { deliberacion: "hecho", acta: "ahora" });
+  // Sin las reglas no se sabe que no se vota: la votación sigue en el recorrido.
+  assert.deepEqual(Object.keys(estados(recorridoDelAsunto(hasta("v5-a1.json", 4), undefined, ahora))), ["deliberacion", "votacion", "acta"]);
+
+  const decae = hasta("v2-a1.json", 4);
+  decae.entradas[3].contenido.efecto = "decae";
+  const r = recorridoDelAsunto(decae, REGLAS, ahora);
+  assert.deepEqual(estados(r), { deliberacion: "hecho", votacion: "falta", acta: "falta" });
+  assert.equal(r.termino, "decae");
+  assert.deepEqual(comoVaElAsunto(decae, REGLAS), ["Las oposiciones hicieron decaer el procedimiento escrito: el asunto terminó sin votación."]);
+});
+
+test("lo que queda hasta un plazo, en palabras", () => {
+  const ahora = new Date("2026-03-05T09:00:00Z");
+  assert.equal(quedaHasta("2026-03-06T10:00:00Z", ahora), "Queda 1 día");
+  assert.equal(quedaHasta("2026-03-08T09:00:00Z", ahora), "Quedan 3 días");
+  assert.equal(quedaHasta("2026-03-05T14:30:00Z", ahora), "Quedan 5 horas");
+  assert.equal(quedaHasta("2026-03-05T09:01:30Z", ahora), "Queda 1 minuto");
+  assert.equal(quedaHasta("2026-03-05T09:00:30Z", ahora), "Queda menos de un minuto");
+  assert.equal(quedaHasta("2026-03-05T09:00:00Z", ahora), "Ya ha pasado el plazo");
+  assert.equal(quedaHasta("no es una fecha", ahora), "");
+});
+
+test("cómo va cuenta personas, sin decir cómo vota nadie mientras se vota", () => {
+  assert.deepEqual(comoVaElAsunto(hasta("v1-a1.json", 1), REGLAS), ["Se está deliberando. Todavía no hay texto de la propuesta."]);
+  assert.deepEqual(comoVaElAsunto(hasta("v1-a1.json", 4), REGLAS), ["Se está deliberando sobre la propuesta."]);
+  const votando = comoVaElAsunto(hasta("v1-a1.json", 7), REGLAS);
+  assert.deepEqual(votando, ["Han votado 2 de 3 miembros con voto. El resultado se sabe al cerrar la votación."]);
+  assert.doesNotMatch(votando.join(" "), /favor|contra/);
+  assert.deepEqual(comoVaElAsunto(hasta("v1-a1.json", 9), REGLAS), [
+    "La votación terminó: se adoptó el acuerdo. 2 a favor, 1 en contra, 0 abstenciones.",
+    "Falta que la instancia escriba el acta.",
+  ]);
+  assert.match(comoVaElAsunto(hasta("v1-a1.json", 10), REGLAS).join(" "), /El acta está escrita\. Falta que la firme quien la levanta y quien la visa\./);
+  assert.match(comoVaElAsunto(hasta("v1-a1.json", 11), REGLAS).join(" "), /El acta: M2 la levantó\. Falta quien la visa\./);
+  assert.match(comoVaElAsunto(exportacion("v1-a1.json"), REGLAS).join(" "), /El acta está firmada: M2 la levantó y M1 la visó\./);
+  // El bloqueo, aparte y solo si lo hay (D57).
+  assert.match(comoVaElAsunto(exportacion("v11-a1.json"), REGLAS).join(" "), /se rechazó la propuesta\. 1 a favor, 1 en contra, 0 abstenciones, 1 bloqueo\./);
+  // En sesión: la convocatoria y las asistencias (V2).
+  assert.deepEqual(comoVaElAsunto(hasta("v2-a1.json", 3), REGLAS), ["Hay 1 oposición al procedimiento escrito."]);
+  const sesion = comoVaElAsunto(hasta("v2-a1.json", 7), REGLAS);
+  assert.equal(sesion[0], "Por las oposiciones, el asunto se decide en sesión.");
+  assert.match(sesion[1], /^La sesión está convocada para el /);
+  assert.equal(sesion[2], "Han firmado su asistencia 2 de 3 miembros.");
+  // El acuse de lectura (D59) y el fin sin votación (V12).
+  assert.deepEqual(comoVaElAsunto(hasta("v12-a1.json", 6), CON_ACUSE), ["Han firmado el acuse de lectura de la versión v2 1 de 3 miembros."]);
+  assert.deepEqual(comoVaElAsunto(hasta("v12-a1.json", 8), CON_ACUSE), [
+    "Se dio cuenta de la versión v2 del texto.",
+    "Han firmado el acuse de lectura de la versión v2 2 de 3 miembros.",
+    "Falta que la instancia escriba el acta.",
+  ]);
+});
+
+test("lo que ha pasado, de lo último a lo primero, también con el contenido borrado", () => {
+  const v1 = historiaDelAsunto(exportacion("v1-a1.json"));
+  assert.equal(v1.length, 12);
+  assert.deepEqual(v1[0], { fecha: "2026-03-07T12:00:00Z", frase: "M1 visó el acta." });
+  assert.deepEqual(
+    v1.slice(1, 6).map((h) => h.frase),
+    ["M2 levantó el acta.", "La instancia escribió el acta.", "Se cerró la votación: se adoptó el acuerdo.", "M3 votó.", "M2 votó."],
+  );
+  assert.equal(v1.at(-1)?.frase, "M1 abrió el asunto.");
+  assert.equal(v1.at(-2)?.frase, "Llegó la versión v1 de la propuesta.");
+  assert.equal(v1.at(-5)?.frase, "Se abrió la votación de la versión v2.");
+  const v2 = historiaDelAsunto(exportacion("v2-a1.json")).map((h) => h.frase);
+  assert.ok(v2.includes("M2 se opuso al procedimiento escrito."));
+  assert.ok(v2.includes("Por las oposiciones, el asunto pasó a sesión."));
+  assert.ok(v2.includes("M1 firmó su asistencia."));
+  assert.ok(v2.some((f) => /^M1 convocó la sesión para el /.test(f)));
+  const v12 = historiaDelAsunto(exportacion("v12-a1.json")).map((h) => h.frase);
+  assert.ok(v12.includes("M3 firmó el acuse de lectura de la versión v2."));
+  assert.ok(v12.includes("Terminó la deliberación: se da cuenta de la versión v2."));
+  // Con el contenido borrado (R17), lo que dice el tipo de cada entrada.
+  const borrado = historiaDelAsunto(exportacion("v1-a1-borrado.json")).map((h) => h.frase);
+  assert.deepEqual(borrado.slice(0, 3), ["Una firma del acta.", "Una firma del acta.", "La instancia escribió el acta."]);
+  assert.equal(borrado.at(-1), "M1 abrió el asunto.");
+  assert.equal(borrado.at(-2), "Llegó una versión de la propuesta.");
+  // Y el asunto borrado se lee entero: el acta tiene sus dos firmas.
+  assert.deepEqual(firmasDelActa(exportacion("v1-a1-borrado.json"), REGLAS)?.faltan, []);
+  assert.match(comoVaElAsunto(exportacion("v1-a1-borrado.json"), REGLAS).join(" "), /La votación terminó\. El registro ya no guarda su resultado\./);
+});
+
+test("lo que queda por firmar: lo que toca menos lo ya firmado", () => {
+  const todos = /** @type {const} */ (["voto", "oposicion", "asistencia", "firma_acta", "enterado"]);
+  // V1 con dos votos: M1 y M2 ya han votado, M3 no.
+  const v1 = hasta("v1-a1.json", 7);
+  assert.deepEqual(actosPendientes(v1, ["voto"], "M1"), []);
+  assert.deepEqual(actosPendientes(v1, ["voto"], "M3"), ["voto"]);
+  // Con el acta, M2 la levantó; M1 todavía no la ha visado.
+  const acta = hasta("v1-a1.json", 11);
+  assert.deepEqual(actosPendientes(acta, ["firma_acta"], "M2"), []);
+  assert.deepEqual(actosPendientes(acta, ["firma_acta"], "M1"), ["firma_acta"]);
+  // La asistencia es a la última convocatoria; la oposición, una vez en el asunto (V2).
+  const v2 = hasta("v2-a1.json", 7);
+  assert.deepEqual(actosPendientes(v2, todos, "M2"), ["voto", "firma_acta", "enterado"]);
+  assert.deepEqual(actosPendientes(v2, todos, "M3"), ["voto", "oposicion", "asistencia", "firma_acta", "enterado"]);
+  // Sin saber quién es, todo lo que toca.
+  assert.deepEqual(actosPendientes(v2, todos, null), [...todos]);
+});
