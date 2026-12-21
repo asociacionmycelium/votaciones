@@ -92,6 +92,7 @@ import {
   recordarPasskey,
   resumenDeActo,
   textoDeVersion,
+  propuestaDelAsunto,
   seVotaElAsunto,
   pideAcuseElAsunto,
   segundosDeDuracion,
@@ -172,6 +173,8 @@ let exportacionActual = null;
 let reglasDelAsuntoActual = null;
 /** @type {{ texto: string, sha: string, bytes: Uint8Array } | null} */
 let actaActual = null;
+/** Para que una pintura de la propuesta que llega tarde no pise a la última. */
+let pinturaDeLaPropuesta = 0;
 /** @type {{ info: InfoOrgano, sha256Reglas: string } | null} */
 let organoActual = null;
 /**
@@ -840,6 +843,10 @@ function radioElegido(nombre) {
 
 function pintarAsunto() {
   const exp = exportacionActual;
+  if (!exp) {
+    pinturaDeLaPropuesta++;
+    elementoFirma("propuesta-asunto", HTMLElement).hidden = true;
+  }
   const constituido = Boolean(organoActual?.info.registro_organo);
   const titulo = elementoFirma("titulo-asunto", HTMLElement);
   const datos = elementoFirma("datos-asunto", HTMLElement);
@@ -877,6 +884,7 @@ function pintarAsunto() {
     yo && !enElCenso() ? ` No estás en el censo de este asunto: no firmas en él.` : "",
   );
   elementoFirma("firmas-como", HTMLElement).textContent = enElCenso() ? `Firmas como ${yo}.` : "";
+  void pintarPropuesta(exp);
   const elegido = miembros.value;
   miembros.replaceChildren(
     ...(apertura.censo ?? []).map((/** @type {Json} */ m) => {
@@ -888,6 +896,56 @@ function pintarAsunto() {
   // Quien ha entrado firma como sí mismo (D34): la lista queda escondida.
   if (enElCenso()) miembros.value = yo;
   else if (elegido) miembros.value = elegido;
+}
+
+/**
+ * El texto de la propuesta, a la vista en todo el asunto (#57): el que fija la
+ * votación o el fin sin votación, o la última versión hasta ahora. Se coteja
+ * con su SHA-256, como en el voto.
+ * @param {Json} exp
+ */
+async function pintarPropuesta(exp) {
+  const turno = ++pinturaDeLaPropuesta;
+  const caja = elementoFirma("propuesta-asunto", HTMLElement);
+  const version = elementoFirma("version-propuesta-asunto", HTMLElement);
+  const texto = elementoFirma("texto-propuesta-asunto", HTMLElement);
+  const seVota = seVotaElAsunto(exp, reglasEnUso());
+  const p = propuestaDelAsunto(exp);
+  /** @type {[string, string]} */
+  let pintado;
+  if (!p) {
+    pintado = [
+      seVota
+        ? "Todavía no hay texto. Lo envía quien opera la instancia, y sin él la votación no se abre."
+        : "Todavía no hay texto. Lo envía quien opera la instancia.",
+      "",
+    ];
+  } else {
+    const cual = p.version === null ? "La versión" : `Versión ${p.version}`;
+    const sha = p.sha256 === null ? "" : ` (SHA-256 ${p.sha256})`;
+    const que =
+      p.fijada === "apertura_votacion"
+        ? `${cual}${sha}. Es el texto que se vota:`
+        : p.fijada === "fin_sin_votacion"
+          ? `${cual}${sha}. Es el texto del que se da cuenta:`
+          : seVota
+            ? `${cual}${sha}, la última hasta ahora. Se vota la última versión que haya cuando se abra la votación:`
+            : `${cual}${sha}, la última hasta ahora. Se da cuenta de la última versión que haya cuando termine la deliberación:`;
+    const calculado = p.texto === null ? null : await sha256Hex(new TextEncoder().encode(p.texto));
+    pintado = [
+      que,
+      p.texto === null
+        ? "El registro no trae el texto de esta versión."
+        : calculado === p.sha256
+          ? p.texto
+          : "El texto del registro no da su SHA-256: no lo des por bueno.",
+    ];
+  }
+  if (turno !== pinturaDeLaPropuesta) return;
+  version.textContent = pintado[0];
+  texto.textContent = pintado[1];
+  texto.hidden = pintado[1] === "";
+  caja.hidden = false;
 }
 
 /** Si quien ha entrado está en el censo del asunto. */

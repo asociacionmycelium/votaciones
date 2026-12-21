@@ -77,6 +77,7 @@ import {
   peticionDeFirma,
   recordarPasskey,
   textoDeVersion,
+  propuestaDelAsunto,
   motivoDeLaRonda,
   filaVacia,
 } from "../firmar/firma.js";
@@ -91,6 +92,49 @@ const nucleo = { huellaActo, hashEntrada };
 
 const exportacion = (nombre) => JSON.parse(readFileSync(join(ejemplos, nombre), "utf8"));
 const sha256 = (datos) => createHash("sha256").update(datos).digest();
+
+test("propuestaDelAsunto da el texto que se enseña en el asunto, también en la deliberación (#57)", () => {
+  const sha = (/** @type {string} */ t) => sha256(Buffer.from(t, "utf8")).toString("hex");
+  // Sin ninguna versión: null.
+  assert.equal(propuestaDelAsunto(hasta("v1-a1.json", 1)), null);
+  // En la deliberación, la última versión hasta ahora, con su texto.
+  const v1 = exportacion("v1-a1.json");
+  const deliberacion = propuestaDelAsunto(hasta("v1-a1.json", 2));
+  assert.equal(deliberacion?.fijada, null);
+  assert.equal(deliberacion?.version, v1.entradas[1].contenido.version);
+  assert.equal(deliberacion?.texto, v1.entradas[1].contenido.texto);
+  assert.equal(sha(deliberacion?.texto ?? ""), deliberacion?.sha256);
+  const segunda = propuestaDelAsunto(hasta("v1-a1.json", 4));
+  assert.equal(segunda?.version, v1.entradas[3].contenido.version);
+  assert.equal(segunda?.texto, v1.entradas[3].contenido.texto);
+  // Con la votación abierta y después del acta, el texto que fija la votación.
+  for (const n of [5, v1.entradas.length]) {
+    const p = propuestaDelAsunto(hasta("v1-a1.json", n));
+    assert.equal(p?.fijada, "apertura_votacion");
+    assert.equal(p?.sha256, v1.entradas[4].contenido.sha256_texto);
+    assert.equal(sha(p?.texto ?? ""), p?.sha256);
+  }
+  // Un asunto que no se vota (D46): el texto del que se da cuenta.
+  const v5 = exportacion("v5-a1.json");
+  const fin = propuestaDelAsunto(v5);
+  assert.equal(fin?.fijada, "fin_sin_votacion");
+  assert.equal(fin?.sha256, v5.entradas[4].contenido.sha256_texto);
+  assert.equal(sha(fin?.texto ?? ""), fin?.sha256);
+  // Una versión que llega después de la votación por escrito (el asunto pasa
+  // a sesión, D28) es la que se enseña, sin fijar.
+  const nueva = { cabecera: { tipo: "version_propuesta" }, contenido: { version: "v3", texto: "Otra.", sha256_texto: sha("Otra.") } };
+  const sesion = { ...v1, entradas: [...v1.entradas.slice(0, 6), { cabecera: { tipo: "fin_procedimiento_escrito" }, contenido: {} }, nueva] };
+  assert.deepEqual(propuestaDelAsunto(sesion), { version: "v3", sha256: sha("Otra."), texto: "Otra.", fijada: null });
+  // Con el contenido borrado (R17), hay versión pero sin texto.
+  const borrado = hasta("v1-a1.json", 2);
+  borrado.entradas[1] = { ...borrado.entradas[1], contenido: null, nonce: null };
+  assert.deepEqual(propuestaDelAsunto(borrado), { version: null, sha256: null, texto: null, fijada: null });
+  const votacionSinTexto = hasta("v1-a1.json", 5);
+  votacionSinTexto.entradas[3] = { ...votacionSinTexto.entradas[3], contenido: null, nonce: null };
+  const p = propuestaDelAsunto(votacionSinTexto);
+  assert.equal(p?.fijada, "apertura_votacion");
+  assert.equal(p?.texto, null);
+});
 
 test("arma cada acto de miembro de los ejemplos igual que el script de referencia", () => {
   // Con la exportación tal como estaba antes de cada acto, la página arma el
@@ -928,7 +972,7 @@ test("ningún acto desaparece: los que no están a la vista están plegados", ()
 test("lo que le toca a cada papel", () => {
   const base = { miembro: "M3", cargo: "tesoreria", vota: true, operador: false, reglas: REGLAS_CON_ACTA, constituido: true, faltaMiFirma: false };
   const de = (cambios) => loQueTeToca({ ...base, ...cambios }).join("\n");
-  assert.match(de({}), /^Votar en cada asunto abierto/);
+  assert.match(de({}), /^Leer la propuesta de cada asunto abierto, en «La propuesta», y votarla cuando se abra la votación/);
   assert.doesNotMatch(de({}), /acta|passkeys|operas/);
   assert.match(de({ cargo: "secretaria" }), /Levantar el acta/);
   assert.match(de({ cargo: "secretaria" }), /Dar fe de las passkeys/);
@@ -1002,9 +1046,9 @@ test("en un asunto que no se vota, el voto queda plegado y la oposición vale ha
 test("lo que le toca en un asunto que no se vota (D46)", () => {
   const base = { miembro: "M3", cargo: "tesoreria", vota: true, operador: false, reglas: REGLAS_CON_ACTA, constituido: true, faltaMiFirma: false, seVota: false };
   const de = (cambios) => loQueTeToca({ ...base, ...cambios }).join("\n");
-  assert.match(de({}), /^En este asunto no se vota: se da cuenta de un texto\. Léelo\. Mientras dure la deliberación, puedes oponerte/);
+  assert.match(de({}), /^En este asunto no se vota: se da cuenta de un texto\. Léelo en «La propuesta»\. Mientras dure la deliberación, puedes oponerte/);
   assert.doesNotMatch(de({}), /Votar/);
-  assert.equal(de({ vota: false }), "En este asunto no se vota: se da cuenta de un texto. Léelo.");
+  assert.equal(de({ vota: false }), "En este asunto no se vota: se da cuenta de un texto. Léelo en «La propuesta».");
   assert.match(de({ cargo: "secretaria" }), /Levantar el acta/);
   assert.match(de({ cargo: "presidencia" }), /Visar el acta/);
   // Sin acuse en las reglas, no se habla de él (D59).
