@@ -11,7 +11,7 @@ Lleva solo dos cosas, sobre una imagen base distroless, sin shell ni gestor de p
 - `/usr/local/bin/votaciones-servidor`, el programa;
 - `/usr/share/votaciones/firmar.html`, la página que firma (D31).
 
-La construcción falla si la página no da el hash de `interfaz/SHA256SUMS`, y el servidor tampoco la sirve si no lo da.
+La construcción falla si la página no da el hash de `interfaz/SHA256SUMS`, y el servidor tampoco la sirve si no lo da. La sirve en `/firmar`, y la raíz de la instancia (`/`) lleva a ella con un 303 (D64).
 
 Se construye desde la raíz del repositorio:
 

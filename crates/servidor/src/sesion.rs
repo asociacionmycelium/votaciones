@@ -411,6 +411,32 @@ pub async fn exigir_lector_del_organo<A: Almacen, S>(
     }
 }
 
+/// Los asuntos del órgano que lista quien ha entrado (D64): `None` son todos,
+/// para quien opera y los miembros; quien salió (D42), solo los asuntos
+/// abiertos en cuyo censo sigue, los que ya puede leer. A los demás, 403.
+pub async fn asuntos_que_lee<A: Almacen, S>(
+    estado: &Estado<A, S>,
+    quien: Quien,
+    organo: &str,
+) -> Result<Option<Vec<String>>, Response> {
+    let id = quien.exigir()?;
+    existe(estado, organo)?;
+    if es_operador(estado, &id) {
+        return Ok(None);
+    }
+    match miembro_del_organo(&estado.almacen, organo, &id).await {
+        Ok(Some(_)) => Ok(None),
+        Ok(None) => match de_quien_salio(&estado.almacen, organo, id.credencial()).await {
+            Ok(Some(s)) => Ok(Some(s.asuntos)),
+            Ok(None) => Err(prohibido(&format!(
+                "solo los miembros del órgano {organo} y quien opera la instancia"
+            ))),
+            Err(r) => Err(rechazo(&r)),
+        },
+        Err(r) => Err(rechazo(&r)),
+    }
+}
+
 /// Si `identidad` lee el libro de actas del órgano (R15, D47): quien opera,
 /// un miembro del órgano o un miembro de un órgano de `acta.lectores` en sus
 /// reglas. Un órgano lector cuenta solo si está constituido: su borrador no

@@ -65,7 +65,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
 use crate::sesion::{
-    self, Quien, Sesiones, exigir_convocante, exigir_lector_del_asunto, exigir_lector_del_libro,
+    self, Quien, Sesiones, asuntos_que_lee, exigir_convocante, exigir_lector_del_asunto, exigir_lector_del_libro,
     exigir_lector_del_organo, exigir_miembro, exigir_miembro_del_asunto, exigir_operador,
 };
 use axum::{Json, extract::FromRequest};
@@ -165,6 +165,7 @@ pub fn rutas<A: Almacen + 'static, S: Sellador + 'static>(estado: Arc<Estado<A, 
             get(registro_del_organo::<A, S>).post(al_registro::<A, S>),
         )
         .route("/v1/organos/{organo}/credenciales", post(credenciales::<A, S>))
+        .route("/v1/organos/{organo}/asuntos", get(asuntos::<A, S>))
         .route("/v1/organos/{organo}/asuntos/{asunto}/actos", post(actos::<A, S>))
         .route(
             "/v1/organos/{organo}/asuntos/{asunto}/exportacion",
@@ -738,6 +739,77 @@ async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
         "reglas": reglas_para_la_pagina(&o.fichero_reglas, &o.yaml, reglas),
     }))
     .into_response()
+}
+
+/// `GET /v1/organos/{organo}/asuntos`: los asuntos del órgano, para la lista
+/// de la página que firma (D64). De cada uno, lo que ya da su exportación: la
+/// apertura, la última entrada y si ha terminado. Qué le toca a cada miembro
+/// lo calcula la página, no la instancia.
+async fn asuntos<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    Path(organo): Path<String>,
+    quien: Quien,
+) -> Response {
+    let solo = match asuntos_que_lee(&estado, quien, &organo).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let ids = match solo {
+        Some(ids) => ids,
+        None => match estado.almacen.asuntos(&organo).await {
+            Ok(ids) => ids,
+            Err(e) => return rechazo(&Rechazo::from(e)),
+        },
+    };
+    let mut lista = Vec::new();
+    for asunto in &ids {
+        let exportacion = match estado.almacen.exportar(&organo, Some(asunto)).await {
+            Ok(e) => e,
+            Err(Error::NoExiste(_)) => continue,
+            Err(e) => return rechazo(&Rechazo::from(e)),
+        };
+        match resumen_del_asunto(&exportacion) {
+            Ok(r) => lista.push(r),
+            Err(r) => return rechazo(&r),
+        }
+    }
+    ordenar_asuntos(&mut lista);
+    Json(json!({ "organo": organo, "asuntos": lista })).into_response()
+}
+
+/// Lo que dice la lista de un asunto, sacado de su exportación.
+pub(crate) fn resumen_del_asunto(exportacion: &Value) -> Result<Value, Rechazo> {
+    let entradas = exportacion.get("entradas").and_then(Value::as_array);
+    let apertura = entradas.and_then(|e| e.first());
+    let acto = apertura.and_then(|a| a.pointer("/contenido/acto"));
+    let ultima = entradas.and_then(|e| e.last()).and_then(|e| e.get("cabecera"));
+    let de = |v: Option<&Value>, clave: &str| v.and_then(|v| v.pointer(clave)).cloned().unwrap_or(Value::Null);
+    Ok(json!({
+        "asunto": exportacion.get("asunto").cloned().unwrap_or(Value::Null),
+        "titulo": de(acto, "/asunto_detalle/titulo"),
+        "tipo": de(acto, "/asunto_detalle/tipo_de_asunto"),
+        "modalidad": de(acto, "/modalidad"),
+        "abierto": de(apertura, "/cabecera/fecha"),
+        "ultima": {
+            "n": de(ultima, "/n"),
+            "tipo": de(ultima, "/tipo"),
+            "fecha": de(ultima, "/fecha"),
+        },
+        "terminado": crate::capa::terminado(exportacion)?,
+    }))
+}
+
+/// Primero los asuntos sin terminar; en cada grupo, del abierto más tarde al
+/// más pronto, y con la misma fecha, por su identificador.
+pub(crate) fn ordenar_asuntos(lista: &mut [Value]) {
+    let clave = |v: &Value| {
+        (
+            v["terminado"].as_bool().unwrap_or(false),
+            std::cmp::Reverse(v["abierto"].as_str().unwrap_or("").to_string()),
+            v["asunto"].as_str().unwrap_or("").to_string(),
+        )
+    };
+    lista.sort_by_key(clave);
 }
 
 async fn exportacion<A: Almacen + 'static, S: Sellador + 'static>(

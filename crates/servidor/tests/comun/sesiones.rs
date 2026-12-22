@@ -187,6 +187,7 @@ pub async fn permisos_de_cada_ruta<A: Almacen + 'static>(almacen: A) {
         ("POST", organo("constitucion/firmas"), Some(&cuerpo)),
         ("GET", organo("registro"), None),
         ("POST", organo("credenciales"), Some(&cuerpo)),
+        ("GET", organo("asuntos"), None),
         ("POST", asunto("actos"), Some(&cuerpo)),
         ("GET", asunto("exportacion"), None),
         ("POST", asunto("propuesta"), Some(&cuerpo)),

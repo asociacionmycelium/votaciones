@@ -55,6 +55,19 @@ async fn sirve_la_pagina_con_su_csp_y_su_hash() {
     assert_eq!(cuerpo.as_ref(), html.as_slice());
 }
 
+/// La raíz de la instancia lleva al inicio de la página que firma (D64).
+#[tokio::test]
+async fn la_raiz_lleva_al_inicio() {
+    let html = pagina_de_prueba();
+    let pagina = Pagina::desde_bytes(html.clone(), &hex(&sha256(&html))).unwrap();
+    let respuesta = interfaz::rutas(pagina)
+        .oneshot(Request::get("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(respuesta.status(), StatusCode::SEE_OTHER);
+    assert_eq!(respuesta.headers()[header::LOCATION], RUTA_FIRMAR);
+}
+
 /// Una página de prueba más grande, para que comprimir se note.
 fn pagina_grande() -> Vec<u8> {
     let relleno = "<p>Lo que se firma es lo que se enseña.</p>".repeat(2000);

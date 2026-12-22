@@ -94,6 +94,7 @@ con_postgres!(altas_y_bajas_de_credenciales, |a| {
     comun::extremo::altas_y_bajas_de_credenciales(a)
 });
 con_postgres!(cambios_de_composicion, |a| comun::extremo::cambios_de_composicion(a));
+con_postgres!(lista_de_asuntos, |a| comun::extremo::lista_de_asuntos(a));
 con_postgres!(sustitucion_en_el_acta, |a| comun::extremo::sustitucion_en_el_acta(a));
 con_postgres!(passkey_eddsa, |a| comun::extremo::passkey_eddsa(a));
 con_postgres!(rotacion_de_la_clave, |a| comun::extremo::rotacion_de_la_clave(a));
