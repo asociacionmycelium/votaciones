@@ -25,7 +25,7 @@ use std::path::Path;
 use axum::Router;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -216,15 +216,18 @@ fn csp_de(html: &str) -> Option<&str> {
     Some(&resto[..resto.find('"')?])
 }
 
-/// La ruta de la página que firma, para juntarla con las de la API.
+/// La ruta de la página que firma, para juntarla con las de la API. La raíz
+/// de la instancia lleva a su inicio (D64), con 303.
 pub fn rutas(pagina: Pagina) -> Router {
-    Router::new().route(
-        RUTA_FIRMAR,
-        get(move |cabeceras: HeaderMap| {
-            let p = pagina.clone();
-            async move { servir(&p, &cabeceras) }
-        }),
-    )
+    Router::new()
+        .route(
+            RUTA_FIRMAR,
+            get(move |cabeceras: HeaderMap| {
+                let p = pagina.clone();
+                async move { servir(&p, &cabeceras) }
+            }),
+        )
+        .route("/", get(|| async { Redirect::to(RUTA_FIRMAR) }))
 }
 
 fn servir(p: &Pagina, peticion: &HeaderMap) -> Response {

@@ -2692,6 +2692,94 @@ pub async fn cargo_que_da_fe_cambia<A: Almacen + Clone + 'static>(almacen: A) {
     assert_eq!(codigo, StatusCode::CREATED, "{r}");
 }
 
+/// La lista de asuntos de un órgano (D64): quien opera y los miembros ven
+/// todos, primero los que no han terminado y el abierto más tarde antes;
+/// quien salió (D42), solo los abiertos en cuyo censo sigue, y después ya
+/// no entra.
+pub async fn lista_de_asuntos<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    let (codigo, cuerpo) = p.abrir().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(5 * 60);
+    let texto = "Se acuerda comprar seis sillas para la sala de reuniones, por un máximo de 600 euros.";
+    let (codigo, cuerpo) = p.post("propuesta", &json!({ "texto": texto })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+
+    let (codigo, lista) = p.al_organo("GET", "asuntos", None).await;
+    assert_eq!(codigo, StatusCode::OK, "{lista}");
+    assert_eq!(lista["organo"], ORGANO);
+    let a1 = &lista["asuntos"][0];
+    assert_eq!(lista["asuntos"].as_array().unwrap().len(), 1, "{lista}");
+    assert_eq!(a1["asunto"], ASUNTO);
+    assert_eq!(a1["titulo"], "Comprar sillas para la sala de reuniones (prueba)");
+    assert_eq!(a1["tipo"], "acuerdo");
+    assert_eq!(a1["modalidad"], "procedimiento_escrito");
+    assert_eq!(a1["abierto"], fecha_rfc3339(p.t0).unwrap());
+    assert_eq!(a1["ultima"]["tipo"], "version_propuesta");
+    assert_eq!(a1["ultima"]["n"], 1);
+    assert_eq!(a1["terminado"], false);
+    // Un miembro ve lo mismo que quien opera.
+    assert_eq!(
+        p.al_organo_como("M2", "GET", "asuntos", None).await,
+        (StatusCode::OK, lista)
+    );
+    // Un órgano que no existe: 404.
+    let (codigo, _) = p.enviar(Some("M2"), "GET", "/v1/organos/no_existe/asuntos", None).await;
+    assert_eq!(codigo, StatusCode::NOT_FOUND);
+
+    // M3 sale y entra M4; después se abre otro asunto, sin M3 en su censo.
+    p.a_las(DIA);
+    let m4 = Arc::new(Passkey::nueva());
+    let cambio = p
+        .acto_del_registro(
+            "composicion",
+            json!({ "cambios": [
+                { "sale": "M3" },
+                { "entra": "M4", "cargo": "tesoreria", "voto": true, "credencial": m4.credencial() },
+            ] }),
+        )
+        .await;
+    let firmas = [
+        p.firma_con("M4", &m4, &cambio),
+        p.firma_con("M2", &p.passkey("M2"), &cambio),
+    ];
+    let (codigo, r) = p.enviar_al_registro("M2", &cambio, &firmas).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    p.a_las(DIA + HORA);
+    let (codigo, r) = abrir_otro(&p, "A-8").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+
+    let ids = |lista: &Value| -> Vec<String> {
+        lista["asuntos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["asunto"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (_, lista) = p.al_organo("GET", "asuntos", None).await;
+    assert_eq!(ids(&lista), ["A-8", ASUNTO], "el abierto más tarde, antes");
+    // M3 sigue en el censo del primero y solo ve ese.
+    assert_eq!(p.entrar_con(&p.passkey("M3")).await, StatusCode::OK);
+    let (codigo, solo) = p.al_organo_como("M3", "GET", "asuntos", None).await;
+    assert_eq!(codigo, StatusCode::OK, "{solo}");
+    assert_eq!(ids(&solo), [ASUNTO]);
+
+    // Con el primero terminado y cerrado en el registro del órgano, va al
+    // final, y M3 ya no entra: su sesión deja de valer (D42).
+    p.a_las(3 * DIA);
+    p.avanzar().await;
+    votar_y_cerrar(&p).await;
+    p.avanzar().await;
+    let (_, lista) = p.al_organo("GET", "asuntos", None).await;
+    assert_eq!(ids(&lista), ["A-8", ASUNTO]);
+    assert_eq!(lista["asuntos"][0]["terminado"], false);
+    assert_eq!(lista["asuntos"][1]["terminado"], true);
+    assert_eq!(lista["asuntos"][1]["ultima"]["tipo"], "firma_acta");
+    let (codigo, r) = p.al_organo_como("M3", "GET", "asuntos", None).await;
+    assert_eq!(codigo, StatusCode::UNAUTHORIZED, "{r}");
+}
+
 /// Abre otro asunto por escrito, como el de la prueba, con la configuración y
 /// la posición del registro del órgano de ahora: M1 firma la apertura.
 async fn abrir_otro<A: Almacen + 'static>(p: &Prueba<A>, asunto: &str) -> (StatusCode, Value) {

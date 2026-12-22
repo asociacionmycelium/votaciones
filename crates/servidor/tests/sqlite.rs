@@ -300,6 +300,12 @@ async fn cambios_de_composicion() {
 }
 
 #[tokio::test]
+async fn lista_de_asuntos() {
+    let dir = Directorio::nuevo();
+    comun::extremo::lista_de_asuntos(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn passkey_eddsa() {
     let dir = Directorio::nuevo();
     comun::extremo::passkey_eddsa(dir.sqlite()).await;
