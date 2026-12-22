@@ -711,11 +711,21 @@ pub async fn entrar<A: Almacen + 'static, S: Sellador + 'static>(
     respuesta
 }
 
-/// Quién es, de qué órganos es miembro y qué libros de actas lee.
+/// Quién es, de qué órganos es miembro y qué libros de actas lee. A quien
+/// opera, además, los órganos de la instancia (D64).
 async fn quien_es<A: Almacen, S>(estado: &Estado<A, S>, identidad: &Identidad) -> Result<Value, Response> {
+    let operador = es_operador(estado, identidad);
     let mut organos = Vec::new();
+    // A quien opera, todos los órganos de la instancia, para llegar a ellos
+    // desde el inicio de la página que firma (D64), también a los que están
+    // sin constituir.
+    let mut instancia = Vec::new();
     for o in &estado.config.organos {
         let comp = composicion(&estado.almacen, &o.id).await.map_err(|r| rechazo(&r))?;
+        if operador {
+            let constituido = matches!(comp, Some((_, true)));
+            instancia.push(json!({ "organo": o.id, "constituido": constituido }));
+        }
         if let Some((c, constituido)) = comp
             && let Some(m) = miembro_con(&c, identidad.credencial())
         {
@@ -740,12 +750,16 @@ async fn quien_es<A: Almacen, S>(estado: &Estado<A, S>, identidad: &Identidad) -
             libros.push(o.id.clone());
         }
     }
-    Ok(json!({
+    let mut quien = json!({
         "credencial": identidad.credencial(),
-        "operador": es_operador(estado, identidad),
+        "operador": operador,
         "organos": organos,
         "libros": libros,
-    }))
+    });
+    if operador {
+        quien["instancia"] = json!(instancia);
+    }
+    Ok(quien)
 }
 
 /// `GET /v1/sesion`: quién ha entrado, o 401.

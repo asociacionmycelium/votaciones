@@ -92,6 +92,23 @@ legend { font-weight: 700; padding: 0; margin-bottom: .4rem; }
 .filas > li:first-child { border-top: 0; }
 .filas.te-toca > li { border-left: 5px solid var(--plazo); }
 .queda { font-size: .85rem; font-weight: 700; color: var(--plazo); background: var(--plazo-claro); border-radius: 4px; padding: .1rem .5rem; white-space: nowrap; }
+.queda.tranquilo { color: var(--tinta-suave); background: var(--fondo); font-weight: 400; }
+/* Una fila con su lado derecho: qué es y dónde, y el plazo y el botón. */
+.filas > li.con-lado { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .35rem 1.25rem; align-items: center; }
+.filas .que { font-weight: 700; font-size: 1.05rem; margin: 0 0 .15rem; }
+.filas .que a { color: var(--tinta); text-decoration: none; }
+.filas .que a:hover { text-decoration: underline; }
+.filas .donde { color: var(--tinta-suave); font-size: .9rem; margin: 0; }
+.filas .lado { display: flex; flex-direction: column; align-items: flex-end; gap: .4rem; text-align: right; }
+h2 small { font-size: .85rem; font-weight: 400; color: var(--tinta-suave); }
+
+/* Los órganos, en tarjetas. */
+.organos { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
+.organo { background: var(--papel); border: 1px solid var(--raya); border-radius: 10px; padding: 1.1rem 1.25rem; min-width: 0; overflow-wrap: anywhere; }
+.organo h3 { font-size: 1.1rem; margin: 0 0 .3rem; }
+.organo .cargo { color: var(--tinta-suave); font-size: .92rem; margin: 0; }
+.organo ul { list-style: none; padding: 0; margin: .7rem 0 0; font-size: .95rem; }
+.organo li { padding: .1rem 0; }
 
 /* El recorrido de un asunto: un tramo por momento, el actual con su avance. */
 .recorrido { display: grid; grid-template-columns: repeat(var(--tramos, 3), minmax(0, 1fr)); gap: 4px; margin: 1.25rem 0 .5rem; padding: 0; list-style: none; }
@@ -106,6 +123,10 @@ legend { font-weight: 700; padding: 0; margin-bottom: .4rem; }
 .tramo .cuando { display: block; font-size: .85rem; color: var(--tinta-suave); }
 .tramo.ahora .nombre { color: var(--plazo); }
 .tramo.falta .nombre { color: var(--tinta-suave); font-weight: 400; }
+/* El recorrido en pequeño, en una fila del inicio: solo las barras. */
+.recorrido.mini { width: 6.5rem; gap: 3px; margin: .45rem 0 0; }
+.recorrido.mini .barra { height: 6px; }
+.recorrido.mini .tramo.ahora .barra::after { display: none; }
 
 /* Textos pequeños: notas, datos técnicos y huellas. */
 .nota, .dato { color: var(--tinta-suave); font-size: .92rem; }
@@ -150,4 +171,6 @@ footer .huella { display: block; margin-top: .25rem; }
   .panel { padding: 1rem; }
   .sello { font-size: 1.5rem; }
   .historia li { grid-template-columns: 1fr; gap: 0; }
+  .filas > li.con-lado { grid-template-columns: 1fr; }
+  .filas .lado { flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: wrap; text-align: left; }
 }

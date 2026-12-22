@@ -69,6 +69,8 @@ pub async fn entrar_con_passkey<A: Almacen + 'static>(almacen: A) {
         quien["organos"],
         json!([{ "organo": ORGANO, "miembro": "M1", "constituido": true }])
     );
+    // Los órganos de la instancia, solo para quien opera (D64).
+    assert!(quien.get("instancia").is_none(), "{quien}");
     let cookie = cookie_de(&cabeceras).unwrap();
     let (codigo, _, otra_vez) = p.pedir_con(Some(&cookie), None, "GET", "/v1/sesion", None).await;
     assert_eq!(codigo, StatusCode::OK);
@@ -152,6 +154,14 @@ pub async fn entrar_con_passkey<A: Almacen + 'static>(almacen: A) {
     let (_, _, quien) = p.pedir_con(Some(&operador), None, "GET", "/v1/sesion", None).await;
     assert_eq!(quien["operador"], true);
     assert_eq!(quien["organos"], json!([]));
+    // Quien opera ve todos los órganos de la instancia, con si están
+    // constituidos, para llegar a ellos desde el inicio (D64).
+    let de_la_instancia = quien["instancia"].as_array().unwrap();
+    assert_eq!(de_la_instancia.len(), p.config.organos.len(), "{quien}");
+    assert!(
+        de_la_instancia.contains(&json!({ "organo": ORGANO, "constituido": true })),
+        "{quien}"
+    );
 
     // La sesión caduca a las 8 horas.
     let cookie = p.entrar("M2").await.unwrap();

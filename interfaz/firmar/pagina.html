@@ -67,13 +67,14 @@ details.guia > summary { font-size: 1.05rem; }
 <body>
 <header class="cabecera">
 <div class="cabecera-dentro">
-<span class="marca">Votaciones</span>
+<a class="marca" id="marca">Votaciones</a>
 <nav class="migas" id="migas" aria-label="Dónde estás"></nav>
 </div>
 </header>
 <main>
 <h1 id="titulo-asunto">Firmar en el órgano</h1>
 <p class="entrada" id="entrada-pagina">Aquí los miembros del órgano firman con su passkey: la constitución del órgano, sus votos y el acta de cada asunto. Antes de firmar, la página te dice en una frase qué vas a firmar. Después comprueba, en este dispositivo y sin fiarse de la instancia, que lo que ha guardado es exactamente lo que firmaste.</p>
+<p class="subtitulo" id="inicio-subtitulo" hidden></p>
 <p id="estado" role="status">Cargando el núcleo…</p>
 
 <details class="guia panel" id="alta">
@@ -102,6 +103,34 @@ details.guia > summary { font-size: 1.05rem; }
 <p><button type="button" class="principal" id="boton-entrar">Entrar con mi passkey</button></p>
 </div>
 <p><button type="button" id="boton-salir" hidden>Salir</button></p>
+</section>
+
+<section id="inicio" aria-label="Inicio" hidden>
+<div class="bloque" id="inicio-passkey" hidden>
+<h2>Te han mandado una passkey</h2>
+<p class="dato" id="inicio-passkey-texto"></p>
+<ul class="lista-censo" id="inicio-passkey-lista"></ul>
+</div>
+<div class="bloque" id="inicio-te-toca" hidden>
+<h2>Te toca</h2>
+<ul class="filas te-toca" id="inicio-te-toca-lista"></ul>
+</div>
+<div class="bloque" id="inicio-en-marcha" hidden>
+<h2>En marcha <small>sin nada tuyo pendiente</small></h2>
+<ul class="filas" id="inicio-en-marcha-lista"></ul>
+</div>
+<div class="bloque" id="inicio-organos-bloque" hidden>
+<h2 id="inicio-organos-titulo">Tus órganos</h2>
+<div class="organos" id="inicio-organos"></div>
+</div>
+<div class="bloque" id="inicio-libros" hidden>
+<h2>Otros libros de actas que lees</h2>
+<ul class="lista-censo" id="inicio-libros-lista"></ul>
+</div>
+<div class="bloque" id="inicio-novedades" hidden>
+<h2>Desde tu última visita</h2>
+<div id="inicio-novedades-lista"></div>
+</div>
 </section>
 
 <section id="asunto" aria-label="El asunto" hidden>
