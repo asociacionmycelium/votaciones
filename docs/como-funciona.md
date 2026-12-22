@@ -93,10 +93,11 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - una instancia que se despliega con una imagen de contenedor;
 - que nadie deje a los demás sin entrar pidiendo retos de inicio de sesión sin parar: pedir un reto no guarda nada en la instancia (D62);
 - que la página que firma cargue rápido en el móvil: la instancia la envía comprimida, con unos 1,5 MB en lugar de 5, y lo que recibe el navegador es la misma página publicada (D56);
-- ver un asunto de un vistazo: arriba, en qué momento está (deliberación, votación o reunión, y acta) y cuánto queda; al lado, cómo va y lo que ha pasado; y destacado, lo que le queda por firmar a quien ha entrado. Desde la versión 0.15.0 ([#63](https://github.com/asociacionmycelium/votaciones/issues/63), D64).
+- ver un asunto de un vistazo: arriba, en qué momento está (deliberación, votación o reunión, y acta) y cuánto queda; al lado, cómo va y lo que ha pasado; y destacado, lo que le queda por firmar a quien ha entrado. Desde la versión 0.15.0 ([#63](https://github.com/asociacionmycelium/votaciones/issues/63), D64);
+- un inicio, en la dirección de la instancia: cada miembro ve lo que le toca en los asuntos abiertos de todos sus órganos, con su plazo y un botón que lleva al asunto, los asuntos en marcha, sus órganos con su cargo, sus libros de actas y lo nuevo desde su última visita, sin tener que conocer la dirección de cada asunto. Está en `main` y llega con la siguiente versión ([#64](https://github.com/asociacionmycelium/votaciones/issues/64), D64).
 
 **Falta:**
-- el resto de la interfaz para el uso diario: un inicio donde cada miembro ve sus órganos, los asuntos abiertos y lo que le toca, sin tener que conocer la dirección de cada asunto, la página de cada órgano, y el mismo aspecto en la página de verificación y en el libro de actas. Está decidido cómo (D64) y hay una [maqueta](maquetas/uso-diario.html) ([#62](https://github.com/asociacionmycelium/votaciones/issues/62));
+- el resto de la interfaz para el uso diario: la página de cada órgano, con sus asuntos, sus miembros y abrir un asunto a la vista, y el mismo aspecto en la página de verificación y en el libro de actas. Está decidido cómo (D64) y hay una [maqueta](maquetas/uso-diario.html) ([#62](https://github.com/asociacionmycelium/votaciones/issues/62));
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
 - los votos en papel o a mano alzada ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
