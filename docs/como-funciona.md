@@ -73,7 +73,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 
 ## Qué funciona hoy y qué falta
 
-*Estado a 21/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas, y la [#62](https://github.com/asociacionmycelium/votaciones/issues/62), la interfaz para el uso diario.
+*Estado a 22/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas, y la [#62](https://github.com/asociacionmycelium/votaciones/issues/62), la interfaz para el uso diario.
 
 **Funciona:**
 - crear passkeys y constituir el órgano desde la página;
@@ -93,7 +93,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - una instancia que se despliega con una imagen de contenedor;
 - que nadie deje a los demás sin entrar pidiendo retos de inicio de sesión sin parar: pedir un reto no guarda nada en la instancia (D62);
 - que la página que firma cargue rápido en el móvil: la instancia la envía comprimida, con unos 1,5 MB en lugar de 5, y lo que recibe el navegador es la misma página publicada (D56);
-- ver un asunto de un vistazo: arriba, en qué momento está (deliberación, votación o reunión, y acta) y cuánto queda; al lado, cómo va y lo que ha pasado; y destacado, lo que le queda por firmar a quien ha entrado. Está en el código y llega con la próxima versión ([#63](https://github.com/asociacionmycelium/votaciones/issues/63), D64).
+- ver un asunto de un vistazo: arriba, en qué momento está (deliberación, votación o reunión, y acta) y cuánto queda; al lado, cómo va y lo que ha pasado; y destacado, lo que le queda por firmar a quien ha entrado. Desde la versión 0.15.0 ([#63](https://github.com/asociacionmycelium/votaciones/issues/63), D64).
 
 **Falta:**
 - el resto de la interfaz para el uso diario: un inicio donde cada miembro ve sus órganos, los asuntos abiertos y lo que le toca, sin tener que conocer la dirección de cada asunto, la página de cada órgano, y el mismo aspecto en la página de verificación y en el libro de actas. Está decidido cómo (D64) y hay una [maqueta](maquetas/uso-diario.html) ([#62](https://github.com/asociacionmycelium/votaciones/issues/62));
