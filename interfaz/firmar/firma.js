@@ -1671,7 +1671,11 @@ export function citaParaElActa(papel, miembro, censo, posicion, reglas) {
  *   plazo: hasta que se abre la votación o hasta que se cierra, según las
  *   reglas (hasta el cierre si no lo dicen). En un asunto que no se vota,
  *   hasta el fin sin votación, con los dos plazos.
- * - La asistencia y la retirada, a la vista cuando hay una convocatoria.
+ * - La asistencia y la retirada, a la vista mientras la sesión sigue
+ *   abierta: hay convocatoria, y ni la votación se ha cerrado con un
+ *   resultado, ni el punto ha terminado sin votación, ni hay acta (#71). La
+ *   asistencia, además, hasta que `miembro` la firma para la última
+ *   convocatoria.
  * - La firma del acta, a la vista cuando hay acta, para el cargo que la
  *   levanta o la visa (para todos si las reglas no lo dicen).
  * - El conflicto de intereses, plegado.
@@ -1688,7 +1692,13 @@ export function citaParaElActa(papel, miembro, censo, posicion, reglas) {
 export function actosQueTocan(exportacion, cargo, reglas, miembro = null) {
   const apertura = aperturaDe(exportacion);
   const porEscrito = apertura?.modalidad === "procedimiento_escrito" && !ultimaDeTipo(exportacion, "fin_procedimiento_escrito");
-  const enSesion = Boolean(ultimaDeTipo(exportacion, "convocatoria"));
+  // La sesión sigue abierta con una convocatoria y hasta que la votación se
+  // cierra con un resultado, el punto termina sin votación o hay acta (#71).
+  const sesionAbierta =
+    Boolean(ultimaDeTipo(exportacion, "convocatoria")) &&
+    !cierreConResultado(exportacion) &&
+    !ultimaDeTipo(exportacion, "fin_sin_votacion") &&
+    !ultimaDeTipo(exportacion, "acta");
   const acta = Boolean(ultimaDeTipo(exportacion, "acta")) && (!reglas?.acta || papelEnElActa(cargo, reglas) !== null);
   const hayVotacion = Boolean(ultimaDeTipo(exportacion, "apertura_votacion"));
   const hayCierre = Boolean(ultimaDeTipo(exportacion, "cierre"));
@@ -1707,8 +1717,9 @@ export function actosQueTocan(exportacion, cargo, reglas, miembro = null) {
     voto: seVota && votacionAbierta(exportacion),
     oposicion: porEscrito && enPlazoDeOposicion,
     conflicto: false,
-    asistencia: enSesion,
-    retirada: enSesion,
+    // La asistencia, hasta que quien ha entrado la firma para la última convocatoria.
+    asistencia: sesionAbierta && !(miembro && actosPendientes(exportacion, ["asistencia"], miembro).length === 0),
+    retirada: sesionAbierta,
     firma_acta: acta,
     enterado:
       pideAcuseElAsunto(exportacion, reglas) &&

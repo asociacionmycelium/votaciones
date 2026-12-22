@@ -948,12 +948,23 @@ test("la firma del acta está a la vista cuando hay acta, para quien la levanta 
   assert.ok(!actosQueTocan(hasta("v1-a1.json", 10), "tesoreria", REGLAS_CON_ACTA).principales.includes("firma_acta"));
 });
 
-test("en sesión, la asistencia y la retirada están a la vista y la oposición plegada", () => {
-  // Con el acta escrita, la votación ya está cerrada.
-  const { principales, otros } = actosQueTocan(exportacion("v2-a1.json"), "presidencia", REGLAS_CON_ACTA);
-  assert.deepEqual(principales, ["asistencia", "retirada", "firma_acta"]);
-  assert.deepEqual(otros, ["voto", "oposicion", "conflicto", "enterado"]);
-  assert.ok(actosQueTocan(hasta("v2-a1.json", 8), "presidencia", REGLAS_CON_ACTA).principales.includes("voto"));
+test("en sesión, la asistencia y la retirada están a la vista solo con la sesión abierta (#71)", () => {
+  const aLaVista = (n, miembro = null) =>
+    actosQueTocan(hasta("v2-a1.json", n), "presidencia", REGLAS_CON_ACTA, miembro).principales;
+  // Antes de convocar, por escrito con la oposición ya hecha: ninguno.
+  assert.deepEqual(aLaVista(4), []);
+  // Convocada: la asistencia, hasta que la firma quien ha entrado, y la retirada.
+  assert.deepEqual(aLaVista(5), ["asistencia", "retirada"]);
+  assert.deepEqual(aLaVista(5, "M1"), ["asistencia", "retirada"]);
+  assert.deepEqual(aLaVista(6, "M1"), ["retirada"]);
+  // Votando: el voto; la asistencia, a quien no la firmó.
+  assert.deepEqual(aLaVista(8, "M1"), ["voto", "retirada"]);
+  assert.deepEqual(aLaVista(8, "M3"), ["voto", "asistencia", "retirada"]);
+  // Con la votación cerrada, ninguno; con el acta, solo su firma.
+  assert.deepEqual(aLaVista(11, "M3"), []);
+  const { principales, otros } = actosQueTocan(exportacion("v2-a1.json"), "presidencia", REGLAS_CON_ACTA, "M1");
+  assert.deepEqual(principales, ["firma_acta"]);
+  assert.deepEqual(otros, ["voto", "oposicion", "conflicto", "asistencia", "retirada", "enterado"]);
 });
 
 test("ningún acto desaparece: los que no están a la vista están plegados", () => {
