@@ -692,14 +692,17 @@ const CLAVES_DE_ENLACE = ["envio", "paquete"];
  * servidor: la instancia no lo ve ni lo guarda (D38).
  *
  * @param {string} origen el origen de la instancia, como `location.origin`
- * @param {string} organo
+ * @param {string} organo el órgano, o "" para lo que da «Crear mi passkey» en el inicio
  * @param {ClaveDeEnlace} clave
  * @param {Json} valor
  * @returns {string}
  */
 export function enlaceDe(origen, organo, clave, valor) {
   const datos = base64url(new TextEncoder().encode(JSON.stringify(valor)));
-  return `${origen}/firmar?${new URLSearchParams({ organo })}#${clave}=${datos}`;
+  // Sin órgano, lo que da «Crear mi passkey» en el inicio: la passkey es de
+  // la instancia, no de un órgano, y vale en cualquiera de ellos (D64).
+  const consulta = organo ? `?${new URLSearchParams({ organo })}` : "";
+  return `${origen}/firmar${consulta}#${clave}=${datos}`;
 }
 
 /**
@@ -2847,4 +2850,274 @@ export function librosParaEnlazar(libros, organo) {
     const base = `/v1/organos/${encodeURIComponent(o)}/libro`;
     return { organo: o, html: `${base}.html`, json: base };
   });
+}
+
+// ---------------------------------------------------------------------------
+// El inicio (D64, #64): lo que le toca a quien ha entrado en todos sus
+// órganos. Lo calcula la página con el registro de cada asunto y sus reglas,
+// con la misma lógica que dentro de un asunto: la instancia no dice qué está
+// pendiente.
+
+/**
+ * Los actos que esperan a quien ha entrado, por orden de urgencia: el título
+ * del bloque de firmar dentro del asunto y el nombre corto del botón en el
+ * inicio. La oposición es un derecho, no un deber: dentro del asunto se
+ * ofrece, pero en el inicio no cuenta como pendiente.
+ */
+export const LO_QUE_TOCA = /** @type {const} */ ([
+  ["firma_acta", "Te toca firmar el acta", "Firmar el acta"],
+  ["voto", "Te toca votar", "Votar"],
+  ["asistencia", "Te toca firmar tu asistencia a la sesión", "Firmar mi asistencia"],
+  ["enterado", "Te toca firmar el acuse de lectura", "Leer y acusar"],
+  ["oposicion", "Puedes oponerte a que se decida por escrito", "Oponerme"],
+]);
+
+/**
+ * El cargo con el que quien ha entrado firma el acta de un asunto: el de su
+ * censo o, si sustituye a quien levanta o visa (D50), el de hoy en el
+ * registro del órgano.
+ *
+ * @param {string} miembro
+ * @param {string | null | undefined} cargo su cargo en el censo de la apertura
+ * @param {Json | null} exportacion
+ * @param {PosicionDelOrgano | null | undefined} posicion la del registro del órgano de hoy
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @returns {string | null}
+ */
+export function cargoParaElActaEn(miembro, cargo, exportacion, posicion, reglas) {
+  if (!exportacion || papelEnElActa(cargo, reglas) !== null) return cargo ?? null;
+  const cargoHoy = posicion ? cargoEn(posicion.composicion ?? null, miembro) : null;
+  const censo = aperturaDe(exportacion)?.censo;
+  return papelesDelActaEnElAsunto(miembro, censo, posicion ?? null, reglas).length > 0 && cargoHoy ? cargoHoy : (cargo ?? null);
+}
+
+/**
+ * Algo que le toca hacer a quien ha entrado.
+ * @typedef {{ clave: string, titulo: string, boton: string }} Deber
+ */
+
+/** Lo que ya ha firmado quien ha entrado en el momento de ahora, en palabras. */
+const YA_HECHO = /** @type {Record<string, string>} */ ({
+  firma_acta: "Ya has firmado el acta.",
+  voto: "Ya has votado.",
+  asistencia: "Ya has firmado tu asistencia.",
+});
+
+/**
+ * Lo que le toca a quien ha entrado en un asunto abierto, por orden de
+ * urgencia: los actos que tiene que firmar (`actosQueTocan` y
+ * `actosPendientes`, como dentro del asunto), lo de la sesión a quien la
+ * convoca (`laSesion`) y, a quien opera, enviar la propuesta si el asunto no
+ * tiene ninguna (sin ella, la votación no se abre). Con el tramo de ahora del
+ * recorrido y lo que queda de su plazo.
+ *
+ * @param {{ exportacion: Json, reglas: InfoOrgano["reglas"] | undefined, miembro: string,
+ *   posicion?: PosicionDelOrgano | null, operador?: boolean, ahora: Date }} p
+ * @returns {{ enCenso: boolean, cargo: string | null, deberes: Deber[], hecho: string,
+ *   tramos: Tramo[], tramo: Tramo | null, plazo: string | null, termino: "decae" | "acta" | null }}
+ */
+export function pendienteDelAsunto({ exportacion, reglas, miembro, posicion = null, operador = false, ahora }) {
+  const apertura = aperturaDe(exportacion);
+  const censo = Array.isArray(apertura?.censo) ? apertura.censo : [];
+  const yoEn = miembro ? censo.find((/** @type {Json} */ m) => m?.miembro === miembro) : undefined;
+  const enCenso = Boolean(yoEn);
+  const cargo = typeof yoEn?.cargo === "string" ? yoEn.cargo : null;
+  const { tramos, termino } = recorridoDelAsunto(exportacion, reglas, ahora);
+  const tramo = tramos.find((t) => t.estado === "ahora") ?? null;
+  /** @type {Deber[]} */
+  const deberes = [];
+  let hecho = "";
+  if (enCenso) {
+    const { principales } = actosQueTocan(exportacion, cargoParaElActaEn(miembro, cargo, exportacion, posicion, reglas), reglas, miembro);
+    const pendientes = actosPendientes(exportacion, principales, miembro);
+    for (const [acto, titulo, boton] of LO_QUE_TOCA) {
+      if (acto !== "oposicion" && pendientes.includes(acto)) deberes.push({ clave: acto, titulo, boton });
+    }
+    const sesion = laSesion(exportacion, miembro, cargo, reglas, ahora);
+    if (sesion.convocar) deberes.push({ clave: "convocar", titulo: "Te toca convocar la sesión", boton: "Convocar" });
+    if (sesion.abrir.length) deberes.push({ clave: "abrir", titulo: "Te toca abrir la votación en la sesión", boton: "Abrir la votación" });
+    if (sesion.cerrar) deberes.push({ clave: "cerrar", titulo: "Te toca cerrar la votación de la sesión", boton: "Cerrar la votación" });
+    if (sesion.terminar.length) deberes.push({ clave: "terminar", titulo: "Te toca terminar el punto en la sesión", boton: "Terminar el punto" });
+    const ya = principales.filter((a) => !pendientes.includes(a) && YA_HECHO[a]);
+    hecho = ya.length ? YA_HECHO[ya[0]] : "";
+  }
+  if (operador && tramo?.clave === "deliberacion" && !ultimaDeTipo(exportacion, "version_propuesta")) {
+    deberes.push({ clave: "propuesta", titulo: "Te toca enviar la propuesta", boton: "Enviar la propuesta" });
+  }
+  return { enCenso, cargo, deberes, hecho, tramos, tramo, plazo: tramo?.hasta ?? null, termino };
+}
+
+/**
+ * Un asunto de la lista de un órgano: `GET /v1/organos/{organo}/asuntos`.
+ * @typedef {{ asunto: string, titulo?: string | null, tipo?: string | null, modalidad?: string | null,
+ *   abierto?: string | null, ultima?: { n: number, tipo: string, fecha: string } | null, terminado: boolean }} AsuntoDeLaLista
+ */
+
+/**
+ * Lo que la página ha leído de un órgano para el inicio: lo que dice la
+ * instancia de él, cómo va su constitución si no está constituido, la lista
+ * de sus asuntos y, de cada asunto sin terminar, su exportación y sus reglas.
+ * Si algo no se pudo leer, `error`.
+ * @typedef {{ organo: string, info?: InfoOrgano | null, constitucion?: Json | null,
+ *   asuntos?: AsuntoDeLaLista[], detalle?: Record<string, { exportacion: Json, reglas: InfoOrgano["reglas"] | null }>,
+ *   error?: string }} OrganoDelInicio
+ */
+
+/**
+ * Una fila del inicio: un asunto o la constitución de un órgano.
+ * @typedef {{ organo: string, asunto: string | null, titulo: string, deber: Deber | null, otros: Deber[],
+ *   hecho: string, enCenso: boolean, tramos: Tramo[], tramo: Tramo | null, plazo: string | null, queda: string }} FilaDelInicio
+ */
+
+/**
+ * La tarjeta de un órgano en el inicio.
+ * @typedef {{ organo: string, miembro: string, cargo: string | null, vota: boolean, daFe: boolean,
+ *   salio: boolean, constituido: boolean, abiertos: number, teEsperan: number, libro: boolean,
+ *   opera: boolean, error: string }} OrganoEnElInicio
+ */
+
+/**
+ * Los órganos que mira el inicio: aquellos de los que es miembro quien ha
+ * entrado (o de los que salió, D42) y, si opera la instancia, todos los suyos.
+ *
+ * @param {{ operador: boolean, organos: { organo: string }[], instancia?: { organo: string }[] }} sesion
+ * @returns {string[]}
+ */
+export function organosDelInicio(sesion) {
+  return [...new Set([...sesion.organos.map((o) => o.organo), ...(sesion.operador ? (sesion.instancia ?? []).map((o) => o.organo) : [])])];
+}
+
+/**
+ * El inicio de quien ha entrado (D64): lo que le toca en todos sus órganos,
+ * los asuntos en marcha sin nada suyo pendiente, sus órganos y los libros de
+ * actas que lee de órganos de los que no es miembro.
+ *
+ * - «Te toca», una fila por asunto con lo más urgente (y los demás deberes
+ *   en `otros`), más la constitución que le falta firmar. Primero lo que
+ *   vence antes; lo que no tiene plazo, al final.
+ * - «En marcha», los asuntos sin terminar sin nada pendiente, por plazo.
+ * - Los órganos, con su seudónimo, su cargo de hoy y cuántos asuntos le
+ *   esperan. Quien salió (D42) ve solo los asuntos en cuyo censo sigue: la
+ *   lista de la instancia ya da solo esos.
+ *
+ * @param {{ sesion: { operador: boolean, organos: { organo: string, miembro: string, constituido: boolean, salio?: boolean }[],
+ *   libros?: string[], instancia?: { organo: string, constituido: boolean }[] },
+ *   organos: OrganoDelInicio[], ahora: Date }} p
+ * @returns {{ teToca: FilaDelInicio[], enMarcha: FilaDelInicio[], organos: OrganoEnElInicio[],
+ *   librosAparte: string[], titulo: string, primerPlazo: string | null }}
+ */
+export function inicioDe({ sesion, organos, ahora }) {
+  /** @type {FilaDelInicio[]} */
+  const teToca = [];
+  /** @type {FilaDelInicio[]} */
+  const enMarcha = [];
+  /** @type {OrganoEnElInicio[]} */
+  const tarjetas = [];
+  const libros = new Set(sesion.libros ?? []);
+  for (const o of organos) {
+    const deSesion = sesion.organos.find((x) => x.organo === o.organo);
+    const miembro = deSesion?.miembro ?? "";
+    const salio = Boolean(deSesion?.salio);
+    const posicion = o.info?.registro_organo ?? null;
+    const constituido = posicion
+      ? true
+      : (deSesion?.constituido ?? sesion.instancia?.find((x) => x.organo === o.organo)?.constituido ?? false);
+    const composicion = posicion?.composicion ?? o.constitucion?.acto?.composicion ?? null;
+    const yoHoy = miembro && Array.isArray(composicion) ? composicion.find((/** @type {Json} */ m) => m?.miembro === miembro) : undefined;
+    const cargo = typeof yoHoy?.cargo === "string" ? yoHoy.cargo : null;
+    const tarjeta = {
+      organo: o.organo,
+      miembro,
+      cargo,
+      vota: yoHoy ? yoHoy.voto !== false : false,
+      daFe: Boolean(o.info && cargo && !salio && cargoQueDaFe(o.info) === cargo),
+      salio,
+      constituido,
+      abiertos: 0,
+      teEsperan: 0,
+      // El libro de un órgano sin constituir está vacío.
+      libro: constituido && libros.has(o.organo),
+      opera: sesion.operador,
+      error: o.error ?? "",
+    };
+    tarjetas.push(tarjeta);
+    libros.delete(o.organo);
+    if (!constituido) {
+      // A quien opera no se le pide preparar el borrador: un órgano puede
+      // esperar a constituirse mucho tiempo, y su tarjeta ya lo dice.
+      const faltan = Array.isArray(o.constitucion?.faltan) ? o.constitucion.faltan.map(String) : [];
+      /** @type {Deber | null} */
+      const deber =
+        miembro && faltan.includes(miembro)
+          ? { clave: "constitucion", titulo: "Te toca firmar la constitución del órgano", boton: "Firmar la constitución" }
+          : null;
+      if (deber) {
+        teToca.push({ organo: o.organo, asunto: null, titulo: `Constitución del órgano ${o.organo}`, deber, otros: [], hecho: "", enCenso: Boolean(miembro), tramos: [], tramo: null, plazo: null, queda: "Sin plazo" });
+        tarjeta.teEsperan++;
+      }
+      continue;
+    }
+    for (const a of o.asuntos ?? []) {
+      if (a.terminado) continue;
+      tarjeta.abiertos++;
+      const d = o.detalle?.[a.asunto];
+      if (!d) continue;
+      const reglas = reglasParaElAsunto(o.info?.reglas, d.reglas);
+      const p = pendienteDelAsunto({ exportacion: d.exportacion, reglas, miembro, posicion, operador: sesion.operador, ahora });
+      // Un asunto que ya terminó (decae, o el acta visada) sin que el registro del órgano lo haya cerrado todavía.
+      if (p.termino && p.deberes.length === 0) {
+        tarjeta.abiertos--;
+        continue;
+      }
+      const queda = p.plazo ? quedaHasta(p.plazo, ahora) : "Sin plazo";
+      const fila = {
+        organo: o.organo,
+        asunto: a.asunto,
+        titulo: a.titulo || a.asunto,
+        deber: p.deberes[0] ?? null,
+        otros: p.deberes.slice(1),
+        // Quien opera sin ser miembro no está en ningún censo: no se le dice.
+        hecho: p.hecho || (miembro && !p.enCenso ? "No estás en su censo." : ""),
+        enCenso: p.enCenso,
+        tramos: p.tramos,
+        tramo: p.tramo,
+        plazo: p.plazo,
+        queda,
+      };
+      if (fila.deber) {
+        teToca.push(fila);
+        tarjeta.teEsperan++;
+      } else enMarcha.push(fila);
+    }
+  }
+  const porPlazo = (/** @type {FilaDelInicio} */ x, /** @type {FilaDelInicio} */ y) => {
+    const px = x.plazo ? Date.parse(x.plazo) : Infinity;
+    const py = y.plazo ? Date.parse(y.plazo) : Infinity;
+    if (px !== py) return px - py;
+    return `${x.organo}/${x.asunto ?? ""}`.localeCompare(`${y.organo}/${y.asunto ?? ""}`);
+  };
+  teToca.sort(porPlazo);
+  enMarcha.sort(porPlazo);
+  const n = teToca.length;
+  return {
+    teToca,
+    enMarcha,
+    organos: tarjetas,
+    librosAparte: [...libros].sort(),
+    titulo: n === 0 ? "No tienes nada pendiente" : n === 1 ? "Tienes una cosa pendiente" : `Tienes ${n} cosas pendientes`,
+    primerPlazo: teToca.find((f) => f.plazo)?.plazo ?? null,
+  };
+}
+
+/**
+ * Los órganos donde sirve lo que da «Crear mi passkey» (D40): los que están
+ * sin constituir, a quien opera, porque prepara el borrador; y los
+ * constituidos donde quien ha entrado tiene el cargo que da fe, porque firma
+ * el alta o el cambio de composición.
+ *
+ * @param {OrganoEnElInicio[]} organos los del inicio
+ * @returns {string[]}
+ */
+export function organosParaUnaPasskey(organos) {
+  return organos.filter((o) => !o.error && ((!o.constituido && o.opera) || (o.constituido && o.daFe))).map((o) => o.organo);
 }

@@ -12,10 +12,14 @@
 // Secretaría y entra M4, que firma sin entrar (D42), la instancia se reinicia
 // con una clave nueva y M4 firma su rotación (D43). M2, que salió, sigue en el
 // asunto y levanta el acta, y M1 la visa con su passkey nueva. Esto último
-// solo en local, no en el modo remoto. Con el acta visada, la página enlaza
+// solo en local, no en el modo remoto. M4 crea su passkey en el inicio, sin
+// órgano, y el enlace lleva a M2 al órgano donde da fe (D64). Con el acta visada, la página enlaza
 // el libro de actas del órgano y lo descarga, con el acta dentro (D47). Al
 // final, la página de verificación sin conexión, abierta como fichero, da el
 // registro por bueno.
+//
+// El inicio (D64, #64): quien opera ve los órganos de la instancia, y M3
+// llega a votar desde «Te toca», sin escribir la dirección del asunto.
 //
 // A la vez lleva otro asunto, de un tipo que no se vota (D46, #33): M1 lo
 // abre sin fecha de votación, la instancia da cuenta del texto al acabar la
@@ -802,6 +806,7 @@ async function principal() {
   }
   let asunto = api(base, await cookieDeOperador(base, origen, rpId, operador));
   const OPERA = "quien opera";
+  const urlInicio = `${origen}/firmar`;
   const urlOrgano = `${origen}/firmar?organo=${ORGANO}`;
   const urlFirmar = `${urlOrgano}&asunto=${ASUNTO}`;
   const urlCuenta = `${urlOrgano}&asunto=${CUENTA}`;
@@ -1080,6 +1085,19 @@ async function principal() {
     assert.deepEqual(tipos(await asunto.exportacion()), ["apertura", "version_propuesta"]);
     // El texto se ve en el asunto antes de que se abra la votación (#57).
     await propuestaALaVista(pestana, TEXTO, /^Versión .*(la última hasta ahora|Es el texto que se vota)/);
+    // En el inicio, quien opera ve los órganos de la instancia (D64).
+    await entrarComo(pestana, urlInicio, OPERA, idDe(OPERA), (e) => e.startsWith("Listo. Esto es lo que te toca"));
+    const inicioOperador = await pestana.evaluar(`({
+      titulo: document.getElementById("inicio-organos-titulo").textContent,
+      organos: [...document.querySelectorAll("#inicio-organos .organo")].map((o) => o.dataset.organo),
+      enviarPropuesta: Boolean(document.querySelector('#inicio-te-toca-lista li[data-asunto=${JSON.stringify(ASUNTO)}]')),
+    })`);
+    assert.equal(inicioOperador.titulo, "Los órganos de la instancia");
+    assert.ok(inicioOperador.organos.includes(ORGANO), inicioOperador.organos.join(", "));
+    if (!remoto) assert.ok(inicioOperador.organos.includes("asamblea_de_prueba"), inicioOperador.organos.join(", "));
+    // Con la propuesta enviada, A-1 no le espera.
+    assert.equal(inicioOperador.enviarPropuesta, false);
+    paso("quien opera ve en el inicio los órganos de la instancia");
 
     // El asunto que no se vota (D46): un tipo de las reglas que no se vota y
     // admite el procedimiento escrito. En local, `dar_cuenta`.
@@ -1171,7 +1189,30 @@ async function principal() {
       ["M2", "a_favor"],
       ["M3", "en_contra"],
     ]) {
-      await entrarComo(pestana, urlFirmar, miembro, idDe(miembro), (e) => e.startsWith("Listo. Elige qué firmas"));
+      if (miembro === "M3") {
+        // M3 entra por el inicio (D64): «Te toca» le pide votar el asunto, con
+        // su plazo, y el botón le lleva a él.
+        const r = await fetch(`${base}/`, { redirect: "manual" });
+        assert.equal(r.status, 303);
+        assert.equal(r.headers.get("location"), "/firmar");
+        await entrarComo(pestana, urlInicio, "M3", idDe("M3"), (e) => e.startsWith("Listo. Esto es lo que te toca"));
+        const fila = await pestana.evaluar(`(() => {
+          const li = document.querySelector('#inicio-te-toca-lista li[data-asunto=${JSON.stringify(ASUNTO)}]');
+          if (!li) return null;
+          return { deber: li.dataset.deber, queda: li.querySelector(".queda").textContent, boton: li.querySelector(".lado a").textContent };
+        })()`);
+        assert.ok(fila, "el inicio de M3 no tiene el asunto en «Te toca»");
+        assert.deepEqual({ deber: fila.deber, boton: fila.boton }, { deber: "voto", boton: "Votar" });
+        assert.match(fila.queda, /^(Quedan? .+|Ya ha pasado el plazo)$/);
+        assert.match(await pestana.texto("titulo-asunto"), /^Tienes (una cosa|\d+ cosas) pendientes?$/);
+        assert.match(await pestana.evaluar(`document.querySelector('#inicio-organos .organo[data-organo=${JSON.stringify(ORGANO)}] .cargo').textContent`), /^Eres M3, tesoreria\. Votas\.$/);
+        await pestana.clic(`#inicio-te-toca-lista li[data-asunto=${JSON.stringify(ASUNTO)}] .lado a`);
+        await esperar("el asunto desde el inicio", ESPERA_PAGINA, () =>
+          pestana.evaluar(`location.href === ${JSON.stringify(urlFirmar)} && document.readyState === "complete"`),
+        );
+        await pestana.esperarEstado("el asunto de M3", (e) => e.startsWith("Listo. Elige qué firmas"));
+        paso("M3 llega desde «Te toca» del inicio al asunto que vota");
+      } else await entrarComo(pestana, urlFirmar, miembro, idDe(miembro), (e) => e.startsWith("Listo. Elige qué firmas"));
       // Lo nuevo desde la última visita lo guarda el navegador por passkey (A8).
       // M1 ya vio el asunto abierto al cargar la página con su sesión, antes
       // de salir; M2 no ha visto el registro del órgano desde que existe.
@@ -1508,22 +1549,31 @@ async function principal() {
       // 5. Un cambio de composición (D42): M2 deja la Secretaría y entra M4.
       // M4 crea su passkey sin entrar y manda el enlace a M2, que da fe. M2
       // prepara el cambio y lo firma; M4 lo firma sin entrar, y M2 lo envía.
-      await pestana.navegar(urlFirmar);
+      // M4 la crea en el inicio (D64): el enlace no lleva órgano.
+      await pestana.navegar(urlInicio);
       await pestana.esperarEstado("la página", (e) => e.startsWith("Listo") || e.startsWith("Entra con tu passkey"));
       if (!(await pestana.evaluar(`document.getElementById("boton-salir").hidden`))) {
         await pestana.clic("#boton-salir");
         await pestana.esperarEstado("la salida", (e) => e.startsWith("Has salido"));
       }
+      assert.equal(await pestana.evaluar(`document.getElementById("alta").open`), false, "en el inicio, «Crear mi passkey» va plegado");
       await pestana.evaluar(`document.getElementById("seudonimo").value = "M4"`);
       await pestana.clic("#boton-alta");
       await pestana.esperarEstado("la passkey nueva de M4", (e) => e.startsWith("Passkey creada para M4"));
       const credencialM4 = JSON.parse(await pestana.texto("credencial")).credencial;
       const enlaceM4 = await pestana.texto("credencial-enlace");
+      assert.ok(enlaceM4.startsWith(`${urlInicio}#envio=`), enlaceM4);
+      // M2 lo abre: el inicio le lleva al órgano donde da fe, con el enlace.
       await entrarComo(pestana, urlFirmar, "M2", idDe("M2"), (e) => e.startsWith("Listo. Elige qué firmas"));
-      await pestana.abrirEnlace(enlaceM4);
+      const navegacion = await pestana.enviar("Page.navigate", { url: enlaceM4 });
+      if (navegacion.errorText) throw new Error(`no carga ${enlaceM4}: ${navegacion.errorText}`);
+      await esperar("el órgano de M2 desde el inicio", ESPERA_PAGINA, () =>
+        pestana.evaluar(`location.href === ${JSON.stringify(urlOrgano)} && document.readyState === "complete"`),
+      );
       await pestana.esperarEstado("el enlace de M4 en la página de M2", (e) => e.startsWith("Te han mandado la passkey de M4, que no está en el órgano"));
       assert.equal(await pestana.evaluar(`document.getElementById("composicion").open`), true);
-      assert.equal(await pestana.evaluar(`document.getElementById("cambio-envio").value`), enlaceM4);
+      // Llega con la dirección del órgano y el mismo fragmento.
+      assert.equal(await pestana.evaluar(`document.getElementById("cambio-envio").value`), `${urlOrgano}${enlaceM4.slice(enlaceM4.indexOf("#"))}`);
       await pestana.evaluar(`document.getElementById("cambio-cargo").value = "secretaria"`);
       await pestana.clic("#boton-cambio-anadir");
       await pestana.esperarEstado("el cambio de M4", (e) => e.startsWith("Cambio añadido: entra M4 (secretaria)"));
