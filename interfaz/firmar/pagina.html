@@ -21,7 +21,15 @@ html.soltando { outline: 3px dashed var(--plazo); outline-offset: -12px; }
 .rejilla #te-toca, .rejilla #novedades { order: -1; }
 body.en-asunto .rejilla { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 0 2rem; align-items: start; }
 body.en-asunto .rejilla > .principal, body.en-asunto .rejilla > .lateral { display: block; min-width: 0; }
-body.en-asunto #entrada-pagina { display: none; }
+body.en-asunto #entrada-pagina, body.en-organo #entrada-pagina { display: none; }
+/* En la vista del órgano, los asuntos van antes que las novedades. */
+body.en-organo .rejilla #novedades { order: 0; }
+.tabla { width: 100%; border-collapse: collapse; font-size: .95rem; }
+.tabla th, .tabla td { text-align: left; vertical-align: top; padding: .4rem .75rem .4rem 0; border-top: 1px solid var(--raya); }
+/* Las cabeceras no se parten a mitad de palabra en el móvil; un seudónimo largo, sí. */
+.tabla thead th { border-top: 0; color: var(--tinta-suave); font-size: .85rem; white-space: nowrap; }
+#passkeys-gestion { margin: 0; }
+.tabla tbody th { font-weight: 700; }
 @media (max-width: 46rem) {
   body.en-asunto .rejilla { display: flex; flex-direction: column; }
 }
@@ -75,6 +83,7 @@ details.guia > summary { font-size: 1.05rem; }
 <h1 id="titulo-asunto">Firmar en el órgano</h1>
 <p class="entrada" id="entrada-pagina">Aquí los miembros del órgano firman con su passkey: la constitución del órgano, sus votos y el acta de cada asunto. Antes de firmar, la página te dice en una frase qué vas a firmar. Después comprueba, en este dispositivo y sin fiarse de la instancia, que lo que ha guardado es exactamente lo que firmaste.</p>
 <p class="subtitulo" id="inicio-subtitulo" hidden></p>
+<p class="subtitulo" id="organo-subtitulo" hidden></p>
 <p id="estado" role="status">Cargando el núcleo…</p>
 
 <details class="guia panel" id="alta">
@@ -205,6 +214,31 @@ details.guia > summary { font-size: 1.05rem; }
 <p><button type="button" class="principal" id="boton-firmar">Firmar con mi passkey</button></p>
 </section>
 <section class="panel" id="resultado" aria-live="polite" aria-label="Resultado" hidden></section>
+<section class="bloque" id="organo-abiertos" aria-labelledby="organo-abiertos-titulo" hidden>
+<h2 id="organo-abiertos-titulo">Asuntos abiertos</h2>
+<p class="dato" id="organo-abiertos-nada" hidden></p>
+<ul class="filas" id="organo-abiertos-lista"></ul>
+</section>
+<section class="panel" id="ir" hidden>
+<h2>Abrir un asunto</h2>
+<p class="entrada" id="ir-entrada">Escribe un identificador nuevo para el asunto, por ejemplo A-13. En el paso siguiente pones el título, el tipo y las fechas, y lo firmas con tu passkey. Si el identificador ya existe, la página te lleva a ese asunto.</p>
+<p class="dato" id="ir-aviso" hidden></p>
+<p><label for="ir-asunto">Identificador del asunto</label><br><input type="text" id="ir-asunto" autocomplete="off"></p>
+<p><button type="button" id="boton-ir">Ir al asunto</button></p>
+</section>
+<section class="bloque" id="organo-terminados" aria-labelledby="organo-terminados-titulo" hidden>
+<h2 id="organo-terminados-titulo">Asuntos terminados</h2>
+<ul class="filas" id="organo-terminados-lista"></ul>
+</section>
+<section class="bloque" id="organo-quien" aria-labelledby="organo-quien-titulo" hidden>
+<h2 id="organo-quien-titulo">Quién está</h2>
+<div class="panel">
+<table class="tabla">
+<thead><tr><th scope="col">Miembro</th><th scope="col">Cargo</th><th scope="col">Vota</th><th scope="col">Passkeys</th></tr></thead>
+<tbody id="organo-quien-lista"></tbody>
+</table>
+</div>
+</section>
 <section class="panel" id="sesion-asunto" hidden>
 <h2>La sesión</h2>
 <p id="sesion-reconvocar" hidden><button type="button" id="boton-reconvocar">Volver a convocar</button></p>
@@ -274,12 +308,6 @@ details.guia > summary { font-size: 1.05rem; }
 <p><button type="button" id="boton-anadir-miembro">Añadir un miembro</button></p>
 <p><button type="button" id="boton-preparar-constitucion">Preparar la constitución</button></p>
 </details>
-</section>
-<section class="panel" id="ir" hidden>
-<h2>Abrir un asunto o firmar en él</h2>
-<p class="entrada">El órgano está constituido. Escribe el identificador del asunto: si no está abierto, la página te deja abrirlo; si lo está, firmar en él.</p>
-<p><label for="ir-asunto">Identificador del asunto</label><br><input type="text" id="ir-asunto" autocomplete="off"></p>
-<p><button type="button" id="boton-ir">Ir al asunto</button></p>
 </section>
 <section class="panel" id="abrir" hidden>
 <h2>Abrir el asunto</h2>
@@ -370,7 +398,8 @@ details.guia > summary { font-size: 1.05rem; }
 <h2 id="otras-cosas">Otras cosas</h2>
 
 <section class="panel" id="passkeys" hidden>
-<h3>Las passkeys y la composición del órgano</h3>
+<details class="plegado" id="passkeys-gestion">
+<summary>Las passkeys y la composición del órgano</summary>
 <p class="entrada">Un miembro puede tener varias passkeys, por ejemplo una en el móvil y otra en el ordenador. Añadir una (un alta) lo firman dos personas: el titular, con la passkey nueva, y quien da fe de las passkeys (<span id="passkeys-da-fe"></span>). Quitar una (una baja) lo firma quien da fe, o el propio titular con otra passkey suya. Cada alta y cada baja queda en el registro del órgano y llega a los asuntos abiertos. La página la prepara y la firma, y te da un enlace que mandas a quien firma después, por el canal que uséis. Quien lo abre ve qué es y qué firma falta.</p>
 <p class="dato" id="passkeys-mias"></p>
 <details class="plegado">
@@ -428,6 +457,7 @@ details.guia > summary { font-size: 1.05rem; }
   <div class="opciones" id="rotacion-motivos"></div>
 </fieldset>
 <p><button type="button" id="boton-rotacion">Preparar la rotación</button></p>
+</details>
 </details>
 </section>
 

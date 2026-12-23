@@ -306,6 +306,12 @@ async fn lista_de_asuntos() {
 }
 
 #[tokio::test]
+async fn asunto_que_decae() {
+    let dir = Directorio::nuevo();
+    comun::extremo::asunto_que_decae(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn passkey_eddsa() {
     let dir = Directorio::nuevo();
     comun::extremo::passkey_eddsa(dir.sqlite()).await;

@@ -83,7 +83,7 @@ Abre y cierra solo quien firmó la convocatoria.
 
 ## Abrir un asunto
 
-Quien abre un asunto entra, escribe su identificador en «Abrir un asunto o firmar en él» y pulsa «Ir al asunto». En «Abrir el asunto» pone el título, el tipo y las fechas (la página propone los plazos mínimos de las reglas) y pulsa «Preparar la apertura». Si el tipo de asunto no se vota, solo hay una fecha: cuándo acaba la deliberación. La lista de quien vota es la composición del órgano en ese momento.
+Cualquier miembro puede abrir un asunto. Entra en la página de tu órgano (desde el inicio, pulsa su nombre), escribe un identificador nuevo en «Abrir un asunto» y pulsa «Ir al asunto». En «Abrir el asunto» pon el título, el tipo y las fechas (la página propone los plazos mínimos de las reglas) y pulsa «Preparar la apertura». Si el tipo de asunto no se vota, solo hay una fecha: cuándo acaba la deliberación. La lista de quien vota es la composición del órgano en ese momento.
 
 ## Quien opera la instancia
 

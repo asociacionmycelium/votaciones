@@ -1068,6 +1068,9 @@ impl<'a> Leidas<'a> {
             (false, _) => Fase::Sesion,
             (true, None) => Fase::Escrito,
             (true, Some(Some("decae"))) => Fase::Decae,
+            // El plazo ha borrado su contenido (D39): solo pasa en un asunto
+            // cerrado, y uno cerrado sin el acta visada es uno que decayó.
+            (true, Some(None)) if !self.sellado("acta_visada") => Fase::Decae,
             (true, Some(_)) => Fase::Sesion,
         })
     }
@@ -1096,9 +1099,21 @@ impl<'a> Leidas<'a> {
         self.fases.contains(fase)
     }
 
-    /// Si el asunto ha terminado: con el acta visada, o porque decae.
+    /// Cómo ha terminado el asunto: con el acta visada (`acta`), o porque
+    /// decae (`decae`). `None` si sigue en marcha.
+    fn termino(&self) -> Result<Option<&'static str>, Rechazo> {
+        Ok(if self.sellado("acta_visada") {
+            Some("acta")
+        } else if self.fase()? == Fase::Decae {
+            Some("decae")
+        } else {
+            None
+        })
+    }
+
+    /// Si el asunto ha terminado, de una forma o de otra.
     fn terminado(&self) -> Result<bool, Rechazo> {
-        Ok(self.sellado("acta_visada") || self.fase()? == Fase::Decae)
+        Ok(self.termino()?.is_some())
     }
 }
 
@@ -1142,4 +1157,9 @@ pub async fn con_otras_reglas<A: Almacen>(almacen: &A, config: &Config) -> Vec<S
 /// registro del órgano.
 pub(crate) fn terminado(exportacion: &Value) -> Result<bool, Rechazo> {
     Leidas::de(exportacion)?.terminado()
+}
+
+/// Cómo ha terminado el asunto de esta exportación: `acta`, `decae` o nada.
+pub(crate) fn termino(exportacion: &Value) -> Result<Option<&'static str>, Rechazo> {
+    Leidas::de(exportacion)?.termino()
 }

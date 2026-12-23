@@ -784,6 +784,8 @@ pub(crate) fn resumen_del_asunto(exportacion: &Value) -> Result<Value, Rechazo> 
     let acto = apertura.and_then(|a| a.pointer("/contenido/acto"));
     let ultima = entradas.and_then(|e| e.last()).and_then(|e| e.get("cabecera"));
     let de = |v: Option<&Value>, clave: &str| v.and_then(|v| v.pointer(clave)).cloned().unwrap_or(Value::Null);
+    // Cómo ha terminado: `acta` (hay un acta visada) o `decae` (no la hay).
+    let termino = crate::capa::termino(exportacion)?;
     Ok(json!({
         "asunto": exportacion.get("asunto").cloned().unwrap_or(Value::Null),
         "titulo": de(acto, "/asunto_detalle/titulo"),
@@ -795,7 +797,8 @@ pub(crate) fn resumen_del_asunto(exportacion: &Value) -> Result<Value, Rechazo> 
             "tipo": de(ultima, "/tipo"),
             "fecha": de(ultima, "/fecha"),
         },
-        "terminado": crate::capa::terminado(exportacion)?,
+        "terminado": termino.is_some(),
+        "termino": termino,
     }))
 }
 
