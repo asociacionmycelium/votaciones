@@ -118,6 +118,8 @@ import {
   quienEresEn,
   vistaDelOrgano,
   vistaDeLosAvisos,
+  vistaDeLaCuenta,
+  finDeLaCuenta,
 } from "./firma.js";
 
 /**
@@ -134,7 +136,7 @@ import {
  * @typedef {import("./firma.js").FilaDelInicio} FilaDelInicio
  * @typedef {import("./firma.js").OrganoEnElInicio} OrganoEnElInicio
  * @typedef {import("./firma.js").Tramo} Tramo
- * @typedef {{ credencial: string, operador: boolean,
+ * @typedef {{ credencial: string, operador: boolean, metodo?: string, cuenta_enlazada?: boolean,
  *   organos: { organo: string, miembro: string, constituido: boolean, salio?: boolean, asuntos?: string[] }[],
  *   libros?: string[], instancia?: { organo: string, constituido: boolean }[] }} Sesion
  */
@@ -189,6 +191,10 @@ let constitucionActual = null;
 let asuntosDelOrgano = null;
 /** Los avisos por correo de quien ha entrado, en la vista del órgano (D65). @type {import("./firma.js").Avisos | null} */
 let avisosActuales = null;
+/** Con qué se entra en esta instancia, además de la passkey (D66). @type {import("./firma.js").Metodos | null} */
+let metodosActuales = null;
+/** El enlace de D40 que se abrió, para que siga aquí tras ir a entrar con la cuenta. @type {string | null} */
+let enlaceAbierto = null;
 /**
  * Lo que se va a firmar: un acto del asunto, la firma de un miembro sobre el
  * borrador de la constitución, el borrador mismo, que se sube sin firma, o
@@ -388,7 +394,19 @@ function misAsuntosDeSalida() {
   return o?.salio ? (o.asuntos ?? []) : null;
 }
 
+/** Si ha entrado con su passkey y no con la cuenta de la organización (D66). */
+function conPasskey() {
+  return sesionActual?.metodo !== "oidc";
+}
+
+/** Si esta credencial es la passkey con la que ha entrado. @param {Json} c */
+function esLaDeEntrar(c) {
+  return conPasskey() && c.id === sesionActual?.credencial;
+}
+
 const CLAVE_PASSKEYS = "votaciones/passkeys";
+/** El enlace que se guarda, en esta pestaña, mientras se entra con la cuenta. */
+const CLAVE_ENLACE = "votaciones/enlace";
 
 /** Las passkeys de esta instancia que recuerda el navegador. @returns {PasskeyRecordada[]} */
 function passkeysRecordadas() {
@@ -441,7 +459,10 @@ function esconderSinSesion() {
 /** Quién ha entrado, o el botón para entrar. */
 function pintarSesion() {
   const texto = elementoFirma("sesion-quien", HTMLElement);
-  elementoFirma("entrar", HTMLElement).hidden = Boolean(sesionActual);
+  // Quien ha entrado con la cuenta puede entrar además con su passkey (D66).
+  elementoFirma("entrar", HTMLElement).hidden = Boolean(sesionActual) && conPasskey();
+  if (sesionActual && !conPasskey()) pintarPasskeysParaEntrar();
+  pintarCuenta();
   elementoFirma("boton-salir", HTMLButtonElement).hidden = !sesionActual;
   // Quien ha entrado ya tiene passkey: para otra, «Añadir una passkey mía».
   elementoFirma("alta", HTMLDetailsElement).hidden = Boolean(sesionActual);
@@ -561,15 +582,18 @@ async function leerSesion() {
   return /** @type {Sesion} */ (cuerpo);
 }
 
-/** Entra con la passkey: un reto de la instancia, su firma y la cookie. */
-async function entrar() {
+/**
+ * Usa la passkey sobre un reto nuevo de la instancia: lo que se envía para
+ * entrar y para enlazar la cuenta (D34, D66). No es la firma de ningún acto.
+ * @param {string} elegida el id de la passkey, o "" para cualquiera
+ */
+async function usarPasskey(elegida) {
   avisar("Pidiendo un reto a la instancia…");
   const r = await api("/v1/sesion/reto", { method: "POST" });
   const c = await r.json().catch(() => null);
   if (!r.ok) throw new Error(mensajeDeRechazo(r.status, c));
   const nonce = String(c?.nonce ?? "");
   const reto = retoDeSesion(nonce);
-  const elegida = elementoFirma("entrar-con", HTMLSelectElement).value;
   avisar("Esperando a tu passkey…");
   let asercion;
   try {
@@ -578,7 +602,12 @@ async function entrar() {
     throw new Error(mensajeDePasskey(e));
   }
   if (!(asercion instanceof PublicKeyCredential)) throw new Error("la passkey no ha respondido");
-  const cuerpo = cuerpoDeEntrada(/** @type {any} */ (asercion), nonce, reto, location.origin);
+  return cuerpoDeEntrada(/** @type {any} */ (asercion), nonce, reto, location.origin);
+}
+
+/** Entra con la passkey: un reto de la instancia, su firma y la cookie. */
+async function entrar() {
+  const cuerpo = await usarPasskey(elementoFirma("entrar-con", HTMLSelectElement).value);
   const respuesta = await api("/v1/sesion", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -594,6 +623,98 @@ async function entrar() {
   await (enInicio ? cargarInicio() : cargar());
 }
 
+/** La entrada con la cuenta de la organización y su enlace (D66). */
+function pintarCuenta() {
+  const nombre = metodosActuales?.oidc?.nombre;
+  const boton = elementoFirma("boton-cuenta-entrar", HTMLButtonElement);
+  boton.hidden = Boolean(sesionActual) || !nombre;
+  boton.textContent = `Entrar con ${nombre ?? ""}`;
+  const vista = sesionActual ? vistaDeLaCuenta(sesionActual, metodosActuales) : null;
+  const metodo = elementoFirma("sesion-metodo", HTMLElement);
+  metodo.hidden = !vista?.metodo;
+  metodo.textContent = vista?.metodo ?? "";
+  // Dentro de un asunto no: se enlaza desde el inicio o desde el órgano.
+  elementoFirma("cuenta", HTMLDetailsElement).hidden = !vista?.titulo || Boolean(asunto);
+  elementoFirma("cuenta-titulo", HTMLElement).textContent = vista?.titulo ?? "";
+  elementoFirma("cuenta-estado", HTMLElement).textContent = vista?.estado ?? "";
+  elementoFirma("boton-cuenta-enlazar", HTMLButtonElement).hidden = !vista?.enlazar;
+  elementoFirma("boton-cuenta-quitar", HTMLButtonElement).hidden = !vista?.quitar;
+}
+
+/**
+ * Con qué se entra, además de la passkey. Si no se puede leer, solo con ella.
+ * @returns {Promise<import("./firma.js").Metodos | null>}
+ */
+async function leerMetodos() {
+  try {
+    const r = await fetch("/v1/sesion/metodos", { cache: "no-store" });
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Va al sitio de las cuentas de la organización, para entrar o para enlazar
+ * la cuenta. La instancia sabe a qué órgano y asunto se vuelve; lo que llegó
+ * detrás de «#» no sale de esta pestaña (D40).
+ * @param {string} ruta
+ * @param {object} [asercion] al enlazar, la passkey usada ahora
+ */
+async function irALaCuenta(ruta, asercion = {}) {
+  avisar("Pidiendo la dirección a la instancia…");
+  const r = await api(ruta, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...asercion, organo, asunto }),
+  });
+  const cuerpo = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(mensajeDeRechazo(r.status, cuerpo));
+  try {
+    // Con sesión, lo que ya está en su sitio no se trae otra vez.
+    const enlace = sesionActual ? llegadoPorEnlace?.texto : enlaceAbierto;
+    if (enlace) sessionStorage.setItem(CLAVE_ENLACE, enlace);
+  } catch {
+    // Sin almacenamiento, hay que volver a abrir el enlace al volver.
+  }
+  avisar("Te llevamos a entrar con tu cuenta…");
+  location.assign(String(cuerpo?.ir));
+}
+
+/** Enlaza la cuenta: pide usar otra vez la passkey con la que se ha entrado. */
+async function enlazarCuenta() {
+  await irALaCuenta("/v1/sesion/oidc/enlace", await usarPasskey(sesionActual?.credencial ?? ""));
+}
+
+async function quitarCuenta() {
+  const r = await api("/v1/sesion/oidc/enlace", { method: "DELETE" });
+  if (!r.ok) throw new Error(mensajeDeRechazo(r.status, await r.json().catch(() => null)));
+  sesionActual = await leerSesion();
+  pintarSesion();
+  avisar("Enlace quitado: ya no se entra con esa cuenta, y sus sesiones abiertas se han cerrado.");
+}
+
+/**
+ * Lo que deja la vuelta desde el sitio de las cuentas: cómo acabó, en
+ * `?oidc=…`, que se quita de la dirección, y el enlace que se había abierto.
+ * @returns {string | null}
+ */
+function leerVuelta() {
+  const fin = parametros.get("oidc");
+  if (fin === null) return null;
+  parametros.delete("oidc");
+  const resto = parametros.toString();
+  history.replaceState(history.state, "", location.pathname + (resto ? `?${resto}` : "") + location.hash);
+  try {
+    const guardado = sessionStorage.getItem(CLAVE_ENLACE);
+    sessionStorage.removeItem(CLAVE_ENLACE);
+    if (guardado) guardarLoLlegado(guardado);
+  } catch {
+    // Sin almacenamiento no hay enlace que recuperar.
+  }
+  return finDeLaCuenta(fin);
+}
+
 async function salir() {
   await api("/v1/sesion", { method: "DELETE" });
   sesionActual = null;
@@ -604,7 +725,7 @@ async function salir() {
   }
   pintarSesion();
   elementoFirma("resultado", HTMLElement).hidden = true;
-  avisar("Has salido. Para volver, entra con tu passkey.");
+  avisar(metodosActuales?.oidc ? "Has salido de esta instancia. Si el dispositivo no es tuyo, cierra también la sesión de tu cuenta de la organización." : "Has salido. Para volver, entra con tu passkey.");
 }
 
 /**
@@ -1052,7 +1173,7 @@ async function leerAvisos() {
 }
 
 function pintarAvisos() {
-  const vista = sesionActual ? vistaDeLosAvisos(avisosActuales, miMiembro()) : null;
+  const vista = sesionActual ? vistaDeLosAvisos(avisosActuales, miMiembro(), conPasskey()) : null;
   elementoFirma("avisos-correo", HTMLElement).hidden = !vista;
   elementoFirma("avisos-falta", HTMLElement).hidden = !vista?.falta;
   if (!vista) return;
@@ -1966,7 +2087,7 @@ function pintarPasskeys() {
   elementoFirma("passkeys-da-fe", HTMLElement).textContent = `el cargo «${cargo}»`;
   const mias = pos.composicion.find((m) => m.miembro === yo)?.credenciales ?? [];
   elementoFirma("passkeys-mias", HTMLElement).textContent = `Tus passkeys activas en el órgano: ${mias
-    .map((c) => `${nombreDePasskey(c)}${c.id === sesionActual?.credencial ? " (con la que has entrado)" : ""}`)
+    .map((c) => `${nombreDePasskey(c)}${esLaDeEntrar(c) ? " (con la que has entrado)" : ""}`)
     .join(", ")}.${daFe ? ` Tienes el cargo «${cargo}»: das fe de las altas y bajas.` : ""}`;
   elementoFirma("passkeys-otro", HTMLElement).hidden = !daFe;
   elementoFirma("composicion", HTMLElement).hidden = !daFe;
@@ -2009,7 +2130,7 @@ function pintarPasskeysDeBaja() {
   elementoFirma("baja-passkey", HTMLSelectElement).replaceChildren(
     ...suyas.map((c) => {
       const o = /** @type {HTMLOptionElement} */ (
-        crear("option", `${nombreDePasskey(c)}${c.id === sesionActual?.credencial ? " (con la que has entrado)" : ""}`)
+        crear("option", `${nombreDePasskey(c)}${esLaDeEntrar(c) ? " (con la que has entrado)" : ""}`)
       );
       o.value = String(c.id);
       return o;
@@ -2606,9 +2727,16 @@ function leerFragmento() {
   if (!/^#(envio|paquete)=/.test(location.hash)) return;
   const texto = location.href;
   history.replaceState(history.state, "", location.pathname + location.search);
+  guardarLoLlegado(texto);
+}
+
+/** @param {string} texto el enlace entero */
+function guardarLoLlegado(texto) {
   try {
     const enlace = leerEnlace(texto);
-    if (enlace) llegadoPorEnlace = { clave: enlace.clave, texto };
+    if (!enlace) return;
+    llegadoPorEnlace = { clave: enlace.clave, texto };
+    enlaceAbierto = texto;
   } catch (e) {
     avisar(`El enlace que has abierto no se puede leer: ${mensajeDe(e)}`);
   }
@@ -3004,6 +3132,7 @@ function alPulsar(id, accion) {
 async function empezar() {
   // La marca lleva al inicio (D64). La plantilla no lleva href: no carga nada de fuera.
   elementoFirma("marca", HTMLAnchorElement).href = "/firmar";
+  const vuelta = leerVuelta();
   leerFragmento();
   pintarGuiaHash();
   alPulsar("boton-preparar", prepararActo);
@@ -3023,6 +3152,9 @@ async function empezar() {
   alPulsar("boton-ir", irAlAsunto);
   alPulsar("boton-entrar", entrar);
   alPulsar("boton-salir", salir);
+  alPulsar("boton-cuenta-entrar", () => irALaCuenta("/v1/sesion/oidc"));
+  alPulsar("boton-cuenta-enlazar", enlazarCuenta);
+  alPulsar("boton-cuenta-quitar", quitarCuenta);
   alPulsar("boton-propuesta", enviarPropuesta);
   alPulsar("boton-convocar", prepararConvocatoriaParaFirmar);
   alPulsar("boton-reconvocar", volverAConvocar);
@@ -3070,7 +3202,7 @@ async function empezar() {
     return;
   }
   try {
-    sesionActual = await leerSesion();
+    [sesionActual, metodosActuales] = await Promise.all([leerSesion(), leerMetodos()]);
   } catch (e) {
     avisar(`No se ha podido hablar con la instancia: ${mensajeDe(e)}`);
     return;
@@ -3092,9 +3224,11 @@ async function empezar() {
     avisar(enInicio ? "Entra con tu passkey para ver tus órganos y lo que te toca." : "Entra con tu passkey para ver el órgano.");
     if (enInicio) usarLoLlegadoEnElInicio();
     else usarLoLlegado();
+    if (vuelta) avisar(vuelta);
     return;
   }
   await (enInicio ? cargarInicio() : cargar());
+  if (vuelta) avisar(vuelta);
 }
 
 /** Lee el órgano y el asunto con la sesión abierta, y lo pinta todo. */

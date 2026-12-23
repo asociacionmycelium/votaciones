@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { mensajeDeRechazo, quienEresEn, vistaDeLosAvisos, vistaDelOrgano } from "../firmar/firma.js";
+import { finDeLaCuenta, mensajeDeRechazo, quienEresEn, vistaDeLaCuenta, vistaDeLosAvisos, vistaDelOrgano } from "../firmar/firma.js";
 
 const ejemplos = join(dirname(fileURLToPath(import.meta.url)), "../../docs/registro/ejemplos");
 /** Las `n` primeras entradas de V1: el asunto en ese momento. */
@@ -136,4 +136,35 @@ test("los avisos por correo: qué ve cada uno (D65)", () => {
 test("los rechazos de la dirección de los avisos, en palabras sencillas", () => {
   assert.match(mensajeDeRechazo(400, { error: "«direccion» no es una dirección de correo" }), /nombre@dominio/);
   assert.match(mensajeDeRechazo(409, { error: "esta instancia no envía avisos por correo" }), /no hace falta poner/);
+});
+
+test("la cuenta de la organización: quién la enlaza, quién la quita y qué se dice al entrar con ella", () => {
+  const metodos = { oidc: { nombre: "la cuenta de prueba" } };
+  // Una instancia sin ella no enseña nada.
+  assert.equal(vistaDeLaCuenta({ metodo: "passkey" }, null), null);
+  assert.equal(vistaDeLaCuenta({ metodo: "passkey" }, { oidc: null }), null);
+  const sin = vistaDeLaCuenta({ metodo: "passkey", cuenta_enlazada: false }, metodos);
+  assert.deepEqual([sin.titulo, sin.enlazar, sin.quitar, sin.metodo], ["Entrar también con la cuenta de prueba", true, false, ""]);
+  const con = vistaDeLaCuenta({ metodo: "passkey", cuenta_enlazada: true }, metodos);
+  assert.deepEqual([con.enlazar, con.quitar], [false, true]);
+  // Con la cuenta no se enlaza ni se quita: se dice qué se puede hacer.
+  const oidc = vistaDeLaCuenta({ metodo: "oidc", cuenta_enlazada: true }, metodos);
+  assert.match(oidc.metodo, /^Has entrado con la cuenta de prueba: puedes leerlo todo\. Para firmar/);
+  assert.deepEqual([oidc.titulo, oidc.enlazar, oidc.quitar], ["", false, false]);
+
+  for (const fin of ["enlazada", "sin-enlazar", "cancelada", "caducada", "fallo"]) assert.ok(finDeLaCuenta(fin), fin);
+  assert.equal(finDeLaCuenta("entra"), null);
+  assert.equal(finDeLaCuenta("<b>otra cosa</b>"), null);
+  assert.equal(finDeLaCuenta(null), null);
+
+  // La dirección de los avisos se ve, pero no se cambia.
+  const avisos = vistaDeLosAvisos({ activos: true, direccion: "m1@correo.example", sin_direccion: [] }, "M1", false);
+  assert.deepEqual([avisos.puedePoner, avisos.puedeBorrar, avisos.falta], [false, false, false]);
+  assert.match(avisos.estado, /m1@correo\.example\. Para cambiarla, entra con tu passkey\.$/);
+
+  assert.match(
+    mensajeDeRechazo(403, { error: "sin permiso: para esto hay que entrar con la passkey; con la cuenta de la organización se lee y se envían actos firmados" }),
+    /^Para esto tienes que entrar con tu passkey/,
+  );
+  assert.match(mensajeDeRechazo(502, { error: "no se ha podido hablar con el proveedor de identidad: entra con tu passkey o prueba más tarde" }), /cuentas de la organización/);
 });

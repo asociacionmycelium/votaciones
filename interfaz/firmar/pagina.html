@@ -67,7 +67,7 @@ pre.acto { font-family: var(--mono); font-size: .8rem; background: var(--fondo);
 #sesion { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding-top: .8rem; padding-bottom: .8rem; }
 #sesion > * { margin: 0; }
 #sesion > #sesion-quien { flex: 1 1 20rem; }
-#sesion > #sesion-asuntos, #sesion > #entrar { flex: 1 1 100%; }
+#sesion > #sesion-asuntos, #sesion > #entrar, #sesion > #sesion-metodo, #sesion > #cuenta { flex: 1 1 100%; }
 #otras-cosas { margin-top: 1rem; }
 details.guia > summary { font-size: 1.05rem; }
 </style>
@@ -108,11 +108,19 @@ details.guia > summary { font-size: 1.05rem; }
 <section class="panel" id="sesion" aria-label="Tu sesión">
 <p class="dato" id="sesion-quien">Para ver el órgano y firmar en él, entra con tu passkey. Entrar no firma nada en el órgano.</p>
 <ul class="lista-censo" id="sesion-asuntos" hidden></ul>
+<p class="dato" id="sesion-metodo" hidden></p>
 <div id="entrar">
 <p><label for="entrar-con">Con qué passkey</label><br><select id="entrar-con"></select></p>
-<p><button type="button" class="principal" id="boton-entrar">Entrar con mi passkey</button></p>
+<p><button type="button" class="principal" id="boton-entrar">Entrar con mi passkey</button> <button type="button" id="boton-cuenta-entrar" hidden></button></p>
 </div>
 <p><button type="button" id="boton-salir" hidden>Salir</button></p>
+<details class="plegado" id="cuenta" hidden>
+<summary id="cuenta-titulo"></summary>
+<p id="cuenta-estado"></p>
+<p><button type="button" id="boton-cuenta-enlazar">Enlazar mi cuenta</button> <button type="button" id="boton-cuenta-quitar">Quitar el enlace</button></p>
+<p class="dato">Sirve para leer en un dispositivo donde no tienes tu passkey. Con la cuenta lees lo mismo que con ella, pero no firmas: cada acto lo sigue firmando tu passkey. Quien administra las cuentas de la organización podría entrar con la tuya y leer lo que tú lees, también los votos; no podría firmar por ti. Si no lo quieres, no la enlaces.</p>
+<p class="dato">La instancia guarda un resumen (SHA-256) del identificador de tu cuenta, sin tu nombre ni tu correo, y no lo pone en ningún fichero que se descargue. Si das de baja esta passkey, el enlace deja de valer: enlaza la cuenta otra vez con la nueva.</p>
+</details>
 </section>
 
 <section id="inicio" aria-label="Inicio" hidden>

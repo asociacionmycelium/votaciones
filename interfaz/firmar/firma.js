@@ -2685,6 +2685,9 @@ export function resumenDeActo(acto, reglas) {
  */
 export function mensajeDeRechazo(estado, cuerpo) {
   const error = typeof cuerpo?.error === "string" ? cuerpo.error : "";
+  if (estado === 502 && /proveedor de identidad/.test(error)) {
+    return "La instancia no ha podido hablar con el sitio de las cuentas de la organización: entra con tu passkey o prueba más tarde.";
+  }
   const fallos = Array.isArray(cuerpo?.fallos) ? cuerpo.fallos.map(String) : [];
   const primero = fallos[0] ?? error;
   if (estado === 401) {
@@ -2696,6 +2699,10 @@ export function mensajeDeRechazo(estado, cuerpo) {
     return "Tienes que entrar con tu passkey: pulsa «Entrar con mi passkey».";
   }
   if (estado === 403) {
+    if (/entrar con la passkey/.test(error)) {
+      return "Para esto tienes que entrar con tu passkey: con la cuenta de la organización se lee y se envían actos firmados. Pulsa «Entrar con mi passkey», arriba.";
+    }
+    if (/la cuenta se enlaza con la passkey/.test(error)) return "La cuenta se enlaza con la passkey con la que has entrado: usa esa.";
     if (/quien opera/.test(error)) return "Esto lo hace quien opera la instancia, no un miembro.";
     if (/quien convocó/.test(error)) return "La votación en sesión la abre y la cierra quien convocó la sesión.";
     if (/otro sitio/.test(error)) return "La petición viene de otro sitio: abre esta página desde la dirección de la instancia.";
@@ -3227,24 +3234,93 @@ export function vistaDelOrgano({ sesion, organo, ahora }) {
  *
  * @param {Avisos | null} avisos null si la instancia no conoce la ruta o quien ha entrado no es miembro
  * @param {string} miembro quien ha entrado
+ * @param {boolean} [conPasskey] false si ha entrado con la cuenta de la organización, que no cambia la dirección (D66)
  * @returns {{ estado: string, sin: string, falta: boolean, puedePoner: boolean, puedeBorrar: boolean } | null}
  */
-export function vistaDeLosAvisos(avisos, miembro) {
+export function vistaDeLosAvisos(avisos, miembro, conPasskey = true) {
   if (!avisos) return null;
   const nada = { sin: "", falta: false, puedePoner: false, puedeBorrar: false };
   if (avisos.error) return { ...nada, estado: `No se han podido leer los avisos: ${avisos.error}` };
   const direccion = avisos.direccion ?? "";
   if (!avisos.activos) {
     return direccion
-      ? { ...nada, estado: `Esta instancia ya no envía avisos por correo. Tu dirección sigue guardada: ${direccion}.`, puedeBorrar: true }
+      ? { ...nada, estado: `Esta instancia ya no envía avisos por correo. Tu dirección sigue guardada: ${direccion}.`, puedeBorrar: conPasskey }
       : null;
   }
   const otros = (avisos.sin_direccion ?? []).filter((m) => m !== miembro);
   return {
-    estado: direccion ? `Los avisos de este órgano te llegan a ${direccion}.` : "No tienes ninguna dirección puesta: no te llega ningún aviso de este órgano.",
+    estado: [
+      direccion ? `Los avisos de este órgano te llegan a ${direccion}.` : "No tienes ninguna dirección puesta: no te llega ningún aviso de este órgano.",
+      conPasskey ? "" : "Para cambiarla, entra con tu passkey.",
+    ].filter(Boolean).join(" "),
     sin: otros.length ? `Sin dirección puesta: ${otros.join(", ")}. No les llegan los avisos: díselo por otra vía.` : "",
     falta: !direccion,
-    puedePoner: true,
-    puedeBorrar: Boolean(direccion),
+    puedePoner: conPasskey,
+    puedeBorrar: conPasskey && Boolean(direccion),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Entrar con la cuenta de la organización (D66, #23).
+
+/**
+ * Lo que da `GET /v1/sesion/metodos`: con qué se entra, además de la passkey.
+ * @typedef {{ oidc?: { nombre: string } | null }} Metodos
+ */
+
+/**
+ * Cómo acabó la entrada con la cuenta: lo que la instancia pone en `?oidc=…`
+ * al volver. Null si no hay nada que decir.
+ *
+ * @param {string | null} fin
+ * @returns {string | null}
+ */
+export function finDeLaCuenta(fin) {
+  switch (fin) {
+    case "enlazada":
+      return "Tu cuenta está enlazada con esta passkey: desde ahora puedes entrar con cualquiera de las dos.";
+    case "sin-enlazar":
+      return "Esa cuenta no está enlazada con ninguna passkey de esta instancia. Entra una vez con tu passkey y enlázala: está arriba, en el inicio y en la página de cada órgano.";
+    case "cancelada":
+      return "No has entrado: se ha cancelado en el sitio de las cuentas de la organización.";
+    case "caducada":
+      return "Se ha tardado más de cinco minutos, o la vuelta no es de este navegador: prueba otra vez.";
+    case "fallo":
+      return "No se ha podido comprobar tu cuenta. Prueba otra vez o entra con tu passkey; si sigue igual, díselo a quien opera la instancia.";
+    default:
+      return null;
+  }
+}
+
+/**
+ * La cuenta de la organización en «Tu sesión»: lo que se dice a quien ha
+ * entrado con ella, y a quien ha entrado con su passkey, si la enlaza o la
+ * quita. Null si no hay nada que enseñar.
+ *
+ * @param {{ metodo?: string, cuenta_enlazada?: boolean }} sesion
+ * @param {Metodos | null} metodos
+ * @returns {{ metodo: string, titulo: string, estado: string, enlazar: boolean, quitar: boolean } | null}
+ */
+export function vistaDeLaCuenta(sesion, metodos) {
+  const nombre = metodos?.oidc?.nombre;
+  if (sesion.metodo === "oidc") {
+    return {
+      metodo: `Has entrado con ${nombre ?? "la cuenta de la organización"}: puedes leerlo todo. Para firmar, este dispositivo te pedirá tu passkey. Lo que no lleva firma, como abrir o cerrar una votación en sesión, enviar la propuesta o cambiar la dirección de los avisos, pide entrar con ella.`,
+      titulo: "",
+      estado: "",
+      enlazar: false,
+      quitar: false,
+    };
+  }
+  if (!nombre) return null;
+  const enlazada = sesion.cuenta_enlazada === true;
+  return {
+    metodo: "",
+    titulo: `Entrar también con ${nombre}`,
+    estado: enlazada
+      ? `Esta passkey tiene una cuenta enlazada: puedes entrar con ${nombre}.`
+      : `Puedes enlazar ${nombre} con esta passkey. Primero te pide usar la passkey; después te lleva a entrar con la cuenta y vuelve aquí.`,
+    enlazar: !enlazada,
+    quitar: enlazada,
   };
 }
