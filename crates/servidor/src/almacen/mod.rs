@@ -244,9 +244,10 @@ pub trait Almacen: Send + Sync {
     /// Los miembros de un órgano que tienen dirección, en orden.
     fn con_direccion(&self, organo: &str) -> impl Future<Output = Resultado<Vec<String>>> + Send;
 
-    /// Enlaza una cuenta de la organización con una credencial (D66). Cada
-    /// cuenta tiene una credencial y cada credencial una cuenta: el enlace
-    /// nuevo sustituye a los que hubiera. Va con los contenidos.
+    /// Enlaza una cuenta de la organización con una credencial, su `id` y su
+    /// clave en un texto (D66). Cada cuenta tiene una credencial y cada
+    /// credencial una cuenta: el enlace nuevo sustituye a los que hubiera. Va
+    /// con los contenidos.
     fn enlazar_cuenta(&self, cuenta: &str, credencial: &str) -> impl Future<Output = Resultado<()>> + Send;
 
     /// La credencial enlazada a una cuenta.

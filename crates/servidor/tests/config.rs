@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use votaciones_servidor::Config;
 use votaciones_servidor::config::{Almacenamiento, Categoria, Cifrado, Plazo, Sellado};
+use votaciones_servidor::sesion::Credencial;
 
 fn ejemplos() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ejemplos")
@@ -263,7 +264,9 @@ fn escucha_fuera_de_local_solo_con_https() {
 
 #[test]
 fn operadores_con_su_passkey() {
-    let clave = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE";
+    // Las claves públicas de M1 y de M2 del ejemplo V1.
+    let clave = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvMhyXJjh5GF68zYgz76kWjmdmevLv22cMpmeiTOkO5uAheUWoClAKYuPIzDYkXS9Bir3PIpuMguRLXaK_gN6LA";
+    let otra_clave = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEELqi3YK1flmaYVO8_hqYwnawo8cEDsWRB-I9AoXXdsvWnuBkfYn1MBpMf_BnxKF8cL-EtEmKKYuwbHV_YYllOA";
     let operador = |nombre: &str, id: &str, alg: &str| {
         format!(
             "  - nombre: {nombre}\n    credencial: {{ metodo: webauthn, id: {id}, alg: {alg}, clave_publica: {clave} }}\n"
@@ -279,8 +282,14 @@ fn operadores_con_su_passkey() {
     );
     let config = Config::desde_yaml(&con(&operador("operacion", "b3A", "ES256")), &ejemplos()).unwrap();
     assert_eq!(config.operadores.len(), 1);
-    assert_eq!(config.operador("b3A").unwrap().nombre, "operacion");
-    assert!(config.operador("otra").is_none());
+    let quien = |id: &str, clave: &str| {
+        let credencial = Credencial::de(&serde_json::json!({ "id": id, "clave_publica": clave })).unwrap();
+        config.operador(&credencial).map(|o| o.nombre.clone())
+    };
+    assert_eq!(quien("b3A", clave).as_deref(), Some("operacion"));
+    assert_eq!(quien("otra", clave), None);
+    // El mismo id con otra clave no es la suya.
+    assert_eq!(quien("b3A", otra_clave), None);
     for (lista, esperado) in [
         (operador("o", "b3A", "ML-DSA-87"), "no acepta el algoritmo"),
         (operador("o", "\"\"", "ES256"), "falta «id»"),

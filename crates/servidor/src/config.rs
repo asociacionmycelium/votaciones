@@ -683,10 +683,8 @@ impl Config {
     }
 
     /// Quien opera con esta credencial, si es de `operadores`.
-    pub fn operador(&self, credencial: &str) -> Option<&Operador> {
-        self.operadores
-            .iter()
-            .find(|o| o.credencial.get("id").and_then(serde_json::Value::as_str) == Some(credencial))
+    pub fn operador(&self, credencial: &crate::sesion::Credencial) -> Option<&Operador> {
+        self.operadores.iter().find(|o| credencial.es(&o.credencial))
     }
 
     /// Los algoritmos aceptados que están en cuestión (D21, K5): el verificador

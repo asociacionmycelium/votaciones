@@ -38,6 +38,7 @@ use axum::extract::{FromRequestParts, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use p256::pkcs8::DecodePublicKey as _;
 use serde_json::{Value, json};
 use votaciones_registro::firmas::{Instancia, verificar_asercion};
 use votaciones_registro::formato::{b64u, de_b64u, reto_de_sesion, sha256};
@@ -55,16 +56,65 @@ pub const SESION_SEGUNDOS: i64 = 8 * 60 * 60;
 /// El nombre de la cookie de la sesión.
 pub const COOKIE: &str = "votaciones_sesion";
 
+/// Una credencial WebAuthn con la que se entra: su `id` y su clave pública. El
+/// `id` solo no dice de quién es: lo escribe quien la da de alta, y puede haber
+/// otra con el mismo `id` y otra clave, en el mismo órgano o en otro de la
+/// instancia.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Credencial {
+    id: String,
+    /// Los bytes de la clave, no el texto de `clave_publica`: una clave P-256
+    /// tiene más de un SPKI válido (el punto, comprimido o sin comprimir), y
+    /// escrita de otra forma sigue siendo la misma. En base64url, sin puntos.
+    clave: String,
+}
+
+impl Credencial {
+    /// La de una composición, un censo o la configuración. `None` si no es una
+    /// passkey con una clave que se pueda leer: con ella no entra nadie.
+    pub fn de(credencial: &Value) -> Option<Credencial> {
+        let campo = |k: &str| credencial.get(k).and_then(Value::as_str);
+        let id = campo("id")?.to_string();
+        let spki = de_b64u(campo("clave_publica")?)?;
+        let clave = if let Ok(k) = p256::ecdsa::VerifyingKey::from_public_key_der(&spki) {
+            b64u(k.to_sec1_point(false).as_bytes())
+        } else {
+            b64u(ed25519_dalek::VerifyingKey::from_public_key_der(&spki).ok()?.as_bytes())
+        };
+        Some(Credencial { id, clave })
+    }
+
+    /// Si es la de este JSON.
+    pub(crate) fn es(&self, credencial: &Value) -> bool {
+        credencial.get("id").and_then(Value::as_str) == Some(&self.id)
+            && Credencial::de(credencial).as_ref() == Some(self)
+    }
+
+    /// En un texto, para la base de datos y la cookie de OIDC (D66).
+    pub(crate) fn texto(&self) -> String {
+        format!("{}.{}", self.id, self.clave)
+    }
+
+    /// La de [`Credencial::texto`]. El `id` puede llevar puntos; la clave, no.
+    pub(crate) fn de_texto(texto: &str) -> Option<Credencial> {
+        let (id, clave) = texto.rsplit_once('.')?;
+        Some(Credencial {
+            id: id.to_string(),
+            clave: clave.to_string(),
+        })
+    }
+}
+
 /// Quién ha entrado (D34, D66).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Identidad {
-    /// La credencial WebAuthn con la que entró, por su `id`.
-    Passkey(String),
+    /// La credencial WebAuthn con la que entró.
+    Passkey(Credencial),
     /// Con la cuenta de la organización, por OIDC (D66).
     Oidc {
         /// La credencial WebAuthn que el miembro enlazó a su cuenta: de ella
         /// salen sus permisos.
-        credencial: String,
+        credencial: Credencial,
         /// La cuenta, como la guarda el almacén.
         cuenta: String,
     },
@@ -72,9 +122,9 @@ pub enum Identidad {
 
 impl Identidad {
     /// La credencial de la que salen los permisos.
-    pub(crate) fn credencial(&self) -> &str {
+    pub(crate) fn credencial(&self) -> &Credencial {
         match self {
-            Identidad::Passkey(id) => id,
+            Identidad::Passkey(credencial) => credencial,
             Identidad::Oidc { credencial, .. } => credencial,
         }
     }
@@ -272,7 +322,7 @@ impl<A: Almacen + 'static, S: Sellador + 'static> FromRequestParts<Arc<Estado<A,
                 .credencial_de_cuenta(cuenta)
                 .await
                 .map_err(|e| rechazo(&e.into()))?;
-            if enlazada.as_ref() != Some(credencial) {
+            if enlazada != Some(credencial.texto()) {
                 return Ok(Quien(None));
             }
         }
@@ -305,15 +355,24 @@ pub(crate) fn prohibido(mensaje: &str) -> Response {
 }
 
 /// El miembro con esta credencial en una composición o un censo.
-fn miembro_con(lista: &Value, credencial: &str) -> Option<String> {
+fn miembro_con(lista: &Value, credencial: &Credencial) -> Option<String> {
     lista.as_array()?.iter().find_map(|m| {
-        let suya = m
-            .get("credenciales")?
-            .as_array()?
-            .iter()
-            .any(|c| c.get("id").and_then(Value::as_str) == Some(credencial));
+        let suya = m.get("credenciales")?.as_array()?.iter().any(|c| credencial.es(c));
         suya.then(|| m.get("miembro")?.as_str().map(str::to_string)).flatten()
     })
+}
+
+/// Las credenciales con este `id` en una composición o un censo.
+fn credenciales_con_id(lista: &Value, id: &str) -> Vec<Value> {
+    lista
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.get("credenciales").and_then(Value::as_array))
+        .flatten()
+        .filter(|c| c.get("id").and_then(Value::as_str) == Some(id))
+        .cloned()
+        .collect()
 }
 
 /// La composición del órgano: la del registro o, sin constituir, la del
@@ -334,8 +393,6 @@ async fn composicion<A: Almacen>(almacen: &A, organo: &str) -> Result<Option<(Va
 struct Salido {
     /// Su seudónimo en el censo de esos asuntos.
     miembro: String,
-    /// La credencial con la que entra, como va en el censo.
-    credencial: Value,
     /// Los asuntos abiertos en cuyo censo sigue.
     asuntos: Vec<String>,
 }
@@ -343,7 +400,11 @@ struct Salido {
 /// Si esta credencial es de alguien que salió del órgano y sigue en el censo
 /// de algún asunto abierto que cita el registro del órgano: ya no está en la
 /// composición vigente, y su credencial no tiene ninguna baja.
-async fn de_quien_salio<A: Almacen>(almacen: &A, organo: &str, credencial: &str) -> Result<Option<Salido>, Rechazo> {
+async fn de_quien_salio<A: Almacen>(
+    almacen: &A,
+    organo: &str,
+    credencial: &Credencial,
+) -> Result<Option<Salido>, Rechazo> {
     let Some(registro) = registro_organo::registro(almacen, organo).await? else {
         return Ok(None);
     };
@@ -376,21 +437,11 @@ async fn de_quien_salio<A: Almacen>(almacen: &A, organo: &str, credencial: &str)
         if sigue.contains(&miembro.as_str()) {
             continue;
         }
-        let cred = censo
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|m| m.get("credenciales").and_then(Value::as_array))
-            .flatten()
-            .find(|c| c.get("id").and_then(Value::as_str) == Some(credencial))
-            .cloned()
-            .unwrap_or(Value::Null);
         match &mut salido {
             Some(s) => s.asuntos.push(asunto),
             None => {
                 salido = Some(Salido {
                     miembro: miembro.clone(),
-                    credencial: cred,
                     asuntos: vec![asunto],
                 })
             }
@@ -703,44 +754,77 @@ pub async fn reto<A: Almacen + 'static, S: Sellador + 'static>(
     }
 }
 
-/// La credencial con este `id`: de `operadores`, de la composición de un
-/// órgano o del borrador de su constitución, o de quien salió de un órgano y
-/// sigue en el censo de un asunto abierto (D42).
-pub(crate) async fn credencial<A: Almacen, S>(estado: &Estado<A, S>, id: &str) -> Result<Option<Value>, Rechazo> {
-    if let Some(o) = estado.config.operador(id) {
-        return Ok(Some(o.credencial.clone()));
-    }
+/// Las credenciales vigentes con este `id`: de `operadores`, de la composición
+/// de cada órgano o del borrador de su constitución.
+async fn vigentes<A: Almacen, S>(estado: &Estado<A, S>, id: &str) -> Result<Vec<Value>, Rechazo> {
+    let mut encontradas: Vec<Value> = estado
+        .config
+        .operadores
+        .iter()
+        .map(|o| &o.credencial)
+        .filter(|c| c.get("id").and_then(Value::as_str) == Some(id))
+        .cloned()
+        .collect();
     for organo in &estado.config.organos {
-        let Some((c, _)) = composicion(&estado.almacen, &organo.id).await? else {
+        if let Some((c, _)) = composicion(&estado.almacen, &organo.id).await? {
+            encontradas.extend(credenciales_con_id(&c, id));
+        }
+    }
+    Ok(encontradas)
+}
+
+/// Las credenciales con este `id` de quien salió de un órgano y sigue en el
+/// censo de un asunto abierto (D42).
+async fn de_quienes_salieron<A: Almacen, S>(estado: &Estado<A, S>, id: &str) -> Result<Vec<Value>, Rechazo> {
+    let mut encontradas: Vec<Value> = Vec::new();
+    for organo in &estado.config.organos {
+        let Some(registro) = registro_organo::registro(&estado.almacen, &organo.id).await? else {
             continue;
         };
-        let encontrada = c
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|m| m.get("credenciales").and_then(Value::as_array))
-            .flatten()
-            .find(|c| c.get("id").and_then(Value::as_str) == Some(id));
-        if let Some(c) = encontrada {
-            return Ok(Some(c.clone()));
+        for asunto in registro_organo::asuntos_abiertos(&registro) {
+            let exportacion = match estado.almacen.exportar(&organo.id, Some(&asunto)).await {
+                Ok(e) => e,
+                Err(Error::NoExiste(_)) => continue,
+                Err(e) => return Err(e.into()),
+            };
+            let censo = registro_organo::censo_del_asunto(&exportacion).unwrap_or(Value::Null);
+            for c in credenciales_con_id(&censo, id) {
+                if !encontradas.contains(&c)
+                    && let Some(credencial) = Credencial::de(&c)
+                    && de_quien_salio(&estado.almacen, &organo.id, &credencial)
+                        .await?
+                        .is_some()
+                {
+                    encontradas.push(c);
+                }
+            }
         }
+    }
+    Ok(encontradas)
+}
+
+/// Si la instancia conoce esta credencial: con ella todavía se puede entrar.
+pub(crate) async fn conocida<A: Almacen, S>(estado: &Estado<A, S>, credencial: &Credencial) -> Result<bool, Rechazo> {
+    if vigentes(estado, &credencial.id).await?.iter().any(|c| credencial.es(c)) {
+        return Ok(true);
     }
     for organo in &estado.config.organos {
-        if let Some(s) = de_quien_salio(&estado.almacen, &organo.id, id).await? {
-            return Ok(Some(s.credencial));
+        if de_quien_salio(&estado.almacen, &organo.id, credencial).await?.is_some() {
+            return Ok(true);
         }
     }
-    Ok(None)
+    Ok(false)
 }
 
 /// Comprueba una aserción de passkey sobre un reto de la sesión, `{nonce,
 /// credencial, client_data_json, authenticator_data, firma}`, y gasta el reto.
-/// Da el `id` de la credencial.
+/// Da la credencial que la ha firmado: puede haber varias con el mismo `id`, y
+/// solo es la que tiene la clave de la firma.
 pub(crate) async fn comprobar_passkey<A: Almacen, S>(
     estado: &Estado<A, S>,
     cuerpo: &Value,
     ahora: i64,
-) -> Result<String, Response> {
+) -> Result<Credencial, Response> {
     let texto = |k: &str| cuerpo.get(k).and_then(Value::as_str);
     let (Some(nonce), Some(id)) = (texto("nonce").and_then(de_b64u), texto("credencial")) else {
         return Err(error(
@@ -757,23 +841,38 @@ pub(crate) async fn comprobar_passkey<A: Almacen, S>(
     if !estado.sesiones.reto_vale(&nonce, ahora) {
         return Err(reto_no_vale());
     }
-    let Some(credencial) = credencial(estado, id).await.map_err(|r| rechazo(&r))? else {
-        return Err(error(
-            StatusCode::UNAUTHORIZED,
-            "no se ha podido entrar: la instancia no conoce esta passkey",
-        ));
-    };
     let instancia = Instancia {
         origen: &estado.config.instancia.origen,
         rp_id: &estado.config.instancia.rp_id,
     };
     let reto = reto_de_sesion(&nonce);
-    verificar_asercion(&reto, "el reto de la sesión", cuerpo, &credencial, &instancia)
-        .map_err(|f| error(StatusCode::UNAUTHORIZED, &format!("no se ha podido entrar: {}", f.0)))?;
+    let mut fallo = None;
+    let mut la_que_firma = |candidatas: Vec<Value>| {
+        candidatas.iter().find_map(
+            |c| match verificar_asercion(&reto, "el reto de la sesión", cuerpo, c, &instancia) {
+                Ok(_) => Credencial::de(c),
+                Err(f) => {
+                    fallo.get_or_insert(f.0);
+                    None
+                }
+            },
+        )
+    };
+    let mut credencial = la_que_firma(vigentes(estado, id).await.map_err(|r| rechazo(&r))?);
+    if credencial.is_none() {
+        credencial = la_que_firma(de_quienes_salieron(estado, id).await.map_err(|r| rechazo(&r))?);
+    }
+    let Some(credencial) = credencial else {
+        let por = fallo.unwrap_or_else(|| "la instancia no conoce esta passkey".into());
+        return Err(error(
+            StatusCode::UNAUTHORIZED,
+            &format!("no se ha podido entrar: {por}"),
+        ));
+    };
     if !estado.sesiones.gastar_reto(&nonce, ahora) {
         return Err(reto_no_vale());
     }
-    Ok(id.to_string())
+    Ok(credencial)
 }
 
 /// `POST /v1/sesion`: entrar con una aserción de passkey sobre el reto
@@ -850,7 +949,7 @@ async fn quien_es<A: Almacen, S>(estado: &Estado<A, S>, identidad: &Identidad) -
         }
     }
     let mut quien = json!({
-        "credencial": identidad.credencial(),
+        "credencial": identidad.credencial().id,
         "operador": operador,
         "organos": organos,
         "libros": libros,
@@ -869,7 +968,7 @@ async fn quien_es<A: Almacen, S>(estado: &Estado<A, S>, identidad: &Identidad) -
             .credenciales_enlazadas()
             .await
             .map_err(|e| rechazo(&e.into()))?;
-        quien["cuenta_enlazada"] = json!(enlazada.iter().any(|c| c == identidad.credencial()));
+        quien["cuenta_enlazada"] = json!(enlazada.contains(&identidad.credencial().texto()));
     }
     Ok(quien)
 }

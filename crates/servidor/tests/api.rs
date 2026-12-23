@@ -18,7 +18,7 @@ use votaciones_reglas::fecha_unix;
 use votaciones_servidor::Sqlite;
 use votaciones_servidor::almacen::Resultado;
 use votaciones_servidor::api::{CUERPO_MAXIMO, Estado, rutas};
-use votaciones_servidor::sesion::{COOKIE, Identidad};
+use votaciones_servidor::sesion::{COOKIE, Credencial, Identidad};
 
 /// Un directorio nuevo para cada prueba, que se borra al terminar.
 struct Directorio(PathBuf);
@@ -72,7 +72,7 @@ async fn preparado(dir: &Directorio) -> Arc<Estado<Sqlite>> {
 }
 
 /// La credencial de M1 en el censo del ejemplo.
-fn credencial_de_m1() -> String {
+fn credencial_de_m1() -> Credencial {
     let apertura = &comun::exportacion("v1-a1")["entradas"][0]["contenido"]["acto"];
     let m1 = apertura["censo"]
         .as_array()
@@ -80,13 +80,13 @@ fn credencial_de_m1() -> String {
         .iter()
         .find(|m| m["miembro"] == "M1")
         .unwrap();
-    m1["credenciales"][0]["id"].as_str().unwrap().to_string()
+    Credencial::de(&m1["credenciales"][0]).unwrap()
 }
 
 /// Con la sesión de M1 del ejemplo para escribir, y la de quien opera para leer.
 async fn pedir(estado: &Arc<Estado<Sqlite>>, mut peticion: Request<Body>) -> (StatusCode, Value) {
     let credencial = if peticion.method() == "GET" {
-        comun::passkey::Passkey::operador().id
+        Credencial::de(&comun::passkey::Passkey::operador().credencial()).unwrap()
     } else {
         credencial_de_m1()
     };

@@ -29,11 +29,11 @@ brotli.workspace = true
 flate2.workspace = true
 lettre.workspace = true
 jsonwebtoken.workspace = true
+p256.workspace = true
+ed25519-dalek.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util"] }
-p256.workspace = true
-ed25519-dalek.workspace = true
 tower.workspace = true
 http-body-util.workspace = true
 

@@ -29,6 +29,7 @@ use crate::almacen::{Almacen, Error, montar_exportacion, nonce_hex, nueva_cabece
 use crate::clave::{ClaveInstancia, Claves};
 use crate::config::{Config, Organo};
 use crate::sellador::{Sellador, sellar};
+use crate::sesion::Credencial;
 
 /// Los campos del acto de la constitución.
 const CAMPOS_DEL_ACTO: &[&str] = &[
@@ -687,10 +688,10 @@ pub fn asuntos_abiertos(registro: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Si el registro del órgano tiene una baja de la credencial con este `id`.
-pub fn dada_de_baja(registro: &Value, credencial: &str) -> bool {
+/// Si el registro del órgano tiene una baja de esta credencial.
+pub(crate) fn dada_de_baja(registro: &Value, credencial: &Credencial) -> bool {
     entradas_del_tipo(registro, "baja_credencial")
-        .any(|c| c.pointer("/acto/credencial/id").and_then(Value::as_str) == Some(credencial))
+        .any(|c| c.pointer("/acto/credencial").is_some_and(|c| credencial.es(c)))
 }
 
 /// Las entradas de un tipo del registro del órgano, con su contenido.
