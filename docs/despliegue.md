@@ -93,11 +93,23 @@ El servidor habla HTTP/1.1 sin TLS (D24). Escucha en `0.0.0.0:8080`, y el TLS lo
 
 Quien termina el TLS ve todo el tráfico, también qué acto firma cada seudónimo. La verificación no depende de él (D14), pero la confidencialidad del voto ante quien opera la instancia sí: cada organización elige el proxy sabiéndolo.
 
+## Los avisos por correo
+
+Son opcionales (D65). Con `avisos.correo` en la configuración, la instancia manda un correo a cada miembro que ha puesto su dirección en la página que firma. El ejemplo de la configuración en contenedor lo trae comentado. Hace falta:
+
+- **un servidor de correo que admita al remitente**, por su puerto con TLS (normalmente 465, `cifrado: tls`) o con `STARTTLS` (587, `cifrado: starttls`). El certificado tiene que ser del nombre de `servidor`. `cifrado: ninguno` solo vale hacia la misma máquina;
+- **la clave en una variable de entorno**, la que nombra `clave_en`, desde un secreto. Nunca en el fichero. Sin la variable, el servidor no arranca;
+- **la salida de red** hacia ese servidor y puerto, si la red del contenedor está cerrada;
+- **que el dominio del remitente autorice a ese servidor** (SPF, DKIM), o los avisos acaban en la carpeta de correo no deseado.
+
+Los fallos salen en el registro del proceso con el órgano, el motivo y el código del servidor, sin la dirección ni el seudónimo. Un aviso se reintenta durante 3 días. El servidor de correo ve las direcciones y qué órgano avisa: cada organización lo elige sabiéndolo.
+
 ## Las copias de seguridad
 
 - Los plazos de `conservacion` se aplican una vez por hora, solo en los asuntos cerrados (D39). El libro de actas tiene su propio plazo, `libro_de_actas`, que cuenta desde que se visa cada acta (D47): borrar los asuntos no lo toca. Desde v0.6.0 es obligatorio: una configuración sin él no arranca.
 - El libro de actas de cada órgano se lee en `/v1/organos/<órgano>/libro` (JSON) y `/v1/organos/<órgano>/libro.html`. Lo leen quien opera, los miembros del órgano y los de los órganos de `acta.lectores` en sus reglas, si están constituidos en la instancia.
 - Los dos ficheros de SQLite se copian juntos: las cabeceras y los contenidos van en un solo commit (D24). Las copias de los contenidos tienen que caducar con su plazo de conservación (D19), o el borrado no es real.
+- Las direcciones de los avisos (D65) van en la base de los contenidos. Una dirección borrada sigue en las copias hasta que caducan.
 - La clave se guarda aparte, como secreto, nunca con las bases de datos (K3).
 
 ## Las versiones y los entornos

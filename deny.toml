@@ -14,6 +14,8 @@ confidence-threshold = 0.9
 allow = [
   "MIT",
   "MIT-0",
+  # quoted_printable, del correo de los avisos (D65). Permisiva y compatible con la AGPL.
+  "0BSD",
   "Apache-2.0",
   "Apache-2.0 WITH LLVM-exception",
   "BSD-2-Clause",

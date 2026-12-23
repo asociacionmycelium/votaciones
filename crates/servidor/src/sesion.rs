@@ -386,6 +386,28 @@ pub async fn exigir_miembro<A: Almacen, S>(estado: &Estado<A, S>, quien: Quien, 
     }
 }
 
+/// El seudónimo de quien ha entrado, si es miembro del órgano o si salió y
+/// sigue en el censo de un asunto abierto (D42): los que reciben avisos (D65).
+pub async fn exigir_participante<A: Almacen, S>(
+    estado: &Estado<A, S>,
+    quien: Quien,
+    organo: &str,
+) -> Result<String, Response> {
+    let id = quien.exigir()?;
+    existe(estado, organo)?;
+    if let Some(m) = miembro_del_organo(&estado.almacen, organo, &id)
+        .await
+        .map_err(|r| rechazo(&r))?
+    {
+        return Ok(m);
+    }
+    de_quien_salio(&estado.almacen, organo, id.credencial())
+        .await
+        .map_err(|r| rechazo(&r))?
+        .map(|s| s.miembro)
+        .ok_or_else(|| prohibido(&format!("solo los miembros del órgano {organo}")))
+}
+
 /// Un miembro del órgano o quien opera: leen el órgano.
 pub async fn exigir_lector_del_organo<A: Almacen, S>(
     estado: &Estado<A, S>,

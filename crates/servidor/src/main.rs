@@ -1,7 +1,8 @@
 //! `votaciones-servidor <config.yaml>`: abre el almacenamiento de la instancia
 //! y sirve la API (D24, D26). Cada 30 segundos, la capa escribe en cada asunto
 //! lo que toca según su calendario (D27) y, después, se completan las pruebas
-//! de los sellos con el sellador de la configuración (D29).
+//! de los sellos con el sellador de la configuración (D29). Si la configuración
+//! lleva `avisos`, otra tarea los envía por correo a cada miembro (D65).
 //!
 //! `votaciones-servidor --clave-nueva RUTA` crea el fichero de la clave de la
 //! instancia (D24, D32), que la configuración cita en `clave_instancia`.
@@ -17,6 +18,7 @@ use std::sync::Arc;
 
 use votaciones_registro::formato::sha256_hex;
 use votaciones_servidor::api::{Estado, avanzar_todos, borrar_vencidos, completar_sellos, rutas};
+use votaciones_servidor::avisos::{Cartero, Smtp, encolar_avisos, enviar_avisos, limpiar_direcciones};
 use votaciones_servidor::config::{Almacenamiento, Sellado};
 use votaciones_servidor::interfaz::{self, Pagina};
 use votaciones_servidor::sellador::{Http, OpenTimestamps};
@@ -92,6 +94,10 @@ fn comprobar(ruta: &Path) -> Result<(), String> {
             organo.fichero_reglas,
             sha256_hex(organo.yaml.as_bytes())
         );
+    }
+    match &config.correo {
+        None => println!("avisos: ninguno"),
+        Some(c) => println!("avisos: por correo, en {}:{}", c.servidor, c.puerto),
     }
     println!("configuración correcta: {}", ruta.display());
     Ok(())
@@ -188,7 +194,19 @@ async fn servir<A: Almacen + 'static, S: Sellador + 'static>(
     for linea in con_otro_da_fe(&almacen, &config).await {
         eprintln!("votaciones-servidor: aviso: {linea}");
     }
-    let estado = Arc::new(Estado::con_claves(almacen, config, clave, sellador));
+    let cartero: Option<Arc<dyn Cartero>> = match &config.correo {
+        None => None,
+        Some(c) => {
+            eprintln!(
+                "votaciones-servidor: avisos: por correo, en {}:{}",
+                c.servidor, c.puerto
+            );
+            Some(Arc::new(Smtp::nuevo(c)?))
+        }
+    };
+    let mut estado = Estado::con_claves(almacen, config, clave, sellador);
+    estado.cartero = cartero;
+    let estado = Arc::new(estado);
     let del_reloj = Arc::clone(&estado);
     tokio::spawn(async move {
         let mut cada = tokio::time::interval(std::time::Duration::from_secs(30));
@@ -198,7 +216,20 @@ async fn servir<A: Almacen + 'static, S: Sellador + 'static>(
             completar_sellos(&del_reloj).await;
         }
     });
-    // El borrado por plazos (D19, D39), al arrancar y después cada hora.
+    // Los avisos (D65), aparte: un servidor de correo lento no para a la capa.
+    if estado.cartero.is_some() {
+        let de_los_avisos = Arc::clone(&estado);
+        tokio::spawn(async move {
+            let mut cada = tokio::time::interval(std::time::Duration::from_secs(30));
+            loop {
+                cada.tick().await;
+                encolar_avisos(&de_los_avisos).await;
+                enviar_avisos(&de_los_avisos).await;
+            }
+        });
+    }
+    // El borrado por plazos (D19, D39), al arrancar y después cada hora, y las
+    // direcciones de quien ya no está (D65).
     let del_borrado = Arc::clone(&estado);
     tokio::spawn(async move {
         let mut cada = tokio::time::interval(std::time::Duration::from_secs(3600));
@@ -207,6 +238,10 @@ async fn servir<A: Almacen + 'static, S: Sellador + 'static>(
             let borradas = borrar_vencidos(&del_borrado).await;
             if borradas > 0 {
                 eprintln!("votaciones-servidor: conservación: {borradas} contenidos borrados por su plazo");
+            }
+            let direcciones = limpiar_direcciones(&del_borrado).await;
+            if direcciones > 0 {
+                eprintln!("votaciones-servidor: avisos: {direcciones} direcciones borradas de quien ya no está");
             }
         }
     });

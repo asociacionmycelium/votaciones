@@ -57,3 +57,15 @@ organos:
 # operadores:
 #   - nombre: operacion
 #     credencial: { metodo: webauthn, id: <id>, alg: ES256, clave_publica: <SPKI en base64url> }
+#
+# Los avisos por correo a los miembros (D65). Sin este campo, no se envía nada.
+# La clave va en la variable de entorno que dice clave_en, nunca aquí.
+#
+# avisos:
+#   correo:
+#     servidor: smtp.example
+#     puerto: 465
+#     cifrado: tls            # tls, starttls o, solo hacia esta máquina, ninguno
+#     usuario: avisos
+#     clave_en: VOTACIONES_SMTP_CLAVE
+#     remitente: avisos@votaciones.example

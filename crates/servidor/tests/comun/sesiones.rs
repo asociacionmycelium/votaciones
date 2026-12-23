@@ -197,6 +197,9 @@ pub async fn permisos_de_cada_ruta<A: Almacen + 'static>(almacen: A) {
         ("POST", organo("constitucion/firmas"), Some(&cuerpo)),
         ("GET", organo("registro"), None),
         ("POST", organo("credenciales"), Some(&cuerpo)),
+        ("GET", organo("avisos"), None),
+        ("PUT", organo("avisos"), Some(&cuerpo)),
+        ("DELETE", organo("avisos"), None),
         ("GET", organo("asuntos"), None),
         ("POST", asunto("actos"), Some(&cuerpo)),
         ("GET", asunto("exportacion"), None),
@@ -264,6 +267,16 @@ pub async fn permisos_de_cada_ruta<A: Almacen + 'static>(almacen: A) {
     assert_eq!(codigo, StatusCode::FORBIDDEN, "{r}");
     let (codigo, _, _) = p
         .pedir_con(Some(&m3), Some("https://otro.example"), "POST", "/v1/sesion/reto", None)
+        .await;
+    assert_eq!(codigo, StatusCode::FORBIDDEN);
+    let (codigo, _, _) = p
+        .pedir_con(
+            Some(&m3),
+            Some("https://otro.example"),
+            "PUT",
+            &organo("avisos"),
+            Some(&cuerpo),
+        )
         .await;
     assert_eq!(codigo, StatusCode::FORBIDDEN);
     let origen = p.config.instancia.origen.clone();

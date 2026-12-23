@@ -18,6 +18,7 @@ use votaciones_registro::Informe;
 use votaciones_registro::formato::{de_hex, hash_entrada, sha256_hex};
 use votaciones_reglas::{fecha_rfc3339, fecha_unix};
 use votaciones_servidor::api::{Estado, avanzar_todos, borrar_vencidos, rutas};
+use votaciones_servidor::avisos::Cartero;
 use votaciones_servidor::config::Conservacion;
 use votaciones_servidor::{
     Almacen, ClaveInstancia, Claves, Config, Sellador, SinPrueba, avanzar, con_otras_reglas, con_otro_da_fe,
@@ -56,6 +57,11 @@ impl<A: Almacen + 'static> Prueba<A> {
         Prueba::con_sellador(almacen, config, SinPrueba)
     }
 
+    /// Como [`Prueba::nueva`], con quien entrega los avisos por correo (D65).
+    pub fn con_cartero(almacen: A, cartero: Arc<dyn Cartero>) -> Prueba<A> {
+        Prueba::montar(almacen, config(), SinPrueba, Some(cartero))
+    }
+
     /// Como [`Prueba::nueva`], con otra passkey del miembro en la composición
     /// con la que se constituye el órgano.
     pub fn con_passkey(almacen: A, miembro: &str, passkey: Arc<Passkey>) -> Prueba<A> {
@@ -76,7 +82,17 @@ impl<A: Almacen + Clone + 'static> Prueba<A> {
     /// La misma instancia, reiniciada con otra configuración y otras claves
     /// (D43, D48).
     pub fn reiniciada_con(&self, config: Config, claves: Claves) -> Prueba<A> {
+        self.reiniciar(config, claves, None)
+    }
+
+    /// La misma instancia, reiniciada con quien entrega los avisos (D65).
+    pub fn reiniciada_con_cartero(&self, cartero: Arc<dyn Cartero>) -> Prueba<A> {
+        self.reiniciar(self.config.clone(), Claves::solo(super::clave()), Some(cartero))
+    }
+
+    fn reiniciar(&self, config: Config, claves: Claves, cartero: Option<Arc<dyn Cartero>>) -> Prueba<A> {
         let mut estado = Estado::con_claves(self.estado.almacen.clone(), config.clone(), claves, SinPrueba);
+        estado.cartero = cartero;
         let r = Arc::clone(&self.reloj);
         estado.reloj = Arc::new(move || Ok(r.load(Ordering::SeqCst)));
         let estado = Arc::new(estado);
@@ -97,9 +113,14 @@ impl<A: Almacen + Clone + 'static> Prueba<A> {
 
 impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
     pub fn con_sellador(almacen: A, config: Config, sellador: S) -> Prueba<A, S> {
+        Prueba::montar(almacen, config, sellador, None)
+    }
+
+    fn montar(almacen: A, config: Config, sellador: S, cartero: Option<Arc<dyn Cartero>>) -> Prueba<A, S> {
         let t0 = fecha_unix("2026-03-02T09:00:00Z").unwrap();
         let reloj = Arc::new(AtomicI64::new(t0));
         let mut estado = Estado::con_sellador(almacen, config.clone(), super::clave(), sellador);
+        estado.cartero = cartero;
         let r = Arc::clone(&reloj);
         estado.reloj = Arc::new(move || Ok(r.load(Ordering::SeqCst)));
         let estado = Arc::new(estado);
@@ -2137,7 +2158,7 @@ pub async fn altas_y_bajas_de_credenciales<A: Almacen + 'static>(almacen: A) {
 
 /// La exportación del asunto, del acta y del registro del órgano, con el
 /// asunto cerrado: votan M1, M2 y M3, y M2 levanta el acta y M1 la visa.
-async fn votar_y_cerrar<A: Almacen + 'static>(p: &Prueba<A>) -> Vec<u8> {
+pub async fn votar_y_cerrar<A: Almacen + 'static>(p: &Prueba<A>) -> Vec<u8> {
     for (miembro, cuando) in [("M1", 3 * DIA + 2 * HORA), ("M2", 4 * DIA), ("M3", 4 * DIA + 5 * HORA)] {
         p.a_las(cuando);
         let (codigo, cuerpo) = p.votar(miembro, "a_favor").await;

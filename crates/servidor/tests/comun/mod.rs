@@ -2,6 +2,7 @@
 //! para PostgreSQL: cada fichero de tests la ejecuta con su implementación.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs, dead_code)]
 
+pub mod avisos;
 pub mod calendario;
 pub mod cliente;
 pub mod extremo;

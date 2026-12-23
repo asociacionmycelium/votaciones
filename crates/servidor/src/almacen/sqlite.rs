@@ -9,6 +9,7 @@
 //! borra, así que el contenido no queda en el fichero. Las copias de seguridad
 //! y el disco dependen de la instancia.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -16,7 +17,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 
 use super::{
-    Almacen, ConContenido, EnElLibro, Error, ReglasExportadas, Resultado, asunto_de_clave, base, clave_asunto,
+    Almacen, Aviso, ConContenido, EnElLibro, Error, ReglasExportadas, Resultado, asunto_de_clave, base, clave_asunto,
     clave_sello, comprobar_hecha, json_guardado, montar_exportacion, nonce_hex, nueva_cabecera,
 };
 
@@ -72,6 +73,31 @@ CREATE TABLE IF NOT EXISTS contenidos.libro (
     fecha TEXT NOT NULL,
     acta TEXT NOT NULL,
     PRIMARY KEY (organo, asunto)
+) STRICT;
+CREATE TABLE IF NOT EXISTS contenidos.direcciones (
+    organo TEXT NOT NULL,
+    miembro TEXT NOT NULL,
+    direccion TEXT NOT NULL,
+    PRIMARY KEY (organo, miembro)
+) STRICT;
+CREATE TABLE IF NOT EXISTS contenidos.cursores_de_avisos (
+    organo TEXT NOT NULL,
+    cadena TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    PRIMARY KEY (organo, cadena)
+) STRICT;
+CREATE TABLE IF NOT EXISTS contenidos.avisos (
+    organo TEXT NOT NULL,
+    cadena TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    miembro TEXT NOT NULL,
+    motivo TEXT NOT NULL,
+    asunto TEXT,
+    plazo TEXT,
+    intentos INTEGER NOT NULL,
+    proximo INTEGER NOT NULL,
+    caduca INTEGER NOT NULL,
+    PRIMARY KEY (organo, cadena, n, miembro)
 ) STRICT;
 ";
 
@@ -569,6 +595,181 @@ impl Almacen for Sqlite {
                 )
                 .map_err(base)?;
             Ok(borradas > 0)
+        })
+        .await
+    }
+
+    async fn guardar_direccion(&self, organo: &str, miembro: &str, direccion: &str) -> Resultado<()> {
+        let (organo, miembro, direccion) = (organo.to_string(), miembro.to_string(), direccion.to_string());
+        self.con(move |c| {
+            c.execute(
+                "INSERT INTO contenidos.direcciones (organo, miembro, direccion) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (organo, miembro) DO UPDATE SET direccion = excluded.direccion",
+                params![organo, miembro, direccion],
+            )
+            .map_err(base)?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn direccion(&self, organo: &str, miembro: &str) -> Resultado<Option<String>> {
+        let (organo, miembro) = (organo.to_string(), miembro.to_string());
+        self.con(move |c| {
+            c.query_row(
+                "SELECT direccion FROM contenidos.direcciones WHERE organo = ?1 AND miembro = ?2",
+                params![organo, miembro],
+                |f| f.get(0),
+            )
+            .optional()
+            .map_err(base)
+        })
+        .await
+    }
+
+    async fn borrar_direccion(&self, organo: &str, miembro: &str) -> Resultado<bool> {
+        let (organo, miembro) = (organo.to_string(), miembro.to_string());
+        self.con(move |c| {
+            let tx = c
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(base)?;
+            tx.execute(
+                "DELETE FROM contenidos.avisos WHERE organo = ?1 AND miembro = ?2",
+                params![organo, miembro],
+            )
+            .map_err(base)?;
+            let borradas = tx
+                .execute(
+                    "DELETE FROM contenidos.direcciones WHERE organo = ?1 AND miembro = ?2",
+                    params![organo, miembro],
+                )
+                .map_err(base)?;
+            tx.commit().map_err(base)?;
+            Ok(borradas > 0)
+        })
+        .await
+    }
+
+    async fn con_direccion(&self, organo: &str) -> Resultado<Vec<String>> {
+        let organo = organo.to_string();
+        self.con(move |c| {
+            let mut st = c
+                .prepare("SELECT miembro FROM contenidos.direcciones WHERE organo = ?1 ORDER BY miembro")
+                .map_err(base)?;
+            st.query_map(params![organo], |f| f.get(0))
+                .map_err(base)?
+                .collect::<Result<Vec<String>, _>>()
+                .map_err(base)
+        })
+        .await
+    }
+
+    async fn cursores_de_avisos(&self, organo: &str) -> Resultado<BTreeMap<String, i64>> {
+        let organo = organo.to_string();
+        self.con(move |c| {
+            let mut st = c
+                .prepare("SELECT cadena, n FROM contenidos.cursores_de_avisos WHERE organo = ?1")
+                .map_err(base)?;
+            st.query_map(params![organo], |f| Ok((f.get(0)?, f.get(1)?)))
+                .map_err(base)?
+                .collect::<Result<BTreeMap<String, i64>, _>>()
+                .map_err(base)
+        })
+        .await
+    }
+
+    async fn encolar_avisos(&self, organo: &str, cursores: &BTreeMap<String, i64>, avisos: &[Aviso]) -> Resultado<()> {
+        let (organo, cursores, avisos) = (organo.to_string(), cursores.clone(), avisos.to_vec());
+        self.con(move |c| {
+            let tx = c
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(base)?;
+            for (cadena, n) in &cursores {
+                tx.execute(
+                    "INSERT INTO contenidos.cursores_de_avisos (organo, cadena, n) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (organo, cadena) DO UPDATE SET n = excluded.n",
+                    params![organo, cadena, n],
+                )
+                .map_err(base)?;
+            }
+            for a in &avisos {
+                tx.execute(
+                    "INSERT OR REPLACE INTO contenidos.avisos
+                       (organo, cadena, n, miembro, motivo, asunto, plazo, intentos, proximo, caduca)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    params![
+                        a.organo,
+                        clave_asunto(a.cadena.as_deref())?,
+                        a.n,
+                        a.miembro,
+                        a.motivo,
+                        a.asunto,
+                        a.plazo,
+                        a.intentos,
+                        a.proximo,
+                        a.caduca
+                    ],
+                )
+                .map_err(base)?;
+            }
+            tx.commit().map_err(base)
+        })
+        .await
+    }
+
+    async fn avisos_en_cola(&self) -> Resultado<Vec<Aviso>> {
+        self.con(|c| {
+            let mut st = c
+                .prepare(
+                    "SELECT organo, cadena, n, miembro, motivo, asunto, plazo, intentos, proximo, caduca
+                     FROM contenidos.avisos ORDER BY proximo, organo, cadena, n, miembro",
+                )
+                .map_err(base)?;
+            st.query_map([], |f| {
+                Ok(Aviso {
+                    organo: f.get(0)?,
+                    cadena: asunto_de_clave(&f.get::<_, String>(1)?),
+                    n: f.get(2)?,
+                    miembro: f.get(3)?,
+                    motivo: f.get(4)?,
+                    asunto: f.get(5)?,
+                    plazo: f.get(6)?,
+                    intentos: f.get(7)?,
+                    proximo: f.get(8)?,
+                    caduca: f.get(9)?,
+                })
+            })
+            .map_err(base)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(base)
+        })
+        .await
+    }
+
+    async fn aplazar_aviso(&self, aviso: &Aviso) -> Resultado<()> {
+        let (a, cadena) = (aviso.clone(), clave_asunto(aviso.cadena.as_deref())?.to_string());
+        self.con(move |c| {
+            c.execute(
+                "UPDATE contenidos.avisos SET intentos = ?1, proximo = ?2
+                 WHERE organo = ?3 AND cadena = ?4 AND n = ?5 AND miembro = ?6 AND caduca = ?7",
+                params![a.intentos, a.proximo, a.organo, cadena, a.n, a.miembro, a.caduca],
+            )
+            .map_err(base)?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn quitar_aviso(&self, aviso: &Aviso) -> Resultado<()> {
+        let (a, cadena) = (aviso.clone(), clave_asunto(aviso.cadena.as_deref())?.to_string());
+        self.con(move |c| {
+            c.execute(
+                "DELETE FROM contenidos.avisos
+                 WHERE organo = ?1 AND cadena = ?2 AND n = ?3 AND miembro = ?4 AND caduca = ?5",
+                params![a.organo, cadena, a.n, a.miembro, a.caduca],
+            )
+            .map_err(base)?;
+            Ok(())
         })
         .await
     }

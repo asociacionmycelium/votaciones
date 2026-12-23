@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use votaciones_servidor::Config;
-use votaciones_servidor::config::{Almacenamiento, Categoria, Plazo, Sellado};
+use votaciones_servidor::config::{Almacenamiento, Categoria, Cifrado, Plazo, Sellado};
 
 fn ejemplos() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ejemplos")
@@ -333,4 +333,38 @@ fn la_pagina_que_firma_es_opcional_y_relativa_al_fichero() {
     );
     let mal = format!("{}interfaz:\n  firmar: a.html\n  verificar: b.html\n", ejemplo());
     assert!(error(&mal).contains("verificar"), "{}", error(&mal));
+}
+
+/// Los avisos por correo (D65) son opcionales. Sin cifrar, solo hacia esta
+/// máquina, y la clave no va en el fichero.
+#[test]
+fn los_avisos_por_correo() {
+    assert_eq!(Config::desde_yaml(&ejemplo(), &ejemplos()).unwrap().correo, None);
+    let con = |campos: &str| format!("{}\navisos:\n  correo: {{ {campos} }}\n", ejemplo());
+    let bien = "servidor: smtp.example, puerto: 465, cifrado: tls, usuario: avisos, \
+                clave_en: VOTACIONES_SMTP_CLAVE, remitente: avisos@votaciones.example";
+    let correo = Config::desde_yaml(&con(bien), &ejemplos()).unwrap().correo.unwrap();
+    assert_eq!(correo.cifrado, Cifrado::Tls);
+    assert_eq!(correo.clave_en.as_deref(), Some("VOTACIONES_SMTP_CLAVE"));
+    let local = "servidor: 127.0.0.1, puerto: 2525, cifrado: ninguno, remitente: avisos@votaciones.example";
+    assert!(Config::desde_yaml(&con(local), &ejemplos()).is_ok());
+    for (cambio, por, mensaje) in [
+        ("cifrado: tls", "cifrado: ninguno", "dirección local"),
+        ("cifrado: tls", "cifrado: si_se_puede", "configuración no válida"),
+        ("cifrado: tls, ", "", "configuración no válida"),
+        ("usuario: avisos, ", "", "clave_en"),
+        ("clave_en: VOTACIONES_SMTP_CLAVE, ", "", "clave_en"),
+        ("usuario: avisos", "usuario: ''", "vacíos"),
+        ("puerto: 465", "puerto: 0", "puerto"),
+        ("servidor: smtp.example", "servidor: 'https://smtp.example'", "servidor"),
+        ("avisos@votaciones.example", "avisos", "remitente"),
+        (
+            "usuario: avisos",
+            "usuario: avisos, clave: secreta",
+            "configuración no válida",
+        ),
+    ] {
+        let e = error(&con(&bien.replace(cambio, por)));
+        assert!(e.contains(mensaje), "{por}: {e}");
+    }
 }

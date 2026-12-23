@@ -64,6 +64,83 @@ struct Fichero {
     interfaz: Option<InterfazFichero>,
     #[serde(default)]
     operadores: Vec<OperadorFichero>,
+    #[serde(default)]
+    avisos: Option<AvisosFichero>,
+}
+
+/// Los avisos a los miembros (D65). Sin el campo, la instancia no envía nada.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AvisosFichero {
+    correo: Correo,
+}
+
+/// El servidor de correo por el que salen los avisos (D65). La clave no va en
+/// el fichero: va en la variable de entorno que nombra `clave_en`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Correo {
+    /// Nombre del servidor SMTP. Es también el nombre que se exige en su
+    /// certificado.
+    pub servidor: String,
+    /// Puerto: normalmente 465 con `tls` y 587 con `starttls`.
+    pub puerto: u16,
+    /// Cómo se cifra la conexión.
+    pub cifrado: Cifrado,
+    /// Con quién se entra en el servidor. Va con `clave_en`, o ninguno.
+    #[serde(default)]
+    pub usuario: Option<String>,
+    /// Nombre de la variable de entorno que tiene la clave de `usuario`.
+    #[serde(default)]
+    pub clave_en: Option<String>,
+    /// La dirección que sale en `From` y a la que vuelven los rechazos.
+    pub remitente: String,
+}
+
+/// El cifrado de la conexión con el servidor de correo. No hay «si se puede»:
+/// quien estuviera en medio lo quitaría.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Cifrado {
+    /// TLS desde el principio.
+    Tls,
+    /// `STARTTLS` obligatorio: si el servidor no lo ofrece, no se envía nada.
+    Starttls,
+    /// Sin cifrar. Solo hacia una dirección local: los tests y un relé en la
+    /// misma máquina.
+    Ninguno,
+}
+
+impl Correo {
+    fn comprobar(self) -> Result<Correo, Error> {
+        let mal = |m: String| Error(format!("avisos.correo.{m}"));
+        if self.servidor.is_empty()
+            || self
+                .servidor
+                .contains(|c: char| c.is_whitespace() || c == '/' || c == '@')
+        {
+            return Err(mal(format!("servidor: «{}» no es un servidor", self.servidor)));
+        }
+        if self.puerto == 0 {
+            return Err(mal("puerto: tiene que ser mayor que 0".into()));
+        }
+        if self.cifrado == Cifrado::Ninguno && !es_local(&self.servidor) {
+            return Err(mal("cifrado: `ninguno` solo vale hacia una dirección local".into()));
+        }
+        if self.usuario.is_some() != self.clave_en.is_some() {
+            return Err(mal("usuario: va con `clave_en`, o no va ninguno de los dos".into()));
+        }
+        if self.usuario.as_deref() == Some("") || self.clave_en.as_deref() == Some("") {
+            return Err(mal("usuario: ni `usuario` ni `clave_en` pueden ir vacíos".into()));
+        }
+        if crate::avisos::leer_direccion(&self.remitente).is_none() {
+            return Err(mal(format!(
+                "remitente: «{}» no es una dirección de correo",
+                self.remitente
+            )));
+        }
+        Ok(self)
+    }
 }
 
 /// Quien opera la instancia (D34): un nombre y la credencial que da «Crear mi
@@ -311,16 +388,20 @@ fn comprobar_url_calendario(texto: &str) -> Result<(), Error> {
     let Some(host) = url.host_str() else {
         return Err(mal("no tiene servidor"));
     };
+    match url.scheme() {
+        "https" => Ok(()),
+        "http" if es_local(host) => Ok(()),
+        _ => Err(mal("tiene que ser https (http solo hacia una dirección local)")),
+    }
+}
+
+/// Si un servidor es esta misma máquina: `localhost` o una IP de bucle.
+fn es_local(host: &str) -> bool {
     let ip = host
         .trim_start_matches('[')
         .trim_end_matches(']')
         .parse::<std::net::IpAddr>();
-    let local = host == "localhost" || ip.is_ok_and(|ip| ip.is_loopback());
-    match url.scheme() {
-        "https" => Ok(()),
-        "http" if local => Ok(()),
-        _ => Err(mal("tiene que ser https (http solo hacia una dirección local)")),
-    }
+    host == "localhost" || ip.is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Un patrón de confianza: `https://host` o `https://*.dominio`, sin puerto,
@@ -397,6 +478,8 @@ pub struct Config {
     pub interfaz_firmar: Option<PathBuf>,
     /// Quienes operan la instancia, con su passkey (D34).
     pub operadores: Vec<Operador>,
+    /// El servidor de correo de los avisos (D65), si la instancia los envía.
+    pub correo: Option<Correo>,
 }
 
 impl Config {
@@ -539,6 +622,7 @@ impl Config {
             organos,
             interfaz_firmar: f.interfaz.map(|i| resolver(&i.firmar)),
             operadores,
+            correo: f.avisos.map(|a| a.correo.comprobar()).transpose()?,
         })
     }
 

@@ -14,13 +14,15 @@
 //! La conexión va sin TLS (D24): la base de datos tiene que estar en la misma
 //! máquina o en una red privada.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use tokio_postgres::{Client, NoTls, Transaction};
 
 use super::{
-    Almacen, ConContenido, EnElLibro, Error, ReglasExportadas, Resultado, asunto_de_clave, clave_asunto, clave_sello,
-    comprobar_hecha, json_guardado, montar_exportacion, nonce_hex, nueva_cabecera,
+    Almacen, Aviso, ConContenido, EnElLibro, Error, ReglasExportadas, Resultado, asunto_de_clave, clave_asunto,
+    clave_sello, comprobar_hecha, json_guardado, montar_exportacion, nonce_hex, nueva_cabecera,
 };
 
 /// El almacenamiento en PostgreSQL.
@@ -128,6 +130,31 @@ CREATE TABLE IF NOT EXISTS {c}.libro (
     fecha TEXT NOT NULL,
     acta TEXT NOT NULL,
     PRIMARY KEY (organo, asunto)
+);
+CREATE TABLE IF NOT EXISTS {c}.direcciones (
+    organo TEXT NOT NULL,
+    miembro TEXT NOT NULL,
+    direccion TEXT NOT NULL,
+    PRIMARY KEY (organo, miembro)
+);
+CREATE TABLE IF NOT EXISTS {c}.cursores_de_avisos (
+    organo TEXT NOT NULL,
+    cadena TEXT NOT NULL,
+    n BIGINT NOT NULL,
+    PRIMARY KEY (organo, cadena)
+);
+CREATE TABLE IF NOT EXISTS {c}.avisos (
+    organo TEXT NOT NULL,
+    cadena TEXT NOT NULL,
+    n BIGINT NOT NULL,
+    miembro TEXT NOT NULL,
+    motivo TEXT NOT NULL,
+    asunto TEXT,
+    plazo TEXT,
+    intentos BIGINT NOT NULL,
+    proximo BIGINT NOT NULL,
+    caduca BIGINT NOT NULL,
+    PRIMARY KEY (organo, cadena, n, miembro)
 );
 "
         );
@@ -578,5 +605,204 @@ impl Almacen for Postgres {
             .await
             .map_err(pg)?;
         Ok(borradas > 0)
+    }
+
+    async fn guardar_direccion(&self, organo: &str, miembro: &str, direccion: &str) -> Resultado<()> {
+        self.cliente
+            .lock()
+            .await
+            .execute(
+                &format!(
+                    "INSERT INTO {}.direcciones (organo, miembro, direccion) VALUES ($1, $2, $3)
+                     ON CONFLICT (organo, miembro) DO UPDATE SET direccion = EXCLUDED.direccion",
+                    self.c
+                ),
+                &[&organo, &miembro, &direccion],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(())
+    }
+
+    async fn direccion(&self, organo: &str, miembro: &str) -> Resultado<Option<String>> {
+        let fila = self
+            .cliente
+            .lock()
+            .await
+            .query_opt(
+                &format!(
+                    "SELECT direccion FROM {}.direcciones WHERE organo = $1 AND miembro = $2",
+                    self.c
+                ),
+                &[&organo, &miembro],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(fila.map(|f| f.get(0)))
+    }
+
+    async fn borrar_direccion(&self, organo: &str, miembro: &str) -> Resultado<bool> {
+        let c = &self.c;
+        let mut cliente = self.cliente.lock().await;
+        let tx = cliente.transaction().await.map_err(pg)?;
+        tx.execute(
+            &format!("DELETE FROM {c}.avisos WHERE organo = $1 AND miembro = $2"),
+            &[&organo, &miembro],
+        )
+        .await
+        .map_err(pg)?;
+        let borradas = tx
+            .execute(
+                &format!("DELETE FROM {c}.direcciones WHERE organo = $1 AND miembro = $2"),
+                &[&organo, &miembro],
+            )
+            .await
+            .map_err(pg)?;
+        tx.commit().await.map_err(pg)?;
+        Ok(borradas > 0)
+    }
+
+    async fn con_direccion(&self, organo: &str) -> Resultado<Vec<String>> {
+        let filas = self
+            .cliente
+            .lock()
+            .await
+            .query(
+                &format!("SELECT miembro FROM {}.direcciones WHERE organo = $1", self.c),
+                &[&organo],
+            )
+            .await
+            .map_err(pg)?;
+        // El orden, el de los bytes, como en SQLite: el de la base depende de
+        // su configuración regional.
+        let mut miembros: Vec<String> = filas.iter().map(|f| f.get(0)).collect();
+        miembros.sort();
+        Ok(miembros)
+    }
+
+    async fn cursores_de_avisos(&self, organo: &str) -> Resultado<BTreeMap<String, i64>> {
+        let filas = self
+            .cliente
+            .lock()
+            .await
+            .query(
+                &format!("SELECT cadena, n FROM {}.cursores_de_avisos WHERE organo = $1", self.c),
+                &[&organo],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(filas.iter().map(|f| (f.get(0), f.get(1))).collect())
+    }
+
+    async fn encolar_avisos(&self, organo: &str, cursores: &BTreeMap<String, i64>, avisos: &[Aviso]) -> Resultado<()> {
+        let c = &self.c;
+        let mut cliente = self.cliente.lock().await;
+        let tx = cliente.transaction().await.map_err(pg)?;
+        for (cadena, n) in cursores {
+            tx.execute(
+                &format!(
+                    "INSERT INTO {c}.cursores_de_avisos (organo, cadena, n) VALUES ($1, $2, $3)
+                     ON CONFLICT (organo, cadena) DO UPDATE SET n = EXCLUDED.n"
+                ),
+                &[&organo, cadena, n],
+            )
+            .await
+            .map_err(pg)?;
+        }
+        for a in avisos {
+            tx.execute(
+                &format!(
+                    "INSERT INTO {c}.avisos
+                       (organo, cadena, n, miembro, motivo, asunto, plazo, intentos, proximo, caduca)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                     ON CONFLICT (organo, cadena, n, miembro) DO UPDATE SET
+                       motivo = EXCLUDED.motivo, asunto = EXCLUDED.asunto, plazo = EXCLUDED.plazo,
+                       intentos = EXCLUDED.intentos, proximo = EXCLUDED.proximo, caduca = EXCLUDED.caduca"
+                ),
+                &[
+                    &a.organo,
+                    &clave_asunto(a.cadena.as_deref())?,
+                    &a.n,
+                    &a.miembro,
+                    &a.motivo,
+                    &a.asunto,
+                    &a.plazo,
+                    &a.intentos,
+                    &a.proximo,
+                    &a.caduca,
+                ],
+            )
+            .await
+            .map_err(pg)?;
+        }
+        tx.commit().await.map_err(pg)
+    }
+
+    async fn avisos_en_cola(&self) -> Resultado<Vec<Aviso>> {
+        let filas = self
+            .cliente
+            .lock()
+            .await
+            .query(
+                &format!(
+                    "SELECT organo, cadena, n, miembro, motivo, asunto, plazo, intentos, proximo, caduca
+                     FROM {}.avisos ORDER BY proximo, organo, cadena, n, miembro",
+                    self.c
+                ),
+                &[],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(filas
+            .iter()
+            .map(|f| Aviso {
+                organo: f.get(0),
+                cadena: asunto_de_clave(&f.get::<_, String>(1)),
+                n: f.get(2),
+                miembro: f.get(3),
+                motivo: f.get(4),
+                asunto: f.get(5),
+                plazo: f.get(6),
+                intentos: f.get(7),
+                proximo: f.get(8),
+                caduca: f.get(9),
+            })
+            .collect())
+    }
+
+    async fn aplazar_aviso(&self, a: &Aviso) -> Resultado<()> {
+        let cadena = clave_asunto(a.cadena.as_deref())?;
+        self.cliente
+            .lock()
+            .await
+            .execute(
+                &format!(
+                    "UPDATE {}.avisos SET intentos = $1, proximo = $2
+                     WHERE organo = $3 AND cadena = $4 AND n = $5 AND miembro = $6 AND caduca = $7",
+                    self.c
+                ),
+                &[&a.intentos, &a.proximo, &a.organo, &cadena, &a.n, &a.miembro, &a.caduca],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(())
+    }
+
+    async fn quitar_aviso(&self, a: &Aviso) -> Resultado<()> {
+        let cadena = clave_asunto(a.cadena.as_deref())?;
+        self.cliente
+            .lock()
+            .await
+            .execute(
+                &format!(
+                    "DELETE FROM {}.avisos
+                     WHERE organo = $1 AND cadena = $2 AND n = $3 AND miembro = $4 AND caduca = $5",
+                    self.c
+                ),
+                &[&a.organo, &cadena, &a.n, &a.miembro, &a.caduca],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(())
     }
 }

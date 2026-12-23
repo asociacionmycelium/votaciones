@@ -12,7 +12,7 @@
 //! que no corresponde a su contenido o una fecha anterior a la de la entrada
 //! previa.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 
 use serde_json::{Map, Value, json};
@@ -98,6 +98,33 @@ pub struct EnElLibro {
     pub asunto: String,
     /// La fecha del sello `acta_visada`.
     pub fecha: String,
+}
+
+/// Un aviso en cola para un miembro (D65). No lleva la dirección: se lee al
+/// enviarlo, para que borrarla valga desde ese momento.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Aviso {
+    /// El órgano.
+    pub organo: String,
+    /// La cadena de la entrada: el asunto, o `None` en el registro del órgano.
+    pub cadena: Option<String>,
+    /// El número de la entrada, o -1 en el correo de prueba.
+    pub n: i64,
+    /// A quién se avisa, por su seudónimo.
+    pub miembro: String,
+    /// De qué se avisa: el tipo de la entrada, o `prueba`.
+    pub motivo: String,
+    /// El asunto al que lleva el enlace, si hay uno.
+    pub asunto: Option<String>,
+    /// La fecha que acompaña al aviso (hasta cuándo se vota, cuándo es la
+    /// reunión), en RFC 3339.
+    pub plazo: Option<String>,
+    /// Cuántas veces ha fallado el envío.
+    pub intentos: i64,
+    /// Cuándo se vuelve a intentar, en segundos desde 1970.
+    pub proximo: i64,
+    /// Desde cuándo ya no se envía, en segundos desde 1970.
+    pub caduca: i64,
 }
 
 /// La interfaz del almacenamiento. Cada operación es atómica.
@@ -197,6 +224,48 @@ pub trait Almacen: Send + Sync {
 
     /// Borra un acta del libro de actas (R17, D47). Devuelve si estaba.
     fn borrar_del_libro(&self, organo: &str, asunto: &str) -> impl Future<Output = Resultado<bool>> + Send;
+
+    /// Guarda la dirección a la que un miembro quiere los avisos (D65). Va con
+    /// los contenidos: es un dato personal que se borra de verdad.
+    fn guardar_direccion(
+        &self,
+        organo: &str,
+        miembro: &str,
+        direccion: &str,
+    ) -> impl Future<Output = Resultado<()>> + Send;
+
+    /// La dirección de un miembro, si la ha puesto.
+    fn direccion(&self, organo: &str, miembro: &str) -> impl Future<Output = Resultado<Option<String>>> + Send;
+
+    /// Borra la dirección de un miembro y sus avisos sin enviar. Devuelve si
+    /// tenía.
+    fn borrar_direccion(&self, organo: &str, miembro: &str) -> impl Future<Output = Resultado<bool>> + Send;
+
+    /// Los miembros de un órgano que tienen dirección, en orden.
+    fn con_direccion(&self, organo: &str) -> impl Future<Output = Resultado<Vec<String>>> + Send;
+
+    /// Hasta qué entrada se ha avisado en cada cadena de un órgano: el asunto,
+    /// o vacío para el registro del órgano, y el número de la entrada.
+    fn cursores_de_avisos(&self, organo: &str) -> impl Future<Output = Resultado<BTreeMap<String, i64>>> + Send;
+
+    /// Mueve los cursores de un órgano y encola sus avisos, todo o nada. Un
+    /// aviso de la misma entrada al mismo miembro sustituye al que hubiera.
+    fn encolar_avisos(
+        &self,
+        organo: &str,
+        cursores: &BTreeMap<String, i64>,
+        avisos: &[Aviso],
+    ) -> impl Future<Output = Resultado<()>> + Send;
+
+    /// Los avisos en cola de toda la instancia, por la hora de su próximo
+    /// intento.
+    fn avisos_en_cola(&self) -> impl Future<Output = Resultado<Vec<Aviso>>> + Send;
+
+    /// Cambia los intentos y el próximo intento de un aviso de la cola.
+    fn aplazar_aviso(&self, aviso: &Aviso) -> impl Future<Output = Resultado<()>> + Send;
+
+    /// Quita un aviso de la cola, si no lo ha sustituido otro.
+    fn quitar_aviso(&self, aviso: &Aviso) -> impl Future<Output = Resultado<()>> + Send;
 }
 
 /// Un almacenamiento compartido es un almacenamiento: así la API y otras
@@ -297,6 +366,52 @@ impl<A: Almacen> Almacen for std::sync::Arc<A> {
 
     fn borrar_del_libro(&self, organo: &str, asunto: &str) -> impl Future<Output = Resultado<bool>> + Send {
         (**self).borrar_del_libro(organo, asunto)
+    }
+
+    fn guardar_direccion(
+        &self,
+        organo: &str,
+        miembro: &str,
+        direccion: &str,
+    ) -> impl Future<Output = Resultado<()>> + Send {
+        (**self).guardar_direccion(organo, miembro, direccion)
+    }
+
+    fn direccion(&self, organo: &str, miembro: &str) -> impl Future<Output = Resultado<Option<String>>> + Send {
+        (**self).direccion(organo, miembro)
+    }
+
+    fn borrar_direccion(&self, organo: &str, miembro: &str) -> impl Future<Output = Resultado<bool>> + Send {
+        (**self).borrar_direccion(organo, miembro)
+    }
+
+    fn con_direccion(&self, organo: &str) -> impl Future<Output = Resultado<Vec<String>>> + Send {
+        (**self).con_direccion(organo)
+    }
+
+    fn cursores_de_avisos(&self, organo: &str) -> impl Future<Output = Resultado<BTreeMap<String, i64>>> + Send {
+        (**self).cursores_de_avisos(organo)
+    }
+
+    fn encolar_avisos(
+        &self,
+        organo: &str,
+        cursores: &BTreeMap<String, i64>,
+        avisos: &[Aviso],
+    ) -> impl Future<Output = Resultado<()>> + Send {
+        (**self).encolar_avisos(organo, cursores, avisos)
+    }
+
+    fn avisos_en_cola(&self) -> impl Future<Output = Resultado<Vec<Aviso>>> + Send {
+        (**self).avisos_en_cola()
+    }
+
+    fn aplazar_aviso(&self, aviso: &Aviso) -> impl Future<Output = Resultado<()>> + Send {
+        (**self).aplazar_aviso(aviso)
+    }
+
+    fn quitar_aviso(&self, aviso: &Aviso) -> impl Future<Output = Resultado<()>> + Send {
+        (**self).quitar_aviso(aviso)
     }
 }
 
