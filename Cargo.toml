@@ -90,6 +90,10 @@ aws-lc-sys = { version = "0.48.0", default-features = false }
 # -0669 (inyección de órdenes y de cabeceras) y, antes, -0560 a -0565. Revisados el 23/12/2026
 # RustSec y los avisos de su repositorio, que salen antes que en GitHub.
 lettre = { version = "0.11.26", default-features = false, features = ["aws-lc-rs", "builder", "rustls-platform-verifier", "smtp-transport", "tokio1-rustls"] }
+# El token de identidad de OIDC (D66), con el aws-lc-rs que ya hay: sin su `rsa` ni `pem`. 12.0.0
+# como mínimo: rechaza las extensiones críticas que no conoce; GHSA-h395-gr6q-cpjc se corrigió en
+# la 10.3.0. openidconnect 4.1.0 no: arrastra rsa 0.9 (RUSTSEC-2023-0071, corregido en la 0.10).
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

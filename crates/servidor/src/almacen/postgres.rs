@@ -137,6 +137,10 @@ CREATE TABLE IF NOT EXISTS {c}.direcciones (
     direccion TEXT NOT NULL,
     PRIMARY KEY (organo, miembro)
 );
+CREATE TABLE IF NOT EXISTS {c}.cuentas (
+    cuenta TEXT PRIMARY KEY,
+    credencial TEXT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS {c}.cursores_de_avisos (
     organo TEXT NOT NULL,
     cadena TEXT NOT NULL,
@@ -678,6 +682,64 @@ impl Almacen for Postgres {
         let mut miembros: Vec<String> = filas.iter().map(|f| f.get(0)).collect();
         miembros.sort();
         Ok(miembros)
+    }
+
+    async fn enlazar_cuenta(&self, cuenta: &str, credencial: &str) -> Resultado<()> {
+        let c = &self.c;
+        let mut cliente = self.cliente.lock().await;
+        let tx = cliente.transaction().await.map_err(pg)?;
+        tx.execute(
+            &format!("DELETE FROM {c}.cuentas WHERE cuenta = $1 OR credencial = $2"),
+            &[&cuenta, &credencial],
+        )
+        .await
+        .map_err(pg)?;
+        tx.execute(
+            &format!("INSERT INTO {c}.cuentas (cuenta, credencial) VALUES ($1, $2)"),
+            &[&cuenta, &credencial],
+        )
+        .await
+        .map_err(pg)?;
+        tx.commit().await.map_err(pg)
+    }
+
+    async fn credencial_de_cuenta(&self, cuenta: &str) -> Resultado<Option<String>> {
+        let fila = self
+            .cliente
+            .lock()
+            .await
+            .query_opt(
+                &format!("SELECT credencial FROM {}.cuentas WHERE cuenta = $1", self.c),
+                &[&cuenta],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(fila.map(|f| f.get(0)))
+    }
+
+    async fn desenlazar_cuenta(&self, credencial: &str) -> Resultado<bool> {
+        let borradas = self
+            .cliente
+            .lock()
+            .await
+            .execute(
+                &format!("DELETE FROM {}.cuentas WHERE credencial = $1", self.c),
+                &[&credencial],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(borradas > 0)
+    }
+
+    async fn credenciales_enlazadas(&self) -> Resultado<Vec<String>> {
+        let filas = self
+            .cliente
+            .lock()
+            .await
+            .query(&format!("SELECT credencial FROM {}.cuentas", self.c), &[])
+            .await
+            .map_err(pg)?;
+        Ok(filas.iter().map(|f| f.get(0)).collect())
     }
 
     async fn cursores_de_avisos(&self, organo: &str) -> Resultado<BTreeMap<String, i64>> {

@@ -52,7 +52,7 @@ use crate::api::{Cuerpo, Estado, error, interno, rechazo};
 use crate::config::{Cifrado, Config, Correo};
 use crate::registro_organo;
 use crate::sellador::Sellador;
-use crate::sesion::{Quien, exigir_participante};
+use crate::sesion::{Quien, exigir_participante, exigir_participante_con_passkey};
 
 /// Cuánto se intenta enviar un aviso, y lo antigua que puede ser una entrada
 /// para avisar de ella: 3 días. Más tarde confunde más que ayuda.
@@ -624,7 +624,7 @@ pub async fn guardar<A: Almacen + 'static, S: Sellador + 'static>(
     quien: Quien,
     Cuerpo(cuerpo): Cuerpo,
 ) -> Response {
-    let miembro = match exigir_participante(&estado, quien, &organo).await {
+    let miembro = match exigir_participante_con_passkey(&estado, quien, &organo).await {
         Ok(m) => m,
         Err(r) => return r,
     };
@@ -675,7 +675,7 @@ pub async fn borrar<A: Almacen + 'static, S: Sellador + 'static>(
     Path(organo): Path<String>,
     quien: Quien,
 ) -> Response {
-    let miembro = match exigir_participante(&estado, quien, &organo).await {
+    let miembro = match exigir_participante_con_passkey(&estado, quien, &organo).await {
         Ok(m) => m,
         Err(r) => return r,
     };

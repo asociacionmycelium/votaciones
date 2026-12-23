@@ -104,12 +104,27 @@ Son opcionales (D65). Con `avisos.correo` en la configuración, la instancia man
 
 Los fallos salen en el registro del proceso con el órgano, el motivo y el código del servidor, sin la dirección ni el seudónimo. Un aviso se reintenta durante 3 días. El servidor de correo ve las direcciones y qué órgano avisa: cada organización lo elige sabiéndolo.
 
+## Entrar con la cuenta de la organización
+
+Es opcional (D66). Con `oidc` en la configuración, un miembro que ha enlazado su cuenta entra con ella, además de con su passkey. Vale cualquier proveedor de identidad con OpenID Connect y descubrimiento. El ejemplo de la configuración en contenedor lo trae comentado. Hace falta:
+
+- **dar de alta la instancia en el proveedor** como cliente confidencial (con secreto), con el flujo del código y PKCE (S256). La única dirección de vuelta es `<instancia.origen>/v1/sesion/oidc/vuelta`, entera y sin comodines. No necesita otro ámbito que `openid`, ni roles, ni grupos;
+- **que el token de identidad vaya firmado** con RS256, PS256, ES256 o EdDSA;
+- **que admita `prompt=login` y `max_age`**, y diga en el token cuándo se identificó la persona (`auth_time`). Lo pide la instancia al enlazar una cuenta;
+- **el emisor tal como lo escribe el proveedor**, con o sin barra final: es el `issuer` de su `/.well-known/openid-configuration`. Si no es igual, nadie entra;
+- **el secreto en una variable de entorno**, la que nombra `secreto_en`. Nunca en el fichero. Sin la variable, el servidor no arranca;
+- **la salida de red** hacia el proveedor por https, si la red del contenedor está cerrada. La instancia no sale a él al arrancar: solo cuando alguien entra. Si está caído, se sigue entrando con la passkey.
+
+La cuenta da lectura y deja enviar actos firmados; lo demás pide la passkey, también a quien opera. **Quien administra el proveedor puede entrar como un miembro que haya enlazado su cuenta** y leer lo que él lee, también los votos ([modelo de amenazas](modelo-de-amenazas.md), E6). El proveedor sabe cuándo entra cada persona. Cada organización lo configura sabiéndolo.
+
+Los fallos salen en el registro del proceso, en una línea con `oidc:`, sin la cuenta ni el token. El límite por IP del proxy conviene también en `POST /v1/sesion/oidc` y en la vuelta: cada una puede hacer peticiones al proveedor.
+
 ## Las copias de seguridad
 
 - Los plazos de `conservacion` se aplican una vez por hora, solo en los asuntos cerrados (D39). El libro de actas tiene su propio plazo, `libro_de_actas`, que cuenta desde que se visa cada acta (D47): borrar los asuntos no lo toca. Desde v0.6.0 es obligatorio: una configuración sin él no arranca.
 - El libro de actas de cada órgano se lee en `/v1/organos/<órgano>/libro` (JSON) y `/v1/organos/<órgano>/libro.html`. Lo leen quien opera, los miembros del órgano y los de los órganos de `acta.lectores` en sus reglas, si están constituidos en la instancia.
 - Los dos ficheros de SQLite se copian juntos: las cabeceras y los contenidos van en un solo commit (D24). Las copias de los contenidos tienen que caducar con su plazo de conservación (D19), o el borrado no es real.
-- Las direcciones de los avisos (D65) van en la base de los contenidos. Una dirección borrada sigue en las copias hasta que caducan.
+- Las direcciones de los avisos (D65) van en la base de los contenidos. Una dirección borrada sigue en las copias hasta que caducan. Igual los enlaces de las cuentas (D66), que no llevan nombre ni correo.
 - La clave se guarda aparte, como secreto, nunca con las bases de datos (K3).
 
 ## Las versiones y los entornos

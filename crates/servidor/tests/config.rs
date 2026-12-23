@@ -368,3 +368,31 @@ fn los_avisos_por_correo() {
         assert!(e.contains(mensaje), "{por}: {e}");
     }
 }
+
+/// La entrada con la cuenta de la organización (D66) es opcional. El emisor va
+/// por https fuera de esta máquina, y el secreto no va en el fichero.
+#[test]
+fn la_entrada_con_la_cuenta() {
+    assert_eq!(Config::desde_yaml(&ejemplo(), &ejemplos()).unwrap().oidc, None);
+    let con = |campos: &str| format!("{}\noidc: {{ {campos} }}\n", ejemplo());
+    let bien = "emisor: 'https://identidad.example/organizacion', cliente: votaciones, \
+                secreto_en: VOTACIONES_OIDC_SECRETO, nombre: la cuenta de la organización";
+    let oidc = Config::desde_yaml(&con(bien), &ejemplos()).unwrap().oidc.unwrap();
+    assert_eq!(oidc.secreto_en, "VOTACIONES_OIDC_SECRETO");
+    let local = bien.replace("https://identidad.example", "http://127.0.0.1:9000");
+    assert!(Config::desde_yaml(&con(&local), &ejemplos()).is_ok());
+    for (cambio, por, mensaje) in [
+        ("https://", "http://", "tiene que ser https"),
+        ("https://identidad.example/organizacion", "identidad", "no es una URL"),
+        ("https://", "https://quien:clave@", "usuario"),
+        ("/organizacion", "/organizacion?a=b", "consulta"),
+        ("cliente: votaciones", "cliente: ''", "cliente"),
+        ("cliente: votaciones, ", "", "configuración no válida"),
+        ("secreto_en: VOTACIONES_OIDC_SECRETO", "secreto_en: ''", "secreto_en"),
+        ("secreto_en: ", "secreto: ", "configuración no válida"),
+        ("nombre: la cuenta de la organización", "nombre: ' '", "nombre"),
+    ] {
+        let e = error(&con(&bien.replace(cambio, por)));
+        assert!(e.contains(mensaje), "{por}: {e}");
+    }
+}

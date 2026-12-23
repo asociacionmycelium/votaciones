@@ -80,6 +80,10 @@ CREATE TABLE IF NOT EXISTS contenidos.direcciones (
     direccion TEXT NOT NULL,
     PRIMARY KEY (organo, miembro)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS contenidos.cuentas (
+    cuenta TEXT PRIMARY KEY,
+    credencial TEXT NOT NULL UNIQUE
+) STRICT;
 CREATE TABLE IF NOT EXISTS contenidos.cursores_de_avisos (
     organo TEXT NOT NULL,
     cadena TEXT NOT NULL,
@@ -657,6 +661,65 @@ impl Almacen for Sqlite {
                 .prepare("SELECT miembro FROM contenidos.direcciones WHERE organo = ?1 ORDER BY miembro")
                 .map_err(base)?;
             st.query_map(params![organo], |f| f.get(0))
+                .map_err(base)?
+                .collect::<Result<Vec<String>, _>>()
+                .map_err(base)
+        })
+        .await
+    }
+
+    async fn enlazar_cuenta(&self, cuenta: &str, credencial: &str) -> Resultado<()> {
+        let (cuenta, credencial) = (cuenta.to_string(), credencial.to_string());
+        self.con(move |c| {
+            let tx = c
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(base)?;
+            tx.execute(
+                "DELETE FROM contenidos.cuentas WHERE cuenta = ?1 OR credencial = ?2",
+                params![cuenta, credencial],
+            )
+            .map_err(base)?;
+            tx.execute(
+                "INSERT INTO contenidos.cuentas (cuenta, credencial) VALUES (?1, ?2)",
+                params![cuenta, credencial],
+            )
+            .map_err(base)?;
+            tx.commit().map_err(base)
+        })
+        .await
+    }
+
+    async fn credencial_de_cuenta(&self, cuenta: &str) -> Resultado<Option<String>> {
+        let cuenta = cuenta.to_string();
+        self.con(move |c| {
+            c.query_row(
+                "SELECT credencial FROM contenidos.cuentas WHERE cuenta = ?1",
+                params![cuenta],
+                |f| f.get(0),
+            )
+            .optional()
+            .map_err(base)
+        })
+        .await
+    }
+
+    async fn desenlazar_cuenta(&self, credencial: &str) -> Resultado<bool> {
+        let credencial = credencial.to_string();
+        self.con(move |c| {
+            c.execute(
+                "DELETE FROM contenidos.cuentas WHERE credencial = ?1",
+                params![credencial],
+            )
+            .map(|n| n > 0)
+            .map_err(base)
+        })
+        .await
+    }
+
+    async fn credenciales_enlazadas(&self) -> Resultado<Vec<String>> {
+        self.con(move |c| {
+            let mut st = c.prepare("SELECT credencial FROM contenidos.cuentas").map_err(base)?;
+            st.query_map([], |f| f.get(0))
                 .map_err(base)?
                 .collect::<Result<Vec<String>, _>>()
                 .map_err(base)

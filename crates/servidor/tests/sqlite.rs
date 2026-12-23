@@ -424,3 +424,16 @@ async fn avisos_desde_la_primera_direccion() {
     let dir = Directorio::nuevo();
     comun::avisos::avisos_desde_la_primera_direccion(dir.sqlite()).await;
 }
+
+// Entrar con la cuenta de la organización (D66).
+#[tokio::test]
+async fn entrar_con_la_cuenta() {
+    let dir = Directorio::nuevo();
+    comun::oidc::entrar_con_la_cuenta(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn vueltas_que_no_valen() {
+    let dir = Directorio::nuevo();
+    comun::oidc::vueltas_que_no_valen(dir.sqlite()).await;
+}

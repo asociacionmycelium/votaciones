@@ -6,6 +6,7 @@ pub mod avisos;
 pub mod calendario;
 pub mod cliente;
 pub mod extremo;
+pub mod oidc;
 pub mod passkey;
 pub mod sellado;
 pub mod sesiones;

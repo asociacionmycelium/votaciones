@@ -20,6 +20,7 @@ use votaciones_reglas::{fecha_rfc3339, fecha_unix};
 use votaciones_servidor::api::{Estado, avanzar_todos, borrar_vencidos, rutas};
 use votaciones_servidor::avisos::Cartero;
 use votaciones_servidor::config::Conservacion;
+use votaciones_servidor::oidc::Proveedor;
 use votaciones_servidor::{
     Almacen, ClaveInstancia, Claves, Config, Sellador, SinPrueba, avanzar, con_otras_reglas, con_otro_da_fe,
 };
@@ -59,7 +60,13 @@ impl<A: Almacen + 'static> Prueba<A> {
 
     /// Como [`Prueba::nueva`], con quien entrega los avisos por correo (D65).
     pub fn con_cartero(almacen: A, cartero: Arc<dyn Cartero>) -> Prueba<A> {
-        Prueba::montar(almacen, config(), SinPrueba, Some(cartero))
+        Prueba::montar(almacen, config(), SinPrueba, |e| e.cartero = Some(cartero))
+    }
+
+    /// Como [`Prueba::nueva`], con la entrada con la cuenta de la organización
+    /// (D66) en este proveedor.
+    pub fn con_oidc(almacen: A, proveedor: Arc<Proveedor>) -> Prueba<A> {
+        Prueba::montar(almacen, config(), SinPrueba, |e| e.oidc = Some(proveedor))
     }
 
     /// Como [`Prueba::nueva`], con otra passkey del miembro en la composición
@@ -113,14 +120,16 @@ impl<A: Almacen + Clone + 'static> Prueba<A> {
 
 impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
     pub fn con_sellador(almacen: A, config: Config, sellador: S) -> Prueba<A, S> {
-        Prueba::montar(almacen, config, sellador, None)
+        Prueba::montar(almacen, config, sellador, |_| {})
     }
 
-    fn montar(almacen: A, config: Config, sellador: S, cartero: Option<Arc<dyn Cartero>>) -> Prueba<A, S> {
+    /// Con `ajustar` se le pone al estado lo que es opcional: quien entrega los
+    /// avisos (D65), el proveedor de identidad (D66).
+    fn montar(almacen: A, config: Config, sellador: S, ajustar: impl FnOnce(&mut Estado<A, S>)) -> Prueba<A, S> {
         let t0 = fecha_unix("2026-03-02T09:00:00Z").unwrap();
         let reloj = Arc::new(AtomicI64::new(t0));
         let mut estado = Estado::con_sellador(almacen, config.clone(), super::clave(), sellador);
-        estado.cartero = cartero;
+        ajustar(&mut estado);
         let r = Arc::clone(&reloj);
         estado.reloj = Arc::new(move || Ok(r.load(Ordering::SeqCst)));
         let estado = Arc::new(estado);
