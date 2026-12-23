@@ -425,6 +425,12 @@ async fn avisos_desde_la_primera_direccion() {
     comun::avisos::avisos_desde_la_primera_direccion(dir.sqlite()).await;
 }
 
+#[tokio::test]
+async fn passkeys_con_el_mismo_id() {
+    let dir = Directorio::nuevo();
+    comun::sesiones::passkeys_con_el_mismo_id(dir.sqlite()).await;
+}
+
 // Entrar con la cuenta de la organización (D66).
 #[tokio::test]
 async fn entrar_con_la_cuenta() {

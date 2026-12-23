@@ -90,6 +90,22 @@ impl Passkey {
         json!({ "metodo": "webauthn", "id": self.id, "alg": alg, "clave_publica": b64u(&spki) })
     }
 
+    /// La misma credencial con la clave escrita de otra forma que también vale:
+    /// el punto de P-256, comprimido.
+    pub fn credencial_comprimida(&self) -> Value {
+        let Clave::Es256(k) = &self.clave else {
+            panic!("solo una passkey ES256 tiene el punto comprimido");
+        };
+        // Como `SPKI_P256`, con un punto de 33 bytes en lugar de 65.
+        let mut cabecera = SPKI_P256;
+        cabecera[1] = 0x39;
+        cabecera[24] = 0x22;
+        let spki = [&cabecera[..], k.verifying_key().to_sec1_point(true).as_bytes()].concat();
+        let mut c = self.credencial();
+        c["clave_publica"] = json!(b64u(&spki));
+        c
+    }
+
     /// La firma de un acto para la instancia `origen` (`rp_id`).
     pub fn firmar(&self, acto: &Value, origen: &str, rp_id: &str) -> Value {
         self.asercion(&huella_acto(acto).unwrap(), origen, rp_id, 0x01 | 0x04)

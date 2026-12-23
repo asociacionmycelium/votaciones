@@ -519,6 +519,19 @@ pub async fn entrar_con_la_cuenta<A: Almacen + 'static>(almacen: A) {
     assert_eq!(pasar(&p, &falso, None, "sub-m3").await.0, "sin-enlazar");
     let m3 = pasar(&p, &falso, None, "sub-m3-nueva").await.1.unwrap();
 
+    // M1 tiene otra con el mismo id que la de M3 y otra clave: no es la que
+    // enlazó M3, y no mantiene vivo su enlace.
+    let mut otra = Passkey::nueva();
+    otra.id = p.passkey("M3").id.clone();
+    let alta = p
+        .acto_de_credencial("alta_credencial", "M1", otra.credencial(), None)
+        .await;
+    let firmas = [
+        p.firma_con("M1", &otra, &alta),
+        p.firma_con("M2", &p.passkey("M2"), &alta),
+    ];
+    assert_eq!(p.enviar_credencial("M2", &alta, &firmas).await.0, StatusCode::CREATED);
+
     // M3 sustituye su passkey: la cuenta enlazada a la vieja deja de valer.
     let nueva = Passkey::nueva();
     let alta = p
@@ -671,7 +684,12 @@ pub async fn vueltas_que_no_valen<A: Almacen + 'static>(almacen: A) {
     assert_eq!(volver(&p, &vuelta, None).await, ("caducada".into(), None));
     let (datos, sello) = flujo.split_once('.').unwrap();
     let mut cambiados: Value = serde_json::from_slice(&votaciones_registro::formato::de_b64u(datos).unwrap()).unwrap();
-    cambiados["enlaza"] = p.passkey("M2").credencial()["id"].clone();
+    let m2 = p.passkey("M2").credencial();
+    cambiados["enlaza"] = json!(format!(
+        "{}.{}",
+        m2["id"].as_str().unwrap(),
+        m2["clave_publica"].as_str().unwrap()
+    ));
     let falsa = format!("{}.{sello}", b64u(cambiados.to_string().as_bytes()));
     assert_eq!(volver(&p, &vuelta, Some(&falsa)).await, ("caducada".into(), None));
     // Lo que falló no gastó el código: con la cookie buena entra, y solo una vez.

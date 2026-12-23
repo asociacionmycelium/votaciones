@@ -40,7 +40,7 @@ use crate::almacen::Almacen;
 use crate::api::{Cuerpo, Estado, error, interno, rechazo};
 use crate::config::{self, Oidc};
 use crate::sellador::Sellador;
-use crate::sesion::{self, Identidad, Quien, aleatorio};
+use crate::sesion::{self, Credencial, Identidad, Quien, aleatorio};
 
 /// La ruta a la que vuelve el proveedor. Con el origen de la instancia, es la
 /// `redirect_uri` que se da de alta en él.
@@ -101,11 +101,11 @@ struct Flujo {
     organo: Option<String>,
     asunto: Option<String>,
     /// La credencial a la que se enlaza la cuenta. `None` al entrar.
-    enlaza: Option<String>,
+    enlaza: Option<Credencial>,
 }
 
 impl Flujo {
-    fn nuevo(ahora: i64, cuerpo: &Value, enlaza: Option<String>) -> Result<Flujo, &'static str> {
+    fn nuevo(ahora: i64, cuerpo: &Value, enlaza: Option<Credencial>) -> Result<Flujo, &'static str> {
         // Los identificadores son cortos; uno que no lo es no cabe en la cookie.
         let texto = |k: &str| {
             cuerpo
@@ -128,7 +128,7 @@ impl Flujo {
     fn a_json(&self) -> Value {
         json!({
             "estado": self.estado, "nonce": self.nonce, "verificador": self.verificador,
-            "caduca": self.caduca, "organo": self.organo, "asunto": self.asunto, "enlaza": self.enlaza,
+            "caduca": self.caduca, "organo": self.organo, "asunto": self.asunto, "enlaza": self.enlaza.as_ref().map(Credencial::texto),
         })
     }
 
@@ -141,7 +141,10 @@ impl Flujo {
             caduca: v.get("caduca")?.as_i64()?,
             organo: texto("organo"),
             asunto: texto("asunto"),
-            enlaza: texto("enlaza"),
+            enlaza: match texto("enlaza") {
+                Some(t) => Some(Credencial::de_texto(&t)?),
+                None => None,
+            },
         })
     }
 }
@@ -442,7 +445,7 @@ pub async fn metodos<A: Almacen + 'static, S: Sellador + 'static>(State(estado):
 }
 
 /// Empieza el flujo: la dirección del proveedor, `{"ir": …}`, y la cookie.
-async fn empezar<A, S>(estado: &Estado<A, S>, cuerpo: &Value, enlaza: Option<String>) -> Response {
+async fn empezar<A, S>(estado: &Estado<A, S>, cuerpo: &Value, enlaza: Option<Credencial>) -> Response {
     let Some(proveedor) = &estado.oidc else {
         return sin_oidc();
     };
@@ -531,11 +534,11 @@ pub async fn enlazar<A: Almacen + 'static, S: Sellador + 'static>(
         Err(e) => return interno(&e.to_string()),
     };
     match sesion::comprobar_passkey(&estado, &cuerpo, ahora).await {
-        Ok(usada) if usada == id.credencial() => {}
+        Ok(usada) if usada == *id.credencial() => {}
         Ok(_) => return sesion::prohibido("la cuenta se enlaza con la passkey con la que has entrado"),
         Err(r) => return r,
     }
-    empezar(&estado, &cuerpo, Some(id.credencial().to_string())).await
+    empezar(&estado, &cuerpo, Some(id.credencial().clone())).await
 }
 
 /// `DELETE /v1/sesion/oidc/enlace`: quita el enlace de la passkey con la que
@@ -549,7 +552,7 @@ pub async fn desenlazar<A: Almacen + 'static, S: Sellador + 'static>(
         Ok(id) => id,
         Err(r) => return r,
     };
-    if let Err(e) = estado.almacen.desenlazar_cuenta(id.credencial()).await {
+    if let Err(e) = estado.almacen.desenlazar_cuenta(&id.credencial().texto()).await {
         return rechazo(&e.into());
     }
     StatusCode::NO_CONTENT.into_response()
@@ -652,12 +655,12 @@ async fn terminar<A: Almacen, S>(estado: &Estado<A, S>, flujo: &Flujo, uri: &Uri
     let codigo = dato("code").ok_or("la vuelta no trae el código")?;
     let cuenta = proveedor.cuenta_de(&codigo, flujo, ahora).await?;
     if let Some(credencial) = &flujo.enlaza {
-        if conocida(estado, credencial).await?.is_none() {
+        if !conocida(estado, credencial).await? {
             return Err("la passkey que se enlazaba ya no vale".into());
         }
         estado
             .almacen
-            .enlazar_cuenta(&cuenta, credencial)
+            .enlazar_cuenta(&cuenta, &credencial.texto())
             .await
             .map_err(|e| e.to_string())?;
         return Ok(Fin::Enlazada);
@@ -667,18 +670,18 @@ async fn terminar<A: Almacen, S>(estado: &Estado<A, S>, flujo: &Flujo, uri: &Uri
         .credencial_de_cuenta(&cuenta)
         .await
         .map_err(|e| e.to_string())?;
-    let Some(credencial) = enlazada else {
+    let Some(credencial) = enlazada.as_deref().and_then(Credencial::de_texto) else {
         return Ok(Fin::SinEnlazar);
     };
-    if conocida(estado, &credencial).await?.is_none() {
+    if !conocida(estado, &credencial).await? {
         return Ok(Fin::SinEnlazar);
     }
     let token = estado.sesiones.abrir(Identidad::Oidc { credencial, cuenta }, ahora)?;
     Ok(Fin::Entra(token))
 }
 
-async fn conocida<A: Almacen, S>(estado: &Estado<A, S>, credencial: &str) -> Result<Option<Value>, String> {
-    sesion::credencial(estado, credencial).await.map_err(|r| r.to_string())
+async fn conocida<A: Almacen, S>(estado: &Estado<A, S>, credencial: &Credencial) -> Result<bool, String> {
+    sesion::conocida(estado, credencial).await.map_err(|r| r.to_string())
 }
 
 /// Borra los enlaces de las passkeys que la instancia ya no conoce: las dadas
@@ -694,9 +697,13 @@ pub async fn limpiar_cuentas<A: Almacen, S>(estado: &Estado<A, S>) -> usize {
     };
     let mut borradas = 0;
     for credencial in enlazadas {
-        match conocida(estado, &credencial).await {
-            Ok(Some(_)) => {}
-            Ok(None) => match estado.almacen.desenlazar_cuenta(&credencial).await {
+        let sigue = match Credencial::de_texto(&credencial) {
+            Some(c) => conocida(estado, &c).await,
+            None => Ok(false),
+        };
+        match sigue {
+            Ok(true) => {}
+            Ok(false) => match estado.almacen.desenlazar_cuenta(&credencial).await {
                 Ok(true) => borradas += 1,
                 Ok(false) => {}
                 Err(e) => eprintln!("votaciones-servidor: cuentas enlazadas: {e}"),
