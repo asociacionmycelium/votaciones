@@ -19,14 +19,14 @@ const sumas = Object.fromEntries(
 );
 
 // Cada página: a qué se puede conectar (D30, D31), qué ficheros suyos no usan la
-// red y si lleva el estilo común (D64).
+// red. Todas llevan el estilo común (D64).
 const PAGINAS = [
-  { nombre: "verificar", connect: undefined, propios: ["verificar/verificacion.js", "verificar/pagina.js"], sinRed: ["verificar/verificacion.js", "verificar/pagina.js"], comun: false },
-  { nombre: "firmar", connect: ["'self'"], propios: ["verificar/verificacion.js", "firmar/firma.js", "firmar/pagina.js"], sinRed: ["verificar/verificacion.js", "firmar/firma.js"], comun: true },
+  { nombre: "verificar", connect: undefined, propios: ["verificar/verificacion.js", "verificar/pagina.js"], sinRed: ["verificar/verificacion.js", "verificar/pagina.js"] },
+  { nombre: "firmar", connect: ["'self'"], propios: ["verificar/verificacion.js", "firmar/firma.js", "firmar/pagina.js"], sinRed: ["verificar/verificacion.js", "firmar/firma.js"] },
 ];
 const estiloComun = readFileSync(join(raiz, "interfaz/estilo.css"), "utf8").trimEnd();
 
-for (const { nombre, connect, propios, sinRed, comun } of PAGINAS) {
+for (const { nombre, connect, propios, sinRed } of PAGINAS) {
   const html = readFileSync(join(salida, `${nombre}.html`), "utf8");
   const bloque = (re) => {
     const todos = [...html.matchAll(re)];
@@ -54,8 +54,8 @@ for (const { nombre, connect, propios, sinRed, comun } of PAGINAS) {
     assert.doesNotMatch(estilo, /url\(|@import/i);
   });
 
-  test(`${nombre}: ${comun ? "lleva" : "no lleva todavía"} el estilo común, dentro de su estilo (D64)`, () => {
-    assert.equal(estilo.includes(estiloComun), comun);
+  test(`${nombre}: lleva el estilo común, dentro de su estilo (D64)`, () => {
+    assert.ok(estilo.includes(estiloComun));
     assert.doesNotMatch(estilo, /ESTILO_COMUN/);
   });
 

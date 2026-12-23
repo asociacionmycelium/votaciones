@@ -39,6 +39,7 @@ PAGINAS = {
             "./verificacion.js": "verificacion",
         },
         "plantilla": "interfaz/verificar/pagina.html",
+        "estilo": "interfaz/estilo.css",
         "csp": [],
     },
     "firmar": {

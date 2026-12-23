@@ -7,101 +7,53 @@
 <meta name="referrer" content="no-referrer">
 <title>Verificar un acuerdo</title>
 <style>
-:root {
-  --papel: #f6f8f7;
-  --tinta: #182531;
-  --tinta-suave: #4a5a68;
-  --regla: #cfd8d5;
-  --bien: #1d6b47;
-  --mal: #a12a2e;
-  --aviso: #6f5300;
-  --foco: #2457a6;
-  --texto: "Charter", "Bitstream Charter", "Iowan Old Style", "Sitka Text", "Source Serif 4", Cambria, Georgia, serif;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
-  color-scheme: light;
-}
-* { box-sizing: border-box; }
-html { background: var(--papel); color: var(--tinta); }
-html.soltando { outline: 3px dashed var(--foco); outline-offset: -12px; }
-body {
-  margin: 0 auto;
-  max-width: 44rem;
-  padding: 3rem 1.25rem 4rem;
-  font: 1.0625rem/1.6 var(--texto);
-}
-h1 { font-size: 2.1rem; line-height: 1.15; font-weight: 700; margin: 0 0 .75rem; letter-spacing: -.01em; }
-h2 { font-size: 1.3rem; margin: 2.5rem 0 .75rem; font-weight: 700; }
-h3 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; font-weight: 700; }
-p { margin: 0 0 1rem; }
-.entrada { color: var(--tinta-suave); max-width: 38rem; }
-code, .huella { font-family: var(--mono); font-size: .8125rem; }
+/* ESTILO_COMUN */
 
-.ficheros { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--regla); }
-.ficheros > li { padding: 1rem 0; border-bottom: 1px solid var(--regla); display: grid; gap: .35rem; }
-.ficheros label { font-weight: 700; }
-.ficheros .para { color: var(--tinta-suave); font-size: .9375rem; }
+/* Lo propio de la página de verificación: una sola columna, más estrecha. */
+html.soltando { outline: 3px dashed var(--plazo); outline-offset: -12px; }
+.cabecera-dentro, main, footer { max-width: 48rem; }
+main > h2 { margin-top: 2rem; }
+
+.ficheros > li { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; padding: 1rem 1.25rem; }
+.ficheros .para { color: var(--tinta-suave); font-size: .92rem; }
 .ficheros .fila { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
 .info { display: grid; gap: .1rem; min-width: 0; }
-.info .nombre { font-weight: 600; overflow-wrap: anywhere; }
-.info .huella { color: var(--tinta-suave); overflow-wrap: anywhere; }
-.info .vacio { color: var(--tinta-suave); font-style: italic; }
-input[type="file"] { font: inherit; font-size: .9375rem; max-width: 100%; }
-button {
-  font: inherit; font-size: .9375rem; color: var(--tinta); background: transparent;
-  border: 1px solid var(--tinta-suave); border-radius: 3px; padding: .15rem .6rem; cursor: pointer;
+.info .nombre { font-weight: 700; overflow-wrap: anywhere; }
+.info .vacio { color: var(--tinta-suave); font-size: .92rem; }
+input[type="file"] { font: inherit; font-size: .92rem; max-width: 100%; min-width: 0; }
+input[type="file"]::file-selector-button {
+  font: inherit; color: var(--sello); background: var(--papel); margin-right: .75rem;
+  border: 1.5px solid var(--sello); border-radius: 6px; padding: .35rem .8rem; cursor: pointer;
 }
-:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
+input[type="file"]::file-selector-button:hover { background: var(--sello-claro); }
 
-#estado { margin-top: 1rem; color: var(--tinta-suave); font-size: .9375rem; }
-
-#resultado { margin-top: 2rem; }
-.sello {
-  display: inline-block;
-  margin: .5rem 0 1.25rem;
-  padding: .45rem 1.4rem .5rem;
-  font-size: 2rem; font-weight: 700; letter-spacing: .02em;
-  border: 3px double currentColor; border-radius: 6px;
-  transform: rotate(-2deg);
-  animation: estampar .28s ease-out both;
-}
-.sello.bien { color: var(--bien); }
-.sello.mal { color: var(--mal); }
-@keyframes estampar { from { transform: rotate(-2deg) scale(1.12); opacity: 0; } to { transform: rotate(-2deg) scale(1); opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .sello { animation: none; } }
-.resumen { font-size: 1.125rem; }
+#estado { color: var(--tinta-suave); font-size: .92rem; }
+.resumen { font-size: 1.05rem; }
 .titular { font-size: 1.25rem; font-weight: 700; margin-bottom: .35rem; }
 .fallos, .ok ul, .pasos-siguientes { padding-left: 1.4rem; margin: 0 0 1rem; }
 .fallos li, .ok li, .pasos-siguientes li { margin: .3rem 0; overflow-wrap: anywhere; }
-.fallos li { color: var(--mal); }
+.fallos li { color: var(--contra); }
 .fallos li.primero { font-weight: 700; }
 .avisos { list-style: none; padding: 0; margin: 0 0 1rem; }
-.avisos > li { margin: .6rem 0; padding: .1rem 0 .1rem .9rem; border-left: 3px solid var(--regla); }
-.avisos.atencion > li { border-left-color: var(--aviso); }
+.avisos > li { margin: .6rem 0; padding: .1rem 0 .1rem .9rem; border-left: 3px solid var(--raya); }
+.avisos.atencion > li { border-left-color: var(--plazo); }
 .avisos .explicacion { margin: 0 0 .25rem; }
-.avisos.atencion .explicacion { color: var(--aviso); font-weight: 600; }
-.avisos .mensajes { margin: 0; padding-left: 1.2rem; color: var(--tinta-suave); font-family: var(--mono); font-size: .8125rem; }
+.avisos.atencion .explicacion { color: var(--plazo); font-weight: 700; }
+.avisos .mensajes { margin: 0; padding-left: 1.2rem; color: var(--tinta-suave); font-family: var(--mono); font-size: .8rem; }
 .avisos .mensajes li { margin: .15rem 0; overflow-wrap: anywhere; }
-details.plegado { margin-top: 1.25rem; }
-details.plegado summary, details.guia summary { cursor: pointer; font-weight: 700; }
-.pasos { padding-left: 1.4rem; margin: 0 0 1rem; max-width: 38rem; }
+.pasos { padding-left: 1.4rem; margin: 0 0 1.25rem; max-width: 62ch; }
 .pasos li { margin: .35rem 0; }
-details.guia { margin: 0 0 1.5rem; padding: .6rem .9rem; background: #fff; border: 1px solid var(--regla); border-radius: 3px; }
-details.guia[open] summary { margin-bottom: .5rem; }
 .ordenes { margin: 0 0 .75rem; padding-left: 1.2rem; }
 .ordenes li { margin: .3rem 0; }
-.ordenes code { overflow-wrap: anywhere; }
-
-footer { margin-top: 3.5rem; padding-top: 1rem; border-top: 1px solid var(--regla); color: var(--tinta-suave); font-size: .9375rem; }
-footer .huella { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
-
-@media (max-width: 30rem) {
-  body { padding-top: 2rem; }
-  h1 { font-size: 1.75rem; }
-  .sello { font-size: 1.6rem; }
-}
 </style>
 </head>
 <body>
+<header class="cabecera">
+<div class="cabecera-dentro">
+<span class="marca">Votaciones</span>
+<span class="migas">Página de verificación, sin conexión</span>
+</div>
+</header>
 <main>
 <h1>Verificar un acuerdo</h1>
 <p class="entrada">Comprueba el registro de un asunto: que nadie ha cambiado, quitado ni añadido nada, que cada firma vale y que el resultado es el que dan las reglas del órgano. Los ficheros no salen de este ordenador: esta página no se conecta a nada.</p>
@@ -112,7 +64,7 @@ footer .huella { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
   <li>Lee el resultado: en verde, el acuerdo verifica; en rojo, algo no cuadra.</li>
 </ol>
 
-<details class="guia" id="guia-hash">
+<details class="guia panel" id="guia-hash">
 <summary>Cómo comprobar que esta página es la publicada</summary>
 <p>Una página cambiada podría decir que todo está bien, así que esta página no se puede comprobar a sí misma. Hay que calcular el SHA-256 del fichero <code>verificar.html</code> con una herramienta del propio ordenador y compararlo con el publicado.</p>
 <ul class="ordenes">
@@ -124,7 +76,7 @@ footer .huella { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
 </details>
 
 <h2>Los ficheros</h2>
-<ul class="ficheros">
+<ul class="filas ficheros">
   <li>
     <label for="fichero-exportacion">La exportación del asunto</label>
     <span class="para">El fichero JSON con todo el registro del asunto. Lo descarga cualquier miembro de la instancia (la dirección termina en <code>/exportacion</code>) o lo publica la organización.</span>
@@ -164,7 +116,7 @@ footer .huella { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
 </ul>
 <p id="estado" role="status">Cargando el verificador…</p>
 
-<section id="resultado" aria-live="polite" aria-label="Resultado de la verificación" hidden></section>
+<section class="panel" id="resultado" aria-live="polite" aria-label="Resultado de la verificación" hidden></section>
 </main>
 
 <footer>

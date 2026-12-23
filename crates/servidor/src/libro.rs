@@ -160,10 +160,21 @@ pub async fn libro<A: Almacen>(almacen: &A, organo: &str) -> Result<Value, Recha
     Ok(json!({ "formato": FORMATO, "organo": organo, "actas": actas }))
 }
 
-/// El estilo de la página del libro. La CSP lo admite por su hash.
-const ESTILO: &str = "body{font-family:system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem;line-height:1.5}\
-pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f6f6;padding:1rem}\
-.dato{font-family:monospace;overflow-wrap:anywhere}";
+/// El estilo de la página del libro: el común de las páginas (D64) y lo suyo.
+/// La CSP lo admite por su hash.
+const ESTILO: &str = concat!(
+    include_str!("../../../interfaz/estilo.css"),
+    "
+/* Lo propio del libro de actas. */
+.cabecera-dentro, main { max-width: 52rem; }
+.acta { white-space: pre-wrap; font: inherit; margin: 0; }
+article .dato { border-bottom: 1px solid var(--raya); padding-bottom: .8rem; }
+@media print {
+  html, .cabecera, .panel { background: none; }
+  .panel { border: 0; padding: 0; }
+}
+"
+);
 
 /// La cabecera `Content-Security-Policy` de la página del libro: nada de
 /// fuera, ningún script, y solo su estilo.
@@ -190,23 +201,28 @@ pub fn html(libro: &Value) -> String {
         "<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
          <title>Libro de actas: {o}</title>\n<style>{ESTILO}</style>\n</head>\n<body>\n\
+         <header class=\"cabecera\"><div class=\"cabecera-dentro\"><span class=\"marca\">Votaciones</span>\
+         <span class=\"migas\">Libro de actas</span></div></header>\n<main>\n\
          <h1>Libro de actas: {o}</h1>\n",
         o = escapar(organo)
     );
     if actas.is_empty() {
-        h.push_str("<p>Todavía no hay ninguna acta visada.</p>\n");
+        h.push_str("<p class=\"entrada\">Todavía no hay ninguna acta visada.</p>\n");
     } else {
         let _ = writeln!(
             h,
-            "<p>{} actas visadas. Cada una lleva su SHA-256: es el de su entrada <code>acta</code> en el registro del asunto, y el del fichero del acta.</p>",
-            actas.len()
+            "<p class=\"entrada\">{}. Cada una lleva su SHA-256: es el de su entrada <code>acta</code> en el registro del asunto, y el del fichero del acta.</p>",
+            match actas.len() {
+                1 => "1 acta visada".to_string(),
+                n => format!("{n} actas visadas"),
+            }
         );
     }
     for a in actas {
         let campo = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or_default();
         let _ = write!(
             h,
-            "<article>\n<h2>{asunto}{titulo}</h2>\n<p>Visada el {fecha}. SHA-256: <span class=\"dato\">{sha}</span></p>\n<pre>{acta}</pre>\n</article>\n",
+            "<article class=\"panel\">\n<h2>{asunto}{titulo}</h2>\n<p class=\"dato\">Visada el {fecha}. SHA-256: <span class=\"huella\">{sha}</span></p>\n<pre class=\"acta\">{acta}</pre>\n</article>\n",
             asunto = escapar(campo("asunto")),
             titulo = match campo("titulo") {
                 "" => String::new(),
@@ -217,7 +233,7 @@ pub fn html(libro: &Value) -> String {
             acta = escapar(campo("acta")),
         );
     }
-    h.push_str("</body>\n</html>\n");
+    h.push_str("</main>\n</body>\n</html>\n");
     h
 }
 
