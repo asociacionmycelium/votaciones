@@ -5,7 +5,8 @@
 //! de la propuesta, y, por escrito, la apertura de la votación, el cierre y el
 //! acta según el calendario, con un sello en cada fase. Cada miembro y quien
 //! opera la instancia entran con su passkey, y cada ruta pide su permiso
-//! ([`sesion`], D34).
+//! ([`sesion`], D34). Si la instancia lo configura, avisa por correo a cada
+//! miembro que ha puesto su dirección ([`avisos`], D65).
 //!
 //! El servidor no es de confianza para la integridad (D14): todo lo que guarda
 //! se comprueba con el verificador, que usa el mismo núcleo. Antes de guardar
@@ -15,6 +16,7 @@ pub mod aceptar;
 pub mod acta;
 pub mod almacen;
 pub mod api;
+pub mod avisos;
 pub mod capa;
 pub mod clave;
 pub mod config;

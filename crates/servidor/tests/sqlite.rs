@@ -388,3 +388,33 @@ async fn dar_cuenta_pasa_a_sesion() {
     let dir = Directorio::nuevo();
     comun::extremo::dar_cuenta_pasa_a_sesion(dir.sqlite()).await;
 }
+
+#[tokio::test]
+async fn avisos_de_un_asunto() {
+    let dir = Directorio::nuevo();
+    comun::avisos::avisos_de_un_asunto(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn direccion_de_cada_miembro() {
+    let dir = Directorio::nuevo();
+    comun::avisos::direccion_de_cada_miembro(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn avisos_a_quien_sale() {
+    let dir = Directorio::nuevo();
+    comun::avisos::avisos_a_quien_sale(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn avisos_que_fallan() {
+    let dir = Directorio::nuevo();
+    comun::avisos::avisos_que_fallan(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn activar_los_avisos_con_historia() {
+    let dir = Directorio::nuevo();
+    comun::avisos::activar_los_avisos_con_historia(dir.sqlite()).await;
+}

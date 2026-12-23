@@ -139,3 +139,14 @@ con_postgres!(apertura_con_el_registro_del_organo, |a| {
 });
 con_postgres!(entrar_con_passkey, |a| comun::sesiones::entrar_con_passkey(a));
 con_postgres!(permisos_de_cada_ruta, |a| comun::sesiones::permisos_de_cada_ruta(a));
+
+// Los avisos por correo (D65).
+con_postgres!(avisos_de_un_asunto, |a| comun::avisos::avisos_de_un_asunto(a));
+con_postgres!(direccion_de_cada_miembro, |a| comun::avisos::direccion_de_cada_miembro(
+    a
+));
+con_postgres!(avisos_a_quien_sale, |a| comun::avisos::avisos_a_quien_sale(a));
+con_postgres!(avisos_que_fallan, |a| comun::avisos::avisos_que_fallan(a));
+con_postgres!(activar_los_avisos_con_historia, |a| {
+    comun::avisos::activar_los_avisos_con_historia(a)
+});

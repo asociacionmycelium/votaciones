@@ -51,6 +51,10 @@
 //!   de solo lectura y la leen los miembros y quien opera. La página
 //!   calcula el SHA-256 del YAML: no se fía de uno que le diera el servidor.
 //!
+//! - `GET`, `PUT` y `DELETE /v1/organos/{organo}/avisos`: la dirección de
+//!   correo a la que quiere los avisos quien ha entrado, y qué miembros no
+//!   tienen ninguna ([`crate::avisos`], D65).
+//!
 //! Los errores son `{"error": "…"}`, y un acto que el verificador rechazaría
 //! lleva además `"fallos"`.
 
@@ -74,6 +78,7 @@ use tokio::sync::Mutex;
 
 use crate::aceptar::{Rechazo, aceptar_acto, comprobar_sello};
 use crate::almacen::{self, Almacen, Error, ReglasExportadas, fecha_de, nonce_nuevo};
+use crate::avisos::{self, Cartero};
 use crate::capa::{abrir_votacion_en_sesion, acta_del_registro, avanzar, cerrar_votacion_en_sesion, proponer_version};
 use crate::clave::{ClaveInstancia, Claves};
 use crate::config::Config;
@@ -107,6 +112,8 @@ pub struct Estado<A, S = SinPrueba> {
     pub reloj: Reloj,
     /// Los retos de entrada y las sesiones abiertas, en memoria (D34).
     pub sesiones: Sesiones,
+    /// Quien entrega los avisos por correo (D65), si la instancia los envía.
+    pub cartero: Option<Arc<dyn Cartero>>,
 }
 
 /// Un reloj: los segundos desde 1970.
@@ -129,6 +136,7 @@ impl<A, S: Sellador> Estado<A, S> {
             escritura: Mutex::new(()),
             reloj: Arc::new(almacen::segundos_ahora),
             sesiones: Sesiones::default(),
+            cartero: None,
         }
     }
 }
@@ -179,6 +187,12 @@ pub fn rutas<A: Almacen + 'static, S: Sellador + 'static>(estado: Arc<Estado<A, 
         .route(
             "/v1/organos/{organo}/asuntos/{asunto}/reglas",
             get(reglas_del_asunto::<A, S>),
+        )
+        .route(
+            "/v1/organos/{organo}/avisos",
+            get(avisos::ver::<A, S>)
+                .put(avisos::guardar::<A, S>)
+                .delete(avisos::borrar::<A, S>),
         )
         .route("/v1/organos/{organo}/libro", get(libro_json::<A, S>))
         .route("/v1/organos/{organo}/libro.html", get(libro_html::<A, S>))
