@@ -5,6 +5,10 @@
 //!
 //! - `POST /v1/sesion/reto`, `POST /v1/sesion`, `GET /v1/sesion` y
 //!   `DELETE /v1/sesion`: entrar con passkey, quién ha entrado y salir.
+//! - `GET /v1/sesion/metodos`, `POST /v1/sesion/oidc`,
+//!   `GET /v1/sesion/oidc/vuelta` y `POST` y `DELETE /v1/sesion/oidc/enlace`:
+//!   entrar con la cuenta de la organización y enlazarla a la passkey (D66,
+//!   [`crate::oidc`]).
 //!
 //! - `POST /v1/organos/{organo}/asuntos/{asunto}/actos`: un acto firmado por
 //!   un miembro, `{"acto": …, "firma": …}`. Se comprueba con el verificador
@@ -83,6 +87,7 @@ use crate::capa::{abrir_votacion_en_sesion, acta_del_registro, avanzar, cerrar_v
 use crate::clave::{ClaveInstancia, Claves};
 use crate::config::Config;
 use crate::libro;
+use crate::oidc;
 use crate::registro_organo;
 use crate::sellador::{Sellador, SinPrueba};
 use votaciones_registro::formato::sha256_hex;
@@ -114,6 +119,8 @@ pub struct Estado<A, S = SinPrueba> {
     pub sesiones: Sesiones,
     /// Quien entrega los avisos por correo (D65), si la instancia los envía.
     pub cartero: Option<Arc<dyn Cartero>>,
+    /// El proveedor de identidad de la organización (D66), si lo hay.
+    pub oidc: Option<Arc<oidc::Proveedor>>,
 }
 
 /// Un reloj: los segundos desde 1970.
@@ -137,6 +144,7 @@ impl<A, S: Sellador> Estado<A, S> {
             reloj: Arc::new(almacen::segundos_ahora),
             sesiones: Sesiones::default(),
             cartero: None,
+            oidc: None,
         }
     }
 }
@@ -158,6 +166,13 @@ pub fn rutas<A: Almacen + 'static, S: Sellador + 'static>(estado: Arc<Estado<A, 
             post(sesion::entrar::<A, S>)
                 .get(sesion::sesion::<A, S>)
                 .delete(sesion::salir::<A, S>),
+        )
+        .route("/v1/sesion/metodos", get(oidc::metodos::<A, S>))
+        .route("/v1/sesion/oidc", post(oidc::entrar::<A, S>))
+        .route(oidc::RUTA_VUELTA, get(oidc::vuelta::<A, S>))
+        .route(
+            "/v1/sesion/oidc/enlace",
+            post(oidc::enlazar::<A, S>).delete(oidc::desenlazar::<A, S>),
         )
         .route("/v1/organos/{organo}", get(organo::<A, S>))
         .route(

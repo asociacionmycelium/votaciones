@@ -21,6 +21,7 @@ use votaciones_servidor::api::{Estado, avanzar_todos, borrar_vencidos, completar
 use votaciones_servidor::avisos::{Cartero, Smtp, encolar_avisos, enviar_avisos, limpiar_direcciones};
 use votaciones_servidor::config::{Almacenamiento, Sellado};
 use votaciones_servidor::interfaz::{self, Pagina};
+use votaciones_servidor::oidc::{Proveedor, limpiar_cuentas};
 use votaciones_servidor::sellador::{Http, OpenTimestamps};
 use votaciones_servidor::{
     Almacen, ClaveInstancia, Claves, Config, Postgres, Sellador, SinPrueba, Sqlite, con_otras_reglas, con_otro_da_fe,
@@ -98,6 +99,9 @@ fn comprobar(ruta: &Path) -> Result<(), String> {
     match &config.correo {
         None => println!("avisos: ninguno"),
         Some(c) => println!("avisos: por correo, en {}:{}", c.servidor, c.puerto),
+    }
+    if let Some(o) = &config.oidc {
+        println!("entrada con la cuenta de la organización: {}", o.emisor);
     }
     println!("configuración correcta: {}", ruta.display());
     Ok(())
@@ -204,7 +208,20 @@ async fn servir<A: Almacen + 'static, S: Sellador + 'static>(
             Some(Arc::new(Smtp::nuevo(c)?))
         }
     };
+    let proveedor = match &config.oidc {
+        None => None,
+        Some(o) => {
+            let secreto =
+                std::env::var(&o.secreto_en).map_err(|_| format!("falta la variable de entorno {}", o.secreto_en))?;
+            eprintln!(
+                "votaciones-servidor: entrada con la cuenta de la organización: {}",
+                o.emisor
+            );
+            Some(Arc::new(Proveedor::nuevo(o, secreto, &config.instancia.origen)?))
+        }
+    };
     let mut estado = Estado::con_claves(almacen, config, clave, sellador);
+    estado.oidc = proveedor;
     estado.cartero = cartero;
     let estado = Arc::new(estado);
     let del_reloj = Arc::clone(&estado);
@@ -242,6 +259,10 @@ async fn servir<A: Almacen + 'static, S: Sellador + 'static>(
             let direcciones = limpiar_direcciones(&del_borrado).await;
             if direcciones > 0 {
                 eprintln!("votaciones-servidor: avisos: {direcciones} direcciones borradas de quien ya no está");
+            }
+            let cuentas = limpiar_cuentas(&del_borrado).await;
+            if cuentas > 0 {
+                eprintln!("votaciones-servidor: {cuentas} cuentas desenlazadas de passkeys que ya no valen");
             }
         }
     });

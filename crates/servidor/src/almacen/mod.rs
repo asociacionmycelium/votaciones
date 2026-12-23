@@ -244,6 +244,20 @@ pub trait Almacen: Send + Sync {
     /// Los miembros de un órgano que tienen dirección, en orden.
     fn con_direccion(&self, organo: &str) -> impl Future<Output = Resultado<Vec<String>>> + Send;
 
+    /// Enlaza una cuenta de la organización con una credencial (D66). Cada
+    /// cuenta tiene una credencial y cada credencial una cuenta: el enlace
+    /// nuevo sustituye a los que hubiera. Va con los contenidos.
+    fn enlazar_cuenta(&self, cuenta: &str, credencial: &str) -> impl Future<Output = Resultado<()>> + Send;
+
+    /// La credencial enlazada a una cuenta.
+    fn credencial_de_cuenta(&self, cuenta: &str) -> impl Future<Output = Resultado<Option<String>>> + Send;
+
+    /// Quita el enlace de una credencial. Devuelve si tenía.
+    fn desenlazar_cuenta(&self, credencial: &str) -> impl Future<Output = Resultado<bool>> + Send;
+
+    /// Las credenciales que tienen una cuenta enlazada.
+    fn credenciales_enlazadas(&self) -> impl Future<Output = Resultado<Vec<String>>> + Send;
+
     /// Hasta qué entrada se ha avisado en cada cadena de un órgano: el asunto,
     /// o vacío para el registro del órgano, y el número de la entrada.
     fn cursores_de_avisos(&self, organo: &str) -> impl Future<Output = Resultado<BTreeMap<String, i64>>> + Send;
@@ -387,6 +401,22 @@ impl<A: Almacen> Almacen for std::sync::Arc<A> {
 
     fn con_direccion(&self, organo: &str) -> impl Future<Output = Resultado<Vec<String>>> + Send {
         (**self).con_direccion(organo)
+    }
+
+    fn enlazar_cuenta(&self, cuenta: &str, credencial: &str) -> impl Future<Output = Resultado<()>> + Send {
+        (**self).enlazar_cuenta(cuenta, credencial)
+    }
+
+    fn credencial_de_cuenta(&self, cuenta: &str) -> impl Future<Output = Resultado<Option<String>>> + Send {
+        (**self).credencial_de_cuenta(cuenta)
+    }
+
+    fn desenlazar_cuenta(&self, credencial: &str) -> impl Future<Output = Resultado<bool>> + Send {
+        (**self).desenlazar_cuenta(credencial)
+    }
+
+    fn credenciales_enlazadas(&self) -> impl Future<Output = Resultado<Vec<String>>> + Send {
+        (**self).credenciales_enlazadas()
     }
 
     fn cursores_de_avisos(&self, organo: &str) -> impl Future<Output = Resultado<BTreeMap<String, i64>>> + Send {

@@ -153,3 +153,7 @@ con_postgres!(activar_los_avisos_con_historia, |a| {
 con_postgres!(avisos_desde_la_primera_direccion, |a| {
     comun::avisos::avisos_desde_la_primera_direccion(a)
 });
+
+// Entrar con la cuenta de la organización (D66).
+con_postgres!(entrar_con_la_cuenta, |a| comun::oidc::entrar_con_la_cuenta(a));
+con_postgres!(vueltas_que_no_valen, |a| comun::oidc::vueltas_que_no_valen(a));

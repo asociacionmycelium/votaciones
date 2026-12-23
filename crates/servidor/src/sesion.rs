@@ -19,6 +19,11 @@
 //! registro de accesos (R17). Al reiniciar, hay que volver a entrar.
 //! `GET /v1/sesion` dice quién es y de qué órganos; `DELETE /v1/sesion` sale.
 //!
+//! **Entrar con la cuenta de la organización** (D66), si la instancia lo tiene:
+//! está en [`crate::oidc`]. La sesión lleva la passkey que el miembro enlazó, y
+//! sus permisos son los de ella, menos lo que se hace sin una firma, que pide la
+//! passkey ([`Quien::exigir_passkey`]).
+//!
 //! **Los permisos** se calculan en cada petición con el registro, no se guardan
 //! en la sesión: quien opera no tiene los permisos de un miembro sin colar una
 //! credencial, y eso se ve (A6).
@@ -50,17 +55,27 @@ pub const SESION_SEGUNDOS: i64 = 8 * 60 * 60;
 /// El nombre de la cookie de la sesión.
 pub const COOKIE: &str = "votaciones_sesion";
 
-/// Quién ha entrado. Hoy solo con passkey; OIDC será otra variante (D34).
+/// Quién ha entrado (D34, D66).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Identidad {
     /// La credencial WebAuthn con la que entró, por su `id`.
     Passkey(String),
+    /// Con la cuenta de la organización, por OIDC (D66).
+    Oidc {
+        /// La credencial WebAuthn que el miembro enlazó a su cuenta: de ella
+        /// salen sus permisos.
+        credencial: String,
+        /// La cuenta, como la guarda el almacén.
+        cuenta: String,
+    },
 }
 
 impl Identidad {
-    fn credencial(&self) -> &str {
+    /// La credencial de la que salen los permisos.
+    pub(crate) fn credencial(&self) -> &str {
         match self {
             Identidad::Passkey(id) => id,
+            Identidad::Oidc { credencial, .. } => credencial,
         }
     }
 }
@@ -176,6 +191,14 @@ impl Sesiones {
             .map(|s| s.identidad.clone())
     }
 
+    /// El HMAC de los datos del flujo de OIDC (D66). El prefijo lo separa del
+    /// de los retos, que va con la misma clave.
+    pub(crate) fn sellar_flujo(&self, datos: &[u8]) -> Result<[u8; 32], &'static str> {
+        let clave = self.clave_retos.as_ref().map_err(|e| *e)?;
+        let mac = hmac::sign(clave, &[b"votaciones/v1/oidc\0", datos].concat());
+        <[u8; 32]>::try_from(mac.as_ref()).map_err(|_| "HMAC de otro tamaño")
+    }
+
     fn cerrar(&self, token: &str) {
         if let (Some(token), Ok(mut sesiones)) = (de_b64u(token), self.sesiones.lock()) {
             sesiones.remove(&sha256(&token));
@@ -183,7 +206,7 @@ impl Sesiones {
     }
 }
 
-fn aleatorio() -> Result<[u8; 32], &'static str> {
+pub(crate) fn aleatorio() -> Result<[u8; 32], &'static str> {
     let mut b = [0u8; 32];
     getrandom::fill(&mut b).map_err(|_| "sin fuente de azar")?;
     Ok(b)
@@ -191,19 +214,29 @@ fn aleatorio() -> Result<[u8; 32], &'static str> {
 
 /// El token de la cookie de la sesión, si la petición la trae.
 fn token_de(cabeceras: &HeaderMap) -> Option<String> {
+    cookie(cabeceras, COOKIE)
+}
+
+/// La cookie que abre una sesión con este token.
+pub(crate) fn cookie_de_sesion(token: &str) -> String {
+    format!("{COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={SESION_SEGUNDOS}")
+}
+
+/// El valor de una cookie de la petición.
+pub(crate) fn cookie(cabeceras: &HeaderMap, cual: &str) -> Option<String> {
     cabeceras
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .filter_map(|par| par.trim().split_once('='))
-        .find(|(nombre, _)| *nombre == COOKIE)
+        .find(|(nombre, _)| *nombre == cual)
         .map(|(_, valor)| valor.to_string())
 }
 
 /// Una petición que escribe y trae `Origin` tiene que traer el de la instancia:
 /// otro sitio no envía peticiones con la cookie del miembro (D34).
-fn origen_ajeno(metodo: &Method, cabeceras: &HeaderMap, origen: &str) -> bool {
+pub(crate) fn origen_ajeno(metodo: &Method, cabeceras: &HeaderMap, origen: &str) -> bool {
     if matches!(*metodo, Method::GET | Method::HEAD) {
         return false;
     }
@@ -230,7 +263,20 @@ impl<A: Almacen + 'static, S: Sellador + 'static> FromRequestParts<Arc<Estado<A,
             return Ok(Quien(None));
         };
         let ahora = (estado.reloj)().map_err(|e| crate::api::interno(&e.to_string()))?;
-        Ok(Quien(estado.sesiones.de(&token, ahora)))
+        let identidad = estado.sesiones.de(&token, ahora);
+        // Con la cuenta (D66), el enlace tiene que seguir siendo el mismo en
+        // cada petición: al quitarlo o cambiarlo, la sesión deja de valer.
+        if let Some(Identidad::Oidc { credencial, cuenta }) = &identidad {
+            let enlazada = estado
+                .almacen
+                .credencial_de_cuenta(cuenta)
+                .await
+                .map_err(|e| rechazo(&e.into()))?;
+            if enlazada.as_ref() != Some(credencial) {
+                return Ok(Quien(None));
+            }
+        }
+        Ok(Quien(identidad))
     }
 }
 
@@ -240,9 +286,21 @@ impl Quien {
         self.0
             .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "sin sesión: entra con tu passkey"))
     }
+
+    /// La identidad, si ha entrado con su passkey. Lo pide todo lo que la
+    /// instancia hace sin un acto firmado (D66): con la cuenta de la
+    /// organización, quien administra el proveedor podría hacerlo por otro.
+    pub fn exigir_passkey(self) -> Result<Identidad, Response> {
+        match self.exigir()? {
+            id @ Identidad::Passkey(_) => Ok(id),
+            Identidad::Oidc { .. } => Err(prohibido(
+                "para esto hay que entrar con la passkey; con la cuenta de la organización se lee y se envían actos firmados",
+            )),
+        }
+    }
 }
 
-fn prohibido(mensaje: &str) -> Response {
+pub(crate) fn prohibido(mensaje: &str) -> Response {
     error(StatusCode::FORBIDDEN, &format!("sin permiso: {mensaje}"))
 }
 
@@ -365,9 +423,10 @@ fn existe<A, S>(estado: &Estado<A, S>, organo: &str) -> Result<(), Response> {
     }
 }
 
-/// Quien opera la instancia.
+/// Quien opera la instancia, con su passkey: sube el borrador de la
+/// constitución y envía la propuesta, que no llevan firma.
 pub fn exigir_operador<A, S>(estado: &Estado<A, S>, quien: Quien) -> Result<(), Response> {
-    let id = quien.exigir()?;
+    let id = quien.exigir_passkey()?;
     if es_operador(estado, &id) {
         Ok(())
     } else {
@@ -406,6 +465,16 @@ pub async fn exigir_participante<A: Almacen, S>(
         .map_err(|r| rechazo(&r))?
         .map(|s| s.miembro)
         .ok_or_else(|| prohibido(&format!("solo los miembros del órgano {organo}")))
+}
+
+/// Como [`exigir_participante`], con su passkey: cambia algo sin firmarlo.
+pub async fn exigir_participante_con_passkey<A: Almacen, S>(
+    estado: &Estado<A, S>,
+    quien: Quien,
+    organo: &str,
+) -> Result<String, Response> {
+    let id = quien.exigir_passkey()?;
+    exigir_participante(estado, Quien(Some(id)), organo).await
 }
 
 /// Un miembro del órgano o quien opera: leen el órgano.
@@ -573,14 +642,14 @@ async fn del_organo_o_del_asunto<A: Almacen, S>(
 
 /// Quien firmó la última convocatoria del asunto: abre y cierra la votación en
 /// sesión (D34). Las reglas dicen qué cargo convoca; el producto no fija
-/// ninguno.
+/// ninguno. Con su passkey: abrir y cerrar no llevan firma.
 pub async fn exigir_convocante<A: Almacen, S>(
     estado: &Estado<A, S>,
     quien: Quien,
     organo: &str,
     asunto: &str,
 ) -> Result<(), Response> {
-    let id = quien.exigir()?;
+    let id = quien.exigir_passkey()?;
     existe(estado, organo)?;
     let exportacion = match estado.almacen.exportar(organo, Some(asunto)).await {
         Ok(e) => e,
@@ -637,7 +706,7 @@ pub async fn reto<A: Almacen + 'static, S: Sellador + 'static>(
 /// La credencial con este `id`: de `operadores`, de la composición de un
 /// órgano o del borrador de su constitución, o de quien salió de un órgano y
 /// sigue en el censo de un asunto abierto (D42).
-async fn credencial<A: Almacen, S>(estado: &Estado<A, S>, id: &str) -> Result<Option<Value>, Rechazo> {
+pub(crate) async fn credencial<A: Almacen, S>(estado: &Estado<A, S>, id: &str) -> Result<Option<Value>, Rechazo> {
     if let Some(o) = estado.config.operador(id) {
         return Ok(Some(o.credencial.clone()));
     }
@@ -664,28 +733,20 @@ async fn credencial<A: Almacen, S>(estado: &Estado<A, S>, id: &str) -> Result<Op
     Ok(None)
 }
 
-/// `POST /v1/sesion`: entrar con una aserción de passkey sobre el reto,
-/// `{nonce, credencial, client_data_json, authenticator_data, firma}`.
-pub async fn entrar<A: Almacen + 'static, S: Sellador + 'static>(
-    State(estado): State<Arc<Estado<A, S>>>,
-    metodo: Method,
-    cabeceras: HeaderMap,
-    cuerpo: crate::api::Cuerpo,
-) -> Response {
-    let cuerpo = cuerpo.0;
-    if origen_ajeno(&metodo, &cabeceras, &estado.config.instancia.origen) {
-        return prohibido("la petición viene de otro sitio");
-    }
-    let ahora = match (estado.reloj)() {
-        Ok(s) => s,
-        Err(e) => return crate::api::interno(&e.to_string()),
-    };
+/// Comprueba una aserción de passkey sobre un reto de la sesión, `{nonce,
+/// credencial, client_data_json, authenticator_data, firma}`, y gasta el reto.
+/// Da el `id` de la credencial.
+pub(crate) async fn comprobar_passkey<A: Almacen, S>(
+    estado: &Estado<A, S>,
+    cuerpo: &Value,
+    ahora: i64,
+) -> Result<String, Response> {
     let texto = |k: &str| cuerpo.get(k).and_then(Value::as_str);
     let (Some(nonce), Some(id)) = (texto("nonce").and_then(de_b64u), texto("credencial")) else {
-        return error(
+        return Err(error(
             StatusCode::BAD_REQUEST,
             "petición no válida: faltan «nonce» o «credencial»",
-        );
+        ));
     };
     let reto_no_vale = || {
         error(
@@ -694,35 +755,51 @@ pub async fn entrar<A: Almacen + 'static, S: Sellador + 'static>(
         )
     };
     if !estado.sesiones.reto_vale(&nonce, ahora) {
-        return reto_no_vale();
+        return Err(reto_no_vale());
     }
-    let credencial = match credencial(&estado, id).await {
-        Ok(Some(c)) => c,
-        Ok(None) => {
-            return error(
-                StatusCode::UNAUTHORIZED,
-                "no se ha podido entrar: la instancia no conoce esta passkey",
-            );
-        }
-        Err(r) => return rechazo(&r),
+    let Some(credencial) = credencial(estado, id).await.map_err(|r| rechazo(&r))? else {
+        return Err(error(
+            StatusCode::UNAUTHORIZED,
+            "no se ha podido entrar: la instancia no conoce esta passkey",
+        ));
     };
     let instancia = Instancia {
         origen: &estado.config.instancia.origen,
         rp_id: &estado.config.instancia.rp_id,
     };
     let reto = reto_de_sesion(&nonce);
-    if let Err(f) = verificar_asercion(&reto, "el reto de la sesión", &cuerpo, &credencial, &instancia) {
-        return error(StatusCode::UNAUTHORIZED, &format!("no se ha podido entrar: {}", f.0));
-    }
+    verificar_asercion(&reto, "el reto de la sesión", cuerpo, &credencial, &instancia)
+        .map_err(|f| error(StatusCode::UNAUTHORIZED, &format!("no se ha podido entrar: {}", f.0)))?;
     if !estado.sesiones.gastar_reto(&nonce, ahora) {
-        return reto_no_vale();
+        return Err(reto_no_vale());
     }
-    let identidad = Identidad::Passkey(id.to_string());
+    Ok(id.to_string())
+}
+
+/// `POST /v1/sesion`: entrar con una aserción de passkey sobre el reto
+/// ([`comprobar_passkey`]).
+pub async fn entrar<A: Almacen + 'static, S: Sellador + 'static>(
+    State(estado): State<Arc<Estado<A, S>>>,
+    metodo: Method,
+    cabeceras: HeaderMap,
+    cuerpo: crate::api::Cuerpo,
+) -> Response {
+    if origen_ajeno(&metodo, &cabeceras, &estado.config.instancia.origen) {
+        return prohibido("la petición viene de otro sitio");
+    }
+    let ahora = match (estado.reloj)() {
+        Ok(s) => s,
+        Err(e) => return crate::api::interno(&e.to_string()),
+    };
+    let identidad = match comprobar_passkey(&estado, &cuerpo.0, ahora).await {
+        Ok(id) => Identidad::Passkey(id),
+        Err(r) => return r,
+    };
     let token = match estado.sesiones.abrir(identidad.clone(), ahora) {
         Ok(t) => t,
         Err(m) => return crate::api::interno(m),
     };
-    let cookie = format!("{COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={SESION_SEGUNDOS}");
+    let cookie = cookie_de_sesion(&token);
     let mut respuesta = match quien_es(&estado, &identidad).await {
         Ok(v) => Json(v).into_response(),
         Err(r) => return r,
@@ -780,6 +857,19 @@ async fn quien_es<A: Almacen, S>(estado: &Estado<A, S>, identidad: &Identidad) -
     });
     if operador {
         quien["instancia"] = json!(instancia);
+    }
+    // Con qué ha entrado y si su passkey tiene una cuenta enlazada (D66).
+    quien["metodo"] = json!(match identidad {
+        Identidad::Passkey(_) => "passkey",
+        Identidad::Oidc { .. } => "oidc",
+    });
+    if estado.oidc.is_some() {
+        let enlazada = estado
+            .almacen
+            .credenciales_enlazadas()
+            .await
+            .map_err(|e| rechazo(&e.into()))?;
+        quien["cuenta_enlazada"] = json!(enlazada.iter().any(|c| c == identidad.credencial()));
     }
     Ok(quien)
 }

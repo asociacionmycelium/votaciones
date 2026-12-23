@@ -139,8 +139,9 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 | E1 | Hacerse con el servidor | Es el caso de quien lo administra (A1–A11) | — |
 | E2 | Suplantar la web para conseguir una firma | La passkey está atada al origen (WebAuthn), y el verificador comprueba el origen de la apertura | Una firma con certificado no está atada a un origen. Firma un JSON que dice su asunto, y la persona tiene que leerlo |
 | E3 | Interceptar las comunicaciones | TLS. Las firmas no dependen del transporte | — |
-| E4 | Leer los votos o pedir las rutas de la capa sin ser miembro | El inicio de sesión con passkey y los permisos de cada ruta, calculados con el registro (D34). La cookie con `SameSite=Strict` y la comprobación de `Origin` | Quien robe una sesión la usa hasta que caduca, a las 8 horas, o hasta que su dueño sale |
+| E4 | Leer los votos o pedir las rutas de la capa sin ser miembro | El inicio de sesión con passkey, o con la cuenta que el miembro enlazó a su passkey (D66), y los permisos de cada ruta, calculados con el registro (D34). La cookie con `SameSite=Strict` y la comprobación de `Origin` | Quien robe una sesión la usa hasta que caduca, a las 8 horas, o hasta que su dueño sale |
 | E5 | Dejar a los miembros sin entrar pidiendo retos de inicio de sesión sin parar | Pedir un reto no guarda nada: lleva su caducidad y un HMAC con una clave que solo tiene el proceso, y solo se apunta como gastado cuando entra una passkey que la instancia conoce (D62). No hay un tope que llenar | Una avalancha de peticiones gasta CPU y red. La frena el proxy de delante, con un límite por IP ([guía de despliegue](despliegue.md#el-proxy-de-delante)) |
+| E6 | Entrar como un miembro desde el proveedor de identidad de la organización (D66): quien lo administra, o quien se hace con la cuenta de un miembro | Es opcional en la instancia y para cada miembro: solo vale si enlaza su cuenta, usando su passkey en ese momento: con una sesión abierta que encuentra otra persona no se puede. Con la cuenta no se firma nada, y lo que la instancia hace sin una firma pide la passkey. Ningún rol del proveedor da permisos. La baja de la passkey corta también esta entrada | Leer lo que lee ese miembro, también los votos nominales y la dirección de sus avisos. Con la cuenta se pueden enviar actos ya firmados, que valen por su firma |
 
 ## 4. Riesgos que se aceptan
 
@@ -149,6 +150,7 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 - **Los avisos los envía el servidor (A8).** Dificultan ocultar algo, pero no son una garantía independiente.
 - **Lo que no se lee de la deliberación (H2, A3).** La deliberación es una fuente de solo lectura. Lo que la capa no lee no queda probado.
 - **La confidencialidad frente a quien aloja (A10).** La plataforma minimiza y borra, pero no cifra frente a su propio administrador.
+- **El proveedor de identidad (E6).** Quien lo administra puede leer como cualquier miembro que haya enlazado su cuenta. La organización lo configura sabiéndolo, y cada miembro decide si enlaza la suya.
 - **La sesión (A12, A13, M8).** La plataforma prueba quién firmó su asistencia, no que estuviera en la sala ni que se quedara: quien se va sin firmar su retirada sigue contando. Tampoco prueba que la convocatoria llegó por los canales que piden las reglas. Las fechas de los plazos son las del servidor, acotadas por los sellos.
 - **Hace falta que alguien verifique.** Las garantías son de detección: si nadie junta recibos ni pasa el verificador, nadie nota la manipulación.
 

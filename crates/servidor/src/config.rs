@@ -66,6 +66,45 @@ struct Fichero {
     operadores: Vec<OperadorFichero>,
     #[serde(default)]
     avisos: Option<AvisosFichero>,
+    #[serde(default)]
+    oidc: Option<Oidc>,
+}
+
+/// El proveedor de identidad de la organización, para entrar con su cuenta
+/// (D66). El secreto no va en el fichero: va en la variable de entorno que
+/// nombra `secreto_en`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Oidc {
+    /// El emisor, tal como lo escribe el proveedor en sus tokens (`iss`).
+    pub emisor: String,
+    /// El identificador de la instancia en el proveedor (`client_id`).
+    pub cliente: String,
+    /// Nombre de la variable de entorno que tiene el secreto del cliente.
+    pub secreto_en: String,
+    /// Cómo se llama la cuenta en la página: «Entrar con …».
+    pub nombre: String,
+}
+
+impl Oidc {
+    fn comprobar(self) -> Result<Oidc, Error> {
+        let mal = |m: String| Error(format!("oidc.{m}"));
+        comprobar_https(&self.emisor).map_err(|por| mal(format!("emisor: «{}» {por}", self.emisor)))?;
+        if self.emisor.contains('?') {
+            return Err(mal(format!("emisor: «{}» no puede llevar consulta", self.emisor)));
+        }
+        if self.cliente.is_empty() {
+            return Err(mal("cliente: falta el identificador".into()));
+        }
+        if self.secreto_en.is_empty() {
+            return Err(mal("secreto_en: falta el nombre de la variable".into()));
+        }
+        let nombre = self.nombre.trim();
+        if nombre.is_empty() || nombre.chars().count() > 60 || nombre.chars().any(char::is_control) {
+            return Err(mal("nombre: tiene que tener de 1 a 60 caracteres".into()));
+        }
+        Ok(self)
+    }
 }
 
 /// Los avisos a los miembros (D65). Sin el campo, la instancia no envía nada.
@@ -395,6 +434,20 @@ fn comprobar_url_calendario(texto: &str) -> Result<(), Error> {
     }
 }
 
+/// Una dirección del proveedor de identidad: https, o http solo hacia una
+/// dirección local, sin usuario ni fragmento. El error dice por qué no vale.
+pub(crate) fn comprobar_https(texto: &str) -> Result<(), &'static str> {
+    let url = reqwest::Url::parse(texto).map_err(|_| "no es una URL")?;
+    if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return Err("no puede llevar usuario ni fragmento");
+    }
+    match (url.scheme(), url.host_str()) {
+        ("https", Some(_)) => Ok(()),
+        ("http", Some(host)) if es_local(host) => Ok(()),
+        _ => Err("tiene que ser https (http solo hacia una dirección local)"),
+    }
+}
+
 /// Si un servidor es esta misma máquina: `localhost` o una IP de bucle.
 fn es_local(host: &str) -> bool {
     let ip = host
@@ -480,6 +533,8 @@ pub struct Config {
     pub operadores: Vec<Operador>,
     /// El servidor de correo de los avisos (D65), si la instancia los envía.
     pub correo: Option<Correo>,
+    /// El proveedor de identidad de la organización (D66), si lo hay.
+    pub oidc: Option<Oidc>,
 }
 
 impl Config {
@@ -623,6 +678,7 @@ impl Config {
             interfaz_firmar: f.interfaz.map(|i| resolver(&i.firmar)),
             operadores,
             correo: f.avisos.map(|a| a.correo.comprobar()).transpose()?,
+            oidc: f.oidc.map(Oidc::comprobar).transpose()?,
         })
     }
 

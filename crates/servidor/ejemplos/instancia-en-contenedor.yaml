@@ -69,3 +69,13 @@ organos:
 #     usuario: avisos
 #     clave_en: VOTACIONES_SMTP_CLAVE
 #     remitente: avisos@votaciones.example
+#
+# Entrar con la cuenta de la organización (D66), por OpenID Connect. Sin este
+# campo, solo se entra con passkey. La dirección de vuelta que se da de alta en
+# el proveedor es <instancia.origen>/v1/sesion/oidc/vuelta.
+#
+# oidc:
+#   emisor: https://identidad.example/organizacion   # igual que su `issuer`
+#   cliente: votaciones
+#   secreto_en: VOTACIONES_OIDC_SECRETO
+#   nombre: la cuenta de la organización              # «Entrar con …»

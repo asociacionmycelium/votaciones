@@ -22,6 +22,7 @@ pub mod clave;
 pub mod config;
 pub mod interfaz;
 pub mod libro;
+pub mod oidc;
 pub mod registro_organo;
 pub mod sellador;
 pub mod sesion;
