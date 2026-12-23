@@ -157,6 +157,22 @@ pub async fn avisos_de_un_asunto<A: Almacen + 'static>(almacen: A) {
     assert!(!registro.contains("correo.example") && !exportacion.contains("correo.example"));
 }
 
+/// Lo que pasa justo después de poner la primera dirección del órgano, antes
+/// de que la tarea de los avisos dé una vuelta, también se avisa.
+pub async fn avisos_desde_la_primera_direccion<A: Almacen + 'static>(almacen: A) {
+    let buzon = Buzon::default();
+    let p = Prueba::con_cartero(almacen, Arc::new(buzon.clone()));
+    p.constituir_antes_de_t0().await;
+    // Sin ninguna dirección, la tarea no apunta nada.
+    assert_eq!(encolar_avisos(&p.estado).await, 0);
+    assert!(p.estado.almacen.cursores_de_avisos(ORGANO).await.unwrap().is_empty());
+    poner(&p, "M1").await;
+    assert_eq!(p.abrir().await.0, StatusCode::CREATED);
+    let mut esperado = a(&["m1"], "asunto abierto");
+    esperado.extend(a(&["m1"], TITULO_DE_PRUEBA));
+    assert_eq!(vuelta(&p, &buzon).await, esperado);
+}
+
 /// La ruta de cada miembro: solo ve y cambia su dirección, y ve quién no
 /// tiene. Al cambiarla, la anterior lo sabe.
 pub async fn direccion_de_cada_miembro<A: Almacen + 'static>(almacen: A) {

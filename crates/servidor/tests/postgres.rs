@@ -150,3 +150,6 @@ con_postgres!(avisos_que_fallan, |a| comun::avisos::avisos_que_fallan(a));
 con_postgres!(activar_los_avisos_con_historia, |a| {
     comun::avisos::activar_los_avisos_con_historia(a)
 });
+con_postgres!(avisos_desde_la_primera_direccion, |a| {
+    comun::avisos::avisos_desde_la_primera_direccion(a)
+});

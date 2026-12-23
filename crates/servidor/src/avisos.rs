@@ -348,9 +348,8 @@ fn enlace(origen: &str, organo: &str, asunto: Option<&str>) -> Option<String> {
     Some(url.into())
 }
 
-/// Encola los avisos de las entradas nuevas de cada órgano constituido. La
-/// primera vez que ve un órgano pone los cursores al final: no avisa de lo
-/// que ya estaba. Devuelve cuántos encola.
+/// Encola los avisos de las entradas nuevas de cada órgano en el que alguien
+/// ha puesto su dirección alguna vez. Devuelve cuántos encola.
 pub async fn encolar_avisos<A: Almacen, S: Sellador>(estado: &Estado<A, S>) -> usize {
     let ahora = match (estado.reloj)() {
         Ok(s) => s,
@@ -374,7 +373,10 @@ async fn encolar_del_organo<A: Almacen>(almacen: &A, organo: &str, ahora: i64) -
         return Ok(0);
     };
     let cursores = almacen.cursores_de_avisos(organo).await?;
-    let primera_vez = !cursores.contains_key("");
+    // Los pone la primera dirección del órgano (`empezar_desde_ahora`).
+    if !cursores.contains_key("") {
+        return Ok(0);
+    }
     let con_direccion: BTreeSet<String> = almacen.con_direccion(organo).await?.into_iter().collect();
     let mut nuevos = BTreeMap::new();
     let mut avisos = Vec::new();
@@ -396,7 +398,7 @@ async fn encolar_del_organo<A: Almacen>(almacen: &A, organo: &str, ahora: i64) -
             continue;
         }
         nuevos.insert(clave, ultima);
-        let desde = cursor.unwrap_or(if primera_vez { ultima } else { -1 });
+        let desde = cursor.unwrap_or(-1);
         for (n, entrada) in (0_i64..).zip(entradas).filter(|(n, _)| *n > desde) {
             let Some((motivo, asunto, plazo)) = motivo_de(cadena.as_deref(), entrada) else {
                 continue;
@@ -430,6 +432,33 @@ async fn encolar_del_organo<A: Almacen>(almacen: &A, organo: &str, ahora: i64) -
         almacen.encolar_avisos(organo, &nuevos, &avisos).await?;
     }
     Ok(avisos.len())
+}
+
+/// Con la primera dirección de un órgano, pone los cursores al final de sus
+/// cadenas: no se avisa de lo anterior, y sí de todo lo que llegue después.
+/// Lo hace la petición, con el turno de escritura, y no la tarea: lo que
+/// pasara antes de su siguiente vuelta se daría por antiguo.
+async fn empezar_desde_ahora<A: Almacen>(almacen: &A, organo: &str) -> Result<(), Rechazo> {
+    if almacen.cursores_de_avisos(organo).await?.contains_key("") {
+        return Ok(());
+    }
+    let ultima = |exportacion: &Value| {
+        let n = exportacion
+            .get("entradas")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        i64::try_from(n).unwrap_or(i64::MAX) - 1
+    };
+    let mut cursores = BTreeMap::new();
+    for asunto in almacen.asuntos(organo).await? {
+        let n = ultima(&almacen.exportar(organo, Some(&asunto)).await?);
+        cursores.insert(asunto, n);
+    }
+    if let Some(registro) = registro_organo::registro(almacen, organo).await? {
+        cursores.insert(String::new(), ultima(&registro));
+    }
+    almacen.encolar_avisos(organo, &cursores, &[]).await?;
+    Ok(())
 }
 
 /// Envía los avisos de la cola que tocan. Un fallo se reintenta cada vez más
@@ -614,6 +643,7 @@ pub async fn guardar<A: Almacen + 'static, S: Sellador + 'static>(
         if registro_organo::registro(&estado.almacen, &organo).await?.is_none() {
             return Err(registro_organo::no_constituido(&organo));
         }
+        empezar_desde_ahora(&estado.almacen, &organo).await?;
         despedir(&estado, &organo, &miembro, Some(&direccion)).await?;
         estado.almacen.guardar_direccion(&organo, &miembro, &direccion).await?;
         let prueba = Aviso {

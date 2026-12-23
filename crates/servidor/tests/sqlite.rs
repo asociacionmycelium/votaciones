@@ -418,3 +418,9 @@ async fn activar_los_avisos_con_historia() {
     let dir = Directorio::nuevo();
     comun::avisos::activar_los_avisos_con_historia(dir.sqlite()).await;
 }
+
+#[tokio::test]
+async fn avisos_desde_la_primera_direccion() {
+    let dir = Directorio::nuevo();
+    comun::avisos::avisos_desde_la_primera_direccion(dir.sqlite()).await;
+}
