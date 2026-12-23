@@ -84,6 +84,7 @@ details.guia > summary { font-size: 1.05rem; }
 <p class="entrada" id="entrada-pagina">Aquí los miembros del órgano firman con su passkey: la constitución del órgano, sus votos y el acta de cada asunto. Antes de firmar, la página te dice en una frase qué vas a firmar. Después comprueba, en este dispositivo y sin fiarse de la instancia, que lo que ha guardado es exactamente lo que firmaste.</p>
 <p class="subtitulo" id="inicio-subtitulo" hidden></p>
 <p class="subtitulo" id="organo-subtitulo" hidden></p>
+<p class="dato" id="avisos-falta" hidden>No te llegan los avisos de este órgano: pon tu dirección en «Avisos por correo», más abajo.</p>
 <p id="estado" role="status">Cargando el núcleo…</p>
 
 <details class="guia panel" id="alta">
@@ -242,6 +243,21 @@ details.guia > summary { font-size: 1.05rem; }
 <tbody id="organo-quien-lista"></tbody>
 </table>
 </div>
+</section>
+<section class="panel" id="avisos-correo" aria-labelledby="avisos-correo-titulo" hidden>
+<h2 id="avisos-correo-titulo">Avisos por correo</h2>
+<p id="avisos-estado"></p>
+<div id="avisos-poner">
+<p><label for="avisos-direccion">Tu dirección de correo</label><br><input type="text" id="avisos-direccion" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254"></p>
+<p><button type="button" id="boton-avisos-guardar">Guardar la dirección</button></p>
+</div>
+<p><button type="button" id="boton-avisos-borrar" hidden>Borrar mi dirección</button></p>
+<p class="dato" id="avisos-sin" hidden></p>
+<details>
+<summary>Qué avisos llegan y quién ve tu dirección</summary>
+<p class="dato">Te llega un correo cuando se abre o termina un asunto, se abre una votación, se convoca una reunión, un asunto pasa a reunión o decae, y el acta está escrita. También cuando cambian las passkeys, la composición del órgano o la clave de la instancia. El correo dice qué ha pasado, el plazo y el enlace al asunto: ni el título, ni el texto, ni los votos.</p>
+<p class="dato">Tu dirección la guarda la instancia, fuera del registro: no está en ningún fichero que se descargue. No la ven los demás miembros, que solo ven quién no tiene ninguna puesta. Pueden verla quien opera la instancia y su servidor de correo. La puedes borrar cuando quieras, y se borra sola cuando sales del órgano y no te queda ningún asunto abierto.</p>
+</details>
 </section>
 <section class="panel" id="sesion-asunto" hidden>
 <h2>La sesión</h2>

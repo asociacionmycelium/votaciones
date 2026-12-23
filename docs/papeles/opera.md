@@ -12,6 +12,7 @@ Tu passkey de quien opera está en `operadores`, en la configuración. Con ella 
 | La constitución del órgano | Cada miembro te manda el enlace de su passkey. Lo pones en «Preparar el borrador» con su cargo y si vota, y pulsas «Preparar la constitución». No la firmas: la firma cada miembro |
 | Cada asunto, en la deliberación | En «Enviar la propuesta», envías el texto. Si cambia, envía la versión nueva antes de que se abra la votación: se abre sobre la última |
 | Siempre | Lees los asuntos y el libro de actas de cada órgano. Si la instancia sella, vigilas que los sellos lleguen a sus calendarios. Haces las copias de seguridad |
+| Si la instancia envía avisos por correo | Pones el servidor de correo en la configuración, con su clave en un secreto ([la guía de despliegue](../despliegue.md#los-avisos-por-correo)), y vigilas en el registro del proceso los envíos que fallan. La dirección la pone cada miembro en la página: no se la pidas |
 | Cuando cambias la clave de la instancia | Sigues los pasos de [la guía de despliegue](../despliegue.md#la-clave-de-la-instancia). Después, quien da fe de cada órgano firma la clave nueva: le das su id por otra vía |
 | Una versión nueva | Despliegas por digest y compruebas la instancia ([la guía de despliegue](../despliegue.md#comprobar-la-instancia)) |
 
@@ -25,6 +26,7 @@ Tu passkey de quien opera está en `operadores`, en la configuración. Con ella 
 
 - **No puedes votar ni firmar por nadie.** Cada acto lo firma la passkey de quien lo hace. Si cambias o quitas algo del registro, la verificación lo detecta, y los justificantes y los sellos lo prueban.
 - **Ves lo que guarda la instancia:** la base de datos, con lo que firma cada seudónimo. Quien termina el cifrado (TLS) delante de la instancia ve también el tráfico. La comprobación de los acuerdos no depende de ti, pero la confidencialidad del voto frente a ti sí. Trata lo que ves como confidencial, y que los miembros sepan quién lo ve.
+- **Las direcciones de los avisos** están en la base de los contenidos, y las ve también tu servidor de correo. Úsalas solo para eso. Se borran cuando el miembro quiere, o cuando sale del órgano y no le queda ningún asunto abierto.
 - **El plazo de conservación** de cada dato lo fija la configuración (`conservacion`), sin valor por defecto: lo decide la organización, no tú. Lo que se borra por su plazo no se recupera.
 
 ## Si algo no cuadra

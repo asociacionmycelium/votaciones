@@ -2,7 +2,19 @@
 
 Esta guía es para quien forma parte de un órgano que usa una instancia de votaciones. Dice qué hace cada papel, paso a paso, con los nombres de los botones tal como salen en la página. Es genérica: las reglas de tu órgano dicen qué cargo tiene cada papel. Tu organización te manda con ella el enlace a su instancia. Lo que te toca en cada momento de un asunto, qué firmas y qué comprobar está en la guía corta de tu papel: [quien vota](papeles/vota.md), [quien convoca](papeles/convoca.md), [quien levanta o visa el acta](papeles/acta.md), [quien da fe de las passkeys](papeles/da-fe.md) y [quien opera la instancia](papeles/opera.md). Para probar las páginas con alguien que no las conoce, está el [guion de la prueba de uso](prueba-de-uso.md).
 
-La página que firma está en la instancia, en una dirección como `https://<instancia>/firmar?organo=<órgano>`. Cuando entras, ves primero los asuntos abiertos del órgano, con lo que te toca en cada uno; «Qué hace tu cargo», debajo, te recuerda lo de tu papel. «Lo que te toca» sale antes que los asuntos solo si el órgano espera ya algo de ti, como firmar la clave nueva de la instancia. Dentro de un asunto, «Lo que te toca» te dice qué hacer en él.
+La página que firma está en la dirección de tu instancia, `https://<instancia>/`. Tiene tres vistas: el inicio, la página de cada órgano y la de cada asunto. Arriba, el camino («Inicio», el órgano y el asunto) te dice dónde estás y te deja volver.
+
+## El inicio
+
+Es lo primero que ves al entrar con «Entrar con mi passkey». No hace falta que guardes la dirección de cada asunto: desde aquí llegas a todos.
+
+- **«Te toca»:** los asuntos que esperan algo de ti, en todos tus órganos, con su plazo y un botón que te lleva a hacerlo. Poder oponerte a un procedimiento escrito no sale aquí: es una opción, no algo que se espere de ti.
+- **«En marcha»:** los demás asuntos abiertos, sin nada tuyo pendiente.
+- **«Tus órganos»:** cada órgano con tu cargo, sus asuntos abiertos y cuántos te esperan. Pulsa su nombre para ir a su página.
+- **«Otros libros de actas que lees»:** los de órganos en los que no estás, si sus reglas te dejan leerlos.
+- **«Desde tu última visita»:** lo nuevo en el registro de tus órganos.
+
+En la página de un órgano ves primero sus asuntos abiertos, con lo que te toca en cada uno; «Qué hace tu cargo», debajo, te recuerda lo de tu papel. «Lo que te toca» sale antes que los asuntos solo si el órgano espera ya algo de ti, como firmar la clave nueva de la instancia. Después van los asuntos terminados, con su acta, quién está en el órgano y los avisos por correo. Dentro de un asunto, «Lo que te toca» te dice qué hacer en él.
 
 ## Antes de nada
 
@@ -11,11 +23,27 @@ La página que firma está en la instancia, en una dirección como `https://<ins
 
 ## Si es tu primera vez
 
-1. Abre «¿Es tu primera vez? Crea tu passkey».
+1. Abre «¿Es tu primera vez? Crea tu passkey». Está en el inicio, debajo de la entrada, y en la página de tu órgano.
 2. Escribe tu seudónimo. Es el nombre con el que apareces en el órgano: en la lista de quien vota, en cada voto, en el acta y en los ficheros que cualquiera puede descargar. Elige uno corto que reconozcan los demás, **sin tu nombre real ni tu cargo**. Después de la constitución no se puede cambiar.
 3. Pulsa «Crear la passkey». Tu dispositivo te pide la huella, la cara o el PIN.
 4. Pulsa «Copiar el enlace» o «Compartir». Manda el enlace a quien prepara la constitución del órgano o, si el órgano ya está constituido, a quien da fe de las passkeys. El enlace lleva tu seudónimo y la parte pública de la passkey, que no da acceso a nada.
 5. Cuando te avisen de que hay un borrador de la constitución, entra con «Entrar con mi passkey». En «Constituir el órgano», lee el borrador y pulsa «Preparar mi firma». Después, «Firmar con mi passkey». Con la última firma de todos, el órgano queda constituido.
+
+## Los avisos por correo
+
+Si tu instancia los envía, la página de cada órgano tiene la sección «Avisos por correo». Si todavía no has puesto tu dirección, la página te lo dice arriba.
+
+1. Escribe tu dirección y pulsa «Guardar la dirección». En un par de minutos te llega un correo de prueba. Si no llega, mira en el correo no deseado.
+2. Desde entonces te llega un correo cuando se abre o termina un asunto, se abre una votación, se convoca una reunión, un asunto pasa a reunión o decae, y el acta está escrita. También cuando cambian las passkeys, la composición del órgano o la clave de la instancia.
+3. Para cambiarla, escribe la nueva y pulsa «Cambiar la dirección». Para dejar de recibirlos, «Borrar mi dirección». La dirección anterior recibe un último correo que lo dice.
+
+Lo que conviene saber:
+
+- La dirección se pone en cada órgano. Los demás miembros no la ven: solo ven quién no tiene ninguna puesta. Pueden verla quien opera la instancia y su servidor de correo.
+- El correo dice lo mínimo: el órgano, qué ha pasado, el plazo y el enlace. Lo que te toca a ti lo ves al entrar.
+- **Si dudas de un correo, no uses su enlace:** entra por la dirección de siempre. Un aviso no te pide nunca una clave ni un dato.
+- Si te llega un correo que dice que tu dirección ya no recibe avisos y no la has cambiado tú, avisa a quien da fe de las passkeys: otra persona puede estar usando la tuya.
+- No te fíes solo del correo: lo envía la instancia, y puede fallar. Entra de vez en cuando. El aviso tampoco sustituye a la convocatoria que piden las reglas de tu órgano.
 
 ## Cada vez que firmas algo
 

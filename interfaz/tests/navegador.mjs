@@ -35,6 +35,11 @@
 // usa así: la instancia local lleva una copia con un minuto
 // (`junta-de-prueba-sesion.yaml`, en el directorio temporal).
 //
+// Los avisos por correo (D65, #24), solo en local: la instancia los manda a un
+// servidor SMTP de esta prueba, en 127.0.0.1. M1 pone su dirección en la vista
+// del órgano, y al final se mira lo que le ha llegado: el correo de prueba, el
+// asunto que abre después y la votación abierta, con su enlace y sin el título.
+//
 // No usa ninguna dependencia: habla con Chrome por el protocolo de DevTools
 // (CDP) con el WebSocket de Node. Las reglas tienen plazos de un minuto
 // (crates/servidor/ejemplos/junta-de-prueba-rapida.yaml), así que tarda de tres
@@ -96,6 +101,8 @@ const TEXTO_CUENTA = "La tesorería informa de que en el trimestre se gastaron 1
 const SESION = "A-9";
 const TITULO_SESION = "Cambiar el horario de la sala de reuniones (prueba)";
 const TEXTO_SESION = "Se acuerda abrir la sala de reuniones los sábados de 10 a 14 horas.";
+/** La dirección inventada de M1 para los avisos (D65): solo en local. */
+const CORREO_M1 = "m1@correo.example";
 const ESPERA_CAPA = 4 * 60_000;
 const ESPERA_PAGINA = 30_000;
 const ESPERA_SELLOS = 10 * 60_000;
@@ -404,8 +411,60 @@ async function cookieDeOperador(base, origen, rpId, operador) {
   return cookie;
 }
 
-/** @param {number} puerto @param {object} credencialDeOperador */
-function escribirConfig(puerto, credencialDeOperador) {
+/**
+ * Un servidor SMTP mínimo en 127.0.0.1, para los avisos (D65): acepta todo y
+ * guarda cada correo con su destinatario, el título y el texto decodificados.
+ */
+async function arrancarCorreo() {
+  /** @type {{ para: string, titulo: string, texto: string }[]} */
+  const correos = [];
+  const deQp = (t) => Buffer.from(t.replace(/=\r\n/g, "").replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))), "latin1").toString("utf8");
+  const deTitulo = (t) =>
+    t.replace(/\?=\s+=\?/g, "?==?").replace(/=\?utf-8\?([bq])\?([^?]*)\?=/gi, (_, como, x) =>
+      como.toLowerCase() === "b" ? Buffer.from(x, "base64").toString("utf8") : deQp(x.replace(/_/g, " ")));
+  const servidor = createServer((con) => {
+    let resto = "";
+    let para = "";
+    let datos = false;
+    const di = (r) => con.write(`${r}\r\n`);
+    con.on("error", () => {});
+    con.on("data", (d) => {
+      resto += d.toString("latin1");
+      for (;;) {
+        const fin = resto.indexOf(datos ? "\r\n.\r\n" : "\r\n");
+        if (fin < 0) return;
+        const trozo = resto.slice(0, fin);
+        resto = resto.slice(fin + (datos ? 5 : 2));
+        if (datos) {
+          datos = false;
+          const corte = trozo.indexOf("\r\n\r\n");
+          const cabeceras = trozo.slice(0, corte).replace(/\r\n[ \t]/g, " ");
+          const cabecera = (n) => new RegExp(`^${n}: (.*)$`, "im").exec(cabeceras)?.[1].trim() ?? "";
+          const cuerpo = trozo.slice(corte + 4).replace(/^\.\./gm, ".");
+          const como = cabecera("Content-Transfer-Encoding").toLowerCase();
+          const texto = como === "base64" ? Buffer.from(cuerpo, "base64").toString("utf8") : como === "quoted-printable" ? deQp(cuerpo) : cuerpo;
+          correos.push({ para, titulo: deTitulo(cabecera("Subject")), texto });
+          di("250 recibido");
+          continue;
+        }
+        const orden = trozo.toUpperCase();
+        if (orden.startsWith("RCPT TO:")) para = trozo.slice(8).replace(/[<>\s]/g, "");
+        if (orden === "DATA") {
+          datos = true;
+          di("354 sigue");
+        } else di(orden === "QUIT" ? "221 adios" : "250 vale");
+      }
+    });
+    di("220 prueba.example");
+  });
+  servidor.unref();
+  await new Promise((r) => servidor.listen(0, "127.0.0.1", () => r(undefined)));
+  const dir = servidor.address();
+  return { puerto: dir && typeof dir === "object" ? dir.port : 0, correos };
+}
+
+/** @param {number} puerto @param {object} credencialDeOperador @param {number} puertoCorreo */
+function escribirConfig(puerto, credencialDeOperador, puertoCorreo) {
   const docs = join(raiz, "docs");
   // Las reglas rápidas piden 72 horas de antelación para convocar, como las
   // del modelo, y dev las usa así. Para recorrer la sesión en minutos, esta
@@ -455,6 +514,12 @@ organos:
 operadores:
   - nombre: operador
     credencial: ${JSON.stringify(credencialDeOperador)}
+avisos:
+  correo:
+    servidor: 127.0.0.1
+    puerto: ${puertoCorreo}
+    cifrado: ninguno
+    remitente: avisos@votaciones.example
 `;
   const ruta = join(temporal, "instancia.yaml");
   writeFileSync(ruta, texto);
@@ -775,10 +840,11 @@ async function prepararLocal() {
   const base = `http://127.0.0.1:${puerto}`;
   const origen = `http://localhost:${puerto}`;
   const operador = passkeyDeOperador();
-  const { ruta: config, reglas } = escribirConfig(puerto, operador.credencial);
+  const { puerto: puertoCorreo, correos } = await arrancarCorreo();
+  const { ruta: config, reglas } = escribirConfig(puerto, operador.credencial, puertoCorreo);
   const erroresServidor = await arrancarServidor(config, base);
   paso(`servidor en ${base}`);
-  return { base, origen, rpId: "localhost", operador, reglas, erroresServidor, config };
+  return { base, origen, rpId: "localhost", operador, reglas, erroresServidor, config, correos };
 }
 
 /** Una instancia desplegada (D36): todo sale del fichero de claves. */
@@ -797,12 +863,13 @@ function prepararRemoto() {
     reglas: null,
     erroresServidor: () => "(instancia remota: su log está en el clúster)",
     config: "",
+    correos: [],
   };
 }
 
 async function principal() {
   const preparada = remoto ? prepararRemoto() : await prepararLocal();
-  const { base, origen, rpId, operador, reglas, config } = preparada;
+  const { base, origen, rpId, operador, reglas, config, correos } = preparada;
   let { erroresServidor } = preparada;
   const { cdp, pestana, authenticatorId } = await arrancarChrome();
   // Sin sesión, la API no da nada (D34).
@@ -1144,6 +1211,20 @@ async function principal() {
         { teToca: true, titulo: "Qué hace tu cargo", detras: true },
       );
       assert.match(await pestana.texto("tu-cargo-lista"), /Visar el acta de cada asunto/);
+      if (!remoto) {
+        // M1 pone su dirección para los avisos (D65). Antes, la página le dice que le falta.
+        assert.equal(await pestana.evaluar(`document.getElementById("avisos-falta").hidden`), false);
+        await pestana.evaluar(`document.getElementById("avisos-direccion").value = "m1"`);
+        await pestana.clic("#boton-avisos-guardar");
+        await esperar("el rechazo de la dirección", ESPERA_PAGINA, async () => /nombre@dominio/.test(await pestana.estado()));
+        await pestana.evaluar(`document.getElementById("avisos-direccion").value = ${JSON.stringify(CORREO_M1)}`);
+        await pestana.clic("#boton-avisos-guardar");
+        await pestana.esperarEstado("la dirección guardada", (e) => e.startsWith("Dirección guardada."));
+        assert.equal(await pestana.texto("avisos-estado"), `Los avisos de este órgano te llegan a ${CORREO_M1}.`);
+        assert.match(await pestana.texto("avisos-sin"), /^Sin dirección puesta: M2, M3\./);
+        assert.equal(await pestana.evaluar(`document.getElementById("avisos-falta").hidden`), true);
+        paso("M1 pone su dirección para los avisos por correo");
+      }
       await pestana.evaluar(`document.getElementById("ir-asunto").value = ${JSON.stringify(CUENTA)}`);
       await pestana.clic("#boton-ir");
       await esperar(`${CUENTA} desde el órgano`, ESPERA_PAGINA, () =>
@@ -1794,6 +1875,23 @@ async function principal() {
     const libroHtml = await pestana.evaluar(`fetch(${JSON.stringify(enlaceLibro)}).then((r) => r.ok ? r.text() : "")`);
     assert.ok(libroHtml.includes(shaActa), "el libro en HTML no lleva el SHA-256 del acta");
     paso("el libro de actas, enlazado y descargado desde la página, con el acta visada");
+
+    if (!remoto) {
+      // Los avisos que le han llegado a M1 (D65), y a nadie más: la prueba, el
+      // asunto que abrió después y la votación del primero, sin el título.
+      const de = (/** @type {string} */ titulo, /** @type {string} */ url) =>
+        correos.find((c) => c.titulo.endsWith(`: ${titulo}`) && c.texto.split(/\r?\n/).includes(url));
+      await esperar("los avisos de M1", ESPERA_PAGINA * 3, () =>
+        de("avisos activados", urlOrgano) && de("asunto abierto", urlCuenta) && de("votación abierta", urlFirmar) && de("asunto terminado", urlFirmar),
+      );
+      assert.deepEqual([...new Set(correos.map((c) => c.para))], [CORREO_M1]);
+      for (const c of correos) {
+        for (const ajeno of [TITULO, TITULO_CUENTA, TITULO_SESION, TEXTO, "M1", "M2", "M3"]) {
+          assert.ok(!c.titulo.includes(ajeno) && !c.texto.includes(ajeno), `un aviso lleva «${ajeno}»: ${c.titulo}`);
+        }
+      }
+      paso(`a M1 le han llegado ${correos.length} avisos por correo, con su enlace y sin el título de ningún asunto`);
+    }
 
     // En la vista del órgano (D64, #65), el asunto está entre los terminados,
     // con el enlace a su acta.

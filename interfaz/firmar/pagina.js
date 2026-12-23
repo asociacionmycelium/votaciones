@@ -117,6 +117,7 @@ import {
   organosParaUnaPasskey,
   quienEresEn,
   vistaDelOrgano,
+  vistaDeLosAvisos,
 } from "./firma.js";
 
 /**
@@ -186,6 +187,8 @@ let constitucionActual = null;
  * @type {Pick<OrganoDelInicio, "asuntos" | "detalle" | "error"> | null}
  */
 let asuntosDelOrgano = null;
+/** Los avisos por correo de quien ha entrado, en la vista del órgano (D65). @type {import("./firma.js").Avisos | null} */
+let avisosActuales = null;
 /**
  * Lo que se va a firmar: un acto del asunto, la firma de un miembro sobre el
  * borrador de la constitución, el borrador mismo, que se sube sin firma, o
@@ -355,10 +358,12 @@ async function recargar() {
     !asunto && organoActual.info.registro_organo
       ? await leerAsuntosDe(organo).catch((e) => ({ error: mensajeDe(e) }))
       : null;
+  avisosActuales = !asunto && organoActual.info.registro_organo && miMiembro() ? await leerAvisos() : null;
   if (asunto && !exportacionActual && organoActual.info.registro_organo) prepararFormulario();
   pintarConstitucion();
   pintarAsunto();
   pintarOrgano();
+  pintarAvisos();
   pintarSesionDelAsunto();
   pintarTipos();
   pintarPasskeys();
@@ -1027,6 +1032,60 @@ function pintarOrgano() {
       );
       return fila;
     }),
+  );
+}
+
+/**
+ * Los avisos por correo de quien ha entrado (D65). Una instancia anterior no
+ * tiene la ruta. Si no se pueden leer, el resto de la página sigue.
+ * @returns {Promise<import("./firma.js").Avisos | null>}
+ */
+async function leerAvisos() {
+  try {
+    const r = await api(rutaOrgano("avisos"));
+    if (r.status === 404) return null;
+    const cuerpo = await r.json().catch(() => null);
+    return r.ok ? cuerpo : { error: mensajeDeRechazo(r.status, cuerpo) };
+  } catch (e) {
+    return { error: mensajeDe(e) };
+  }
+}
+
+function pintarAvisos() {
+  const vista = sesionActual ? vistaDeLosAvisos(avisosActuales, miMiembro()) : null;
+  elementoFirma("avisos-correo", HTMLElement).hidden = !vista;
+  elementoFirma("avisos-falta", HTMLElement).hidden = !vista?.falta;
+  if (!vista) return;
+  elementoFirma("avisos-estado", HTMLElement).textContent = vista.estado;
+  elementoFirma("avisos-poner", HTMLElement).hidden = !vista.puedePoner;
+  elementoFirma("boton-avisos-guardar", HTMLButtonElement).textContent = vista.puedeBorrar ? "Cambiar la dirección" : "Guardar la dirección";
+  elementoFirma("boton-avisos-borrar", HTMLButtonElement).hidden = !vista.puedeBorrar;
+  const sin = elementoFirma("avisos-sin", HTMLElement);
+  sin.textContent = vista.sin;
+  sin.hidden = vista.sin === "";
+}
+
+/**
+ * Cambia la dirección de los avisos y vuelve a pintar la sección.
+ * @param {RequestInit} opciones
+ * @param {string} hecho
+ */
+async function cambiarAvisos(opciones, hecho) {
+  const r = await api(rutaOrgano("avisos"), opciones);
+  const cuerpo = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(mensajeDeRechazo(r.status, cuerpo));
+  avisosActuales = cuerpo;
+  elementoFirma("avisos-direccion", HTMLInputElement).value = "";
+  pintarAvisos();
+  avisar(hecho);
+}
+
+async function guardarDireccion() {
+  const direccion = elementoFirma("avisos-direccion", HTMLInputElement).value.trim();
+  if (!direccion) throw new Error("escribe tu dirección de correo");
+  await cambiarAvisos(
+    { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ direccion }) },
+    "Dirección guardada. En un par de minutos te llega un correo de prueba: si no llega, mira en el correo no deseado y revisa la dirección.",
   );
 }
 
@@ -2970,6 +3029,8 @@ async function empezar() {
   alPulsar("boton-sesion-abrir", () => pedirALaSesion("votacion", true, "Votación abierta"));
   alPulsar("boton-sesion-cerrar", () => pedirALaSesion("cierre", false, "Votación cerrada"));
   alPulsar("boton-sesion-terminar", () => pedirALaSesion("cierre", true, "Punto terminado: se ha dado cuenta del texto"));
+  alPulsar("boton-avisos-guardar", guardarDireccion);
+  alPulsar("boton-avisos-borrar", () => cambiarAvisos({ method: "DELETE" }, "Dirección borrada: ya no te llegan los avisos de este órgano."));
   alPulsar("boton-anadir-passkey", anadirPasskey);
   alPulsar("boton-alta-otro", prepararAltaDeOtro);
   alPulsar("boton-baja", prepararBaja);
