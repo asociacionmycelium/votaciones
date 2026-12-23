@@ -29,6 +29,22 @@ En la página de un órgano ves primero sus asuntos abiertos, con lo que te toca
 4. Pulsa «Copiar el enlace» o «Compartir». Manda el enlace a quien prepara la constitución del órgano o, si el órgano ya está constituido, a quien da fe de las passkeys. El enlace lleva tu seudónimo y la parte pública de la passkey, que no da acceso a nada.
 5. Cuando te avisen de que hay un borrador de la constitución, entra con «Entrar con mi passkey». En «Constituir el órgano», lee el borrador y pulsa «Preparar mi firma». Después, «Firmar con mi passkey». Con la última firma de todos, el órgano queda constituido.
 
+## Entrar con la cuenta de tu organización
+
+Si tu instancia lo tiene, junto a «Entrar con mi passkey» hay otro botón, «Entrar con» y el nombre de la cuenta. Sirve para leer en un dispositivo donde no tienes la passkey. No es obligatorio, y no sirve hasta que enlazas la cuenta:
+
+1. Entra con tu passkey. Arriba, en el inicio o en la página de un órgano, abre «Entrar también con…» y pulsa «Enlazar mi cuenta».
+2. Usa tu passkey otra vez. Así, quien encuentre tu sesión abierta no puede enlazar su cuenta en lugar de la tuya.
+3. La página te lleva a entrar con la cuenta de tu organización, aunque ya hubieras entrado en ella, y te trae de vuelta.
+
+Lo que conviene saber:
+
+- **Con la cuenta lees lo mismo que con la passkey, pero no firma.** Para firmar, el dispositivo te pide tu passkey, como siempre. Lo que no lleva firma, como abrir o cerrar la votación de una reunión, enviar la propuesta o cambiar la dirección de los avisos, pide entrar con la passkey: pulsa «Entrar con mi passkey», arriba.
+- **Quien administra las cuentas de tu organización podría entrar con la tuya** y leer lo que tú lees, también los votos. No podría firmar por ti. Si no lo quieres, no la enlaces.
+- La cuenta se enlaza con una sola passkey. Si das de baja esa passkey, el enlace deja de valer: enlaza la cuenta otra vez con la nueva.
+- Para quitarlo, entra con tu passkey y pulsa «Quitar el enlace» en el mismo sitio. Lo que estuviera abierto con la cuenta deja de valer.
+- **«Salir» te saca de la instancia, no de la cuenta de tu organización.** En un dispositivo que no es tuyo, cierra también esa sesión.
+
 ## Los avisos por correo
 
 Si tu instancia los envía, la página de cada órgano tiene la sección «Avisos por correo». Si todavía no has puesto tu dirección, la página te lo dice arriba.
@@ -39,7 +55,7 @@ Si tu instancia los envía, la página de cada órgano tiene la sección «Aviso
 
 Lo que conviene saber:
 
-- La dirección se pone en cada órgano. Los demás miembros no la ven: solo ven quién no tiene ninguna puesta. Pueden verla quien opera la instancia y su servidor de correo.
+- La dirección se pone en cada órgano, después de entrar con tu passkey. Los demás miembros no la ven: solo ven quién no tiene ninguna puesta. Pueden verla quien opera la instancia y su servidor de correo.
 - El correo dice lo mínimo: el órgano, qué ha pasado, el plazo y el enlace. Lo que te toca a ti lo ves al entrar.
 - **Si dudas de un correo, no uses su enlace:** entra por la dirección de siempre. Un aviso no te pide nunca una clave ni un dato.
 - Si te llega un correo que dice que tu dirección ya no recibe avisos y no la has cambiado tú, avisa a quien da fe de las passkeys: otra persona puede estar usando la tuya.
@@ -47,7 +63,7 @@ Lo que conviene saber:
 
 ## Cada vez que firmas algo
 
-1. Entra con «Entrar con mi passkey». Entrar no firma nada.
+1. Entra con «Entrar con mi passkey» o, si la has enlazado, con la cuenta de tu organización. Entrar no firma nada.
 2. Elige qué firmas y pulsa «Ver lo que vas a firmar».
 3. En «Revisa antes de firmar», lee la frase. Si dice lo que quieres firmar, pulsa «Firmar con mi passkey». Los detalles (el acto completo y su huella) están plegados, por si quieres comprobarlos.
 4. La página te dice si ha quedado registrado. Antes lo comprueba en tu dispositivo, sin fiarse de la instancia.

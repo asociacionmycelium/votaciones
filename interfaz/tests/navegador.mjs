@@ -40,6 +40,11 @@
 // del órgano, y al final se mira lo que le ha llegado: el correo de prueba, el
 // asunto que abre después y la votación abierta, con su enlace y sin el título.
 //
+// Entrar con la cuenta de la organización (D66, #23), solo en local: un
+// proveedor de identidad falso de esta prueba, en 127.0.0.1, otro sitio para el
+// navegador que `localhost`. M3 enlaza su cuenta, sale, entra con ella, lee el
+// asunto y no puede cambiar nada sin su passkey.
+//
 // No usa ninguna dependencia: habla con Chrome por el protocolo de DevTools
 // (CDP) con el WebSocket de Node. Las reglas tienen plazos de un minuto
 // (crates/servidor/ejemplos/junta-de-prueba-rapida.yaml), así que tarda de tres
@@ -77,6 +82,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as createServerHttp } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -103,6 +109,7 @@ const TITULO_SESION = "Cambiar el horario de la sala de reuniones (prueba)";
 const TEXTO_SESION = "Se acuerda abrir la sala de reuniones los sábados de 10 a 14 horas.";
 /** La dirección inventada de M1 para los avisos (D65): solo en local. */
 const CORREO_M1 = "m1@correo.example";
+const SECRETO_OIDC = "secreto-inventado";
 const ESPERA_CAPA = 4 * 60_000;
 const ESPERA_PAGINA = 30_000;
 const ESPERA_SELLOS = 10 * 60_000;
@@ -463,8 +470,61 @@ async function arrancarCorreo() {
   return { puerto: dir && typeof dir === "object" ? dir.port : 0, correos };
 }
 
-/** @param {number} puerto @param {object} credencialDeOperador @param {number} puertoCorreo */
-function escribirConfig(puerto, credencialDeOperador, puertoCorreo) {
+/**
+ * Un proveedor de identidad mínimo en 127.0.0.1 (D66), con una sola cuenta:
+ * una página con un botón, el código de un solo uso con PKCE y el token
+ * firmado con ES256.
+ */
+async function arrancarProveedor() {
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  /** @type {Map<string, URLSearchParams>} */
+  const codigos = new Map();
+  let emisor = "";
+  const b64 = (/** @type {unknown} */ v) => Buffer.from(JSON.stringify(v)).toString("base64url");
+  const servidor = createServerHttp(async (req, res) => {
+    const url = new URL(req.url ?? "/", emisor);
+    const json = (/** @type {number} */ estado, /** @type {unknown} */ v) => {
+      res.writeHead(estado, { "content-type": "application/json" });
+      res.end(JSON.stringify(v));
+    };
+    if (url.pathname === "/.well-known/openid-configuration") {
+      return json(200, { issuer: emisor, authorization_endpoint: `${emisor}/entrar`, token_endpoint: `${emisor}/token`, jwks_uri: `${emisor}/claves` });
+    }
+    if (url.pathname === "/claves") return json(200, { keys: [{ ...publicKey.export({ format: "jwk" }), kid: "1", use: "sig", alg: "ES256" }] });
+    if (url.pathname === "/entrar") {
+      const codigo = randomBytes(16).toString("base64url");
+      codigos.set(codigo, url.searchParams);
+      const vuelta = new URL(url.searchParams.get("redirect_uri") ?? "");
+      vuelta.search = new URLSearchParams({ code: codigo, state: url.searchParams.get("state") ?? "" }).toString();
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      return res.end(`<!doctype html><title>Cuentas de prueba</title><a id="aceptar" href="${vuelta.href.replace(/&/g, "&amp;")}">Entrar</a>`);
+    }
+    if (url.pathname === "/token" && req.method === "POST") {
+      let cuerpo = "";
+      for await (const trozo of req) cuerpo += trozo;
+      const datos = new URLSearchParams(cuerpo);
+      const p = codigos.get(datos.get("code") ?? "");
+      codigos.delete(datos.get("code") ?? "");
+      const secreto = `Basic ${Buffer.from(`votaciones:${SECRETO_OIDC}`).toString("base64")}`;
+      if (!p || req.headers.authorization !== secreto || p.get("code_challenge") !== sha256(datos.get("code_verifier") ?? "").toString("base64url")) {
+        return json(400, { error: "invalid_grant" });
+      }
+      const ahora = Math.floor(Date.now() / 1000);
+      const mensaje = `${b64({ alg: "ES256", kid: "1" })}.${b64({ iss: emisor, sub: "cuenta-inventada", aud: "votaciones", nonce: p.get("nonce"), iat: ahora, auth_time: ahora, exp: ahora + 60 })}`;
+      const firma = sign("sha256", Buffer.from(mensaje), { key: privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url");
+      return json(200, { access_token: "x", token_type: "Bearer", id_token: `${mensaje}.${firma}` });
+    }
+    return json(404, {});
+  });
+  servidor.unref();
+  await new Promise((r) => servidor.listen(0, "127.0.0.1", () => r(undefined)));
+  const dir = servidor.address();
+  emisor = `http://127.0.0.1:${dir && typeof dir === "object" ? dir.port : 0}`;
+  return emisor;
+}
+
+/** @param {number} puerto @param {object} credencialDeOperador @param {number} puertoCorreo @param {string} emisor */
+function escribirConfig(puerto, credencialDeOperador, puertoCorreo, emisor) {
   const docs = join(raiz, "docs");
   // Las reglas rápidas piden 72 horas de antelación para convocar, como las
   // del modelo, y dev las usa así. Para recorrer la sesión en minutos, esta
@@ -520,6 +580,11 @@ avisos:
     puerto: ${puertoCorreo}
     cifrado: ninguno
     remitente: avisos@votaciones.example
+oidc:
+  emisor: ${emisor}
+  cliente: votaciones
+  secreto_en: VOTACIONES_OIDC_SECRETO
+  nombre: la cuenta de prueba
 `;
   const ruta = join(temporal, "instancia.yaml");
   writeFileSync(ruta, texto);
@@ -571,7 +636,10 @@ let servidorActual = null;
 /** @param {string} config @param {string} base */
 async function lanzarServidor(config, base) {
   const log = [];
-  const p = spawn(servidorBin, [config], { stdio: ["ignore", "ignore", "pipe"] });
+  const p = spawn(servidorBin, [config], {
+    stdio: ["ignore", "ignore", "pipe"],
+    env: { ...process.env, VOTACIONES_OIDC_SECRETO: SECRETO_OIDC },
+  });
   procesos.push(p);
   servidorActual = p;
   p.stderr.on("data", (d) => log.push(String(d)));
@@ -841,7 +909,7 @@ async function prepararLocal() {
   const origen = `http://localhost:${puerto}`;
   const operador = passkeyDeOperador();
   const { puerto: puertoCorreo, correos } = await arrancarCorreo();
-  const { ruta: config, reglas } = escribirConfig(puerto, operador.credencial, puertoCorreo);
+  const { ruta: config, reglas } = escribirConfig(puerto, operador.credencial, puertoCorreo, await arrancarProveedor());
   const erroresServidor = await arrancarServidor(config, base);
   paso(`servidor en ${base}`);
   return { base, origen, rpId: "localhost", operador, reglas, erroresServidor, config, correos };
@@ -865,6 +933,59 @@ function prepararRemoto() {
     config: "",
     correos: [],
   };
+}
+
+/**
+ * M3 enlaza su cuenta de la organización, sale, entra con ella y lee el
+ * asunto (D66). El enlace de D40 que había abierto sigue ahí a la vuelta.
+ *
+ * @param {Pestana} pestana @param {string} urlOrgano @param {string} urlAsunto
+ * @param {string} credencial la passkey de M3 @param {string} enlace uno de «Crear mi passkey»
+ */
+async function entrarConLaCuenta(pestana, urlOrgano, urlAsunto, credencial, enlace) {
+  /** Pulsa el botón de la página, entra en el proveedor y vuelve. @param {string} boton @param {string} url */
+  const porElProveedor = async (boton, url) => {
+    await pestana.clic(boton);
+    await esperar("la página del proveedor", ESPERA_PAGINA, () => pestana.evaluar(`document.title === "Cuentas de prueba" && document.readyState === "complete"`));
+    await pestana.clic("#aceptar");
+    // La vuelta quita `?oidc=…` de la dirección.
+    await esperar("la vuelta del proveedor", ESPERA_PAGINA, () => pestana.evaluar(`location.href === ${JSON.stringify(url)} && document.readyState === "complete"`));
+  };
+  const visible = (/** @type {string} */ id) => pestana.evaluar(`!document.getElementById(${JSON.stringify(id)}).hidden`);
+  await entrarComo(pestana, urlOrgano, "M3", credencial, (e) => e.startsWith("Listo"));
+  assert.equal(await pestana.texto("cuenta-titulo"), "Entrar también con la cuenta de prueba");
+  await pestana.evaluar(`document.getElementById("cuenta").open = true`);
+  await porElProveedor("#boton-cuenta-enlazar", urlOrgano);
+  await pestana.esperarEstado("la cuenta enlazada", (e) => e.startsWith("Tu cuenta está enlazada"));
+  assert.deepEqual([await visible("boton-cuenta-enlazar"), await visible("boton-cuenta-quitar")], [false, true]);
+  await pestana.clic("#boton-salir");
+  await pestana.esperarEstado("la salida", (e) => e.startsWith("Has salido"));
+
+  // Sin sesión, abre un enlace de D40 y entra con la cuenta: el fragmento no
+  // sale hacia la instancia ni hacia el proveedor, y sigue ahí al volver.
+  await pestana.abrirEnlace(enlace);
+  await pestana.esperarEstado("el enlace, sin sesión", (e) => e.startsWith("Te han mandado una passkey nueva"));
+  assert.equal(await pestana.texto("boton-cuenta-entrar"), "Entrar con la cuenta de prueba");
+  await porElProveedor("#boton-cuenta-entrar", urlOrgano);
+  await pestana.esperarEstado("el enlace, con la cuenta", (e) => e.startsWith("Te han mandado la passkey"));
+  assert.match(await pestana.texto("sesion-quien"), /^Has entrado como M3 /);
+  assert.match(await pestana.texto("sesion-metodo"), /^Has entrado con la cuenta de prueba: puedes leerlo todo/);
+  assert.deepEqual([await visible("cuenta"), await visible("avisos-poner"), await visible("boton-entrar")], [false, false, true]);
+
+  // Lee el asunto, y la instancia no le deja cambiar nada sin firma.
+  await pestana.navegar(urlAsunto);
+  await pestana.esperarEstado("el asunto con la cuenta", (e) => e.startsWith("Listo. Elige qué firmas"));
+  await propuestaALaVista(pestana, TEXTO_CUENTA, /^Versión /);
+  const estado = await pestana.evaluar(`fetch("/v1/organos/${ORGANO}/avisos", { method: "DELETE" }).then((r) => r.status)`);
+  assert.equal(estado, 403);
+  // Desde ahí entra con su passkey, sin salir antes.
+  await pestana.evaluar(`document.getElementById("entrar-con").value = ${JSON.stringify(credencial)}`);
+  await pestana.clic("#boton-entrar");
+  await esperar("la sesión con la passkey", ESPERA_PAGINA, async () => !(await visible("sesion-metodo")));
+  await pestana.esperarEstado("el asunto con la passkey", (e) => e.startsWith("Listo. Elige qué firmas"));
+  await pestana.clic("#boton-salir");
+  await pestana.esperarEstado("la salida", (e) => e.startsWith("Has salido"));
+  paso("M3 enlaza su cuenta de la organización, entra con ella, lee el asunto y vuelve a su passkey");
 }
 
 async function principal() {
@@ -1296,6 +1417,7 @@ async function principal() {
         assert.deepEqual(await pestana.evaluar(`[...document.querySelectorAll("#tipos input")].map((i) => i.value)`), ["oposicion"]);
         paso(`${CUENTA}: M3 firma el acuse de lectura y deja de tenerlo a la vista`);
       }
+      if (!remoto) await entrarConLaCuenta(pestana, urlOrgano, urlCuenta, idDe("M3"), enlaces.M3);
     } else {
       paso("las reglas del órgano no tienen un tipo de asunto que no se vote: sin el segundo asunto");
     }
