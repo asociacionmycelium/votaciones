@@ -428,7 +428,7 @@ function pintarPasskeysParaEntrar() {
 /** Esconde lo que no se puede ver sin sesión. */
 function esconderSinSesion() {
   document.body.classList.remove("en-organo");
-  for (const id of ["inicio", "organo-subtitulo", "organo-abiertos", "organo-terminados", "organo-quien", "te-toca", "asunto", "constituir", "ir", "abrir", "propuesta", "sesion-asunto", "preparar", "revisar", "descargas", "libro", "novedades", "passkeys"]) {
+  for (const id of ["inicio", "organo-subtitulo", "organo-abiertos", "organo-terminados", "organo-quien", "te-toca", "tu-cargo", "asunto", "constituir", "ir", "abrir", "propuesta", "sesion-asunto", "preparar", "revisar", "descargas", "libro", "novedades", "passkeys"]) {
     elementoFirma(id, HTMLElement).hidden = true;
   }
 }
@@ -500,16 +500,23 @@ function quienSoy() {
   return { yo, cargo: yoEn?.cargo ?? null, vota: yoEn ? yoEn.voto !== false : false, constituido: Boolean(pos), faltaMiFirma: faltan.includes(yo) };
 }
 
-/** «Lo que te toca»: lo de quien ha entrado, antes que nada (#25). */
+/**
+ * «Lo que te toca»: lo de quien ha entrado, antes que nada (#25). En la vista
+ * del órgano, solo lo que el órgano espera ya: lo que hace siempre va detrás
+ * de los asuntos, en «Qué hace tu cargo» (#81).
+ */
 function pintarTeToca() {
   const seccion = elementoFirma("te-toca", HTMLElement);
+  const tuCargo = elementoFirma("tu-cargo", HTMLElement);
+  tuCargo.hidden = true;
   if (!sesionActual || !organoActual) {
     seccion.hidden = true;
     return;
   }
   const { yo, cargo, vota, constituido, faltaMiFirma } = quienSoy();
   const reglas = reglasEnUso() ?? organoActual.info.reglas;
-  const lineas = loQueTeToca({
+  const salio = misAsuntosDeSalida();
+  const datos = {
     miembro: yo,
     cargo,
     vota,
@@ -517,14 +524,22 @@ function pintarTeToca() {
     reglas,
     constituido,
     faltaMiFirma,
-    salio: misAsuntosDeSalida(),
+    salio,
     claveNueva: claveNuevaSinFirmar(organoActual.info),
     seVota: exportacionActual ? seVotaElAsunto(exportacionActual, reglas) : true,
     acuse: exportacionActual ? pideAcuseElAsunto(exportacionActual, reglas) : false,
     convoca: convocaElCargo(cargo, reglas),
     daFe: cargoQueDaFe(organoActual.info),
     daFeNuevo: cargoQueDaFePorRegistrar(organoActual.info),
-  });
+  };
+  const enElOrgano = constituido && !asunto;
+  const lineas = loQueTeToca({ ...datos, parte: enElOrgano ? "ahora" : "todo" });
+  if (enElOrgano) {
+    const siempre = loQueTeToca({ ...datos, parte: "siempre" });
+    tuCargo.hidden = siempre.length === 0;
+    elementoFirma("tu-cargo-titulo", HTMLElement).textContent = yo && !salio ? "Qué hace tu cargo" : "Qué haces en el órgano";
+    elementoFirma("tu-cargo-lista", HTMLElement).replaceChildren(...siempre.map((l) => crear("li", l)));
+  }
   seccion.hidden = lineas.length === 0;
   elementoFirma("te-toca-lista", HTMLElement).replaceChildren(...lineas.map((l) => crear("li", l)));
 }

@@ -1977,13 +1977,15 @@ export function laSesion(exportacion, yo, cargo, reglas, ahora) {
  * @param {{ miembro: string, cargo?: string | null, vota: boolean, operador: boolean,
  *   reglas?: InfoOrgano["reglas"], constituido: boolean, faltaMiFirma: boolean,
  *   salio?: string[] | null, claveNueva?: boolean, seVota?: boolean, acuse?: boolean, convoca?: boolean,
- *   daFe?: string | null, daFeNuevo?: string | null }} p `acuse`: si el asunto pide el acuse de lectura (D59);
+ *   daFe?: string | null, daFeNuevo?: string | null, parte?: "todo" | "ahora" | "siempre" }} p `acuse`: si el asunto pide el acuse de lectura (D59);
  *   `salio`: los asuntos abiertos en
  *   cuyo censo sigue quien salió del órgano (D42); `claveNueva`: si la instancia tiene una
  *   clave que el órgano no ha autorizado (D43); `seVota`: false dentro de un asunto que no
  *   se vota (D46); `convoca`: si su cargo convoca la sesión (R2); `daFe`: el cargo que da fe según el
  *   registro del órgano (D51), si no es el de `reglas`; `daFeNuevo`: el que dicen las reglas de la
- *   instancia si el registro todavía no lo recoge (`cargoQueDaFePorRegistrar`)
+ *   instancia si el registro todavía no lo recoge (`cargoQueDaFePorRegistrar`); `parte`:
+ *   en la vista del órgano van por separado lo que el órgano espera ya (`ahora`: la constitución,
+ *   la clave nueva, el cargo que da fe) y lo que hace siempre (`siempre`), detrás de los asuntos (#81)
  * @returns {string[]}
  */
 export function loQueTeToca({
@@ -2001,27 +2003,36 @@ export function loQueTeToca({
   convoca = false,
   daFe = null,
   daFeNuevo = null,
+  parte = "todo",
 }) {
   /** @type {string[]} */
   const lineas = [];
+  /** Lo que hace en cualquier asunto. @param {string} t */
+  const siempre = (t) => {
+    if (parte !== "ahora") lineas.push(t);
+  };
+  /** Lo que el órgano espera ya de quien ha entrado. @param {string} t */
+  const ahora = (t) => {
+    if (parte !== "siempre") lineas.push(t);
+  };
   if (miembro && salio) {
-    lineas.push(
+    siempre(
       `Ya no estás en el órgano. Sigues en el censo de los asuntos que estaban abiertos cuando saliste (${salio.join(", ")}): en ellos votas y firmas como antes. Cuando se cierren, ya no podrás entrar.`,
     );
     const papel = papelEnElActa(cargo, reglas);
-    if (papel === "levanta") lineas.push("En esos asuntos, levantas el acta: cuando la instancia la escribe, la lees y la firmas.");
-    if (papel === "visa") lineas.push("En esos asuntos, visas el acta: cuando la instancia la escribe, la lees y la firmas.");
+    if (papel === "levanta") siempre("En esos asuntos, levantas el acta: cuando la instancia la escribe, la lees y la firmas.");
+    if (papel === "visa") siempre("En esos asuntos, visas el acta: cuando la instancia la escribe, la lees y la firmas.");
     return lineas;
   }
   if (miembro && !constituido) {
-    lineas.push(
+    ahora(
       faltaMiFirma
         ? "Firmar la constitución del órgano, en «Constituir el órgano». Hasta que firmen todos sus miembros, no se puede abrir ningún asunto."
         : "Ya has firmado la constitución. Falta que la firmen los demás miembros.",
     );
   }
   if (miembro && constituido) {
-    lineas.push(
+    siempre(
       !seVota
         ? vota
           ? "En este asunto no se vota: se da cuenta de un texto. Léelo en «La propuesta». Mientras dure la deliberación, puedes oponerte a que se trate por escrito."
@@ -2031,48 +2042,45 @@ export function loQueTeToca({
           : "Seguir los asuntos abiertos. En este órgano no votas.",
     );
     if (!seVota && acuse) {
-      lineas.push(
+      siempre(
         "Firmar el acuse de lectura cuando hayas leído el texto: dice que lo conoces. Si llega una versión nueva antes de que termine el asunto, firma también la nueva: el acta dice quién firmó el de la última.",
       );
     }
     const papel = papelEnElActa(cargo, reglas);
-    if (papel === "levanta") lineas.push("Levantar el acta de cada asunto: cuando la instancia la escribe, la lees y la firmas.");
-    if (papel === "visa") lineas.push("Visar el acta de cada asunto: cuando la instancia la escribe, la lees y la firmas para dar tu visto bueno.");
+    if (papel === "levanta") siempre("Levantar el acta de cada asunto: cuando la instancia la escribe, la lees y la firmas.");
+    if (papel === "visa") siempre("Visar el acta de cada asunto: cuando la instancia la escribe, la lees y la firmas para dar tu visto bueno.");
     if (convoca) {
-      lineas.push(
+      siempre(
         seVota
           ? "Convocar la sesión cuando un asunto pasa a sesión, en «La sesión». Llegada la hora, abres la votación y, cuando han votado, la cierras. Antes de abrirla, puedes volver a convocar."
           : "Convocar la sesión cuando un asunto pasa a sesión, en «La sesión». Llegada la hora, terminas el punto: se da cuenta del texto. Antes, puedes volver a convocar.",
       );
     }
     if (cargo && (daFe ?? reglas?.credenciales.da_fe) === cargo) {
-      lineas.push(
+      siempre(
         "Dar fe de las passkeys de los miembros: firmas el alta de una passkey nueva después de comprobar con su titular que es suya, y la baja de una perdida o robada. También preparas los cambios de composición: quién entra, quién sale y quién cambia de cargo. Está abajo, en «Otras cosas».",
       );
       if (claveNueva) {
-        lineas.push(
+        ahora(
           "La instancia tiene una clave nueva para firmar los recibos. Comprueba su id con quien opera la instancia, por otra vía, y firma la rotación, en «Otras cosas».",
         );
       }
       if (daFeNuevo) {
-        lineas.push(
+        ahora(
           `Las reglas de la instancia dicen ahora que da fe el cargo «${daFeNuevo}». Hasta que registres el cambio, no se abre ningún asunto en el órgano: prepáralo en «Cambiar la composición», en «Otras cosas». Si nadie tiene ese cargo, en el mismo cambio alguien tiene que entrar en él o pasar a él.`,
         );
       }
     }
   }
   if (operador) {
-    lineas.push(
-      constituido
-        ? "Como operas la instancia, envías el texto de la propuesta de cada asunto abierto."
-        : "Como operas la instancia, preparas el borrador de la constitución con lo que te manda cada miembro.",
-    );
+    if (constituido) siempre("Como operas la instancia, envías el texto de la propuesta de cada asunto abierto.");
+    else ahora("Como operas la instancia, preparas el borrador de la constitución con lo que te manda cada miembro.");
     if (constituido && daFeNuevo) {
-      lineas.push(
+      ahora(
         `Las reglas de la instancia dicen que da fe el cargo «${daFeNuevo}», y el registro del órgano sigue con «${daFe ?? reglas?.credenciales.da_fe}». No se abre ningún asunto en el órgano hasta que quien tiene el cargo «${daFe ?? reglas?.credenciales.da_fe}» registre el cambio.`,
       );
     }
-    if (!miembro) lineas.push("No firmas en el órgano: votan y firman sus miembros.");
+    if (!miembro) siempre("No firmas en el órgano: votan y firman sus miembros.");
   }
   return lineas;
 }
