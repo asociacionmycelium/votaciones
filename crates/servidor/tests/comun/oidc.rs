@@ -519,19 +519,6 @@ pub async fn entrar_con_la_cuenta<A: Almacen + 'static>(almacen: A) {
     assert_eq!(pasar(&p, &falso, None, "sub-m3").await.0, "sin-enlazar");
     let m3 = pasar(&p, &falso, None, "sub-m3-nueva").await.1.unwrap();
 
-    // M1 tiene otra con el mismo id que la de M3 y otra clave: no es la que
-    // enlazó M3, y no mantiene vivo su enlace.
-    let mut otra = Passkey::nueva();
-    otra.id = p.passkey("M3").id.clone();
-    let alta = p
-        .acto_de_credencial("alta_credencial", "M1", otra.credencial(), None)
-        .await;
-    let firmas = [
-        p.firma_con("M1", &otra, &alta),
-        p.firma_con("M2", &p.passkey("M2"), &alta),
-    ];
-    assert_eq!(p.enviar_credencial("M2", &alta, &firmas).await.0, StatusCode::CREATED);
-
     // M3 sustituye su passkey: la cuenta enlazada a la vieja deja de valer.
     let nueva = Passkey::nueva();
     let alta = p
@@ -553,6 +540,18 @@ pub async fn entrar_con_la_cuenta<A: Almacen + 'static>(almacen: A) {
     let firmas = [p.firma_con("M3", &nueva, &baja)];
     assert_eq!(limpiar_cuentas(&*p.estado).await, 0, "todavía valen las dos");
     assert_eq!(p.enviar_credencial("M2", &baja, &firmas).await.0, StatusCode::CREATED);
+    // M1 da de alta otra con el id de la que era de M3 y otra clave: no es la
+    // que enlazó M3, y no mantiene vivo su enlace.
+    let mut otra = Passkey::nueva();
+    otra.id = p.passkey("M3").id.clone();
+    let alta = p
+        .acto_de_credencial("alta_credencial", "M1", otra.credencial(), None)
+        .await;
+    let firmas = [
+        p.firma_con("M1", &otra, &alta),
+        p.firma_con("M2", &p.passkey("M2"), &alta),
+    ];
+    assert_eq!(p.enviar_credencial("M2", &alta, &firmas).await.0, StatusCode::CREATED);
     for ruta in [organo(""), asunto("exportacion")] {
         let (codigo, _, _) = p.pedir_con(Some(&m3), None, "GET", &ruta, None).await;
         assert_eq!(codigo, StatusCode::FORBIDDEN, "{ruta}");

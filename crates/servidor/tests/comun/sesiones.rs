@@ -318,8 +318,9 @@ pub async fn permisos_de_cada_ruta<A: Almacen + 'static>(almacen: A) {
 }
 
 /// Una passkey es su `id` y su clave, no solo su `id`: lo escribe quien la da
-/// de alta, y otro órgano de la misma instancia, o el mismo, puede tener una
-/// con el `id` de otra persona y otra clave. Cada una entra solo como quien es.
+/// de alta, y otro órgano de la misma instancia puede tener una con el `id` de
+/// otra persona y otra clave. Cada una entra solo como quien es. En un mismo
+/// órgano, la instancia no admite dos activas con el mismo `id` o la misma clave.
 pub async fn passkeys_con_el_mismo_id<A: Almacen + 'static>(almacen: A) {
     const ASAMBLEA: &str = "asamblea_de_prueba";
     let mut config = super::config();
@@ -339,28 +340,76 @@ pub async fn passkeys_con_el_mismo_id<A: Almacen + 'static>(almacen: A) {
     let (_, info) = p
         .enviar(Some(OPERADOR), "GET", &format!("/v1/organos/{ASAMBLEA}"), None)
         .await;
-    let constitucion = json!({
-        "formato": "votaciones/v1/acto",
-        "organo": ASAMBLEA, "asunto": null, "tipo": "constitucion",
-        "fecha": p.fecha(),
-        "instancia": info["instancia"],
-        "composicion": [{
-            "miembro": "A1", "cargo": "secretaria", "voto": true,
-            "credenciales": [
-                a1.credencial(), como_m3.credencial(), como_quien_opera.credencial(),
-                // La de M3, con la clave escrita de otra forma: es la misma.
-                p.passkey("M3").credencial_comprimida(),
-            ],
-        }],
-        "clave_instancia": info["clave_instancia"],
-    });
+    let constitucion = |credenciales: Value| {
+        json!({
+            "formato": "votaciones/v1/acto",
+            "organo": ASAMBLEA, "asunto": null, "tipo": "constitucion",
+            "fecha": p.fecha(),
+            "instancia": info["instancia"],
+            "composicion": [{ "miembro": "A1", "cargo": "secretaria", "voto": true, "credenciales": credenciales }],
+            "clave_instancia": info["clave_instancia"],
+        })
+    };
     let ruta = format!("/v1/organos/{ASAMBLEA}/constitucion");
-    let (codigo, r) = p
-        .enviar(Some(OPERADOR), "POST", &ruta, Some(&json!({ "acto": constitucion })))
-        .await;
+    let proponer = async |acto: &Value| {
+        p.enviar(Some(OPERADOR), "POST", &ruta, Some(&json!({ "acto": acto })))
+            .await
+    };
+    // Quién es `actor`, con una entrada nueva, y que lee el asunto.
+    let de_verdad = async |cuando: &str, actor: &str, organos: Value| {
+        p.usar_passkey(actor, p.passkey_de(actor));
+        let (codigo, quien) = p.enviar(Some(actor), "GET", "/v1/sesion", None).await;
+        assert_eq!(codigo, StatusCode::OK, "{cuando}: {actor}: {quien}");
+        assert_eq!(quien["operador"], actor == OPERADOR, "{cuando}: {actor}");
+        assert_eq!(quien["organos"], organos, "{cuando}: {actor}");
+        let (codigo, r) = p.enviar(Some(actor), "GET", &asunto("exportacion"), None).await;
+        assert_eq!(codigo, StatusCode::OK, "{cuando}: {actor}: {r}");
+    };
+    let soy_m3 = json!([{ "organo": ORGANO, "miembro": "M3", "constituido": true }]);
+
+    // En una composición, ni dos con el mismo id, ni dos con la misma clave,
+    // también escrita de otra forma, ni una clave que no se puede leer.
+    let mut otra_clave = a1.credencial();
+    otra_clave["clave_publica"] = Passkey::nueva().credencial()["clave_publica"].clone();
+    let mut comprimida = a1.credencial_comprimida();
+    comprimida["id"] = json!("b3RyYQ");
+    let mut ilegible = Passkey::nueva().credencial();
+    ilegible["clave_publica"] = json!("MFkw");
+    for (caso, segunda, dice) in [
+        ("el mismo id", otra_clave, "tiene el id o la clave de otra de A1"),
+        ("la misma clave", comprimida, "tiene el id o la clave de otra de A1"),
+        ("una clave ilegible", ilegible, "no es P-256 ni Ed25519"),
+    ] {
+        let (codigo, r) = proponer(&constitucion(json!([a1.credencial(), segunda]))).await;
+        assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{caso}: {r}");
+        assert!(r.to_string().contains(dice), "{caso}: {r}");
+    }
+
+    // La clave de M3 escrita de otra forma, en el borrador de la asamblea, es
+    // la misma: M3 está en los dos órganos, y sigue leyendo el suyo.
+    let m3 = p.passkey("M3").credencial_comprimida();
+    let (codigo, r) = proponer(&constitucion(json!([a1.credencial(), m3]))).await;
+    assert_eq!(codigo, StatusCode::OK, "{r}");
+    de_verdad(
+        "con su clave en la asamblea",
+        "M3",
+        json!([
+            { "organo": ASAMBLEA, "miembro": "A1", "constituido": false },
+            { "organo": ORGANO, "miembro": "M3", "constituido": true },
+        ]),
+    )
+    .await;
+
+    // La asamblea, con las de A1 que llevan el id de otras personas.
+    let acto = constitucion(json!([
+        a1.credencial(),
+        como_m3.credencial(),
+        como_quien_opera.credencial()
+    ]));
+    let (codigo, r) = proponer(&acto).await;
     assert_eq!(codigo, StatusCode::OK, "{r}");
     p.usar_passkey("A1", Arc::clone(&a1));
-    let firma = a1.firmar(&constitucion, &instancia.origen, &instancia.rp_id);
+    let firma = a1.firmar(&acto, &instancia.origen, &instancia.rp_id);
     let (codigo, r) = p
         .enviar(
             Some("A1"),
@@ -371,8 +420,8 @@ pub async fn passkeys_con_el_mismo_id<A: Almacen + 'static>(almacen: A) {
         .await;
     assert_eq!(codigo, StatusCode::CREATED, "{r}");
 
-    // Las tres entran como A1, de la asamblea, y no leen el otro órgano.
-    let borrador = json!({ "acto": constitucion });
+    // Entran como A1, de la asamblea, y no leen el otro órgano.
+    let borrador = json!({ "acto": acto });
     for (caso, passkey) in [("M3", &como_m3), ("quien opera", &como_quien_opera)] {
         p.usar_passkey("A1", Arc::clone(passkey));
         let (codigo, quien) = p.enviar(Some("A1"), "GET", "/v1/sesion", None).await;
@@ -398,61 +447,61 @@ pub async fn passkeys_con_el_mismo_id<A: Almacen + 'static>(almacen: A) {
             );
         }
     }
-    // Y los de verdad siguen entrando, cada uno como quien es. M3 está en los
-    // dos órganos: en la asamblea, con su misma clave escrita de otra forma.
-    let soy_m3 = json!([
-        { "organo": ASAMBLEA, "miembro": "A1", "constituido": true },
-        { "organo": ORGANO, "miembro": "M3", "constituido": true },
-    ]);
-    let de_verdad = async |cuando: &str| {
-        for actor in ["M3", OPERADOR] {
-            p.usar_passkey(actor, p.passkey_de(actor));
-            let (codigo, quien) = p.enviar(Some(actor), "GET", "/v1/sesion", None).await;
-            assert_eq!(codigo, StatusCode::OK, "{cuando}: {actor}: {quien}");
-            assert_eq!(quien["operador"], actor == OPERADOR, "{cuando}: {actor}");
-            if actor == "M3" {
-                assert_eq!(quien["organos"], soy_m3, "{cuando}");
-                let (codigo, r) = p.enviar(Some("M3"), "GET", &asunto("exportacion"), None).await;
-                assert_eq!(codigo, StatusCode::OK, "{cuando}: {r}");
-            }
-        }
+    // Y los de verdad siguen entrando, cada uno como quien es.
+    de_verdad("con la asamblea", "M3", soy_m3.clone()).await;
+    de_verdad("con la asamblea", OPERADOR, json!([])).await;
+
+    // En el mismo órgano, M1 no da de alta una con el id de la de M3, ni con
+    // su clave y otro id; tampoco entra nadie con ella.
+    let m2 = p.passkey("M2");
+    let alta_de_m1 = async |k: &Passkey| {
+        let alta = p
+            .acto_de_credencial("alta_credencial", "M1", k.credencial(), None)
+            .await;
+        let firmas = [p.firma_con("M1", k, &alta), p.firma_con("M2", &m2, &alta)];
+        p.enviar_credencial("M2", &alta, &firmas).await
     };
-    de_verdad("con la asamblea").await;
-
-    // En el mismo órgano: una de M1 con el id de la de M3, y después su baja.
     let otra = con_id_de("M3");
-    let alta = p
-        .acto_de_credencial("alta_credencial", "M1", otra.credencial(), None)
-        .await;
-    let firmas = [
-        p.firma_con("M1", &otra, &alta),
-        p.firma_con("M2", &p.passkey("M2"), &alta),
-    ];
-    let (codigo, r) = p.enviar_credencial("M2", &alta, &firmas).await;
-    assert_eq!(codigo, StatusCode::CREATED, "{r}");
-    de_verdad("con el alta de M1").await;
-    let baja = p
-        .acto_de_credencial("baja_credencial", "M1", otra.credencial(), Some("sustitucion"))
-        .await;
-    let (codigo, r) = p
-        .enviar_credencial("M2", &baja, &[p.firma_con("M2", &p.passkey("M2"), &baja)])
-        .await;
-    assert_eq!(codigo, StatusCode::CREATED, "{r}");
-    assert_ne!(p.entrar_con(&otra).await, StatusCode::OK);
-    de_verdad("con la baja de M1").await;
+    let con_su_clave = p.passkey("M3").con_otro_id();
+    for (caso, k) in [("el id", &*otra), ("la clave", &con_su_clave)] {
+        let (codigo, r) = alta_de_m1(k).await;
+        assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{caso}: {r}");
+        assert!(r.to_string().contains("la credencial ya está activa"), "{caso}: {r}");
+        let entra = p
+            .acto_del_registro(
+                "composicion",
+                json!({ "cambios": [
+                    { "entra": "M4", "cargo": "tesoreria", "voto": true, "credencial": k.credencial() },
+                ] }),
+            )
+            .await;
+        let firmas = [p.firma_con("M4", k, &entra), p.firma_con("M2", &m2, &entra)];
+        let (codigo, r) = p.enviar_al_registro("M2", &entra, &firmas).await;
+        assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{caso}: {r}");
+        assert!(r.to_string().contains("la credencial ya está activa"), "{caso}: {r}");
+    }
 
-    // M3 sale con el asunto abierto: la baja de la otra no es la suya, y sigue
-    // leyendo el asunto en cuyo censo está (D42).
+    // M3 sale con el asunto abierto. Su id ya no está activo: M1 da de alta la
+    // otra y la da de baja. No es la de M3, que sigue leyendo el asunto en cuyo
+    // censo está (D42).
     let cambio = p
         .acto_del_registro("composicion", json!({ "cambios": [{ "sale": "M3" }] }))
         .await;
-    let firmas = [p.firma_con("M2", &p.passkey("M2"), &cambio)];
+    let firmas = [p.firma_con("M2", &m2, &cambio)];
     let (codigo, r) = p.enviar_al_registro("M2", &cambio, &firmas).await;
     assert_eq!(codigo, StatusCode::CREATED, "{r}");
-    p.usar_passkey("M3", p.passkey("M3"));
-    let (codigo, quien) = p.enviar(Some("M3"), "GET", "/v1/sesion", None).await;
-    assert_eq!(codigo, StatusCode::OK, "{quien}");
-    assert_eq!(quien["organos"][1]["salio"], true, "{quien}");
-    let (codigo, r) = p.enviar(Some("M3"), "GET", &asunto("exportacion"), None).await;
-    assert_eq!(codigo, StatusCode::OK, "{r}");
+    let sali = json!([{
+        "organo": ORGANO, "miembro": "M3", "constituido": true, "salio": true, "asuntos": [ASUNTO],
+    }]);
+    de_verdad("al salir", "M3", sali.clone()).await;
+    let (codigo, r) = alta_de_m1(&otra).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    de_verdad("con el alta de M1", "M3", sali.clone()).await;
+    let baja = p
+        .acto_de_credencial("baja_credencial", "M1", otra.credencial(), Some("sustitucion"))
+        .await;
+    let (codigo, r) = p.enviar_credencial("M2", &baja, &[p.firma_con("M2", &m2, &baja)]).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    assert_ne!(p.entrar_con(&otra).await, StatusCode::OK);
+    de_verdad("con la baja de M1", "M3", sali).await;
 }

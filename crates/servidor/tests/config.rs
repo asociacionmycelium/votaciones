@@ -298,6 +298,14 @@ fn operadores_con_su_passkey() {
             "repetidos",
         ),
         (
+            operador("o", "b3A", "ES256") + &operador("p", "cXE", "ES256"),
+            "repetidos",
+        ),
+        (
+            operador("o", "b3A", "ES256").replace(clave, "MFkw"),
+            "no es una clave P-256 ni Ed25519",
+        ),
+        (
             operador("o", "b3A", "ES256") + &operador("o", "cXE", "ES256"),
             "repetidos",
         ),
