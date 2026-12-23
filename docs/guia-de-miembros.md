@@ -2,7 +2,7 @@
 
 Esta guía es para quien forma parte de un órgano que usa una instancia de votaciones. Dice qué hace cada papel, paso a paso, con los nombres de los botones tal como salen en la página. Es genérica: las reglas de tu órgano dicen qué cargo tiene cada papel. Tu organización te manda con ella el enlace a su instancia. Lo que te toca en cada momento de un asunto, qué firmas y qué comprobar está en la guía corta de tu papel: [quien vota](papeles/vota.md), [quien convoca](papeles/convoca.md), [quien levanta o visa el acta](papeles/acta.md), [quien da fe de las passkeys](papeles/da-fe.md) y [quien opera la instancia](papeles/opera.md). Para probar las páginas con alguien que no las conoce, está el [guion de la prueba de uso](prueba-de-uso.md).
 
-La página que firma está en la instancia, en una dirección como `https://<instancia>/firmar?organo=<órgano>`. Cuando entras, «Lo que te toca» te dice qué te toca hacer a ti.
+La página que firma está en la instancia, en una dirección como `https://<instancia>/firmar?organo=<órgano>`. Cuando entras, ves primero los asuntos abiertos del órgano, con lo que te toca en cada uno; «Qué hace tu cargo», debajo, te recuerda lo de tu papel. «Lo que te toca» sale antes que los asuntos solo si el órgano espera ya algo de ti, como firmar la clave nueva de la instancia. Dentro de un asunto, «Lo que te toca» te dice qué hacer en él.
 
 ## Antes de nada
 

@@ -1134,6 +1134,16 @@ async function principal() {
         ],
       );
       assert.equal(await pestana.evaluar(`document.getElementById("ir").hidden`), false);
+      // Los asuntos van antes que lo que hace siempre su cargo (#81).
+      assert.deepEqual(
+        await pestana.evaluar(`({
+          teToca: document.getElementById("te-toca").hidden,
+          titulo: document.getElementById("tu-cargo-titulo").textContent,
+          detras: document.getElementById("organo-abiertos").getBoundingClientRect().top < document.getElementById("tu-cargo").getBoundingClientRect().top,
+        })`),
+        { teToca: true, titulo: "Qué hace tu cargo", detras: true },
+      );
+      assert.match(await pestana.texto("tu-cargo-lista"), /Visar el acta de cada asunto/);
       await pestana.evaluar(`document.getElementById("ir-asunto").value = ${JSON.stringify(CUENTA)}`);
       await pestana.clic("#boton-ir");
       await esperar(`${CUENTA} desde el órgano`, ESPERA_PAGINA, () =>
@@ -1670,7 +1680,11 @@ async function principal() {
       const antes = await (await asunto.leer(`${base}/v1/organos/${ORGANO}`)).json();
       assert.notEqual(antes.clave_vigente, antes.clave_instancia.id);
       await entrarComo(pestana, urlOrgano, "M4", idDe("M4"), (e) => e.startsWith("Listo"));
-      assert.match(await pestana.texto("te-toca-lista"), /firma la rotación/);
+      assert.match(await pestana.texto("te-toca-lista"), /^La instancia tiene una clave nueva[^]*firma la rotación/);
+      assert.equal(
+        await pestana.evaluar(`document.getElementById("te-toca").getBoundingClientRect().top < document.getElementById("organo-abiertos").getBoundingClientRect().top`),
+        true,
+      );
       assert.equal(await pestana.evaluar(`document.getElementById("rotacion").hidden`), false);
       assert.match(await pestana.texto("rotacion-clave"), new RegExp(`La clave nueva de la instancia: ML-DSA-87 ${antes.clave_instancia.id}\\.`));
       await pestana.clic('input[name="motivo-rotacion"][value="rotacion"]');

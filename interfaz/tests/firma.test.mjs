@@ -996,6 +996,34 @@ test("lo que le toca a cada papel", () => {
   assert.doesNotMatch(de({ operador: true }), /No firmas/);
 });
 
+test("en la vista del órgano, lo que se espera ya va aparte de lo que hace siempre el cargo (#81)", () => {
+  const base = { miembro: "M3", cargo: "tesoreria", vota: true, operador: false, reglas: REGLAS_CON_ACTA, constituido: true, faltaMiFirma: false, convoca: true };
+  const casos = [
+    {},
+    { cargo: "secretaria" },
+    { cargo: "presidencia" },
+    { cargo: "secretaria", claveNueva: true, daFeNuevo: "presidencia" },
+    { miembro: "", cargo: null, operador: true, daFeNuevo: "presidencia" },
+    { operador: true },
+    { salio: ["A-1"] },
+    { constituido: false, faltaMiFirma: true, operador: true },
+  ];
+  for (const caso of casos) {
+    const de = (parte) => loQueTeToca({ ...base, ...caso, parte });
+    // Entre las dos partes está todo, y nada dos veces.
+    assert.deepEqual([...de("ahora"), ...de("siempre")].sort(), loQueTeToca({ ...base, ...caso }).sort());
+  }
+  const ahora = (caso) => loQueTeToca({ ...base, ...caso, parte: "ahora" });
+  // Sin nada pendiente en el órgano, ningún cargo tiene nada delante de los asuntos.
+  for (const cargo of ["presidencia", "secretaria", "tesoreria"]) assert.deepEqual(ahora({ cargo }), []);
+  assert.deepEqual(ahora({ miembro: "", cargo: null, operador: true }), []);
+  // Las tres cosas que piden algo ya: la constitución, la clave nueva y el cargo que da fe.
+  assert.match(ahora({ constituido: false, faltaMiFirma: true }).join("\n"), /^Firmar la constitución/);
+  assert.match(ahora({ cargo: "secretaria", claveNueva: true }).join("\n"), /^La instancia tiene una clave nueva[^]*firma la rotación/);
+  assert.match(ahora({ cargo: "secretaria", daFeNuevo: "presidencia" }).join("\n"), /^Las reglas de la instancia dicen ahora/);
+  assert.match(ahora({ miembro: "", cargo: null, operador: true, daFeNuevo: "presidencia" }).join("\n"), /No se abre ningún asunto/);
+});
+
 test("un asunto que no se vota se abre sin votación: solo la deliberación, con su mínimo (D46)", () => {
   const { apertura, info } = infoDeV1();
   const fecha = new Date(apertura.fecha);
