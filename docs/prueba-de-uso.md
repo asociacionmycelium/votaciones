@@ -40,7 +40,7 @@ Cada tarea se dice como se le diría a un miembro de verdad, sin nombrar botones
 |---|---|---|
 | 1 | «Crea tu passkey y mándame el enlace para que te ponga en la constitución.» | «¿Es tu primera vez? Crea tu passkey» → seudónimo → «Crear la passkey» → «Copiar el enlace» o «Compartir» |
 | 2 | «Ya está el borrador de la constitución. Fírmalo.» | «Entrar con mi passkey» → «Constituir el órgano» → «Preparar mi firma» → «Firmar con mi passkey» |
-| 3 | «He abierto un asunto. Cuando se abra la votación, vota lo que quieras.» | Entra → «Abrir un asunto o firmar en él» → el identificador que le das → «Ir al asunto» → «Votar» → su voto → «Ver lo que vas a firmar» → «Firmar con mi passkey» |
+| 3 | «He abierto un asunto. Cuando se abra la votación, vota lo que quieras.» | Entra → el asunto, en «Asuntos abiertos» → «Votar» → su voto → «Ver lo que vas a firmar» → «Firmar con mi passkey» |
 | 4 | «La votación ha terminado. Te toca el acta.» | Entra → el asunto → «Firmar el acta» → «quien la levanta» → firma |
 | 5 | «He perdido mi passkey. Te mando un enlace con la nueva: dame de alta.» | Abre el enlace → «Alta de la passkey de otro miembro» → lo comprueba contigo por otra vía → «Preparar el alta» → te manda el enlace → cuando se lo devuelves firmado, lo abre, firma y pulsa «Enviar a la instancia» |
 | 6 | «Guarda una copia del asunto y comprueba que todo está bien.» | «Guardar una copia» → descarga los ficheros → abre `verificar.html` → los elige o los suelta → lee el resultado |

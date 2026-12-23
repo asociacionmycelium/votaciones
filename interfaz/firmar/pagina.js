@@ -115,6 +115,8 @@ import {
   inicioDe,
   organosDelInicio,
   organosParaUnaPasskey,
+  quienEresEn,
+  vistaDelOrgano,
 } from "./firma.js";
 
 /**
@@ -151,8 +153,9 @@ const NOMBRES_DE_ACTO = {
 };
 
 /** El órgano y el asunto de la URL: `?organo=…&asunto=…`. Sin asunto, la
- * página constituye el órgano o lleva a un asunto. Sin órgano, es el inicio
- * (D64): lo que le toca a quien ha entrado en todos sus órganos. */
+ * página constituye el órgano o, si ya lo está, enseña sus asuntos y quién
+ * está (D64, #65). Sin órgano, es el inicio: lo que le toca a quien ha entrado
+ * en todos sus órganos. */
 const parametros = new URLSearchParams(location.search);
 const organo = parametros.get("organo") ?? "";
 const asunto = parametros.get("asunto") ?? "";
@@ -178,6 +181,11 @@ let organoActual = null;
  * @type {Json | null}
  */
 let constitucionActual = null;
+/**
+ * Los asuntos del órgano, en su vista: con órgano constituido y sin asunto.
+ * @type {Pick<OrganoDelInicio, "asuntos" | "detalle" | "error"> | null}
+ */
+let asuntosDelOrgano = null;
 /**
  * Lo que se va a firmar: un acto del asunto, la firma de un miembro sobre el
  * borrador de la constitución, el borrador mismo, que se sube sin firma, o
@@ -343,9 +351,14 @@ async function recargar() {
   constitucionActual = organoActual.info.registro_organo ? null : await leerConstitucion();
   exportacionActual = asunto ? ((await leerExportacion())?.json ?? null) : null;
   reglasDelAsuntoActual = exportacionActual ? await leerReglasDelAsunto() : null;
+  asuntosDelOrgano =
+    !asunto && organoActual.info.registro_organo
+      ? await leerAsuntosDe(organo).catch((e) => ({ error: mensajeDe(e) }))
+      : null;
   if (asunto && !exportacionActual && organoActual.info.registro_organo) prepararFormulario();
   pintarConstitucion();
   pintarAsunto();
+  pintarOrgano();
   pintarSesionDelAsunto();
   pintarTipos();
   pintarPasskeys();
@@ -414,7 +427,8 @@ function pintarPasskeysParaEntrar() {
 
 /** Esconde lo que no se puede ver sin sesión. */
 function esconderSinSesion() {
-  for (const id of ["inicio", "te-toca", "asunto", "constituir", "ir", "abrir", "propuesta", "sesion-asunto", "preparar", "revisar", "descargas", "libro", "novedades", "passkeys"]) {
+  document.body.classList.remove("en-organo");
+  for (const id of ["inicio", "organo-subtitulo", "organo-abiertos", "organo-terminados", "organo-quien", "te-toca", "asunto", "constituir", "ir", "abrir", "propuesta", "sesion-asunto", "preparar", "revisar", "descargas", "libro", "novedades", "passkeys"]) {
     elementoFirma(id, HTMLElement).hidden = true;
   }
 }
@@ -879,7 +893,6 @@ function pintarAsunto() {
   const datos = elementoFirma("datos-asunto", HTMLElement);
   const miembros = elementoFirma("miembro", HTMLSelectElement);
   elementoFirma("constituir", HTMLElement).hidden = !organoActual || constituido;
-  elementoFirma("ir", HTMLElement).hidden = !constituido || Boolean(asunto) || Boolean(misAsuntosDeSalida());
   elementoFirma("asunto", HTMLElement).hidden = !asunto;
   elementoFirma("abrir", HTMLElement).hidden = Boolean(exp) || !asunto || !constituido || !miMiembro() || Boolean(misAsuntosDeSalida());
   elementoFirma("propuesta", HTMLElement).hidden = !exp || !sesionActual?.operador;
@@ -923,6 +936,83 @@ function pintarAsunto() {
   // Quien ha entrado firma como sí mismo (D34): la lista queda escondida.
   if (enElCenso()) miembros.value = yo;
   else if (elegido) miembros.value = elegido;
+}
+
+/**
+ * La vista del órgano (D64, #65): quién eres en él, sus asuntos abiertos con
+ * lo que te toca, los terminados con su acta y quién está. Solo con el
+ * órgano constituido y sin asunto en la dirección.
+ */
+function pintarOrgano() {
+  const info = organoActual?.info;
+  const hay = Boolean(sesionActual && info?.registro_organo && !asunto);
+  document.body.classList.toggle("en-organo", hay);
+  for (const id of ["organo-subtitulo", "organo-abiertos", "organo-terminados", "organo-quien", "ir"]) {
+    elementoFirma(id, HTMLElement).hidden = true;
+  }
+  if (!hay || !sesionActual || !info) return;
+  const leido = asuntosDelOrgano ?? {};
+  const vista = vistaDelOrgano({ sesion: sesionActual, organo: { organo, info, ...leido }, ahora: new Date() });
+  elementoFirma("titulo-asunto", HTMLElement).textContent = `Órgano ${organo}`;
+  const subtitulo = elementoFirma("organo-subtitulo", HTMLElement);
+  subtitulo.textContent = quienEresEn(vista.quien);
+  subtitulo.hidden = subtitulo.textContent === "";
+
+  const nada = elementoFirma("organo-abiertos-nada", HTMLElement);
+  nada.classList.toggle("error", Boolean(leido.error));
+  nada.textContent = leido.error ? `No se han podido leer los asuntos: ${leido.error}` : "No hay ningún asunto abierto.";
+  nada.hidden = vista.abiertos.length > 0;
+  const abiertos = elementoFirma("organo-abiertos-lista", HTMLElement);
+  abiertos.hidden = vista.abiertos.length === 0;
+  abiertos.replaceChildren(...vista.abiertos.map((f) => filaDeAsunto(f, false)));
+  elementoFirma("organo-abiertos", HTMLElement).hidden = false;
+
+  elementoFirma("ir", HTMLElement).hidden = !vista.puedeAbrir;
+  // Con un cambio del cargo que da fe por registrar, la instancia no abre asuntos (D51).
+  const daFeNuevo = cargoQueDaFePorRegistrar(info);
+  const aviso = elementoFirma("ir-aviso", HTMLElement);
+  aviso.hidden = !daFeNuevo;
+  aviso.textContent = daFeNuevo
+    ? `Ahora no se puede abrir ninguno: las reglas dicen que da fe el cargo «${daFeNuevo}», y falta que quien da fe hasta ahora («${cargoQueDaFe(info)}») registre el cambio.`
+    : "";
+
+  elementoFirma("organo-terminados", HTMLElement).hidden = vista.terminados.length === 0;
+  elementoFirma("organo-terminados-lista", HTMLElement).replaceChildren(
+    ...vista.terminados.map((t) => {
+      const li = crear("li", undefined, "con-lado");
+      li.dataset.asunto = t.asunto;
+      const izquierda = crear("div");
+      const que = crear("p", undefined, "que");
+      que.append(enlaceA(`«${t.titulo}»`, direccionDe(organo, t.asunto)));
+      izquierda.append(que, crear("p", `Asunto ${t.asunto}. ${t.frase}`, "donde"));
+      li.append(izquierda);
+      if (t.acta) {
+        const lado = crear("div", undefined, "lado");
+        const acta = enlaceA("Leer el acta", `/v1/organos/${encodeURIComponent(organo)}/asuntos/${encodeURIComponent(t.asunto)}/acta`);
+        acta.target = "_blank";
+        acta.rel = "noopener";
+        lado.append(acta);
+        li.append(lado);
+      }
+      return li;
+    }),
+  );
+
+  elementoFirma("organo-quien", HTMLElement).hidden = vista.quienEsta.length === 0;
+  elementoFirma("organo-quien-lista", HTMLElement).replaceChildren(
+    ...vista.quienEsta.map((m) => {
+      const fila = crear("tr");
+      const nombre = crear("th", `${m.miembro}${m.yo ? " (tú)" : ""}`);
+      nombre.setAttribute("scope", "row");
+      fila.append(
+        nombre,
+        crear("td", `${m.cargo}${m.daFe ? " (da fe de las passkeys)" : ""}`),
+        crear("td", m.vota ? "Sí" : "No"),
+        crear("td", String(m.passkeys)),
+      );
+      return fila;
+    }),
+  );
 }
 
 /** Dónde estás: el órgano y, si lo hay, el asunto. */
@@ -1671,7 +1761,7 @@ async function constitucionFirmada(cuerpo) {
   if (cuerpo?.constituido === true) {
     pintarResultado(true, "Órgano constituido", [
       "Con tu firma ya han firmado todos. La constitución es la entrada 0 del registro del órgano, y la instancia la ha sellado.",
-      "Ya se pueden abrir asuntos: escribe abajo el identificador del asunto.",
+      "Ya se pueden abrir asuntos, abajo, en «Abrir un asunto».",
     ]);
     avisar("El órgano está constituido.");
     return;
@@ -1890,6 +1980,7 @@ function pintarComposicion(info) {
     : "";
   if (nuevo && composicionAbiertaPara !== nuevo) {
     // Se abre una vez, para que se vea; si quien da fe la pliega, se queda así.
+    elementoFirma("passkeys-gestion", HTMLDetailsElement).open = true;
     elementoFirma("composicion", HTMLDetailsElement).open = true;
     composicionAbiertaPara = nuevo;
   } else if (!nuevo && radioElegido("cambio") === "da_fe") {
@@ -2499,6 +2590,7 @@ function usarLoLlegado() {
       const radio = /** @type {HTMLInputElement | null} */ (document.querySelector('input[name="cambio"][value="entra"]'));
       if (radio) radio.checked = true;
       pintarTipoDeCambio();
+      elementoFirma("passkeys-gestion", HTMLDetailsElement).open = true;
       composicion.open = true;
       composicion.scrollIntoView({ block: "start" });
       avisar(`Te han mandado la passkey de ${quien}, que no está en el órgano. Comprueba con esa persona, por otra vía, que es suya; elige su cargo y si vota, y pulsa «Añadir el cambio».`);
@@ -2507,6 +2599,7 @@ function usarLoLlegado() {
     const otro = elementoFirma("passkeys-otro", HTMLDetailsElement);
     if (organoActual.info.registro_organo && !otro.hidden) {
       elementoFirma("passkeys-envio", HTMLTextAreaElement).value = llegado.texto;
+      elementoFirma("passkeys-gestion", HTMLDetailsElement).open = true;
       otro.open = true;
       otro.scrollIntoView({ block: "start" });
       avisar(`Te han mandado la passkey nueva de ${quien}. Comprueba con esa persona, por otra vía, que es suya, y pulsa «Preparar el alta».`);
@@ -2542,6 +2635,33 @@ async function leerJson(ruta) {
 }
 
 /**
+ * Los asuntos de un órgano constituido y, de cada uno sin terminar, su
+ * exportación y sus reglas: lo que usan el inicio y la vista del órgano.
+ * @param {string} id
+ * @returns {Promise<Required<Pick<OrganoDelInicio, "asuntos" | "detalle">>>}
+ */
+async function leerAsuntosDe(id) {
+  const base = `/v1/organos/${encodeURIComponent(id)}/asuntos`;
+  const lista = await leerJson(base);
+  /** @type {import("./firma.js").AsuntoDeLaLista[]} */
+  const asuntos = Array.isArray(lista?.asuntos) ? lista.asuntos : [];
+  /** @type {NonNullable<OrganoDelInicio["detalle"]>} */
+  const detalle = {};
+  await Promise.all(
+    asuntos
+      .filter((a) => !a.terminado)
+      .map(async (a) => {
+        const ruta = `${base}/${encodeURIComponent(a.asunto)}`;
+        const exportacion = await leerJson(`${ruta}/exportacion`);
+        // Una instancia anterior no da las reglas del asunto: las del órgano.
+        const reglas = await leerJson(`${ruta}/reglas`).then((c) => c?.reglas ?? null, () => null);
+        detalle[a.asunto] = { exportacion, reglas };
+      }),
+  );
+  return { asuntos, detalle };
+}
+
+/**
  * Lo que necesita el inicio de un órgano: lo que dice la instancia de él, su
  * constitución si no está constituido, sus asuntos y, de cada asunto sin
  * terminar, su exportación y sus reglas. Si algo falla, el órgano lleva el
@@ -2554,23 +2674,7 @@ async function leerOrganoDelInicio(id) {
   try {
     const info = /** @type {InfoOrgano} */ (await leerJson(base));
     if (!info.registro_organo) return { organo: id, info, constitucion: await leerJson(`${base}/constitucion`) };
-    const lista = await leerJson(`${base}/asuntos`);
-    /** @type {import("./firma.js").AsuntoDeLaLista[]} */
-    const asuntos = Array.isArray(lista?.asuntos) ? lista.asuntos : [];
-    /** @type {NonNullable<OrganoDelInicio["detalle"]>} */
-    const detalle = {};
-    await Promise.all(
-      asuntos
-        .filter((a) => !a.terminado)
-        .map(async (a) => {
-          const ruta = `${base}/asuntos/${encodeURIComponent(a.asunto)}`;
-          const exportacion = await leerJson(`${ruta}/exportacion`);
-          // Una instancia anterior no da las reglas del asunto: las del órgano.
-          const reglas = await leerJson(`${ruta}/reglas`).then((c) => c?.reglas ?? null, () => null);
-          detalle[a.asunto] = { exportacion, reglas };
-        }),
-    );
-    return { organo: id, info, asuntos, detalle };
+    return { organo: id, info, ...(await leerAsuntosDe(id)) };
   } catch (e) {
     return { organo: id, error: mensajeDe(e) };
   }
@@ -2615,11 +2719,12 @@ function recorridoMini(tramos) {
 }
 
 /**
- * Una fila del inicio: el asunto (o la constitución), dónde está y qué toca,
- * y al lado el plazo y el botón que lleva a hacerlo.
+ * Una fila del inicio o de la vista del órgano: el asunto (o la constitución),
+ * dónde está y qué toca, y al lado el plazo y el botón que lleva a hacerlo.
  * @param {FilaDelInicio} f
+ * @param {boolean} conOrgano si dice el órgano: en su propia vista sobra
  */
-function filaDelInicio(f) {
+function filaDeAsunto(f, conOrgano) {
   const destino = direccionDe(f.organo, f.asunto);
   const li = crear("li", undefined, "con-lado");
   li.dataset.organo = f.organo;
@@ -2628,7 +2733,7 @@ function filaDelInicio(f) {
   const izquierda = crear("div");
   const que = crear("p", undefined, "que");
   que.append(enlaceA(f.asunto ? `«${f.titulo}»` : f.titulo, destino));
-  const donde = [f.asunto ? `Órgano ${f.organo}, asunto ${f.asunto}.` : `Órgano ${f.organo}.`];
+  const donde = [!f.asunto ? `Órgano ${f.organo}.` : conOrgano ? `Órgano ${f.organo}, asunto ${f.asunto}.` : `Asunto ${f.asunto}.`];
   if (f.deber) donde.push(`${f.deber.titulo}.`);
   if (f.otros.length) donde.push(`También: ${f.otros.map((d) => d.boton.toLowerCase()).join(", ")}.`);
   if (!f.deber) donde.push(f.hecho);
@@ -2653,13 +2758,6 @@ function tarjetaDeOrgano(o) {
   div.dataset.organo = o.organo;
   const h3 = crear("h3");
   h3.append(enlaceA(`Órgano ${o.organo}`, direccionDe(o.organo)));
-  const quien = [];
-  if (o.miembro) {
-    quien.push(`Eres ${o.miembro}${o.cargo ? `, ${o.cargo}` : ""}.`);
-    if (o.salio) quien.push("Saliste del órgano: sigues en los asuntos abiertos en cuyo censo estabas.");
-    else if (o.cargo) quien.push(`${o.vota ? "Votas" : "No votas"}${o.daFe ? " y das fe de las passkeys" : ""}.`);
-    if (o.opera) quien.push("También operas la instancia.");
-  } else if (o.opera) quien.push("Operas la instancia.");
   const lista = crear("ul");
   if (o.error) lista.append(crear("li", `No se ha podido leer: ${o.error}`, "error"));
   else if (!o.constituido) lista.append(crear("li", "Todavía sin constituir."));
@@ -2669,7 +2767,7 @@ function tarjetaDeOrgano(o) {
     lista.append(crear("li", `${abiertos}${esperan}.`));
   }
   if (o.libro) lista.append(itemDeLibro(o.organo, "Leer el libro de actas"));
-  div.append(h3, crear("p", quien.join(" "), "cargo"), lista);
+  div.append(h3, crear("p", quienEresEn(o), "cargo"), lista);
   return div;
 }
 
@@ -2704,9 +2802,9 @@ async function cargarInicio() {
   subtitulo.textContent = inicio.primerPlazo ? `Lo primero vence el ${fechaCorta(inicio.primerPlazo)}.` : "";
   subtitulo.hidden = !inicio.primerPlazo;
   elementoFirma("inicio-te-toca", HTMLElement).hidden = inicio.teToca.length === 0;
-  elementoFirma("inicio-te-toca-lista", HTMLElement).replaceChildren(...inicio.teToca.map(filaDelInicio));
+  elementoFirma("inicio-te-toca-lista", HTMLElement).replaceChildren(...inicio.teToca.map((f) => filaDeAsunto(f, true)));
   elementoFirma("inicio-en-marcha", HTMLElement).hidden = inicio.enMarcha.length === 0;
-  elementoFirma("inicio-en-marcha-lista", HTMLElement).replaceChildren(...inicio.enMarcha.map(filaDelInicio));
+  elementoFirma("inicio-en-marcha-lista", HTMLElement).replaceChildren(...inicio.enMarcha.map((f) => filaDeAsunto(f, true)));
   elementoFirma("inicio-organos-bloque", HTMLElement).hidden = inicio.organos.length === 0;
   elementoFirma("inicio-organos-titulo", HTMLElement).textContent = sesion.organos.length ? "Tus órganos" : "Los órganos de la instancia";
   elementoFirma("inicio-organos", HTMLElement).replaceChildren(...inicio.organos.map(tarjetaDeOrgano));
@@ -2908,6 +3006,8 @@ async function empezar() {
     // Casi todo el mundo viene a entrar: «Crear mi passkey», después.
     elementoFirma("sesion", HTMLElement).after(elementoFirma("alta", HTMLDetailsElement));
   }
+  // En la vista del órgano, el libro de actas va con los asuntos terminados.
+  if (!enInicio && !asunto) elementoFirma("organo-terminados", HTMLElement).after(elementoFirma("libro", HTMLElement));
   pintarSesion();
   // Sin sesión, «Crear mi passkey» se abre solo si este navegador no recuerda
   // ninguna; en el inicio, plegado siempre: casi todo el mundo viene a entrar.
@@ -2935,7 +3035,7 @@ async function cargar() {
             : "Listo. Hay un borrador de la constitución: cada miembro lo firma con su passkey."
           : "Listo. El órgano no está constituido: prepara el borrador de la constitución."
         : !asunto
-          ? "Listo. El órgano está constituido: escribe el asunto."
+          ? "Listo. Estos son los asuntos del órgano."
           : exportacionActual
             ? enElCenso()
               ? "Listo. Elige qué firmas."

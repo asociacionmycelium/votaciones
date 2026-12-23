@@ -725,6 +725,11 @@ async function enviarPaquete(pestana, que) {
   const resultado = await pestana.texto("resultado");
   if (sello !== "Registrado") throw new Error(`${que}: «${sello}»: ${resultado}`);
   assert.match(resultado, /da el registro del órgano por bueno/, resultado);
+  // Después de decirlo, la página vuelve a leer la sesión y el órgano. El botón
+  // sigue desactivado hasta que acaba: sin esperar, se mira la página de antes.
+  await esperar(`la página al día tras ${que}`, ESPERA_PAGINA, () =>
+    pestana.evaluar(`!document.getElementById("boton-paquete-enviar").disabled`),
+  );
   paso(`${que}: registrado en el registro del órgano`);
 }
 
@@ -960,6 +965,11 @@ async function principal() {
       // firma. El enlace de M1 lo abre quien opera, en la misma pestaña (solo
       // cambia el fragmento); el de M2 se pega como texto y el de M3, como enlace.
       await entrarComo(pestana, urlOrgano, OPERA, idDe(OPERA), (e) => e.startsWith("Listo. El órgano no está constituido"));
+      // Sin constituir, la página constituye el órgano: no hay asuntos que ver.
+      assert.deepEqual(
+        await pestana.evaluar(`["constituir", "organo-abiertos", "organo-terminados", "organo-quien", "ir"].map((id) => document.getElementById(id).hidden)`),
+        [false, true, true, true, true],
+      );
       await pestana.abrirEnlace(enlaces.M1);
       await pestana.esperarEstado("la passkey de M1 desde su enlace", (e) => e.startsWith("La passkey de M1 está en una fila"));
       await pestana.evaluar(`(() => {
@@ -1111,7 +1121,25 @@ async function principal() {
     /** @param {string[]} t los tipos sin el acuse */
     const conAcuse = (t) => (acuseCuenta ? [...t.slice(0, 2), "enterado", ...t.slice(2)] : t);
     if (tipoCuenta) {
-      await entrarComo(pestana, urlCuenta, "M1", idDe("M1"), (e) => e.startsWith("Listo. El asunto no está abierto"));
+      // M1 lo abre desde la vista del órgano (D64, #65): «Abrir un asunto».
+      await entrarComo(pestana, urlOrgano, "M1", idDe("M1"), (e) => e.startsWith("Listo. Estos son los asuntos del órgano"));
+      assert.equal(await pestana.texto("titulo-asunto"), `Órgano ${ORGANO}`);
+      assert.equal(await pestana.texto("organo-subtitulo"), "Eres M1, presidencia. Votas.");
+      assert.deepEqual(
+        await pestana.evaluar(`[...document.querySelectorAll("#organo-quien-lista tr")].map((f) => [...f.children].slice(0, 3).map((c) => c.textContent))`),
+        [
+          ["M1 (tú)", "presidencia", "Sí"],
+          ["M2", "secretaria (da fe de las passkeys)", "Sí"],
+          ["M3", "tesoreria", "Sí"],
+        ],
+      );
+      assert.equal(await pestana.evaluar(`document.getElementById("ir").hidden`), false);
+      await pestana.evaluar(`document.getElementById("ir-asunto").value = ${JSON.stringify(CUENTA)}`);
+      await pestana.clic("#boton-ir");
+      await esperar(`${CUENTA} desde el órgano`, ESPERA_PAGINA, () =>
+        pestana.evaluar(`location.href === ${JSON.stringify(urlCuenta)} && document.readyState === "complete"`),
+      );
+      await pestana.esperarEstado(`${CUENTA} sin abrir`, (e) => e.startsWith("Listo. El asunto no está abierto"));
       const deliberacionCuenta = new Date(Math.ceil((Date.now() + 90_000) / 1000) * 1000);
       const formulario = await pestana.evaluar(`(() => {
         const poner = (id, valor, evento = "input") => { const e = document.getElementById(id); e.value = valor; e.dispatchEvent(new Event(evento)); };
@@ -1212,6 +1240,24 @@ async function principal() {
         );
         await pestana.esperarEstado("el asunto de M3", (e) => e.startsWith("Listo. Elige qué firmas"));
         paso("M3 llega desde «Te toca» del inicio al asunto que vota");
+      } else if (miembro === "M1") {
+        // M1 llega por la vista del órgano (D64, #65): el asunto está entre los
+        // abiertos, con lo que le toca, y el botón le lleva a él.
+        await entrarComo(pestana, urlOrgano, "M1", idDe("M1"), (e) => e.startsWith("Listo. Estos son los asuntos del órgano"));
+        const enElOrgano = `#organo-abiertos-lista li[data-asunto=${JSON.stringify(ASUNTO)}]`;
+        assert.deepEqual(
+          await pestana.evaluar(`(() => {
+            const li = document.querySelector(${JSON.stringify(enElOrgano)});
+            return li && [li.dataset.deber, li.querySelector(".lado a").textContent];
+          })()`),
+          ["voto", "Votar"],
+        );
+        await pestana.clic(`${enElOrgano} .lado a`);
+        await esperar("el asunto desde el órgano", ESPERA_PAGINA, () =>
+          pestana.evaluar(`location.href === ${JSON.stringify(urlFirmar)} && document.readyState === "complete"`),
+        );
+        await pestana.esperarEstado("el asunto de M1", (e) => e.startsWith("Listo. Elige qué firmas"));
+        paso("M1 llega desde la vista del órgano al asunto que vota");
       } else await entrarComo(pestana, urlFirmar, miembro, idDe(miembro), (e) => e.startsWith("Listo. Elige qué firmas"));
       // Lo nuevo desde la última visita lo guarda el navegador por passkey (A8).
       // M1 ya vio el asunto abierto al cargar la página con su sesión, antes
@@ -1516,6 +1562,7 @@ async function principal() {
       await pestana.abrirEnlace(enlaceM3);
       await pestana.esperarEstado("el enlace de M3 en la página de M2", (e) => e.startsWith("Te han mandado la passkey nueva de M3"));
       assert.equal(await pestana.evaluar(`document.getElementById("passkeys-otro").open`), true);
+      assert.equal(await pestana.evaluar(`document.getElementById("passkeys-gestion").open`), true);
       assert.equal(await pestana.evaluar(`document.getElementById("passkeys-envio").value`), enlaceM3);
       await pestana.clic("#boton-alta-otro");
       await pestana.esperarEstado("el alta preparada por M2", (e) => e.startsWith("Alta preparada"));
@@ -1733,6 +1780,22 @@ async function principal() {
     const libroHtml = await pestana.evaluar(`fetch(${JSON.stringify(enlaceLibro)}).then((r) => r.ok ? r.text() : "")`);
     assert.ok(libroHtml.includes(shaActa), "el libro en HTML no lleva el SHA-256 del acta");
     paso("el libro de actas, enlazado y descargado desde la página, con el acta visada");
+
+    // En la vista del órgano (D64, #65), el asunto está entre los terminados,
+    // con el enlace a su acta.
+    await pestana.navegar(urlOrgano);
+    await pestana.esperarEstado("la vista del órgano", (e) => e.startsWith("Listo. Estos son los asuntos del órgano"));
+    const terminado = await pestana.evaluar(`(() => {
+      const li = document.querySelector('#organo-terminados-lista li[data-asunto=${JSON.stringify(ASUNTO)}]');
+      return li && { donde: li.querySelector(".donde").textContent, acta: li.querySelector(".lado a").getAttribute("href") };
+    })()`);
+    assert.ok(terminado, `${ASUNTO} no está entre los asuntos terminados`);
+    assert.match(terminado.donde, /Terminó el .+, con el acta visada\.$/);
+    assert.equal(await pestana.evaluar(`fetch(${JSON.stringify(terminado.acta)}).then((r) => r.text())`), acta);
+    assert.equal(await pestana.evaluar(`document.getElementById("libro").hidden`), false);
+    // Lo de las passkeys sigue ahí, plegado.
+    assert.deepEqual(await pestana.evaluar(`[document.getElementById("passkeys").hidden, document.getElementById("passkeys-gestion").open]`), [false, false]);
+    paso("la vista del órgano enlaza el acta del asunto terminado");
 
     writeFileSync(join(dirFicheros, "exportacion.json"), descargado.exportacion);
     writeFileSync(join(dirFicheros, "acta.txt"), descargado.acta);

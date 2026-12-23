@@ -2950,7 +2950,8 @@ export function pendienteDelAsunto({ exportacion, reglas, miembro, posicion = nu
 /**
  * Un asunto de la lista de un órgano: `GET /v1/organos/{organo}/asuntos`.
  * @typedef {{ asunto: string, titulo?: string | null, tipo?: string | null, modalidad?: string | null,
- *   abierto?: string | null, ultima?: { n: number, tipo: string, fecha: string } | null, terminado: boolean }} AsuntoDeLaLista
+ *   abierto?: string | null, ultima?: { n: number, tipo: string, fecha: string } | null, terminado: boolean,
+ *   termino?: "acta" | "decae" | null }} AsuntoDeLaLista
  */
 
 /**
@@ -3120,4 +3121,85 @@ export function inicioDe({ sesion, organos, ahora }) {
  */
 export function organosParaUnaPasskey(organos) {
   return organos.filter((o) => !o.error && ((!o.constituido && o.opera) || (o.constituido && o.daFe))).map((o) => o.organo);
+}
+
+// ---------------------------------------------------------------------------
+// La vista de un órgano (D64, #65): con órgano y sin asunto en la dirección.
+
+/**
+ * Un asunto terminado, en la vista del órgano: con `acta`, hay un acta visada
+ * que leer; sin ella, decayó.
+ * @typedef {{ asunto: string, titulo: string, frase: string, acta: boolean }} AsuntoTerminado
+ */
+
+/**
+ * Un miembro del órgano hoy.
+ * @typedef {{ miembro: string, yo: boolean, cargo: string, vota: boolean, daFe: boolean, passkeys: number }} QuienEsta
+ */
+
+/**
+ * Un día con su año, en la hora de quien mira: «22 de diciembre de 2026».
+ * @param {string} iso
+ */
+function diaConAnio(iso) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" });
+}
+
+/**
+ * Quién es en un órgano quien ha entrado, en frases: para su tarjeta del
+ * inicio y para la vista del órgano.
+ * @param {OrganoEnElInicio} o
+ * @returns {string}
+ */
+export function quienEresEn(o) {
+  if (!o.miembro) return o.opera ? "Operas la instancia." : "";
+  const frases = [`Eres ${o.miembro}${o.cargo ? `, ${o.cargo}` : ""}.`];
+  if (o.salio) frases.push("Saliste del órgano: sigues en los asuntos abiertos en cuyo censo estabas.");
+  else if (o.cargo) frases.push(`${o.vota ? "Votas" : "No votas"}${o.daFe ? " y das fe de las passkeys" : ""}.`);
+  if (o.opera) frases.push("También operas la instancia.");
+  return frases.join(" ");
+}
+
+/**
+ * La vista de un órgano constituido para quien ha entrado: quién es en él,
+ * los asuntos abiertos (primero los que le esperan, como en el inicio), los
+ * terminados y quién está. Quien salió (D42) no ve quién está hoy ni abre
+ * asuntos: solo los abiertos en cuyo censo sigue, que son los que le da la
+ * instancia. Abre un asunto cualquier miembro de hoy.
+ *
+ * @param {{ sesion: Parameters<typeof inicioDe>[0]["sesion"], organo: OrganoDelInicio, ahora: Date }} p
+ * @returns {{ quien: OrganoEnElInicio, abiertos: FilaDelInicio[], terminados: AsuntoTerminado[],
+ *   quienEsta: QuienEsta[], puedeAbrir: boolean }}
+ */
+export function vistaDelOrgano({ sesion, organo, ahora }) {
+  const { teToca, enMarcha, organos } = inicioDe({ sesion, organos: [organo], ahora });
+  const quien = organos[0];
+  const composicion = quien.salio ? [] : (organo.info?.registro_organo?.composicion ?? []);
+  const cargoDaFe = organo.info ? cargoQueDaFe(organo.info) : null;
+  return {
+    quien,
+    abiertos: [...teToca, ...enMarcha],
+    terminados: (organo.asuntos ?? [])
+      .filter((a) => a.terminado)
+      .map((a) => {
+        const cuando = a.ultima?.fecha ? ` el ${diaConAnio(a.ultima.fecha)}` : "";
+        const acta = a.termino !== "decae";
+        return {
+          asunto: a.asunto,
+          titulo: a.titulo || a.asunto,
+          frase: acta ? `Terminó${cuando}, con el acta visada.` : `Decayó por oposición${cuando}: no tiene acta.`,
+          acta,
+        };
+      }),
+    quienEsta: composicion.map((m) => ({
+      miembro: m.miembro,
+      yo: m.miembro === quien.miembro,
+      cargo: String(m.cargo ?? ""),
+      vota: m.voto !== false,
+      daFe: cargoDaFe !== null && m.cargo === cargoDaFe,
+      passkeys: Array.isArray(m.credenciales) ? m.credenciales.length : 0,
+    })),
+    puedeAbrir: composicion.some((m) => m.miembro === quien.miembro),
+  };
 }

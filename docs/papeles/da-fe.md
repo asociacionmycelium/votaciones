@@ -6,7 +6,7 @@ Tu firma es la que dice que una passkey es de quien dice ser. Con ella, esa pass
 
 ## Cuándo te toca
 
-Tu papel no sigue los momentos de un asunto: te toca cuando cambia quién firma en el órgano. Todo está en «Otras cosas», «Las passkeys y la composición del órgano».
+Tu papel no sigue los momentos de un asunto: te toca cuando cambia quién firma en el órgano. Todo está en la página del órgano, en «Otras cosas»: despliega «Las passkeys y la composición del órgano».
 
 | Cuándo | Qué haces | Qué firmas |
 |---|---|---|

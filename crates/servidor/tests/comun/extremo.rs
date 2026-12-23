@@ -2718,6 +2718,7 @@ pub async fn lista_de_asuntos<A: Almacen + 'static>(almacen: A) {
     assert_eq!(a1["ultima"]["tipo"], "version_propuesta");
     assert_eq!(a1["ultima"]["n"], 1);
     assert_eq!(a1["terminado"], false);
+    assert_eq!(a1["termino"], Value::Null);
     // Un miembro ve lo mismo que quien opera.
     assert_eq!(
         p.al_organo_como("M2", "GET", "asuntos", None).await,
@@ -2775,9 +2776,57 @@ pub async fn lista_de_asuntos<A: Almacen + 'static>(almacen: A) {
     assert_eq!(ids(&lista), ["A-8", ASUNTO]);
     assert_eq!(lista["asuntos"][0]["terminado"], false);
     assert_eq!(lista["asuntos"][1]["terminado"], true);
+    assert_eq!(lista["asuntos"][1]["termino"], "acta");
     assert_eq!(lista["asuntos"][1]["ultima"]["tipo"], "firma_acta");
     let (codigo, r) = p.al_organo_como("M3", "GET", "asuntos", None).await;
     assert_eq!(codigo, StatusCode::UNAUTHORIZED, "{r}");
+}
+
+/// Un asunto que decae por oposición (D23) sale terminado y sin acta en la
+/// lista de asuntos (#65), también cuando su plazo borra el contenido del fin
+/// del procedimiento escrito (D39).
+pub async fn asunto_que_decae<A: Almacen + 'static>(almacen: A) {
+    let mut decae = config();
+    let org = decae.organos.iter_mut().find(|o| o.id == ORGANO).unwrap();
+    assert_eq!(org.yaml.matches("efecto: pasa_a_sesion").count(), 1);
+    org.yaml = org.yaml.replace("efecto: pasa_a_sesion", "efecto: decae");
+    org.reglas = votaciones_reglas::cargar(&org.yaml).unwrap();
+    let plazos = [
+        ("deliberacion", "P1D"),
+        ("actos", "P1D"),
+        ("capa", "P1D"),
+        ("libro_de_actas", "sin_limite"),
+    ]
+    .into_iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
+    decae.conservacion = Conservacion::desde(&plazos).unwrap();
+    let p = Prueba::con_config(almacen, decae);
+    let (codigo, cuerpo) = p.abrir().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(HORA);
+    let (codigo, cuerpo) = p.acto("oposicion", "M3", json!({})).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.avanzar().await;
+    let decayo = |lista: &Value| {
+        let a = &lista["asuntos"][0];
+        assert_eq!(a["asunto"], ASUNTO, "{lista}");
+        assert_eq!(a["ultima"]["tipo"], "fin_procedimiento_escrito");
+        assert_eq!(a["terminado"], true, "{lista}");
+        assert_eq!(a["termino"], "decae");
+    };
+    let (_, lista) = p.al_organo("GET", "asuntos", None).await;
+    decayo(&lista);
+    let (codigo, _) = p.acta().await;
+    assert_eq!(codigo, StatusCode::NOT_FOUND, "un asunto que decae no tiene acta");
+
+    // La oposición y el fin se borran al vencer su plazo; la apertura, no.
+    p.a_las(60 * DIA);
+    assert_eq!(borrar_vencidos(&p.estado).await, 2);
+    assert_eq!(p.exportacion().await["entradas"][2]["contenido"], Value::Null);
+    let (_, lista) = p.al_organo("GET", "asuntos", None).await;
+    decayo(&lista);
+    assert_eq!(p.avanzar().await, 0, "la capa no sigue con un asunto que decayó");
 }
 
 /// Abre otro asunto por escrito, como el de la prueba, con la configuración y
