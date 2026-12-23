@@ -1,7 +1,8 @@
-/* El estilo común de las páginas de la interfaz (D64): la que firma y, más
-   adelante, la de verificación y el libro de actas. Sin fuentes ni nada de
-   fuera (D30): la tipografía es la del sistema. ensamblar.py lo mete en el
-   estilo de cada página que lo pide, y la CSP lleva el hash del resultado. */
+/* El estilo común de las páginas (D64): la que firma, la de verificación y el
+   libro de actas. Sin fuentes ni nada de fuera (D30): la tipografía es la del
+   sistema. ensamblar.py lo mete en el estilo de las dos primeras, y el
+   servidor, en el del libro (crates/servidor/src/libro.rs). La CSP de cada una
+   lleva el hash del resultado. */
 :root {
   --fondo: #eef2f0;
   --papel: #ffffff;

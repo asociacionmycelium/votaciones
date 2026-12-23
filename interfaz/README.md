@@ -15,11 +15,11 @@ La parte de la plataforma que corre en el navegador del miembro (D20, D30, D31).
 |---|---|
 | `verificar/verificacion.js` | La lógica, sin DOM: el informe, qué es cada fichero, el SHA-256 |
 | `verificar/pagina.js` | La página: elegir o soltar los ficheros y enseñar el informe |
-| `verificar/pagina.html` | La plantilla, con el estilo |
+| `verificar/pagina.html` | La plantilla, con su estilo propio |
 | `firmar/firma.js` | La lógica de la página que firma, sin DOM ni red: arma el acto, prepara la petición a la passkey y convierte su respuesta en la firma |
 | `firmar/pagina.js` | La página que firma: lee el asunto, enseña el acto y su huella, firma, envía y verifica lo registrado. También crea una passkey y prepara, firma y envía el alta y la baja de una passkey en el órgano |
 | `firmar/pagina.html` | Su plantilla, con su estilo propio |
-| `estilo.css` | El estilo común de las páginas (D64): colores, tipografía del sistema, paneles, botones y el recorrido de un asunto. `ensamblar.py` lo mete en el estilo de la página que lo pide, en el sitio de `/* ESTILO_COMUN */`. Hoy lo usa `firmar.html` |
+| `estilo.css` | El estilo común de las páginas (D64): colores, tipografía del sistema, paneles, botones y el recorrido de un asunto. `ensamblar.py` lo mete en el estilo de la página que lo pide, en el sitio de `/* ESTILO_COMUN */`. Lo usan las dos páginas y, en el servidor, el libro de actas en HTML (`crates/servidor/src/libro.rs`): si cambia, hay que recompilar el servidor |
 | `ensamblar.py` | Junta cada página en un fichero, de forma determinista, y escribe los hashes |
 | `construir.sh` | Construye el `.wasm` y las páginas |
 | `SHA256SUMS` | Los hashes de lo publicado: el `.wasm` y las dos páginas |

@@ -11,9 +11,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use axum::http::StatusCode;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use votaciones_registro::Informe;
-use votaciones_registro::formato::{hash_entrada, sha256_hex};
+use votaciones_registro::formato::{de_hex, hash_entrada, sha256_hex};
 use votaciones_reglas::{fecha_rfc3339, fecha_unix};
 use votaciones_servidor::api::{Estado, avanzar_todos, borrar_vencidos, rutas};
 use votaciones_servidor::config::Conservacion;
@@ -1076,6 +1078,17 @@ pub async fn libro_de_actas<A: Almacen + 'static>(almacen: A) {
     let html = String::from_utf8(cuerpo).unwrap();
     assert!(html.contains(a["sha256_acta"].as_str().unwrap()));
     assert!(!html.contains("<script"));
+    // Lleva el estilo común (D64), sin nada de fuera, y la CSP admite justo el
+    // estilo que se sirve.
+    let estilo = html.split_once("<style>").unwrap().1.split_once("</style>").unwrap().0;
+    assert!(estilo.starts_with(include_str!("../../../../interfaz/estilo.css")));
+    assert!(!estilo.contains("url(") && !estilo.contains("@import"));
+    let resumen = de_hex(&sha256_hex(estilo.as_bytes())).unwrap();
+    assert!(
+        csp.contains(&format!("style-src 'sha256-{}'", STANDARD.encode(resumen))),
+        "{csp}"
+    );
+    assert!(html.contains("1 acta visada."), "una sola, en singular");
     let html_raro = votaciones_servidor::libro::html(&json!({
         "organo": ORGANO,
         "actas": [{ "asunto": "<b>A</b>", "titulo": "\"x\" & 'y'", "acta": "<script>alert(1)</script>" }],
