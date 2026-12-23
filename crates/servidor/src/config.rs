@@ -19,6 +19,8 @@ use serde::Deserialize;
 use votaciones_registro::{ALGORITMOS_EN_CUESTION, Confianza};
 use votaciones_reglas::{Reglas, duracion_segundos};
 
+use crate::sesion::Credencial;
+
 /// Los algoritmos de firma que conoce el formato (D21). Que el verificador
 /// los implemente ya o no es otra cosa (#14).
 pub const ALGORITMOS_CONOCIDOS: &[&str] = &[
@@ -683,7 +685,7 @@ impl Config {
     }
 
     /// Quien opera con esta credencial, si es de `operadores`.
-    pub fn operador(&self, credencial: &crate::sesion::Credencial) -> Option<&Operador> {
+    pub fn operador(&self, credencial: &Credencial) -> Option<&Operador> {
         self.operadores.iter().find(|o| credencial.es(&o.credencial))
     }
 
@@ -718,8 +720,11 @@ fn operadores_desde(lista: Vec<OperadorFichero>, algoritmos: &[String]) -> Resul
         if !algoritmos.iter().any(|a| a == campo("alg")) {
             return Err(malo(&format!("la instancia no acepta el algoritmo «{}»", campo("alg"))));
         }
+        let Some(credencial) = Credencial::de(c) else {
+            return Err(malo("«clave_publica» no es una clave P-256 ni Ed25519 en SPKI"));
+        };
         if operadores.iter().any(|p| {
-            p.nombre == o.nombre || p.credencial.get("id").and_then(serde_json::Value::as_str) == Some(campo("id"))
+            p.nombre == o.nombre || Credencial::de(&p.credencial).is_some_and(|otra| credencial.choca_con(&otra))
         }) {
             return Err(malo("nombre o credencial repetidos"));
         }

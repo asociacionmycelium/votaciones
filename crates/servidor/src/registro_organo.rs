@@ -557,6 +557,86 @@ fn comprobar_acto(
             }
         }
     }
+    sin_repetir(composicion)
+}
+
+/// Las passkeys de una composición, con el seudónimo de quien las tiene.
+fn passkeys_de(composicion: &[Value]) -> Vec<(&str, Credencial)> {
+    let mut todas = Vec::new();
+    for m in composicion {
+        let miembro = m.get("miembro").and_then(Value::as_str).unwrap_or("?");
+        let suyas = m.get("credenciales").and_then(Value::as_array);
+        todas.extend(
+            suyas
+                .into_iter()
+                .flatten()
+                .filter_map(|c| Some((miembro, Credencial::de(c)?))),
+        );
+    }
+    todas
+}
+
+/// Comprueba que dos passkeys de la composición no comparten el `id` ni la
+/// clave, y que la clave de cada una se puede leer. Lo mira la instancia y no
+/// el verificador: con una repetida, la sesión y las bajas no sabrían de quién
+/// es cada una.
+fn sin_repetir(composicion: &[Value]) -> Result<(), Rechazo> {
+    for m in composicion {
+        let miembro = m.get("miembro").and_then(Value::as_str).unwrap_or("?");
+        let suyas = m.get("credenciales").and_then(Value::as_array);
+        for c in suyas.into_iter().flatten() {
+            if c.get("metodo").and_then(Value::as_str) == Some("webauthn") && Credencial::de(c).is_none() {
+                return Err(Rechazo::Acto(vec![format!(
+                    "una credencial de {miembro} no tiene «id» o su clave no es P-256 ni Ed25519 en SPKI"
+                )]));
+            }
+        }
+    }
+    let todas = passkeys_de(composicion);
+    for (i, (miembro, c)) in todas.iter().enumerate() {
+        if let Some((otro, _)) = todas.iter().take(i).find(|(_, otra)| c.choca_con(otra)) {
+            return Err(Rechazo::Acto(vec![format!(
+                "una credencial de {miembro} tiene el id o la clave de otra de {otro}: cada una es de un solo miembro y va una vez"
+            )]));
+        }
+    }
+    Ok(())
+}
+
+/// Comprueba que las passkeys que añade un alta o un cambio de composición no
+/// comparten el `id` ni la clave con otra activa después de él. Solo las que
+/// añade: un órgano que ya tuviera una repetida puede darla de baja.
+fn nuevas_sin_repetir(contenido: &Value, candidata: &Value) -> Result<(), Rechazo> {
+    let acto = contenido.get("acto");
+    let campo = |k: &str| acto.and_then(|a| a.get(k));
+    let mut nuevas: Vec<&Value> = campo("cambios")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c.get("credencial"))
+        .collect();
+    if campo("tipo").and_then(Value::as_str) == Some("alta_credencial") {
+        nuevas.extend(campo("credencial"));
+    }
+    if nuevas.is_empty() {
+        return Ok(());
+    }
+    let composicion = composicion_vigente(candidata).unwrap_or(Value::Null);
+    let activas = passkeys_de(composicion.as_array().map_or(&[], Vec::as_slice));
+    for nueva in nuevas.into_iter().filter_map(Credencial::de) {
+        // Ella misma ya está en la composición: tiene que ser la única.
+        let suyas: Vec<&str> = activas
+            .iter()
+            .filter(|(_, c)| nueva.choca_con(c))
+            .map(|(m, _)| *m)
+            .collect();
+        if suyas.len() > 1 {
+            return Err(Rechazo::Acto(vec![format!(
+                "la credencial ya está activa en el órgano, o tiene el id o la clave de otra que lo está ({})",
+                suyas.join(", ")
+            )]));
+        }
+    }
     Ok(())
 }
 
@@ -921,7 +1001,8 @@ pub fn leer_acto_del_registro(
 /// [`leer_acto_del_registro`], al final del registro, si el verificador no le
 /// encuentra ningún fallo nuevo (el cargo que da fe, el del registro: D51), y
 /// lo sella. Un cambio del cargo que da fe va al de la configuración, desde el
-/// vigente. La copia de un alta o una baja a cada asunto abierto la hace la
+/// vigente. Una credencial nueva no comparte el `id` ni la clave con otra
+/// activa del órgano. La copia de un alta o una baja a cada asunto abierto la hace la
 /// capa. Devuelve la cabecera.
 #[allow(clippy::too_many_arguments)]
 pub async fn escribir_en_el_registro<A: Almacen, S: Sellador>(
@@ -951,6 +1032,7 @@ pub async fn escribir_en_el_registro<A: Almacen, S: Sellador>(
     if !nuevos.is_empty() {
         return Err(Rechazo::Acto(nuevos));
     }
+    nuevas_sin_repetir(contenido, &candidata)?;
     let guardada = almacen.anadir(organo, None, tipo, fecha, contenido, nonce).await?;
     if guardada != cabecera {
         return Err(Rechazo::Almacen(Error::Base(format!(

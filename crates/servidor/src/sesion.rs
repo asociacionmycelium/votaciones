@@ -90,6 +90,12 @@ impl Credencial {
             && Credencial::de(credencial).as_ref() == Some(self)
     }
 
+    /// Si comparte el `id` o la clave con otra: en un mismo órgano, no se sabría
+    /// de quién es.
+    pub(crate) fn choca_con(&self, otra: &Credencial) -> bool {
+        self.id == otra.id || self.clave == otra.clave
+    }
+
     /// En un texto, para la base de datos y la cookie de OIDC (D66).
     pub(crate) fn texto(&self) -> String {
         format!("{}.{}", self.id, self.clave)

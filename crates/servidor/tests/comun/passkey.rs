@@ -90,6 +90,18 @@ impl Passkey {
         json!({ "metodo": "webauthn", "id": self.id, "alg": alg, "clave_publica": b64u(&spki) })
     }
 
+    /// Una credencial con la clave de esta y otro `id`.
+    pub fn con_otro_id(&self) -> Passkey {
+        Passkey {
+            id: id_nuevo(),
+            clave: match &self.clave {
+                Clave::Es256(k) => Clave::Es256(k.clone()),
+                Clave::Ed25519(k) => Clave::Ed25519(k.clone()),
+            },
+            contador: AtomicU32::new(0),
+        }
+    }
+
     /// La misma credencial con la clave escrita de otra forma que también vale:
     /// el punto de P-256, comprimido.
     pub fn credencial_comprimida(&self) -> Value {
