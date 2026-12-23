@@ -133,7 +133,13 @@ pub async fn avisos_de_un_asunto<A: Almacen + 'static>(almacen: A) {
             "{}",
             m.cuerpo
         );
-        for ajeno in [apertura["asunto_detalle"]["titulo"].as_str().unwrap(), texto, "M1", "M2", "M3"] {
+        for ajeno in [
+            apertura["asunto_detalle"]["titulo"].as_str().unwrap(),
+            texto,
+            "M1",
+            "M2",
+            "M3",
+        ] {
             assert!(!m.cuerpo.contains(ajeno) && !m.titulo.contains(ajeno), "{ajeno}: {m:?}");
         }
     }
