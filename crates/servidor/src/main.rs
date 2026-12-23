@@ -101,10 +101,7 @@ fn comprobar(ruta: &Path) -> Result<(), String> {
         Some(c) => println!("avisos: por correo, en {}:{}", c.servidor, c.puerto),
     }
     if let Some(o) = &config.oidc {
-        println!(
-            "entrada con la cuenta de la organización: {}, con el secreto en {}",
-            o.emisor, o.secreto_en
-        );
+        println!("entrada con la cuenta de la organización: {}", o.emisor);
     }
     println!("configuración correcta: {}", ruta.display());
     Ok(())
