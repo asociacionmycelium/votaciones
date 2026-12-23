@@ -2778,6 +2778,7 @@ export function mensajeDeRechazo(estado, cuerpo) {
     return `La instancia no lo registra porque el registro dejaría de verificar: ${primero}`;
   }
   if (estado === 409) {
+    if (/no envía avisos por correo/.test(error)) return "Esta instancia no envía avisos por correo: no hace falta poner una dirección.";
     if (/ya ha firmado la constitución/.test(error)) return "Ya habías firmado la constitución: no hace falta otra vez.";
     if (/ya está constituido/.test(error)) return "El órgano ya está constituido. Vuelve a cargar la página.";
     if (/la firma del acta cita una posición del registro del órgano .* que no es la última/.test(error)) {
@@ -2813,6 +2814,9 @@ export function mensajeDeRechazo(estado, cuerpo) {
     return "Todavía no hay un borrador de la constitución: alguien tiene que prepararlo antes.";
   }
   if (estado === 404) return "La instancia no conoce este órgano o este asunto: revisa la dirección de la página.";
+  if (estado === 400 && /no es una dirección de correo/.test(error)) {
+    return "Eso no parece una dirección de correo: escríbela entera, como nombre@dominio.";
+  }
   if (estado === 400) return `La instancia dice que la petición no es válida: ${error || "sin motivo"}.`;
   if (estado >= 500) return "La instancia ha fallado. No se ha registrado nada: prueba otra vez más tarde.";
   return `La instancia responde ${estado}: ${error || "sin motivo"}.`;
@@ -3209,5 +3213,38 @@ export function vistaDelOrgano({ sesion, organo, ahora }) {
       passkeys: Array.isArray(m.credenciales) ? m.credenciales.length : 0,
     })),
     puedeAbrir: composicion.some((m) => m.miembro === quien.miembro),
+  };
+}
+
+/**
+ * Lo que da `GET /v1/organos/{organo}/avisos` (D65), o el error al leerlo.
+ * @typedef {{ activos?: boolean, direccion?: string | null, sin_direccion?: string[], error?: string }} Avisos
+ */
+
+/**
+ * La sección «Avisos por correo» de la vista del órgano (D65, #24). Sin
+ * avisos en la instancia, solo sale si queda una dirección que borrar.
+ *
+ * @param {Avisos | null} avisos null si la instancia no conoce la ruta o quien ha entrado no es miembro
+ * @param {string} miembro quien ha entrado
+ * @returns {{ estado: string, sin: string, falta: boolean, puedePoner: boolean, puedeBorrar: boolean } | null}
+ */
+export function vistaDeLosAvisos(avisos, miembro) {
+  if (!avisos) return null;
+  const nada = { sin: "", falta: false, puedePoner: false, puedeBorrar: false };
+  if (avisos.error) return { ...nada, estado: `No se han podido leer los avisos: ${avisos.error}` };
+  const direccion = avisos.direccion ?? "";
+  if (!avisos.activos) {
+    return direccion
+      ? { ...nada, estado: `Esta instancia ya no envía avisos por correo. Tu dirección sigue guardada: ${direccion}.`, puedeBorrar: true }
+      : null;
+  }
+  const otros = (avisos.sin_direccion ?? []).filter((m) => m !== miembro);
+  return {
+    estado: direccion ? `Los avisos de este órgano te llegan a ${direccion}.` : "No tienes ninguna dirección puesta: no te llega ningún aviso de este órgano.",
+    sin: otros.length ? `Sin dirección puesta: ${otros.join(", ")}. No les llegan los avisos: díselo por otra vía.` : "",
+    falta: !direccion,
+    puedePoner: true,
+    puedeBorrar: Boolean(direccion),
   };
 }

@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { quienEresEn, vistaDelOrgano } from "../firmar/firma.js";
+import { mensajeDeRechazo, quienEresEn, vistaDeLosAvisos, vistaDelOrgano } from "../firmar/firma.js";
 
 const ejemplos = join(dirname(fileURLToPath(import.meta.url)), "../../docs/registro/ejemplos");
 /** Las `n` primeras entradas de V1: el asunto en ese momento. */
@@ -112,4 +112,28 @@ test("si no se pueden leer los asuntos, el resto de la vista sigue", () => {
   assert.deepEqual([vista.abiertos, vista.terminados], [[], []]);
   assert.equal(vista.quienEsta.length, 3);
   assert.equal(vista.puedeAbrir, true);
+});
+
+test("los avisos por correo: qué ve cada uno (D65)", () => {
+  // Sin la ruta, o sin avisos en la instancia y sin dirección: no sale.
+  assert.equal(vistaDeLosAvisos(null, "M1"), null);
+  assert.equal(vistaDeLosAvisos({ activos: false, direccion: null, sin_direccion: ["M1", "M2"] }, "M1"), null);
+  const sin = vistaDeLosAvisos({ activos: true, direccion: null, sin_direccion: ["M1", "M3"] }, "M1");
+  assert.match(sin.estado, /no te llega ningún aviso/);
+  assert.equal(sin.sin, "Sin dirección puesta: M3. No les llegan los avisos: díselo por otra vía.");
+  assert.deepEqual([sin.falta, sin.puedePoner, sin.puedeBorrar], [true, true, false]);
+  const con = vistaDeLosAvisos({ activos: true, direccion: "m1@correo.example", sin_direccion: [] }, "M1");
+  assert.equal(con.estado, "Los avisos de este órgano te llegan a m1@correo.example.");
+  assert.deepEqual([con.sin, con.falta, con.puedePoner, con.puedeBorrar], ["", false, true, true]);
+  // La instancia dejó de enviarlos: solo queda borrar la que hay.
+  const queda = vistaDeLosAvisos({ activos: false, direccion: "m1@correo.example", sin_direccion: ["M2"] }, "M1");
+  assert.match(queda.estado, /ya no envía avisos/);
+  assert.deepEqual([queda.sin, queda.falta, queda.puedePoner, queda.puedeBorrar], ["", false, false, true]);
+  const error = vistaDeLosAvisos({ error: "la red" }, "M1");
+  assert.deepEqual([error.estado, error.falta, error.puedePoner], ["No se han podido leer los avisos: la red", false, false]);
+});
+
+test("los rechazos de la dirección de los avisos, en palabras sencillas", () => {
+  assert.match(mensajeDeRechazo(400, { error: "«direccion» no es una dirección de correo" }), /nombre@dominio/);
+  assert.match(mensajeDeRechazo(409, { error: "esta instancia no envía avisos por correo" }), /no hace falta poner/);
 });
