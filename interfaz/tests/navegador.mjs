@@ -1216,7 +1216,7 @@ async function principal() {
         assert.equal(await pestana.evaluar(`document.getElementById("avisos-falta").hidden`), false);
         await pestana.evaluar(`document.getElementById("avisos-direccion").value = "m1"`);
         await pestana.clic("#boton-avisos-guardar");
-        await pestana.esperarEstado("el rechazo de la dirección", (e) => /nombre@dominio/.test(e));
+        await esperar("el rechazo de la dirección", ESPERA_PAGINA, async () => /nombre@dominio/.test(await pestana.estado()));
         await pestana.evaluar(`document.getElementById("avisos-direccion").value = ${JSON.stringify(CORREO_M1)}`);
         await pestana.clic("#boton-avisos-guardar");
         await pestana.esperarEstado("la dirección guardada", (e) => e.startsWith("Dirección guardada."));
