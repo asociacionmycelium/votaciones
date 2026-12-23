@@ -95,10 +95,11 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - que la página que firma cargue rápido en el móvil: la instancia la envía comprimida, con unos 1,5 MB en lugar de 5, y lo que recibe el navegador es la misma página publicada (D56);
 - ver un asunto de un vistazo: arriba, en qué momento está (deliberación, votación o reunión, y acta) y cuánto queda; al lado, cómo va y lo que ha pasado; y destacado, lo que le queda por firmar a quien ha entrado. Desde la versión 0.15.0 ([#63](https://github.com/asociacionmycelium/votaciones/issues/63), D64);
 - un inicio, en la dirección de la instancia: cada miembro ve lo que le toca en los asuntos abiertos de todos sus órganos, con su plazo y un botón que lleva al asunto, los asuntos en marcha, sus órganos con su cargo, sus libros de actas y lo nuevo desde su última visita, sin tener que conocer la dirección de cada asunto. Está en `main` y llega con la siguiente versión ([#64](https://github.com/asociacionmycelium/votaciones/issues/64), D64);
-- la página de cada órgano: sus asuntos abiertos, con lo que le toca a quien ha entrado, los terminados con su acta, quién está y abrir un asunto. Está en `main` y llega con la siguiente versión ([#65](https://github.com/asociacionmycelium/votaciones/issues/65), D64).
+- la página de cada órgano: sus asuntos abiertos, con lo que le toca a quien ha entrado, los terminados con su acta, quién está, abrir un asunto y lo que hace su cargo. Está en `main` y llega con la siguiente versión ([#65](https://github.com/asociacionmycelium/votaciones/issues/65), [#81](https://github.com/asociacionmycelium/votaciones/issues/81), D64);
+- el mismo aspecto, legible también en el móvil, en las tres páginas: la que firma, la de verificación y el libro de actas. Está en `main` y llega con la siguiente versión ([#66](https://github.com/asociacionmycelium/votaciones/issues/66), D64).
 
 **Falta:**
-- el resto de la interfaz para el uso diario: el mismo aspecto en la página de verificación y en el libro de actas. Está decidido cómo (D64) y hay una [maqueta](maquetas/uso-diario.html) ([#62](https://github.com/asociacionmycelium/votaciones/issues/62));
+- terminar de contar en las guías la interfaz para el uso diario ([#67](https://github.com/asociacionmycelium/votaciones/issues/67));
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
 - los votos en papel o a mano alzada ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
