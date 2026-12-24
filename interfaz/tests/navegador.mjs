@@ -840,6 +840,26 @@ async function prepararYFirmar(pestana, quien, { boton = "#boton-preparar", espe
 }
 
 /**
+ * Otro voto de quien ya ha votado, pegado como JSON, porque la página ya no
+ * se lo ofrece (D67). La instancia lo rechaza, y la página dice por qué.
+ *
+ * @param {Pestana} pestana
+ * @param {string} url
+ * @param {string} miembro
+ * @param {Json} exp la exportación del asunto en este momento
+ * @returns {Promise<string>} lo que dice la página
+ */
+async function votarOtraVez(pestana, url, miembro, exp) {
+  const suyo = exp.entradas.find((e) => e.cabecera.tipo === "voto" && e.contenido.acto.miembro === miembro).contenido.acto;
+  const acto = { ...suyo, cabeza: nucleo.hashEntrada(JSON.stringify(exp.entradas.at(-1).cabecera)), fecha: fechaDeActo(new Date()) };
+  await elegir(pestana, url, miembro, "pegado");
+  assert.equal(await pestana.evaluar(`document.querySelector('input[name="tipo"][value="voto"]') === null`), true, `la página ofrece otro voto a ${miembro}`);
+  await pestana.evaluar(`document.getElementById("acto-pegado").value = ${JSON.stringify(JSON.stringify(acto))}`);
+  const { resultado } = await prepararYFirmar(pestana, `otro voto de ${miembro}`, { esperado: "No registrado" });
+  return resultado;
+}
+
+/**
  * Envía el alta o la baja que enseña la página y espera a que diga que el
  * registro del órgano la tiene y verifica (D38).
  *
@@ -1500,6 +1520,12 @@ async function principal() {
         "Tu voto está registrado. Las reglas del órgano no permiten cambiarlo.",
       );
       assert.equal(await pestana.evaluar(`document.querySelector('input[name="tipo"][value="voto"]') === null`), true);
+      if (miembro === "M3") {
+        const antes = await asunto.exportacion();
+        assert.match(await votarOtraVez(pestana, urlFirmar, miembro, antes), /Ya habías votado en esta ronda/);
+        assert.equal(tipos(await asunto.exportacion()).filter((t) => t === "voto").length, 3, "el segundo voto de M3 no se registra");
+        paso("M3 no puede votar otra vez: la página no lo ofrece y la instancia lo rechaza");
+      }
     }
 
     if (!remoto) {
@@ -1919,9 +1945,7 @@ async function principal() {
 
     // Con la votación cerrada, la página explica por qué no entra un voto.
     await entrarComo(pestana, urlFirmar, "M3", idDe("M3"), (e) => e.startsWith("Listo. Elige qué firmas"));
-    await elegir(pestana, urlFirmar, "M3", "voto");
-    await pestana.clic(`input[name="opcion"][value="a_favor"]`);
-    const { resultado: rechazo } = await prepararYFirmar(pestana, "voto tardío de M3", { esperado: "No registrado" });
+    const rechazo = await votarOtraVez(pestana, urlFirmar, "M3", await asunto.exportacion());
     assert.match(rechazo, /La votación ya se cerró: tu voto no entra\./, rechazo);
     paso("un voto con la votación cerrada: la página dice por qué no entra");
 
