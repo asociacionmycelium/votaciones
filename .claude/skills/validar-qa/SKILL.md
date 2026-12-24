@@ -121,7 +121,7 @@ Agrupa los avisos por tipo. Los normales son el algoritmo en cuestión (D21) y e
    - el push, con el hook `pre-push`.
 
    El informe es la autoridad: es lo que lee `release-prod`.
-4. **Si es APTO**, quita la marca de prerelease: `gh release edit vX.Y.Z -R asociacionmycelium/votaciones --prerelease=false`. Es una señal, no la autoridad.
+4. **Si es APTO**, quita la marca de prerelease: `gh release edit vX.Y.Z -R asociacionmycelium/votaciones --prerelease=false --latest=false`. Es una señal, no la autoridad. «Latest» puede no moverse al quitar la marca (pasó con la v0.15.0): se pone aparte, con `--latest`.
 5. **Si es NO APTO**, propón una issue por cada P0, con una sola `prioridad-N` (D8) y, si toca, como hija de su épica. **La persona decide** si se abre: el repositorio es público, y el texto pasa antes por `revisor-publicacion`.
 6. **Di el veredicto** en el terminal, en tres líneas: el veredicto, cuántos P0, P1 y P2, y la frase que lo justifica.
 
