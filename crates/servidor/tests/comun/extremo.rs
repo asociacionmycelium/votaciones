@@ -3040,7 +3040,7 @@ pub async fn voto_de_bloqueo<A: Almacen + 'static>(almacen: A) {
     assert_eq!(codigo, StatusCode::OK, "{organo}");
     assert_eq!(
         organo["reglas"]["voto"],
-        json!({ "opciones": ["a_favor", "en_contra", "abstencion", "bloqueo"], "bloqueo_cuenta_como": "en_contra" })
+        json!({ "opciones": ["a_favor", "en_contra", "abstencion", "bloqueo"], "bloqueo_cuenta_como": "en_contra", "se_puede_cambiar_hasta_el_cierre": false })
     );
     let (codigo, del_asunto) = p
         .al_organo_como("M2", "GET", &format!("asuntos/{ASUNTO}/reglas"), None)
@@ -3096,4 +3096,143 @@ pub async fn voto_de_bloqueo<A: Almacen + 'static>(almacen: A) {
     );
     tiene(&informe, "acta firmada: levanta, visa");
     p.volcar("voto_de_bloqueo", &exp, &acta).await;
+}
+
+/// Lo que hace falta para votar en un asunto por escrito: abierto, con su
+/// propuesta y la votación abierta.
+async fn hasta_votar<A: Almacen + 'static>(p: &Prueba<A>) {
+    let (codigo, cuerpo) = p.abrir().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(HORA);
+    let (codigo, cuerpo) = p.post("propuesta", &json!({ "texto": "Propuesta de prueba." })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(3 * DIA);
+    p.avanzar().await;
+}
+
+/// El contenido del cierre de un asunto.
+fn cierre_de(exp: &Value) -> &Value {
+    let entradas = exp["entradas"].as_array().unwrap();
+    &entradas
+        .iter()
+        .find(|e| e["cabecera"]["tipo"] == "cierre")
+        .expect("el cierre")["contenido"]
+}
+
+/// Con unas reglas que no permiten cambiar el voto, la instancia rechaza el
+/// segundo (D67). Si una versión anterior ya lo había guardado, el asunto
+/// sigue: cuenta el primero, en el cierre y en el acta, y el verificador avisa.
+pub async fn voto_repetido<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    hasta_votar(&p).await;
+    p.a_las(3 * DIA + 2 * HORA);
+    assert_eq!(p.votar("M1", "a_favor").await.0, StatusCode::CREATED);
+    assert_eq!(p.votar("M2", "a_favor").await.0, StatusCode::CREATED);
+    let antes = p.exportacion().await;
+    p.a_las(4 * DIA);
+    // Ni con otra opción ni con la misma.
+    for opcion in ["en_contra", "a_favor"] {
+        let (codigo, cuerpo) = p.votar("M2", opcion).await;
+        assert_eq!(codigo, StatusCode::CONFLICT, "{cuerpo}");
+        assert!(
+            cuerpo
+                .to_string()
+                .contains("M2 ya ha votado en la ronda 1, y las reglas no permiten cambiar el voto"),
+            "{cuerpo}"
+        );
+    }
+    assert_eq!(p.exportacion().await, antes, "un voto rechazado no deja rastro");
+
+    // El segundo voto que guardó una versión anterior: directo al almacén.
+    let votacion = antes["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rfind(|e| e["cabecera"]["tipo"] == "apertura_votacion")
+        .unwrap()["contenido"]
+        .clone();
+    let campos = json!({ "ronda": 1, "sha256_texto": votacion["sha256_texto"], "opcion": "en_contra" });
+    let segundo = p.acto_firmado("voto", "M2", campos, &p.passkey("M2")).await;
+    p.estado
+        .almacen
+        .anadir(ORGANO, Some(ASUNTO), "voto", &p.fecha(), &segundo, &[7; 32])
+        .await
+        .unwrap();
+
+    // M3 vota igual, y el asunto llega al acta.
+    p.a_las(4 * DIA + 5 * HORA);
+    let (codigo, cuerpo) = p.votar("M3", "en_contra").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    p.a_las(5 * DIA);
+    p.avanzar().await;
+    let exp = p.exportacion().await;
+    let cierre = cierre_de(&exp);
+    assert_eq!(cierre["votos"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        cierre["recuento"],
+        json!({ "a_favor": 2, "en_contra": 1, "abstencion": 0 })
+    );
+    assert_eq!(cierre["quorum"]["asistentes"], 3);
+    assert_eq!(cierre["resultado"], "adoptado");
+    let acta = p.firmar_acta(5 * DIA + 2 * HORA).await;
+    let texto_acta = String::from_utf8(acta.clone()).unwrap();
+    assert!(texto_acta.contains("M2, secretaria: a favor"), "{texto_acta}");
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    assert!(
+        informe
+            .avisos
+            .iter()
+            .any(|a| a.contains("M2 ya había votado en la ronda 1") && a.contains("vale el de la entrada")),
+        "{:#?}",
+        informe.avisos
+    );
+    p.volcar("voto_repetido", &exp, &acta).await;
+}
+
+/// Con unas reglas que permiten cambiar el voto hasta el cierre, entra el
+/// segundo y cuenta el último, sin aviso (R7, D67).
+pub async fn cambio_de_voto<A: Almacen + 'static>(almacen: A) {
+    let mut con_cambio = config();
+    let org = con_cambio.organos.iter_mut().find(|o| o.id == ORGANO).unwrap();
+    let sin = "se_puede_cambiar_hasta_el_cierre: false";
+    assert!(org.yaml.contains(sin));
+    org.yaml = org.yaml.replace(sin, "se_puede_cambiar_hasta_el_cierre: true");
+    org.reglas = votaciones_reglas::cargar(&org.yaml).unwrap();
+    let p = Prueba::con_config(almacen, con_cambio);
+    hasta_votar(&p).await;
+    for (miembro, opcion, cuando) in [
+        ("M1", "a_favor", 3 * DIA + 2 * HORA),
+        ("M2", "a_favor", 4 * DIA),
+        ("M3", "en_contra", 4 * DIA + 5 * HORA),
+        ("M2", "en_contra", 4 * DIA + 6 * HORA),
+    ] {
+        p.a_las(cuando);
+        let (codigo, cuerpo) = p.votar(miembro, opcion).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{miembro}: {cuerpo}");
+    }
+    p.a_las(5 * DIA);
+    p.avanzar().await;
+    let exp = p.exportacion().await;
+    assert_eq!(
+        cierre_de(&exp)["recuento"],
+        json!({ "a_favor": 1, "en_contra": 2, "abstencion": 0 })
+    );
+    assert_eq!(cierre_de(&exp)["resultado"], "rechazado");
+    let acta = p.firmar_acta(5 * DIA + 2 * HORA).await;
+    assert!(
+        String::from_utf8(acta.clone())
+            .unwrap()
+            .contains("M2, secretaria: en contra")
+    );
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    sin_fallos(&informe);
+    assert!(
+        !informe.avisos.iter().any(|a| a.contains("ya había votado")),
+        "{:#?}",
+        informe.avisos
+    );
+    p.volcar("cambio_de_voto", &exp, &acta).await;
 }

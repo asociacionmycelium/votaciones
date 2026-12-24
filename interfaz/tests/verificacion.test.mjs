@@ -40,7 +40,7 @@ test("los dos ejemplos verifican con su acta y la confianza de prueba", () => {
 
 test("cada manipulación da el primer fallo del índice", () => {
   const { casos } = JSON.parse(readFileSync(join(ejemplos, "manipulaciones/indice.json"), "utf8"));
-  assert.equal(casos.length, 64);
+  assert.equal(casos.length, 66);
   for (const caso of casos) {
     // Los del registro del órgano y los de los recibos se verifican con los
     // suyos: la página todavía no los pide, así que se llama al núcleo directamente.
@@ -117,6 +117,8 @@ const AVISOS_DEL_NUCLEO = {
     "paso 9: el asunto no tiene la copia de la entrada 4 (baja_credencial) del registro del órgano; su exportación puede ser anterior",
   da_fe_fuera_del_censo:
     "entrada 4 (credencial): firma de M5: no está en el censo del asunto; sin el registro del órgano no se comprueba",
+  voto_repetido:
+    "entrada 8 (voto): M2 ya había votado en la ronda 1 y las reglas no permiten cambiar el voto: vale el de la entrada 6",
   da_fe_con_otro_cargo:
     "entrada 4 (credencial): firma de M1: no tiene en el censo el cargo que da fe en las reglas del asunto (secretaria); sin el registro del órgano no se comprueba",
   clave_rotada_por_compromiso: "paso 11, recibo 0: su clave se rotó por compromiso; quien la tenía pudo firmarlo",

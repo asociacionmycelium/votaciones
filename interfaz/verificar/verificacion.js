@@ -155,6 +155,13 @@ export const CLASES_DE_AVISO = [
       "Las firmas de esta alta o baja de credencial, de este cambio de miembros o de esta clave nueva de la instancia valen, pero sin unas reglas que se puedan leer no se ha comprobado que quien da fe tenga el cargo que piden. Compruébalo con las reglas del órgano.",
   },
   {
+    clave: "voto_repetido",
+    grupo: "atencion",
+    patron: /^entrada \d+ \(voto\): \S+ ya había votado en la ronda \d+ y las reglas no permiten cambiar el voto: vale el de la entrada \d+$/,
+    explicacion:
+      "Alguien votó más de una vez en la misma ronda, y las reglas del órgano no permiten cambiar el voto. Cuenta solo el primero: el recuento que ves ya lo tiene en cuenta. Una instancia al día rechaza el segundo.",
+  },
+  {
     clave: "da_fe_fuera_del_censo",
     grupo: "atencion",
     patron: /^entrada \d+ \(credencial\): firma de \S+: no está en el censo del asunto; sin el registro del órgano no se comprueba$/,

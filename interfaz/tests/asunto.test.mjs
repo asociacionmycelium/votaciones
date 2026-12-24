@@ -14,6 +14,9 @@ import {
   comoVaElAsunto,
   firmasDelActa,
   historiaDelAsunto,
+  notaDelVoto,
+  actosQueTocan,
+  pendienteDelAsunto,
   quedaHasta,
   recorridoDelAsunto,
 } from "../firmar/firma.js";
@@ -141,6 +144,41 @@ test("cómo va cuenta personas, sin decir cómo vota nadie mientras se vota", ()
     "Han firmado el acuse de lectura de la versión v2 2 de 3 miembros.",
     "Falta que la instancia escriba el acta.",
   ]);
+});
+
+test("quien ya ha votado no vuelve a votar si las reglas no lo permiten (D67, V13)", () => {
+  const con = (/** @type {boolean} */ cambia) => ({
+    ...REGLAS,
+    voto: { opciones: ["a_favor", "en_contra", "abstencion"], bloqueo_cuenta_como: null, se_puede_cambiar_hasta_el_cierre: cambia },
+  });
+  // V13: 5 M1, 6 M2, 7 M3, 8 M2 otra vez, 9 cierre.
+  const votando = hasta("v13-a1.json", 7);
+  const deM2 = actosQueTocan(votando, "secretaria", con(false), "M2");
+  assert.ok(!deM2.principales.includes("voto") && !deM2.otros.includes("voto"));
+  assert.deepEqual(deM2.cerrados, ["voto"]);
+  assert.match(notaDelVoto(votando, con(false), "M2") ?? "", /no permiten cambiarlo/);
+  // Quien no ha votado, sí.
+  assert.ok(actosQueTocan(votando, "tesoreria", con(false), "M3").principales.includes("voto"));
+  assert.equal(notaDelVoto(votando, con(false), "M3"), null);
+  // Con el cambio de voto, o si la instancia no dice si lo hay, sigue a la vista.
+  assert.ok(actosQueTocan(votando, "secretaria", con(true), "M2").principales.includes("voto"));
+  assert.match(notaDelVoto(votando, con(true), "M2") ?? "", /cuenta el último/);
+  assert.ok(actosQueTocan(votando, "secretaria", REGLAS, "M2").principales.includes("voto"));
+  assert.equal(notaDelVoto(votando, REGLAS, "M2"), null);
+  // Una ronda nueva se vota otra vez.
+  const otraRonda = hasta("v13-a1.json", 7);
+  otraRonda.entradas.push(structuredClone(otraRonda.entradas[4]));
+  assert.ok(actosQueTocan(otraRonda, "secretaria", con(false), "M2").principales.includes("voto"));
+  // El inicio y el órgano: nada pendiente, y dicen que ya ha votado.
+  const fila = pendienteDelAsunto({ exportacion: votando, reglas: con(false), miembro: "M2", ahora: new Date("2026-03-06T12:00:00Z") });
+  assert.deepEqual(fila.deberes, []);
+  assert.equal(fila.hecho, "Ya has votado.");
+  // Lo que ha pasado dice cuál cuenta.
+  const frases = (/** @type {any} */ reglas) => historiaDelAsunto(hasta("v13-a1.json", 9), reglas).map((h) => h.frase);
+  assert.equal(frases(con(false))[0], "M2 votó otra vez. Cuenta su primer voto.");
+  assert.equal(frases(con(false))[2], "M2 votó.");
+  assert.equal(frases(con(true))[0], "M2 cambió su voto.");
+  assert.equal(frases(undefined)[0], "M2 votó.");
 });
 
 test("lo que ha pasado, de lo último a lo primero, también con el contenido borrado", () => {

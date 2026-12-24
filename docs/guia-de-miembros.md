@@ -70,7 +70,7 @@ Lo que conviene saber:
 
 ## Votar u oponerse
 
-- **Votar:** en «Qué quieres firmar», elige «Votar». Lee el texto de la propuesta, elige tu voto y sigue los pasos de arriba. Solo se puede votar mientras la votación está abierta. Las opciones son las que tienen las reglas de tu órgano; si tienen el bloqueo, la página dice al lado cómo cuenta.
+- **Votar:** en «Qué quieres firmar», elige «Votar». Lee el texto de la propuesta, elige tu voto y sigue los pasos de arriba. Solo se puede votar mientras la votación está abierta. Las opciones son las que tienen las reglas de tu órgano; si tienen el bloqueo, la página dice al lado cómo cuenta. Después de votar, la página dice si puedes cambiar tu voto. Si las reglas de tu órgano no lo permiten, deja de ofrecerte «Votar».
 - **Si la votación se repite**, la página lo dice junto a la ronda: «La ronda anterior terminó en empate» o «La ronda anterior no tuvo quórum». Lo segundo pasa en un procedimiento escrito si las reglas de tu órgano piden repetir la ronda cuando no votan bastantes miembros. Vota otra vez: el voto de la ronda anterior no cuenta en la nueva.
 - **Oponerte al procedimiento escrito**, si las reglas de tu órgano lo permiten: elige «Oponerme al procedimiento escrito». Si se oponen bastantes miembros, el asunto pasa a una reunión.
 - **En una reunión**, si la hay: a la hora convocada, la página te ofrece firmar tu asistencia y, si te vas antes, tu salida.

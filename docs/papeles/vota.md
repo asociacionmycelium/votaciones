@@ -10,7 +10,7 @@ Cuando entras en la página que firma, «Lo que te toca» te dice qué hacer en 
 |---|---|---|
 | Antes | Creas tu passkey y firmas la constitución del órgano. Cualquier miembro puede abrir un asunto | La constitución. Si abres un asunto, su apertura |
 | La deliberación | Lees la propuesta. Puede cambiar: lo que se vota es su última versión | Si tienes un conflicto de intereses, lo declaras. Si las reglas lo permiten y no quieres decidir por escrito, te opones |
-| La votación | Votas mientras está abierta. Si votas otra vez, cuenta tu último voto | Tu voto |
+| La votación | Votas mientras está abierta. Si las reglas de tu órgano permiten cambiar el voto, puedes votar otra vez y cuenta el último; si no, votas una sola vez | Tu voto |
 | Una reunión, si el asunto pasa a sesión | A la hora convocada, entras y firmas tu asistencia. Votas cuando quien convocó abre la votación | Tu asistencia, tu voto y, si te vas antes, tu salida |
 | Después | Guardas una copia y la compruebas | Nada. Si tu cargo levanta o visa el acta, mira la [guía del acta](acta.md) |
 

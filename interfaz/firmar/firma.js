@@ -646,7 +646,8 @@ export function entradaConHuella(exportacion, nucleo, huellaHex) {
  *   tipos_de_asunto: Record<string, { se_vota: boolean, admite_procedimiento_escrito: boolean, acuse?: boolean }>,
  *   procedimiento_escrito: { permitido: boolean, plazos_minimos: { deliberacion: string, votacion: string } | null,
  *     oposicion_hasta?: "hasta_abrir_votacion" | "hasta_cerrar_votacion" | null },
- *   voto?: { opciones: OpcionDeVoto[], bloqueo_cuenta_como?: "en_contra" | "abstencion" | null },
+ *   voto?: { opciones: OpcionDeVoto[], bloqueo_cuenta_como?: "en_contra" | "abstencion" | null,
+ *     se_puede_cambiar_hasta_el_cierre?: boolean },
  *   conflicto_de_intereses?: { excluye_de: string[] },
  *   credenciales: { da_fe: string },
  *   acta?: { levanta: string, visa: string | null },
@@ -1669,7 +1670,9 @@ export function citaParaElActa(papel, miembro, censo, posicion, reglas) {
  * «Otros actos». Ninguno desaparece: solo cambia dónde está.
  *
  * - El voto, a la vista mientras hay una votación abierta. En un asunto que
- *   no se vota (D46), nunca.
+ *   no se vota (D46), nunca. Cuando `miembro` ya ha votado en la última ronda
+ *   y las reglas no permiten cambiar el voto (D67), no está en ninguna de las
+ *   dos listas, sino en `cerrados`: la instancia no aceptaría otro.
  * - La oposición, a la vista mientras el asunto va por escrito y está en su
  *   plazo: hasta que se abre la votación o hasta que se cierra, según las
  *   reglas (hasta el cierre si no lo dicen). En un asunto que no se vota,
@@ -1690,7 +1693,7 @@ export function citaParaElActa(papel, miembro, censo, posicion, reglas) {
  * @param {string | null | undefined} cargo
  * @param {InfoOrgano["reglas"] | undefined} reglas
  * @param {string | null} [miembro] quien ha entrado
- * @returns {{ principales: ActoDeMiembro[], otros: ActoDeMiembro[] }}
+ * @returns {{ principales: ActoDeMiembro[], otros: ActoDeMiembro[], cerrados: ActoDeMiembro[] }}
  */
 export function actosQueTocan(exportacion, cargo, reglas, miembro = null) {
   const apertura = aperturaDe(exportacion);
@@ -1730,10 +1733,42 @@ export function actosQueTocan(exportacion, cargo, reglas, miembro = null) {
       !ultimaDeTipo(exportacion, "fin_sin_votacion") &&
       !(miembro && acusoLaUltimaVersion(exportacion, miembro)),
   };
+  const cerrado = (/** @type {ActoDeMiembro} */ t) =>
+    t === "voto" && reglas?.voto?.se_puede_cambiar_hasta_el_cierre === false && yaHaVotado(exportacion, miembro);
   return {
-    principales: ACTOS_DE_MIEMBRO.filter((t) => aLaVista[t]),
-    otros: ACTOS_DE_MIEMBRO.filter((t) => !aLaVista[t]),
+    principales: ACTOS_DE_MIEMBRO.filter((t) => aLaVista[t] && !cerrado(t)),
+    otros: ACTOS_DE_MIEMBRO.filter((t) => !aLaVista[t] && !cerrado(t)),
+    cerrados: ACTOS_DE_MIEMBRO.filter(cerrado),
   };
+}
+
+/**
+ * Si `miembro` ya ha votado en la última ronda abierta.
+ *
+ * @param {Json} exportacion
+ * @param {string | null | undefined} miembro
+ * @returns {boolean}
+ */
+export function yaHaVotado(exportacion, miembro) {
+  return Boolean(miembro) && actosPendientes(exportacion, ["voto"], miembro).length === 0;
+}
+
+/**
+ * Lo que la página dice a quien ya ha votado, con la votación abierta: si
+ * puede cambiar su voto o no, según las reglas (R7, D67). `null` si no ha
+ * votado, si no hay una votación abierta o si las reglas no lo dicen.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {string | null | undefined} miembro
+ * @returns {string | null}
+ */
+export function notaDelVoto(exportacion, reglas, miembro) {
+  const cambia = reglas?.voto?.se_puede_cambiar_hasta_el_cierre;
+  if (cambia === undefined || !votacionAbierta(exportacion) || !yaHaVotado(exportacion, miembro)) return null;
+  return cambia
+    ? "Tu voto está registrado. Puedes cambiarlo hasta que se cierre la votación: si votas otra vez, cuenta el último."
+    : "Tu voto está registrado. Las reglas del órgano no permiten cambiarlo.";
 }
 
 /**
@@ -2422,14 +2457,30 @@ export function comoVaElAsunto(exportacion, reglas) {
 
 /**
  * Lo que ha pasado en el asunto, de lo último a lo primero, una frase por
- * entrada. Con el contenido borrado (R17), lo que dice su tipo.
+ * entrada. Con el contenido borrado (R17), lo que dice su tipo. Con las
+ * reglas, dice qué pasa con el segundo voto de un miembro en una ronda (D67).
  *
  * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"]} [reglas]
  * @returns {{ fecha: string, frase: string }[]}
  */
-export function historiaDelAsunto(exportacion) {
+export function historiaDelAsunto(exportacion, reglas) {
+  const cambia = reglas?.voto?.se_puede_cambiar_hasta_el_cierre;
+  /** @type {Set<string>} */
+  const votaron = new Set();
   return entradasDe(exportacion)
-    .map((e) => ({ fecha: String(e?.cabecera?.fecha ?? ""), frase: fraseDeEntrada(e) }))
+    .map((e) => {
+      const acto = e?.cabecera?.tipo === "voto" ? e?.contenido?.acto : null;
+      let frase = fraseDeEntrada(e);
+      if (typeof acto?.miembro === "string") {
+        const clave = JSON.stringify([acto.ronda, acto.miembro]);
+        if (votaron.has(clave) && cambia !== undefined) {
+          frase = cambia ? `${acto.miembro} cambió su voto.` : `${acto.miembro} votó otra vez. Cuenta su primer voto.`;
+        }
+        votaron.add(clave);
+      }
+      return { fecha: String(e?.cabecera?.fecha ?? ""), frase };
+    })
     .reverse();
 }
 
@@ -2794,6 +2845,9 @@ export function mensajeDeRechazo(estado, cuerpo) {
     if (/el acuse de lectura no cita la última versión del texto/.test(error)) {
       return "Ha llegado una versión nueva del texto: vuelve a cargar la página, léela y firma el acuse de esa.";
     }
+    if (/ya ha votado en la ronda \d+, y las reglas no permiten cambiar el voto/.test(error)) {
+      return "Ya habías votado en esta ronda, y las reglas del órgano no permiten cambiar el voto: cuenta el que ya está registrado.";
+    }
     if (/ya está firmado el acuse de lectura de esta versión/.test(error)) {
       return "Ya habías firmado el acuse de lectura de esta versión: no hace falta otra vez.";
     }
@@ -2947,7 +3001,7 @@ export function pendienteDelAsunto({ exportacion, reglas, miembro, posicion = nu
   const deberes = [];
   let hecho = "";
   if (enCenso) {
-    const { principales } = actosQueTocan(exportacion, cargoParaElActaEn(miembro, cargo, exportacion, posicion, reglas), reglas, miembro);
+    const { principales, cerrados } = actosQueTocan(exportacion, cargoParaElActaEn(miembro, cargo, exportacion, posicion, reglas), reglas, miembro);
     const pendientes = actosPendientes(exportacion, principales, miembro);
     for (const [acto, titulo, boton] of LO_QUE_TOCA) {
       if (acto !== "oposicion" && pendientes.includes(acto)) deberes.push({ clave: acto, titulo, boton });
@@ -2957,7 +3011,7 @@ export function pendienteDelAsunto({ exportacion, reglas, miembro, posicion = nu
     if (sesion.abrir.length) deberes.push({ clave: "abrir", titulo: "Te toca abrir la votación en la sesión", boton: "Abrir la votación" });
     if (sesion.cerrar) deberes.push({ clave: "cerrar", titulo: "Te toca cerrar la votación de la sesión", boton: "Cerrar la votación" });
     if (sesion.terminar.length) deberes.push({ clave: "terminar", titulo: "Te toca terminar el punto en la sesión", boton: "Terminar el punto" });
-    const ya = principales.filter((a) => !pendientes.includes(a) && YA_HECHO[a]);
+    const ya = [...(votacionAbierta(exportacion) ? cerrados : []), ...principales].filter((a) => !pendientes.includes(a) && YA_HECHO[a]);
     hecho = ya.length ? YA_HECHO[ya[0]] : "";
   }
   if (operador && tramo?.clave === "deliberacion" && !ultimaDeTipo(exportacion, "version_propuesta")) {

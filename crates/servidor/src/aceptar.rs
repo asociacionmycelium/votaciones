@@ -150,6 +150,7 @@ pub async fn aceptar_acto<A: Almacen>(
         }
         opcion_admitida(&del_asunto, contenido)?;
         ronda_abierta(&entradas_actuales, contenido, fecha)?;
+        voto_sin_repetir(&del_asunto, &entradas_actuales, contenido)?;
     }
 
     // D59: un acuse de lectura cita la última versión del texto, y cada
@@ -617,6 +618,32 @@ fn ronda_abierta(entradas: &[Value], contenido: &Value, fecha: &str) -> Result<(
         return Err(Rechazo::Acto(vec![format!(
             "la votación de la ronda {ronda} terminó el {hasta}: el voto llega fuera de plazo"
         )]));
+    }
+    Ok(())
+}
+
+/// Un miembro vota una vez en cada ronda, salvo que las reglas permitan
+/// cambiar el voto hasta el cierre (R7, D67). Si el acto no dice su miembro o
+/// su ronda, lo rechaza el verificador.
+fn voto_sin_repetir(reglas: &Reglas, entradas: &[Value], contenido: &Value) -> Result<(), Rechazo> {
+    if reglas.voto.se_puede_cambiar_hasta_el_cierre {
+        return Ok(());
+    }
+    let (Some(miembro), Some(ronda)) = (
+        contenido.pointer("/acto/miembro").and_then(Value::as_str),
+        contenido.pointer("/acto/ronda").and_then(Value::as_i64),
+    ) else {
+        return Ok(());
+    };
+    let ya_voto = entradas.iter().any(|e| {
+        e.pointer("/cabecera/tipo").and_then(Value::as_str) == Some("voto")
+            && e.pointer("/contenido/acto/miembro").and_then(Value::as_str) == Some(miembro)
+            && e.pointer("/contenido/acto/ronda").and_then(Value::as_i64) == Some(ronda)
+    });
+    if ya_voto {
+        return Err(Rechazo::Conflicto(format!(
+            "{miembro} ya ha votado en la ronda {ronda}, y las reglas no permiten cambiar el voto"
+        )));
     }
     Ok(())
 }

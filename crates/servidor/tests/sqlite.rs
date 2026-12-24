@@ -366,6 +366,18 @@ async fn permisos_de_cada_ruta() {
 }
 
 #[tokio::test]
+async fn voto_repetido() {
+    let dir = Directorio::nuevo();
+    comun::extremo::voto_repetido(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn cambio_de_voto() {
+    let dir = Directorio::nuevo();
+    comun::extremo::cambio_de_voto(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn voto_de_bloqueo() {
     let dir = Directorio::nuevo();
     comun::extremo::voto_de_bloqueo(dir.sqlite()).await;

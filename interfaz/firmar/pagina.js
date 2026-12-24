@@ -107,6 +107,7 @@ import {
   recorridoDelAsunto,
   comoVaElAsunto,
   historiaDelAsunto,
+  notaDelVoto,
   actosPendientes,
   quedaHasta,
   fechaCorta,
@@ -1286,7 +1287,7 @@ function pintarComoVa(exp) {
   if (!exp) return;
   elementoFirma("como-va-lista", HTMLElement).replaceChildren(...comoVaElAsunto(exp, reglasEnUso()).map((l) => crear("li", l)));
   elementoFirma("historia-lista", HTMLElement).replaceChildren(
-    ...historiaDelAsunto(exp).map(({ fecha, frase }) => {
+    ...historiaDelAsunto(exp, reglasEnUso()).map(({ fecha, frase }) => {
       const li = crear("li");
       const cuando = /** @type {HTMLTimeElement} */ (crear("time", fechaDeLaHistoria(fecha)));
       cuando.dateTime = fecha;
@@ -1423,11 +1424,15 @@ function cargoParaElActa() {
  * El bloque de firmar (D64): destacado si queda algo que firmar, con lo más
  * urgente en el título; si no, lo dice, y los actos siguen en «Otros actos».
  * @param {readonly ActoDeMiembro[]} principales
+ * @param {readonly ActoDeMiembro[]} cerrados los que ya ha firmado y no puede repetir
  */
-function pintarLoQueToca(principales) {
+function pintarLoQueToca(principales, cerrados) {
   const pendientes = exportacionActual ? actosPendientes(exportacionActual, principales, quienSoy().yo) : [];
   const titulo = LO_QUE_TOCA.find(([t]) => pendientes.includes(t))?.[1];
-  const yaFirmado = principales.length > 0 && pendientes.length === 0;
+  const yaFirmado = principales.length + cerrados.length > 0 && pendientes.length === 0;
+  const nota = exportacionActual ? notaDelVoto(exportacionActual, reglasEnUso(), quienSoy().yo) : null;
+  elementoFirma("nota-del-voto", HTMLElement).textContent = nota ?? "";
+  elementoFirma("nota-del-voto", HTMLElement).hidden = nota === null;
   elementoFirma("preparar-titulo", HTMLElement).textContent = titulo ?? (yaFirmado ? "Ya has firmado lo que te tocaba" : "Ahora no te toca nada");
   elementoFirma("preparar", HTMLElement).classList.toggle("accion", Boolean(titulo));
   elementoFirma("preparar-nada", HTMLElement).hidden = Boolean(titulo);
@@ -1435,9 +1440,9 @@ function pintarLoQueToca(principales) {
 
 function pintarTipos() {
   const elegido = tipoElegido();
-  const { principales, otros } = exportacionActual
+  const { principales, otros, cerrados } = exportacionActual
     ? actosQueTocan(exportacionActual, cargoParaElActa(), reglasEnUso(), quienSoy().yo)
-    : { principales: [], otros: [] };
+    : { principales: [], otros: [], cerrados: [] };
   const opcion = (/** @type {string} */ t) => {
     const etiqueta = crear("label");
     const radio = /** @type {HTMLInputElement} */ (crear("input"));
@@ -1449,7 +1454,7 @@ function pintarTipos() {
     etiqueta.append(radio, ` ${NOMBRES_DE_ACTO[/** @type {keyof typeof NOMBRES_DE_ACTO} */ (t)]}`);
     return etiqueta;
   };
-  pintarLoQueToca(principales);
+  pintarLoQueToca(principales, cerrados);
   elementoFirma("tipos", HTMLElement).replaceChildren(...principales.map(opcion));
   elementoFirma("tipos-otros", HTMLElement).replaceChildren(...[...otros, "pegado"].map(opcion));
   // Si lo elegido está plegado, el pliegue se abre para que se vea.
