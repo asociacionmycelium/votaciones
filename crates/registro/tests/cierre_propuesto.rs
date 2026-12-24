@@ -36,7 +36,7 @@ fn antes_del_cierre(ejemplo: &str) -> (Value, Value) {
 
 #[test]
 fn propone_el_cierre_de_cada_ejemplo() {
-    for ejemplo in ["v1-a1", "v2-a1"] {
+    for ejemplo in ["v1-a1", "v2-a1", "v13-a1"] {
         let (exp, esperado) = antes_del_cierre(ejemplo);
         let propuesto = cierre_propuesto(&serde_json::to_vec(&exp).unwrap(), &confianza(), 1).unwrap();
         assert_eq!(propuesto, esperado, "{ejemplo}");

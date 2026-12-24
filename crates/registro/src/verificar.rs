@@ -141,7 +141,7 @@ struct Propuesta {
     cierre: Option<Result<Value, String>>,
 }
 
-/// Lo que cuenta un cierre a partir del último voto válido de cada miembro.
+/// Lo que cuenta un cierre a partir del voto que vale de cada miembro.
 struct Contados {
     /// `a_favor`, `en_contra` y `abstencion`, como va en el cierre, y
     /// `bloqueo` solo si algún voto lo es (D57).
@@ -154,10 +154,29 @@ struct Contados {
     fechas_votos: BTreeMap<String, String>,
 }
 
-fn contar(ultimo: &BTreeMap<&str, (usize, &Value)>, fecha_de: &impl Fn(usize) -> String) -> Result<Contados, Fallo> {
+/// El voto que vale de cada miembro entre los de una ronda (R7, D67), con su
+/// entrada: el último si las reglas permiten cambiar el voto y, si no, el
+/// primero. El orden es el de la cadena, no el de la lista del cierre, que
+/// escribe quien lleva la instancia.
+fn votos_que_valen<'a>(
+    de_la_ronda: impl IntoIterator<Item = (usize, &'a Value)>,
+    se_puede_cambiar: bool,
+) -> Result<BTreeMap<&'a str, (usize, &'a Value)>, Fallo> {
+    let mut valen: BTreeMap<&str, (usize, &Value)> = BTreeMap::new();
+    for (j, v) in de_la_ronda {
+        let vale = valen.entry(texto(v, "miembro")?).or_insert((j, v));
+        if (se_puede_cambiar && j > vale.0) || (!se_puede_cambiar && j < vale.0) {
+            *vale = (j, v);
+        }
+    }
+    Ok(valen)
+}
+
+/// El recuento de los votos que valen.
+fn contar(valen: &BTreeMap<&str, (usize, &Value)>, fecha_de: &impl Fn(usize) -> String) -> Result<Contados, Fallo> {
     let mut recuento: BTreeMap<&str, u64> = [("a_favor", 0), ("en_contra", 0), ("abstencion", 0)].into();
     let mut desconocidas = false;
-    for (_, v) in ultimo.values() {
+    for (_, v) in valen.values() {
         match texto(v, "opcion")? {
             // El bloqueo va aparte, y solo si hay alguno (D57): los cierres
             // sin bloqueos no cambian.
@@ -168,11 +187,11 @@ fn contar(ultimo: &BTreeMap<&str, (usize, &Value)>, fecha_de: &impl Fn(usize) ->
             },
         }
     }
-    let votos = ultimo
+    let votos = valen
         .iter()
         .map(|(m, (_, v))| Ok(((*m).to_string(), texto(v, "opcion")?.to_string())))
         .collect::<Result<_, Fallo>>()?;
-    let fechas_votos = ultimo
+    let fechas_votos = valen
         .iter()
         .map(|(m, (j, _))| ((*m).to_string(), fecha_de(*j)))
         .collect();
@@ -201,19 +220,20 @@ fn proponer(
     {
         return Err(format!("la ronda {ronda} no tiene apertura de votación"));
     }
-    // Todos los votos válidos de la ronda, en el orden de la cadena: si se
-    // puede cambiar el voto, vale el último de cada miembro.
+    // El cierre cita todos los votos válidos de la ronda, en el orden de la
+    // cadena; de cada miembro vale uno (D67).
     let mut de_la_ronda: Vec<(&String, usize, &Value)> = votos_validos
         .iter()
         .filter(|(_, (_, v))| v.get("ronda").and_then(Value::as_i64) == Some(ronda))
         .map(|(hv, (j, v))| (hv, *j, *v))
         .collect();
     de_la_ronda.sort_by_key(|(_, j, _)| *j);
-    let mut ultimo: BTreeMap<&str, (usize, &Value)> = BTreeMap::new();
-    for (_, j, v) in &de_la_ronda {
-        ultimo.insert(texto(v, "miembro").map_err(|f| f.0)?, (*j, v));
-    }
-    let contados = contar(&ultimo, fecha_de).map_err(|f| f.0)?;
+    let valen = votos_que_valen(
+        de_la_ronda.iter().map(|(_, j, v)| (*j, *v)),
+        reglas.voto.se_puede_cambiar_hasta_el_cierre,
+    )
+    .map_err(|f| f.0)?;
+    let contados = contar(&valen, fecha_de).map_err(|f| f.0)?;
     if contados.desconocidas {
         return Err("un voto tiene una opción que el nivel 1 no sabe contar".into());
     }
@@ -754,7 +774,27 @@ fn verificar_en(
         });
     }
 
-    // 6. Recuento del cierre
+    // 6. Recuento del cierre. Si las reglas no permiten cambiar el voto, vale
+    // el primero de cada miembro en la ronda, y se avisa de los demás (D67).
+    // Sin unas reglas que se puedan leer, que ya es un fallo, vale el último.
+    let se_puede_cambiar = reglas_validas
+        .as_ref()
+        .is_none_or(|r| r.voto.se_puede_cambiar_hasta_el_cierre);
+    if !se_puede_cambiar {
+        let mut por_orden: Vec<(usize, &Value)> = votos_validos.values().copied().collect();
+        por_orden.sort_by_key(|(j, _)| *j);
+        let mut primeros: BTreeMap<(i64, &str), usize> = BTreeMap::new();
+        for (j, v) in por_orden {
+            let (ronda, miembro) = (entero(v, "ronda")?, texto(v, "miembro")?);
+            let primero = *primeros.entry((ronda, miembro)).or_insert(j);
+            if primero != j {
+                inf.avisos.push(format!(
+                    "entrada {j} (voto): {miembro} ya había votado en la ronda {ronda} y las reglas no permiten \
+                     cambiar el voto: vale el de la entrada {primero}"
+                ));
+            }
+        }
+    }
     let mut cierres: Vec<CierreLeido<'_>> = Vec::new();
     for (i, e) in entradas.iter().enumerate() {
         let Some(cierre) = e.get("contenido").filter(|c| !c.is_null() && tipos[i] == "cierre") else {
@@ -762,16 +802,14 @@ fn verificar_en(
         };
         let ronda = entero(cierre, "ronda")?;
         let contados: Vec<&str> = lista(cierre, "votos")?.iter().filter_map(Value::as_str).collect();
-        // miembro -> (entrada, acto) del último voto que cuenta
-        let mut ultimo: BTreeMap<&str, (usize, &Value)> = BTreeMap::new();
+        let mut de_la_ronda: Vec<(usize, &Value)> = Vec::new();
         for hv in &contados {
             match votos_validos.get(*hv) {
                 None => inf
                     .fallos
                     .push(format!("cierre {i}: cuenta un voto que no es válido o no existe")),
                 Some((j, v)) if v.get("ronda").and_then(Value::as_i64) == Some(ronda) => {
-                    // si se permite cambiar el voto, vale el último
-                    ultimo.insert(texto(v, "miembro")?, (*j, v));
+                    de_la_ronda.push((*j, v));
                 }
                 Some(_) => {}
             }
@@ -788,7 +826,7 @@ fn verificar_en(
             desconocidas,
             votos,
             fechas_votos,
-        } = contar(&ultimo, &fecha_de)?;
+        } = contar(&votos_que_valen(de_la_ronda, se_puede_cambiar)?, &fecha_de)?;
         if desconocidas {
             inf.fallos
                 .push(format!("cierre {i}: opción de voto que el nivel 1 no sabe contar"));

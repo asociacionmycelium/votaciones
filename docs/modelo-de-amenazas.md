@@ -97,7 +97,7 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 
 | Id | Amenaza | Qué la impide o la detecta | Qué queda |
 |---|---|---|---|
-| M1 | Votar dos veces, o fuera de plazo | Cuenta el último voto de cada miembro en la ronda (R7). El motor de reglas rechaza los actos fuera de plazo. El nivel 2 recalcula el cierre | — |
+| M1 | Votar dos veces, o fuera de plazo | Cuenta un solo voto de cada miembro en la ronda (R7, D67): si las reglas no permiten cambiarlo, la instancia rechaza el segundo y cuenta el primero; si lo permiten, el último. El orden es el de la cadena. El motor de reglas rechaza los actos fuera de plazo. El nivel 2 recalcula el cierre | — |
 | M2 | Votar sin derecho, o estando excluido por conflicto | El censo dice quién tiene voto. Las exclusiones salen de los actos `conflicto` firmados. El nivel 2 lo comprueba | — |
 | M3 | Reutilizar una firma en otro asunto, en otra ronda o para otro texto | El acto lleva el asunto, la apertura, la ronda, el texto y la cabeza (D12, D18) | — |
 | M4 | Negar su propio voto | Lo firmó con su credencial | Que alegue el robo de la credencial (K2) |

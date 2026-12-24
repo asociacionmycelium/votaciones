@@ -34,14 +34,14 @@ de semillas de prueba publicadas aquí, para que el ejemplo se pueda
 reproducir byte a byte. NO SON SECRETOS: nunca se usan fuera de este ejemplo.
 
 Uso:
-  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v12-a1.json,
+  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v13-a1.json,
                                                 sus actas, sus registros del órgano
                                                 (vN-organo.json), sus recibos
                                                 (vN-a1-recibos.json) y confianza-de-prueba.json
   registro_ejemplo.py comprobar [EXPORTACION] [--acta FICHERO] [--organo FICHERO]
                                 [--recibos FICHERO]
                                                 verificador de nivel 1; sin argumentos,
-                                                comprueba los doce ejemplos con su acta,
+                                                comprueba los trece ejemplos con su acta,
                                                 su registro del órgano y sus recibos
   registro_ejemplo.py manipular [--salida DIR]  cambia el ejemplo de varias formas
                                                 y comprueba que cada cambio se detecta;
@@ -594,6 +594,17 @@ class Material:
         otro.reglas_fichero = REGLAS.name.replace(".yaml", "-con-acuse.yaml")
         return otro
 
+    def con_cambio_de_voto(self) -> Material:
+        """El mismo material, con unas reglas que permiten cambiar el voto hasta el cierre (D67)."""
+        otro = copy.copy(self)
+        sin = "  se_puede_cambiar_hasta_el_cierre: false\n"
+        assert self.reglas_yaml.count(sin) == 1
+        otro.reglas_yaml = (
+            f"# Variante de {REGLAS.name} con el cambio de voto (R7), que saca registro_ejemplo.py.\n"
+            + self.reglas_yaml.replace(sin, "  se_puede_cambiar_hasta_el_cierre: true\n"))
+        otro.reglas_fichero = REGLAS.name.replace(".yaml", "-con-cambio-de-voto.yaml")
+        return otro
+
     def firmar_recibo(self, recibo: dict, clave: int = 0) -> dict:
         """El recibo firmado por la instancia: ML-DSA-87 puro, contexto vacío, sobre JCS(recibo).
 
@@ -922,13 +933,14 @@ def variante_v1(mat: Material, censo: list[dict] | None = None,
                 registro_organo: dict | None = None, tipo_de_asunto: str = "acuerdo",
                 firmas_acta: tuple | None = None, prefijo: str = "",
                 votos_de: tuple = V1_VOTOS, cierre: dict | None = None,
-                plantilla: str | None = None) -> tuple[dict, str, dict, dict]:
+                plantilla: str | None = None, voto_repetido: tuple | None = None) -> tuple[dict, str, dict, dict]:
     """V1: sin oposición, por escrito; el acuerdo se adopta.
 
     `censo`, `registro_organo` y `tipo_de_asunto` cambian lo que cita la apertura, y `firmas_acta` quién firma el
     acta y con qué papel, para las manipulaciones. `prefijo` separa los nonces de otra variante que sigue a V1 (V8).
     `votos_de` (miembro y opción, en el orden de V1), `cierre` (sin la ronda ni los votos) y `plantilla` (la del
-    acta) cambian la votación (V11).
+    acta) cambian la votación (V11). `voto_repetido` (miembro y opción) es otro voto de quien ya votó, después de
+    los tres (V13).
     """
     o = constituido(mat, prefijo)
     a = Asunto(mat, prefijo)
@@ -960,6 +972,10 @@ def variante_v1(mat: Material, censo: list[dict] | None = None,
                                      "miembro": m, "opcion": opcion})
              for (m, opcion), cuando in zip(votos_de, (fecha(3, horas=2), fecha(4, horas=1), fecha(4, horas=5)),
                                            strict=True)]
+    if voto_repetido is not None:
+        m, opcion = voto_repetido
+        votos.append(a.acto("voto", fecha(4, horas=7), {"ronda": 1, "sha256_texto": sha256_hex(TEXTO_V2.encode()),
+                                                        "miembro": m, "opcion": opcion}))
 
     # 8-11. Cierre (el resultado se recalcula en el nivel 2), acta y sus firmas
     acta = a.cerrar_con_acta({
@@ -1385,6 +1401,16 @@ def variante_v12(mat: Material, acuses: tuple = V12_ACUSES) -> tuple[dict, str, 
     return variante_v5(mat.con_acuse(), acuses=acuses, plantilla=ACTA_PLANTILLA_V12, prefijo="v12/")
 
 
+def variante_v13(mat: Material) -> tuple[dict, str, dict, dict]:
+    """V13: como V1, con un segundo voto de M2 que las reglas no permiten (D67).
+
+    M2 vota a favor y, después de los tres votos, en contra. Las reglas no permiten cambiar el voto: vale
+    el primero y el acuerdo se adopta (con el segundo, se rechazaría). El cierre cita los cuatro votos, y el
+    verificador avisa del repetido.
+    """
+    return variante_v1(mat, prefijo="v13/", voto_repetido=("M2", "en_contra"))
+
+
 VARIANTES = {
     "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json", "v1-a1-recibos.json"),
     "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", "v2-a1-recibos.json"),
@@ -1398,6 +1424,7 @@ VARIANTES = {
     "v10": (variante_v10, "v10-a1.json", "v10-a1-acta.txt", "v10-organo.json", "v10-a1-recibos.json"),
     "v11": (variante_v11, "v11-a1.json", "v11-a1-acta.txt", "v11-organo.json", "v11-a1-recibos.json"),
     "v12": (variante_v12, "v12-a1.json", "v12-a1-acta.txt", "v12-organo.json", "v12-a1-recibos.json"),
+    "v13": (variante_v13, "v13-a1.json", "v13-a1-acta.txt", "v13-organo.json", "v13-a1-recibos.json"),
 }
 
 
@@ -1803,6 +1830,17 @@ def leer_cargos_del_acta(yaml: str) -> dict[str, str]:
     if not bloque:
         return {}
     return dict(re.findall(r"^\s*(levanta|visa):\s*\{\s*cargo:\s*([A-Za-z0-9_]+)\s*\}\s*$", bloque[1], re.M))
+
+
+def leer_se_puede_cambiar_el_voto(yaml: str) -> bool:
+    """Si las reglas permiten cambiar el voto hasta el cierre (R7, D67).
+
+    Solo entiende la forma de las reglas de ejemplo. Si no encuentra el campo,
+    que el esquema exige, True: vale el último voto, como en el verificador en
+    Rust cuando no puede leer las reglas.
+    """
+    m = re.search(r"^\s*se_puede_cambiar_hasta_el_cierre:\s*(true|false)\s*(?:#.*)?$", yaml, re.M)
+    return m is None or m[1] == "true"
 
 
 def comprobar_credencial(acto, firmas, tipo: str | None, organo: str, miembros: dict[str, dict],
@@ -2247,11 +2285,13 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
     a = apertura["contenido"]["acto"]
     da_fe = None
     cargos_del_acta = None
+    se_puede_cambiar = True
     if sha256_hex(exp["reglas"]["yaml"].encode()) != a["reglas"]["sha256"]:
         falla("las reglas de la exportación no son las de la apertura")
     else:
         da_fe = leer_da_fe(exp["reglas"]["yaml"])
         cargos_del_acta = leer_cargos_del_acta(exp["reglas"]["yaml"])
+        se_puede_cambiar = leer_se_puede_cambiar_el_voto(exp["reglas"]["yaml"])
         ok(f"reglas: {a['reglas']['fichero']}, versión de esquema {a['reglas']['version_esquema']}"
            " (la validación contra el esquema la hace el workflow modelo-de-reglas)")
     censo = {m["miembro"]: m for m in a["censo"]}
@@ -2420,19 +2460,34 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
         else:
             falla(f"entrada {i} (fin_sin_votacion): el texto no es el de la última versión de la propuesta")
 
-    # 6. Recuento del cierre
+    # 6. Recuento del cierre. Si las reglas no permiten cambiar el voto, vale el
+    # primero de cada miembro en la ronda, y se avisa de los demás (D67). El orden
+    # es el de la cadena, no el de la lista del cierre.
+    if not se_puede_cambiar:
+        primeros: dict[tuple[int, str], int] = {}
+        for j, hv in enumerate(cabezas):
+            if hv not in votos_validos:
+                continue
+            v = votos_validos[hv]
+            primero = primeros.setdefault((v["ronda"], v["miembro"]), j)
+            if primero != j:
+                avisos.append(f"entrada {j} (voto): {v['miembro']} ya había votado en la ronda {v['ronda']} y las "
+                              f"reglas no permiten cambiar el voto: vale el de la entrada {primero}")
     for i, e in enumerate(entradas):
         if e["cabecera"]["tipo"] != "cierre" or e["contenido"] is None:
             continue
         cierre = e["contenido"]
-        ultimo: dict[str, dict] = {}
+        valen: dict[str, tuple[int, dict]] = {}
         for hv in cierre["votos"]:
             if hv not in votos_validos:
                 falla(f"cierre {i}: cuenta un voto que no es válido o no existe")
                 continue
             v = votos_validos[hv]
             if v["ronda"] == cierre["ronda"]:
-                ultimo[v["miembro"]] = v  # si se permite cambiar el voto, vale el último
+                j = cabezas.index(hv)
+                anterior = valen.get(v["miembro"])
+                if anterior is None or (j > anterior[0] if se_puede_cambiar else j < anterior[0]):
+                    valen[v["miembro"]] = (j, v)
         omitidos = [hv for hv, v in votos_validos.items()
                     if v["ronda"] == cierre["ronda"] and cabezas.index(hv) < i and hv not in cierre["votos"]]
         if omitidos:
@@ -2440,7 +2495,7 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
         # El bloqueo va aparte, y solo si hay alguno (D57).
         recuento = {"a_favor": 0, "en_contra": 0, "abstencion": 0}
         desconocidas = False
-        for v in ultimo.values():
+        for _, v in valen.values():
             if v["opcion"] == "bloqueo":
                 recuento["bloqueo"] = recuento.get("bloqueo", 0) + 1
             elif v["opcion"] in recuento:
@@ -3586,6 +3641,23 @@ def manipular(salida: Path | None = None) -> int:
         exp.update(nuevo)
         return {"sin_acta": True, "nivel": 2,
                 "primer_fallo": "nivel 2: plazos: el tipo de asunto «dar_cuenta» no pide acuse de lectura"}
+
+    # El voto repetido (D67): vale el primero, o el último si las reglas permiten cambiarlo,
+    # y siempre en el orden de la cadena.
+    @caso("v13-cuenta-el-voto-repetido", "el cierre de V13 cuenta el segundo voto de M2, que las reglas no "
+          "permiten, en lugar del primero, y se rehace la cadena", "v13")
+    def _(exp):
+        return con_recuento(exp, {"a_favor": 1, "en_contra": 2, "abstencion": 0})
+
+    @caso("cambio-de-voto-en-otro-orden", "con unas reglas que permiten cambiar el voto, M2 lo cambia a en "
+          "contra; el cierre cita sus dos votos al revés y cuenta el primero")
+    def _(exp):
+        nuevo, _, _, _ = variante_v1(mat().con_cambio_de_voto(), voto_repetido=("M2", "en_contra"))
+        exp.clear()
+        exp.update(nuevo)
+        votos = exp["entradas"][idx(exp, "cierre")]["contenido"]["votos"]
+        votos[1], votos[3] = votos[3], votos[1]
+        return con_recuento(exp, V1_CIERRE["recuento"])
 
     errores = 0
     print("Comprobación de los originales:")

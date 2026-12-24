@@ -1142,6 +1142,7 @@ test("el acuse de lectura cita la última versión, y su frase y sus rechazos se
   assert.match(mensajeDeRechazo(422, fallo("entrada 5 (enterado): el acuse no es sobre el texto de la versión que cita")), /vuelve a cargar/);
   const conflicto = (e) => mensajeDeRechazo(409, { error: `conflicto: ${e}` });
   assert.match(conflicto("el acuse de lectura no cita la última versión del texto: vuelve a leer el asunto y firma otra vez"), /versión nueva/);
+  assert.match(conflicto("M2 ya ha votado en la ronda 1, y las reglas no permiten cambiar el voto"), /Ya habías votado en esta ronda/);
   assert.match(conflicto("ya está firmado el acuse de lectura de esta versión del texto"), /Ya habías firmado/);
 });
 

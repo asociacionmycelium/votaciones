@@ -705,6 +705,28 @@
       "libro": null,
       "nivel": 2,
       "primer_fallo": "nivel 2: plazos: el tipo de asunto «dar_cuenta» no pide acuse de lectura"
+    },
+    {
+      "fichero": "65-v13-cuenta-el-voto-repetido.json",
+      "descripcion": "el cierre de V13 cuenta el segundo voto de M2, que las reglas no permiten, en lugar del primero, y se rehace la cadena",
+      "original": "v13-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 9: el recuento no cuadra con los votos firmados"
+    },
+    {
+      "fichero": "66-cambio-de-voto-en-otro-orden.json",
+      "descripcion": "con unas reglas que permiten cambiar el voto, M2 lo cambia a en contra; el cierre cita sus dos votos al revés y cuenta el primero",
+      "original": "v1-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 9: el recuento no cuadra con los votos firmados"
     }
   ]
 }

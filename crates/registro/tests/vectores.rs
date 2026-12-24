@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` a `v12-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json` a `v13-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -447,7 +447,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 64);
+    assert_eq!(casos.len(), 66);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
@@ -663,6 +663,37 @@ fn v12_lleva_los_acuses_de_lectura() {
         !informe.avisos.iter().any(|a| a.contains("nivel 2")),
         "{:#?}",
         informe.avisos
+    );
+}
+
+#[test]
+fn v13_cuenta_el_primer_voto() {
+    // M2 vota a favor y después en contra, con unas reglas que no permiten cambiar
+    // el voto (D67): vale el primero, el acuerdo se adopta y el verificador avisa.
+    let informe = con_sus_recibos("v13", &leer("v13-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        "cierre 9: recuento {\"a_favor\":2,\"abstencion\":0,\"en_contra\":1}",
+        "cierre 9: nivel 2: el resultado «adoptado» es el que dan las reglas",
+        "acta firmada: levanta, visa",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m == esperado),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+    let repetidos: Vec<_> = informe
+        .avisos
+        .iter()
+        .filter(|a| a.contains("ya había votado"))
+        .collect();
+    assert_eq!(
+        repetidos,
+        [
+            "entrada 8 (voto): M2 ya había votado en la ronda 1 y las reglas no permiten cambiar el voto: \
+          vale el de la entrada 6"
+        ]
     );
 }
 
@@ -1025,6 +1056,7 @@ fn los_ejemplos_verifican_con_sus_recibos() {
         ("v10", 6),
         ("v11", 6),
         ("v12", 6),
+        ("v13", 7),
     ];
     for (variante, cuantos) in variantes {
         let informe = con_sus_recibos(variante, &leer(&format!("{variante}-a1-recibos.json")));

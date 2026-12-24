@@ -574,6 +574,12 @@ impl Cliente {
         campos: Value,
         passkey: &Passkey,
     ) -> (StatusCode, Value) {
+        let contenido = self.acto_firmado(tipo, miembro, campos, passkey).await;
+        self.post("actos", &contenido).await
+    }
+
+    /// Un acto firmado ahora con esta passkey, sin enviarlo.
+    pub async fn acto_firmado(&self, tipo: &str, miembro: &str, campos: Value, passkey: &Passkey) -> Value {
         let exp = self.exportacion().await;
         let entradas = exp["entradas"].as_array().unwrap();
         let apertura = hash_entrada(&entradas[0]["cabecera"]).unwrap();
@@ -589,7 +595,7 @@ impl Cliente {
         }
         let instancia = &self.config.instancia;
         let firma = passkey.firmar(&acto, &instancia.origen, &instancia.rp_id);
-        self.post("actos", &json!({ "acto": acto, "firma": firma })).await
+        json!({ "acto": acto, "firma": firma })
     }
 
     /// El voto de un miembro en la última ronda abierta.

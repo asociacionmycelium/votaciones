@@ -1493,6 +1493,13 @@ async function principal() {
       assert.equal(acto.opcion, opcion);
       const nombre = { a_favor: "A favor", en_contra: "En contra" }[opcion];
       assert.deepEqual(resumen, [`${miembro} vota «${nombre}» en la ronda 1, sobre el texto de arriba.`]);
+      // Las reglas no permiten cambiar el voto (D67): la página lo dice y deja
+      // de ofrecerlo, sin volver a cargarla.
+      assert.equal(
+        await esperar(`el voto registrado de ${miembro}`, ESPERA_PAGINA, () => pestana.texto("nota-del-voto")),
+        "Tu voto está registrado. Las reglas del órgano no permiten cambiarlo.",
+      );
+      assert.equal(await pestana.evaluar(`document.querySelector('input[name="tipo"][value="voto"]') === null`), true);
     }
 
     if (!remoto) {
