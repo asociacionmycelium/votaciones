@@ -480,6 +480,32 @@ pub struct Voto {
     pub bloqueo_cuenta_como: Option<OpcionDeVoto>,
     /// Si se puede cambiar el voto hasta el cierre.
     pub se_puede_cambiar_hasta_el_cierre: bool,
+    /// R19, D68. Los votos en papel o a mano alzada de una sesión. Sin él, no
+    /// se admiten.
+    pub fuera_de_la_plataforma: Option<FueraDeLaPlataforma>,
+}
+
+/// Los votos que se emiten fuera de la plataforma, en una sesión presencial o
+/// mixta (R19, D68). El cálculo del resultado no los distingue (D22).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FueraDeLaPlataforma {
+    /// Los medios que se admiten.
+    pub medios: Vec<MedioDeVoto>,
+    /// Quién registra lo que hace quien no firma.
+    pub registra: ReferenciaCargo,
+    /// Quién lo confirma: un cargo distinto.
+    pub confirma: ReferenciaCargo,
+}
+
+/// Cómo se emite un voto fuera de la plataforma.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MedioDeVoto {
+    /// Con una papeleta.
+    Papel,
+    /// A mano alzada.
+    ManoAlzada,
 }
 
 /// Tipo de voto.

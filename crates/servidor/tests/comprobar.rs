@@ -133,6 +133,32 @@ fn unas_reglas_rotas_fallan() {
 }
 
 #[test]
+fn unas_reglas_con_votos_fuera_de_la_plataforma_no_arrancan_todavia() {
+    // Las reglas valen, pero la instancia no aplica la opción (D67, D68).
+    let dir = Directorio::nuevo();
+    let en_papel = docs().join("modelo-de-reglas/ejemplos/asamblea-de-prueba-en-papel.yaml");
+    let junta = docs().join("modelo-de-reglas/ejemplos/junta-de-prueba-a.yaml");
+    let ruta = config(
+        &dir.0,
+        &[("junta_de_prueba", &junta), ("asamblea_de_prueba", &en_papel)],
+    );
+    let arranque = Command::new(env!("CARGO_BIN_EXE_votaciones-servidor"))
+        .arg(&ruta)
+        .output()
+        .unwrap();
+    for salida in [comprobar(&ruta), arranque] {
+        assert_eq!(salida.status.code(), Some(1));
+        let errores = String::from_utf8(salida.stderr).unwrap();
+        assert!(
+            errores.contains("organo asamblea_de_prueba: voto.fuera_de_la_plataforma: esta versión todavía no admite"),
+            "{errores}"
+        );
+    }
+    // Ni siquiera crea las bases de datos.
+    assert!(!dir.0.join("datos").exists());
+}
+
+#[test]
 fn las_claves_anteriores_se_leen_y_no_se_repiten() {
     // D43: la clave que algún órgano todavía no ha rotado va en claves_anteriores.
     let dir = Directorio::nuevo();

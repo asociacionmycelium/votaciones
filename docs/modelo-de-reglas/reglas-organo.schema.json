@@ -222,6 +222,29 @@
         "se_puede_cambiar_hasta_el_cierre": {
           "description": "Si quien ha votado puede cambiar su voto mientras la votación está abierta. Cada cambio queda en el registro.",
           "type": "boolean"
+        },
+        "fuera_de_la_plataforma": {
+          "description": "R19. En una sesión presencial o mixta, quien no firma vota en papel o a mano alzada, y dos cargos firman por él lo que votó (D68). Opcional: sin este campo no se admite. Solo con voto nominal que el asunto no puede cambiar.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["medios", "registra", "confirma"],
+          "properties": {
+            "medios": {
+              "description": "Los medios que se admiten.",
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "enum": ["papel", "mano_alzada"] }
+            },
+            "registra": {
+              "$ref": "#/$defs/referencia_cargo",
+              "description": "Cargo que registra lo que hace quien no firma."
+            },
+            "confirma": {
+              "$ref": "#/$defs/referencia_cargo",
+              "description": "Cargo que lo confirma. Es distinto del que registra."
+            }
+          }
         }
       },
       "if": { "properties": { "opciones": { "contains": { "const": "bloqueo" } } } },

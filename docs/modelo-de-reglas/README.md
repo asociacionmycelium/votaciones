@@ -8,6 +8,7 @@ Las reglas de procedimiento de un órgano (requisitos R1–R9), y el cargo que d
 | [`ejemplos/junta-de-prueba-a.yaml`](ejemplos/junta-de-prueba-a.yaml) | La Junta del [escenario de referencia](../escenarios/acuerdo-de-referencia.md), con el empate en su configuración A |
 | [`ejemplos/junta-de-prueba-b.yaml`](ejemplos/junta-de-prueba-b.yaml) | La misma Junta, con el empate en su configuración B |
 | [`ejemplos/asamblea-de-prueba.yaml`](ejemplos/asamblea-de-prueba.yaml) | Una asamblea inventada que usa las opciones que la Junta no usa |
+| [`ejemplos/asamblea-de-prueba-en-papel.yaml`](ejemplos/asamblea-de-prueba-en-papel.yaml) | La misma asamblea, con votos en papel y a mano alzada. La instancia todavía no arranca con ellas |
 | [`casos/resultado.json`](casos/resultado.json) | Casos del cálculo del resultado: entrada, resultado esperado o error. Sirven para cualquier implementación del motor |
 | [`casos/plazos.json`](casos/plazos.json) | Casos de la comprobación de plazos: entrada y errores o avisos esperados |
 
@@ -35,7 +36,7 @@ Todos los ejemplos son inventados.
 | `mayoria` | R4 | Umbral de votos a favor y sobre qué base se calcula |
 | `conflicto_de_intereses` | R5 | De qué queda fuera quien lo declara, si cuenta para el quórum y la mayoría, y qué pasa si todos están afectados |
 | `empate` | R6 | Cadena de reglas para resolver un empate |
-| `voto` | R7 | Nominal o secreto, opciones, bloqueo y cambio de voto. Diseñado y sin implementar: los votos fuera de la plataforma (R19, D68; ver [abajo](#votos-fuera-de-la-plataforma)) |
+| `voto` | R7 | Nominal o secreto, opciones, bloqueo, cambio de voto y votos fuera de la plataforma (R19, D68; la instancia todavía no los aplica, ver [abajo](#votos-fuera-de-la-plataforma)) |
 | `delegacion` | R8 | Si se permite, en quién, cuántas por persona, con qué constancia y para qué |
 | `acta` | R9, R15 | Quién la levanta, quién la visa, con qué firma y qué contiene como mínimo. Opcional, `lectores`: otros órganos de la instancia cuyos miembros leen el libro de actas del órgano (D47) |
 | `credenciales` | R10 | Qué cargo da fe del alta y la baja de las credenciales de los miembros, de los cambios de composición y de la rotación de la clave de la instancia ([registro del órgano](../registro/README.md#el-registro-del-órgano)) |
@@ -140,7 +141,7 @@ Quien declara un conflicto en un asunto queda fuera de lo que dice `excluye_de`,
 
 ### Votos fuera de la plataforma
 
-**Diseñado en D68 y sin implementar:** el esquema todavía no tiene este campo, y unas reglas que lo lleven no validan.
+**Implementado solo en las reglas (D68):** el esquema tiene este campo y el motor lo comprueba. Los verificadores y la instancia todavía no lo aplican. Por eso la instancia no arranca con unas reglas que lo lleven, y `votaciones-servidor --comprobar` lo dice.
 
 ```yaml
 voto:
@@ -153,7 +154,8 @@ voto:
 - **Para qué vale.** Con este campo, en una sesión presencial o mixta, quien tiene el cargo de `registra` y quien tiene el de `confirma` firman juntos la asistencia, la retirada, el conflicto de intereses y el voto de quien no los firma. El acto está en el [registro](../registro/README.md#lo-registrado-en-la-sesión-d68).
 - **El cálculo no cambia** (D22). El motor recibe los presentes, las exclusiones y los votos que valen, sin saber cuáles se registraron. Un voto registrado cumple lo mismo que uno firmado: quien vota tiene voto, asiste, no está excluido, y la opción está en `voto.opciones`.
 - **Los plazos** son los de la sesión: ninguna asistencia se registra antes de la hora convocada, y ningún voto antes de abrir la ronda ni después de cerrarla.
-- **Miembros sin credencial.** Con este campo, el censo puede tener miembros sin credencial, y cuentan en las bases del quórum y de la mayoría como los demás. Un asunto con alguno de ellos en el censo solo se trata en sesión: por escrito no podría oponerse ni votar. Vale igual para quien se queda sin credencial por una baja, hasta que da de alta otra.
+- **Miembros sin credencial.** Con este campo, el censo puede tener miembros sin credencial, y cuentan en las bases del quórum y de la mayoría como los demás. Un asunto con alguno de ellos en el censo de su apertura solo se trata en sesión: por escrito no podría oponerse ni votar. Vale igual para quien se quedó sin credencial por una baja y no ha dado de alta otra.
+- **Una baja con el asunto ya abierto por escrito** no lo para: sigue por escrito. Quien se quedó sin credencial vota si da de alta otra antes del cierre; si no, no vota, y nadie registra el voto por él. Para llevar el asunto a sesión, otro miembro puede oponerse al procedimiento escrito, con el plazo, el mínimo y el efecto de `oposicion`.
 - **Cuándo se comprueba.** Al cargar las reglas, la comprobación semántica exige que los dos cargos estén en `cargos` y sean distintos, que el voto sea `nominal`, que el asunto no lo pueda cambiar (`el_asunto_puede_cambiarlo: false`) y que `modalidades.sesion` tenga `presencial` o `mixta`.
 
 Conviene que el cargo de `confirma` no sea el de `credenciales.da_fe`: así, dar de alta a un miembro sin credencial y registrar su voto pide a dos personas ([modelo de amenazas](../modelo-de-amenazas.md), M10).
@@ -173,12 +175,13 @@ El CI valida los ejemplos en cada cambio (workflow `modelo-de-reglas`).
 
 **2. La comprobación semántica.** El esquema no puede expresar estas reglas. Las comprueba el motor de reglas ([`crates/reglas`](../../crates/reglas)) al cargar la configuración, después del esquema. La última depende de la instancia y se comprueba aparte:
 
-- Cada cargo que se cita (en `quien_convoca`, `acta`, `voto_de_calidad` y `credenciales`) está en `cargos`.
+- Cada cargo que se cita (en `quien_convoca`, `acta`, `voto_de_calidad`, `voto.fuera_de_la_plataforma` y `credenciales`) está en `cargos`.
 - Ninguna fracción pasa de 1.
 - Cada duración se puede leer en segundos: el esquema da la forma, pero no el tamaño.
 - Si un tipo de asunto usa `elevar` en su empate, el órgano tiene `organo_superior`.
 - La última regla de cada cadena de empate es `elevar` o `rechazar`, para que la cadena siempre termine con una decisión.
 - Con voto secreto, el acta no lleva `voto_de_cada_miembro` y el empate no usa `voto_de_calidad`, que revelaría el voto del cargo.
+- Con `voto.fuera_de_la_plataforma`, los cargos de `registra` y `confirma` son distintos, el voto es `nominal`, el asunto no lo puede cambiar y hay una sesión `presencial` o `mixta`.
 - `quorum.en_segunda_convocatoria` y `convocatoria.segunda_convocatoria` van juntos.
 - El órgano puede decidir de algún modo: hay al menos una forma de sesión o el procedimiento escrito está permitido. Si la oposición hace que el asunto pase a sesión, hay alguna forma de sesión.
 - Los órganos que se citan (`organo_superior`, `quien_convoca.organo`, `acta.lectores`) existen en la instancia, y `acta.lectores` no cita el propio órgano.
