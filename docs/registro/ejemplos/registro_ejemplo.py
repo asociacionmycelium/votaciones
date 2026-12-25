@@ -41,7 +41,7 @@ Uso:
   registro_ejemplo.py comprobar [EXPORTACION] [--acta FICHERO] [--organo FICHERO]
                                 [--recibos FICHERO]
                                                 verificador de nivel 1; sin argumentos,
-                                                comprueba los catorce ejemplos con su acta,
+                                                comprueba los quince ejemplos con su acta,
                                                 su registro del órgano y sus recibos
   registro_ejemplo.py manipular [--salida DIR]  cambia el ejemplo de varias formas
                                                 y comprueba que cada cambio se detecta;
@@ -616,6 +616,32 @@ class Material:
         otro.reglas_fichero = REGLAS.name.replace(".yaml", "-con-conflicto-que-deja-votar.yaml")
         return otro
 
+    def con_votos_fuera(self) -> Material:
+        """El mismo material, con unas reglas que admiten votos fuera de la plataforma (D68) y M4 sin credencial.
+
+        El órgano se reúne también en persona. M4 está en la composición desde la
+        constitución, con `"credenciales": []`.
+        """
+        otro = copy.copy(self)
+        yaml = self.reglas_yaml
+        for sin, con in (
+                ("cargos: [presidencia, secretaria, tesoreria]\n",
+                 "cargos: [presidencia, secretaria, tesoreria, vocalia]\n"),
+                ("  sesion: [telematica]\n", "  sesion: [presencial, telematica, mixta]\n"),
+                ("  se_puede_cambiar_hasta_el_cierre: false\n",
+                 "  se_puede_cambiar_hasta_el_cierre: false\n"
+                 "  fuera_de_la_plataforma:\n"
+                 "    medios: [papel, mano_alzada]\n"
+                 "    registra: { cargo: secretaria }\n"
+                 "    confirma: { cargo: presidencia }\n")):
+            assert yaml.count(sin) == 1
+            yaml = yaml.replace(sin, con)
+        otro.reglas_yaml = (
+            f"# Variante de {REGLAS.name} con votos fuera de la plataforma (D68), que saca registro_ejemplo.py.\n" + yaml)
+        otro.reglas_fichero = REGLAS.name.replace(".yaml", "-con-votos-fuera.yaml")
+        otro.censo = [*self.censo, {"miembro": "M4", "cargo": "vocalia", "voto": True, "credenciales": []}]
+        return otro
+
     def firmar_recibo(self, recibo: dict, clave: int = 0) -> dict:
         """El recibo firmado por la instancia: ML-DSA-87 puro, contexto vacío, sobre JCS(recibo).
 
@@ -683,12 +709,16 @@ class Organo:
         """La posición del registro que cita la apertura de un asunto: número y cabeza."""
         return {"n": len(self.entradas) - 1, "cabeza": hash_entrada(self.entradas[-1]["cabecera"])}
 
-    def constituir(self, cuando: str) -> None:
+    def constituir(self, cuando: str, firma_ademas: str | None = None) -> None:
+        """La constitución, firmada por cada miembro que tiene credencial (D16, D68).
+
+        `firma_ademas` es un miembro sin credencial que la firma también, para una manipulación.
+        """
         acto = {"formato": ETIQUETA_ACTO, "organo": "junta_de_prueba", "asunto": None, "tipo": "constitucion",
                 "fecha": cuando, "instancia": {"origen": ORIGEN, "rp_id": RP_ID}, "composicion": self.mat.censo,
                 "clave_instancia": self.mat.clave_instancia}
         firmas = [{"miembro": m["miembro"], "firma": self.mat.firmar(acto, m["miembro"], self.contadores)}
-                  for m in self.mat.censo]
+                  for m in self.mat.censo if m["credenciales"] or m["miembro"] == firma_ademas]
         self.anadir("constitucion", cuando, {"acto": acto, "firmas": firmas})
 
     def composicion(self) -> list[dict]:
@@ -723,6 +753,7 @@ class Organo:
     def cambiar(self, cambios: list[dict], da_fe: str, cuando: str, firma_de_quien_entra: bool = True) -> dict:
         """Un cambio de composición (D42): lo firman quien entra, con su passkey, y `da_fe`.
 
+        Quien entra sin `credencial` no firma (D68).
         Un cambio `{"da_fe", "antes"}` cambia el cargo que da fe (D51), sin tocar a
         ningún miembro. `firma_de_quien_entra` en falso quita la firma de quien
         entra, para una manipulación.
@@ -730,15 +761,16 @@ class Organo:
         acto = {"formato": ETIQUETA_ACTO, "organo": "junta_de_prueba", "asunto": None, "tipo": "composicion",
                 "cabeza": hash_entrada(self.entradas[-1]["cabecera"]), "cambios": cambios, "fecha": cuando}
         firmas = [{"miembro": c["entra"], "firma": self.mat.firmar(acto, c["entra"], self.contadores)}
-                  for c in cambios if "entra" in c and firma_de_quien_entra]
+                  for c in cambios if "credencial" in c and firma_de_quien_entra]
         firmas.append({"miembro": da_fe, "firma": self.mat.firmar(acto, da_fe, self.contadores)})
         contenido = {"acto": acto, "firmas": firmas}
         self.anadir("composicion", cuando, contenido)
         for c in cambios:
             if "entra" in c:
+                credenciales = [c["credencial"]] if "credencial" in c else []
                 self.miembros.append({"miembro": c["entra"], "cargo": c["cargo"], "voto": c["voto"],
-                                      "credenciales": [c["credencial"]]})
-                self.activas[c["entra"]] = [c["credencial"]]
+                                      "credenciales": credenciales})
+                self.activas[c["entra"]] = list(credenciales)
             elif "sale" in c:
                 self.miembros = [m for m in self.miembros if m["miembro"] != c["sale"]]
                 del self.activas[c["sale"]]
@@ -1442,6 +1474,70 @@ def variante_v14(mat: Material) -> tuple[dict, str, dict, dict]:
     return variante_v1(mat, prefijo="v14/", conflicto="M3", cierre=V14_CIERRE, plantilla=ACTA_PLANTILLA_V14)
 
 
+def variante_v15(mat: Material, cambio: list[dict] | None = None, firma_de_mas: bool = False,
+                 firma_ademas: str | None = None) -> tuple[dict, str, dict, dict]:
+    """V15: un órgano con miembros sin credencial, en una sesión presencial (D68).
+
+    M4 está en la constitución sin credencial: no la firma, y lo respaldan las firmas de los demás. Después entra
+    M5, también sin credencial, con la firma de M2, que da fe. El asunto se abre en sesión. Con el asunto abierto,
+    M4 da de alta su primera passkey, que se copia al asunto, y desde entonces firma: asiste y vota. M5 no asiste, y
+    cuenta en la base del quórum.
+
+    `cambio` son los cambios de la entrada de M5, `firma_de_mas` hace que M5 la firme con una passkey que no da, y
+    `firma_ademas` es quien firma la constitución sin tener credencial, para las manipulaciones.
+    """
+    mat = mat.con_votos_fuera()
+    o = Organo(mat, "v15/")
+    o.constituir(fecha(-1), firma_ademas)
+    o.cambiar([{"entra": "M5", "cargo": "vocalia", "voto": True}] if cambio is None else cambio,
+              "M2", fecha(-1, horas=2))
+    if firma_de_mas:
+        contenido = o.entradas.pop()["contenido"]
+        o.sellos.pop()
+        contenido["firmas"].insert(0, {"miembro": "M5", "firma": mat.firmar(contenido["acto"], "M5", o.contadores)})
+        o.anadir("composicion", fecha(-1, horas=2), contenido)
+    a = Asunto(mat, "v15/")
+    # 0-2. Apertura en sesión, la propuesta y la convocatoria de una sesión presencial
+    a.abrir(fecha(0), o.posicion(), o.composicion(), modalidad="sesion")
+    a.sellar("apertura", fecha(0, minutos=1))
+    o.asunto_abierto("A-1", a.h_apertura, fecha(0, minutos=2))
+    h_v1 = a.version("v1", TEXTO_V1, fecha(0, minutos=5))
+    sesion = fecha(4, horas=9)
+    h_convocatoria = a.acto("convocatoria", fecha(0, horas=1), {
+        "miembro": "M1", "forma": "presencial", "primera": sesion, "canales": ["plataforma", "correo_electronico"]})
+
+    # 3. M4 da de alta su primera passkey, con la firma de M2, que da fe
+    alta = o.alta("M4", "M4", "M2", fecha(1))
+    a.credencial(alta, o.posicion(), fecha(1, minutos=1))
+
+    # 4-7. Asisten M1, M2, M3 y M4; M5 no
+    asisten = ("M1", "M2", "M3", "M4")
+    for minuto, m in enumerate(asisten):
+        a.acto("asistencia", desplazar(sesion, minutos=minuto), {"convocatoria": h_convocatoria, "miembro": m})
+
+    # 8. Apertura de la votación en sesión, en primera convocatoria
+    a.anadir("apertura_votacion", desplazar(sesion, minutos=10), {
+        "ronda": 1, "version": "v1", "entrada_version": h_v1, "sha256_texto": sha256_hex(TEXTO_V1.encode()),
+        "convocatoria": "primera"})
+    a.sellar("apertura_votacion", desplazar(sesion, minutos=11))
+
+    # 9-12. Votos
+    votos = [a.acto("voto", desplazar(sesion, minutos=15 + k), {
+        "ronda": 1, "sha256_texto": sha256_hex(TEXTO_V1.encode()), "miembro": m,
+        "opcion": "en_contra" if m == "M3" else "a_favor"}) for k, m in enumerate(asisten)]
+
+    # 13-16. Cierre, acta y sus firmas
+    acta = a.cerrar_con_acta({
+        "ronda": 1, "votos": votos,
+        "recuento": {"a_favor": 3, "en_contra": 1, "abstencion": 0},
+        "quorum": {"base": 5, "asistentes": 4, "cumple": True},
+        "mayoria": {"cumple": True},
+        "resultado": "adoptado"}, desplazar(sesion, minutos=30), ACTA_PLANTILLA_V15,
+        convocatoria=fecha(0, horas=1), sesion=sesion, ultimo_voto=desplazar(sesion, minutos=18))
+    o.asunto_cerrado("A-1", a.sellos[-1]["cabeza"], desplazar(a.sellos[-1]["fecha"], minutos=1))
+    return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
+
+
 VARIANTES = {
     "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json", "v1-a1-recibos.json"),
     "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", "v2-a1-recibos.json"),
@@ -1457,6 +1553,7 @@ VARIANTES = {
     "v12": (variante_v12, "v12-a1.json", "v12-a1-acta.txt", "v12-organo.json", "v12-a1-recibos.json"),
     "v13": (variante_v13, "v13-a1.json", "v13-a1-acta.txt", "v13-organo.json", "v13-a1-recibos.json"),
     "v14": (variante_v14, "v14-a1.json", "v14-a1-acta.txt", "v14-organo.json", "v14-a1-recibos.json"),
+    "v15": (variante_v15, "v15-a1.json", "v15-a1-acta.txt", "v15-organo.json", "v15-a1-recibos.json"),
 }
 
 
@@ -1598,6 +1695,30 @@ Votos (nominal):
 Exclusiones por conflicto de intereses: M3.
 Quórum: 2 de 2 miembros con derecho a voto en el asunto.
 Resultado: acuerdo adoptado por mayoría (2 a favor, 0 en contra).
+Fecha del último voto: {ultimo_voto}.
+Levanta el acta: la Secretaría (M2). Visto bueno: la Presidencia (M1).
+Integridad: registro {cabeza} · sello {compromiso}
+"""
+
+ACTA_PLANTILLA_V15 = """\
+Acta del acuerdo A-1 · Junta de prueba · Asociación de Ejemplo
+(Ejemplo con datos inventados.)
+
+Sistema seguido: sesión presencial.
+Convocatoria: la Presidencia (M1), el {convocatoria}, para el {sesion}, en primera
+  convocatoria.
+Asunto: contratar un servicio de alojamiento para la web de la asociación.
+Propuesta votada: versión v1 (entrada 1 del registro).
+Asistentes: M1, Presidencia; M2, Secretaría; M3, Tesorería; M4, Vocalía.
+  No asiste: M5, Vocalía.
+Votos (nominal):
+  M1, Presidencia: a favor
+  M2, Secretaría: a favor
+  M3, Tesorería: en contra
+  M4, Vocalía: a favor
+Exclusiones por conflicto de intereses: ninguna.
+Quórum: 4 de 5 miembros con derecho a voto.
+Resultado: acuerdo adoptado por mayoría (3 a favor, 1 en contra).
 Fecha del último voto: {ultimo_voto}.
 Levanta el acta: la Secretaría (M2). Visto bueno: la Presidencia (M1).
 Integridad: registro {cabeza} · sello {compromiso}
@@ -2036,6 +2157,7 @@ def comprobar_composicion(acto, firmas, organo: str, miembros: dict[str, dict], 
     nuevas = {m: list(v) for m, v in activas.items()}
     vistos: set[str] = set()
     entran: list[tuple[str, dict]] = []
+    sin_credencial: list[str] = []
     resumen = []
     nuevo_da_fe = None
     for c in cambios:
@@ -2061,12 +2183,19 @@ def comprobar_composicion(acto, firmas, organo: str, miembros: dict[str, dict], 
             raise Fallo(f"{m} está más de una vez en el cambio")
         vistos.add(m)
         if "entra" in claves:
-            if claves != {"entra", "cargo", "voto", "credencial"}:
+            if claves not in ({"entra", "cargo", "voto", "credencial"}, {"entra", "cargo", "voto"}):
                 raise Fallo(f"la entrada de {m} no lleva justo cargo, voto y credencial")
             if m in estuvieron:
                 raise Fallo(f"{m} ya está o estuvo en el órgano")
             if not isinstance(c["cargo"], str) or not ID.fullmatch(c["cargo"]) or not isinstance(c["voto"], bool):
                 raise Fallo(f"el cargo o el voto de {m} no se pueden leer")
+            if "credencial" not in claves:
+                # No firma, y lo respalda quien da fe (D68)
+                nuevos[m] = {"miembro": m, "cargo": c["cargo"], "voto": c["voto"], "credenciales": []}
+                nuevas[m] = []
+                sin_credencial.append(m)
+                resumen.append(f"entra {m} ({c['cargo']}), sin credencial")
+                continue
             cred = c["credencial"]
             if not isinstance(cred, dict):
                 raise Fallo(f"la credencial de {m} no se puede leer")
@@ -2115,10 +2244,14 @@ def comprobar_composicion(acto, firmas, organo: str, miembros: dict[str, dict], 
         verificar_firma(acto, f["firma"], {**miembros[s], "credenciales": activas[s]}, instancia, ac_pem)
     except Fallo as ex:
         raise Fallo(f"firma de {s}: {ex}") from None
+    if sin_credencial:
+        avisar(f"{len(sin_credencial)} miembro(s) sin credencial ({', '.join(sin_credencial)}): "
+               "los respalda solo la firma de quien da fe")
     despues = nuevo_da_fe if nuevo_da_fe is not None else da_fe
     if da_fe is None:
         avisar(f"sin las reglas no se comprueba que {s} tenga el cargo que da fe, ni que quede alguien con él")
-    elif not any(v["cargo"] == despues for v in nuevos.values()):
+    # Quien entra ahora sin credencial no puede dar fe de nada (D68)
+    elif not any(v["cargo"] == despues and m not in sin_credencial for m, v in nuevos.items()):
         raise Fallo(f"después del cambio no queda ningún miembro con el cargo que da fe ({despues})")
 
     miembros.clear()
@@ -2126,6 +2259,7 @@ def comprobar_composicion(acto, firmas, organo: str, miembros: dict[str, dict], 
     activas.clear()
     activas.update(nuevas)
     estuvieron.update(m for m, _ in entran)
+    estuvieron.update(sin_credencial)
     return f"{', '.join(resumen)}; firmado por {' y '.join([m for m, _ in entran] + [s])}", nuevo_da_fe
 
 
@@ -2852,8 +2986,8 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
                 ok(f"registro del órgano, entrada 0 (constitucion): firma de {m} con {f['firma']['metodo']}")
             except Fallo as ex:
                 falla(f"registro del órgano, entrada 0 (constitucion): firma de {m}: {ex}")
-        for m in composicion:
-            if m not in firmantes:
+        for m, datos in composicion.items():
+            if m not in firmantes and datos["credenciales"]:
                 falla(f"registro del órgano, entrada 0 (constitucion): falta la firma de {m}")
         try:
             clave = leer_clave_instancia(acto)
@@ -2889,6 +3023,20 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
                     vigente = primero
                     break
     da_fe_en = [vigente]
+
+    # Un miembro sin credencial no firma la constitución: lo respaldan las firmas
+    # de los demás, y entre ellos tiene que haber quien dé fe (D68). Las reglas de
+    # ese momento no están en el registro, así que se avisa.
+    sin_firmar = [m["miembro"] for m in acto["composicion"] if not m["credenciales"]]
+    if sin_firmar:
+        prefijo = "registro del órgano, entrada 0 (constitucion)"
+        avisos.append(f"{prefijo}: {len(sin_firmar)} miembro(s) sin credencial ({', '.join(sin_firmar)}): "
+                      "los respaldan las firmas de los demás")
+        con_credencial = [m for m in acto["composicion"] if m["credenciales"]]
+        if not con_credencial:
+            falla(f"{prefijo}: ningún miembro tiene una credencial con la que firmar")
+        elif vigente is not None and not any(m["cargo"] == vigente for m in con_credencial):
+            falla(f"{prefijo}: ningún miembro con credencial tiene el cargo que da fe ({vigente})")
 
     estados = [estado()]
     abiertos = 0
@@ -3751,6 +3899,51 @@ def manipular(salida: Path | None = None) -> int:
         exp.clear()
         exp.update(nuevo)
         return con_recuento(exp, V14_CIERRE["recuento"])
+
+    # Los miembros sin credencial (D68)
+    def v15_con(exp, **cambios):
+        nuevo, _, org, _ = variante_v15(mat(), **cambios)
+        exp.clear()
+        exp.update(nuevo)
+        return {"sin_acta": True, "organo": org}
+
+    @caso("constitucion-sin-credencial-de-quien-da-fe", "M2, que tiene el cargo que da fe, está en la constitución "
+          "sin credencial y no la firma: nadie que firme puede dar fe")
+    def _(exp):
+        otro = copy.copy(mat())
+        otro.censo = [{**m, "credenciales": []} if m["miembro"] == "M2" else m for m in otro.censo]
+        return {"sin_acta": True, "organo": constituido(otro).exportacion()}
+
+    @caso("v15-firma-quien-no-tiene-credencial", "M4 firma la constitución con una passkey que la composición no "
+          "lleva", "v15")
+    def _(exp):
+        return v15_con(exp, firma_ademas="M4")
+
+    @caso("v15-entra-sin-credencial-y-firma", "M5 entra en el órgano sin dar su credencial, y el cambio lleva una "
+          "firma suya", "v15")
+    def _(exp):
+        return v15_con(exp, firma_de_mas=True)
+
+    @caso("v15-da-fe-quien-entra-sin-credencial", "M2 deja la Secretaría, y quien entra a cubrirla no tiene "
+          "credencial: nadie podría dar fe", "v15")
+    def _(exp):
+        # El asunto es el de V15: el fallo es del registro del órgano.
+        otro = mat().con_votos_fuera()
+        o = Organo(otro, "v15/")
+        o.constituir(fecha(-1))
+        o.cambiar([{"sale": "M2"}, {"entra": "M5", "cargo": "secretaria", "voto": True}], "M2", fecha(-1, horas=2))
+        return {"sin_acta": True, "organo": o.exportacion()}
+
+    @caso("por-escrito-con-un-miembro-sin-credencial", "un asunto por escrito con M4, sin credencial, en su censo, y "
+          "unas reglas que admiten votos fuera de la plataforma")
+    def _(exp):
+        nuevo, _, _, _ = variante_v1(mat().con_votos_fuera(), prefijo="v15/", cierre={
+            **V1_CIERRE, "quorum": {"base": 4, "asistentes": 3, "cumple": True}})
+        exp.clear()
+        exp.update(nuevo)
+        return {"sin_acta": True, "nivel": 2,
+                "primer_fallo": "nivel 2: el asunto se abre por escrito con miembros sin credencial en su censo (M4), "
+                                "que no pueden oponerse ni votar"}
 
     errores = 0
     print("Comprobación de los originales:")

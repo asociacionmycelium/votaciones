@@ -2254,6 +2254,20 @@ pub async fn cambios_de_composicion<A: Almacen + 'static>(almacen: A) {
     let (codigo, r) = p.enviar_al_registro("M1", &cambio, &sin_fe).await;
     assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
     assert!(r.to_string().contains("no tiene el cargo que da fe"), "{r}");
+    // Entrar sin credencial lo admite el verificador, pero la instancia todavía no (D68).
+    let sin_credencial = p
+        .acto_del_registro(
+            "composicion",
+            json!({ "cambios": [{ "entra": "M4", "cargo": "tesoreria", "voto": true }] }),
+        )
+        .await;
+    let de_quien_da_fe = [p.firma_con("M2", &p.passkey("M2"), &sin_credencial)];
+    let (codigo, r) = p.enviar_al_registro("M2", &sin_credencial, &de_quien_da_fe).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    assert!(
+        r.to_string().contains("todavía no admite miembros sin credencial"),
+        "{r}"
+    );
     // Quien opera no lo envía.
     assert_eq!(
         p.enviar_al_registro(OPERADOR, &cambio, &firmas).await.0,

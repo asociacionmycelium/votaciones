@@ -971,6 +971,17 @@ pub fn leer_acto_del_registro(
                 .and_then(Value::as_array)
                 .filter(|c| !c.is_empty())
                 .ok_or_else(|| peticion("«cambios» es una lista con algún cambio"))?;
+            // El verificador admite que alguien entre sin credencial, pero la
+            // instancia todavía no: no sabría qué hacer con él (D67, D68).
+            if let Some(m) = cambios
+                .iter()
+                .filter(|c| c.get("credencial").is_none())
+                .find_map(|c| c.get("entra").and_then(Value::as_str))
+            {
+                return Err(Rechazo::Acto(vec![format!(
+                    "{m} entra sin credencial: esta versión todavía no admite miembros sin credencial"
+                )]));
+            }
             cambios.iter().filter_map(|c| c.get("credencial")).collect()
         }
         _ => vec![],

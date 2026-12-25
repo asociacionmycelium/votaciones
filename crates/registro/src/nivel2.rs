@@ -392,6 +392,27 @@ pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'
     // La convocatoria de una ronda en sesión: la última anterior a su apertura.
     let convocatoria_de = |v: &AperturaLeida<'_>| h.convocatorias.iter().rev().find(|c| c.i < v.i);
 
+    // Con votos fuera de la plataforma, un asunto con un miembro sin credencial
+    // en el censo de su apertura no se abre por escrito (D68).
+    if escrito && reglas.voto.fuera_de_la_plataforma.is_some() {
+        let sin_credencial: Vec<&str> = h
+            .apertura
+            .get("censo")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|m| crate::organo::sin_credencial(m))
+            .filter_map(|m| m.get("miembro").and_then(Value::as_str))
+            .collect();
+        if !sin_credencial.is_empty() {
+            inf.fallos.push(format!(
+                "nivel 2: el asunto se abre por escrito con miembros sin credencial en su censo ({}), que no pueden \
+                 oponerse ni votar",
+                sin_credencial.join(", ")
+            ));
+        }
+    }
+
     // Los plazos del procedimiento escrito
     if escrito {
         let limite = fin.map_or(usize::MAX, |f| f.i);

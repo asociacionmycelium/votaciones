@@ -749,6 +749,61 @@
       "libro": null,
       "nivel": 1,
       "primer_fallo": "cierre 9: el recuento no cuadra con los votos firmados"
+    },
+    {
+      "fichero": "69-constitucion-sin-credencial-de-quien-da-fe.json",
+      "descripcion": "M2, que tiene el cargo que da fe, está en la constitución sin credencial y no la firma: nadie que firme puede dar fe",
+      "original": "v1-a1.json",
+      "acta": null,
+      "organo": "69-constitucion-sin-credencial-de-quien-da-fe-organo.json",
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 0 (constitucion): ningún miembro con credencial tiene el cargo que da fe (secretaria)"
+    },
+    {
+      "fichero": "70-v15-firma-quien-no-tiene-credencial.json",
+      "descripcion": "M4 firma la constitución con una passkey que la composición no lleva",
+      "original": "v15-a1.json",
+      "acta": null,
+      "organo": "70-v15-firma-quien-no-tiene-credencial-organo.json",
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 0 (constitucion): firma de M4: credencial que no está en el censo"
+    },
+    {
+      "fichero": "71-v15-entra-sin-credencial-y-firma.json",
+      "descripcion": "M5 entra en el órgano sin dar su credencial, y el cambio lleva una firma suya",
+      "original": "v15-a1.json",
+      "acta": null,
+      "organo": "71-v15-entra-sin-credencial-y-firma-organo.json",
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 1 (composicion): un cambio de composición lleva la firma de cada miembro que entra y la de quien da fe"
+    },
+    {
+      "fichero": "72-v15-da-fe-quien-entra-sin-credencial.json",
+      "descripcion": "M2 deja la Secretaría, y quien entra a cubrirla no tiene credencial: nadie podría dar fe",
+      "original": "v15-a1.json",
+      "acta": null,
+      "organo": "72-v15-da-fe-quien-entra-sin-credencial-organo.json",
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 1 (composicion): después del cambio no queda ningún miembro con el cargo que da fe (secretaria)"
+    },
+    {
+      "fichero": "73-por-escrito-con-un-miembro-sin-credencial.json",
+      "descripcion": "un asunto por escrito con M4, sin credencial, en su censo, y unas reglas que admiten votos fuera de la plataforma",
+      "original": "v1-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 2,
+      "primer_fallo": "nivel 2: el asunto se abre por escrito con miembros sin credencial en su censo (M4), que no pueden oponerse ni votar"
     }
   ]
 }

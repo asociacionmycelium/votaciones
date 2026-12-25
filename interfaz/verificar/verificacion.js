@@ -155,6 +155,13 @@ export const CLASES_DE_AVISO = [
       "Alguien votó y declaró un conflicto de intereses antes de que se cerrara la votación. Las reglas del órgano lo excluyen de votar, así que su voto no cuenta: el recuento que ves ya lo tiene en cuenta.",
   },
   {
+    clave: "miembros_sin_credencial",
+    grupo: "normal",
+    patron: /^registro del órgano, entrada \d+ \((constitucion|composicion)\): \d+ miembro\(s\) sin credencial \([^)]*\): los (respaldan las firmas de los demás|respalda solo la firma de quien da fe)$/,
+    explicacion:
+      "Estos miembros entraron en el órgano sin una passkey ni un certificado, así que no firmaron su entrada: responden de ella quienes sí firmaron. Cuentan como los demás para saber si hay quórum. Si no sabes quiénes son, pregunta a quien da fe en el órgano.",
+  },
+  {
     clave: "da_fe_sin_comprobar",
     grupo: "atencion",
     patron: /: sin las reglas no se comprueba que \S+ tenga el cargo que da fe(, ni que quede alguien con él)?$/,

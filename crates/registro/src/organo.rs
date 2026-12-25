@@ -493,11 +493,11 @@ fn comprobar_propio<'a>(
                 )),
             }
         }
-        for m in composicion_lista
+        for (m, datos) in composicion_lista
             .iter()
-            .filter_map(|m| m.get("miembro").and_then(Value::as_str))
+            .filter_map(|x| Some((x.get("miembro")?.as_str()?, x)))
         {
-            if !firmantes.contains(m) {
+            if !firmantes.contains(m) && !sin_credencial(datos) {
                 inf.fallos.push(format!(
                     "registro del órgano, entrada 0 (constitucion): falta la firma de {m}"
                 ));
@@ -552,6 +552,34 @@ fn comprobar_propio<'a>(
             .unwrap_or(d)
             .to_string()
     });
+    // Un miembro sin credencial no firma la constitución: lo respaldan las
+    // firmas de los demás, y entre ellos tiene que haber quien dé fe (D68). Las
+    // reglas de ese momento no están en el registro, así que se avisa.
+    let sin_firmar: Vec<&str> = composicion_lista
+        .iter()
+        .filter(|x| sin_credencial(x))
+        .filter_map(|x| x.get("miembro").and_then(Value::as_str))
+        .collect();
+    if !sin_firmar.is_empty() {
+        let prefijo = "registro del órgano, entrada 0 (constitucion)";
+        inf.avisos.push(format!(
+            "{prefijo}: {} miembro(s) sin credencial ({}): los respaldan las firmas de los demás",
+            sin_firmar.len(),
+            sin_firmar.join(", ")
+        ));
+        let mut con_credencial = composicion_lista.iter().filter(|x| !sin_credencial(x)).peekable();
+        if con_credencial.peek().is_none() {
+            inf.fallos.push(format!(
+                "{prefijo}: ningún miembro tiene una credencial con la que firmar"
+            ));
+        } else if let Some(cargo) = &vigente
+            && !con_credencial.any(|x| x.get("cargo").and_then(Value::as_str) == Some(cargo.as_str()))
+        {
+            inf.fallos.push(format!(
+                "{prefijo}: ningún miembro con credencial tiene el cargo que da fe ({cargo})"
+            ));
+        }
+    }
     let mut da_fe_en: Vec<Option<String>> = vec![vigente.clone()];
     let mut abiertos: i64 = 0;
     for (i, e) in entradas.iter().enumerate().skip(1) {
@@ -731,6 +759,14 @@ fn comprobar_propio<'a>(
         claves,
         estados,
     }))
+}
+
+/// Si un miembro está en la composición sin ninguna credencial (D68).
+pub(crate) fn sin_credencial(miembro: &Value) -> bool {
+    miembro
+        .get("credenciales")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty)
 }
 
 /// Lo que da una entrada del registro del órgano que cambia su estado: lo que
