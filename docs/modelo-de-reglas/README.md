@@ -35,7 +35,7 @@ Todos los ejemplos son inventados.
 | `mayoria` | R4 | Umbral de votos a favor y sobre qué base se calcula |
 | `conflicto_de_intereses` | R5 | De qué queda fuera quien lo declara, si cuenta para el quórum y la mayoría, y qué pasa si todos están afectados |
 | `empate` | R6 | Cadena de reglas para resolver un empate |
-| `voto` | R7 | Nominal o secreto, opciones, bloqueo y cambio de voto |
+| `voto` | R7 | Nominal o secreto, opciones, bloqueo y cambio de voto. Diseñado y sin implementar: los votos fuera de la plataforma (R19, D68; ver [abajo](#votos-fuera-de-la-plataforma)) |
 | `delegacion` | R8 | Si se permite, en quién, cuántas por persona, con qué constancia y para qué |
 | `acta` | R9, R15 | Quién la levanta, quién la visa, con qué firma y qué contiene como mínimo. Opcional, `lectores`: otros órganos de la instancia cuyos miembros leen el libro de actas del órgano (D47) |
 | `credenciales` | R10 | Qué cargo da fe del alta y la baja de las credenciales de los miembros, de los cambios de composición y de la rotación de la clave de la instancia ([registro del órgano](../registro/README.md#el-registro-del-órgano)) |
@@ -138,6 +138,26 @@ El motor comprueba también los plazos de un asunto, con datos abstractos como e
 
 Quien declara un conflicto en un asunto queda fuera de lo que dice `excluye_de`, en ese asunto. Si todos los miembros con voto lo declaran, el procedimiento termina sin votación y se aplica `si_todos_afectados`.
 
+### Votos fuera de la plataforma
+
+**Diseñado en D68 y sin implementar:** el esquema todavía no tiene este campo, y unas reglas que lo lleven no validan.
+
+```yaml
+voto:
+  fuera_de_la_plataforma:          # opcional; sin él, no se admiten
+    medios: [papel, mano_alzada]   # al menos uno
+    registra: { cargo: secretaria }
+    confirma: { cargo: presidencia }
+```
+
+- **Para qué vale.** Con este campo, en una sesión presencial o mixta, quien tiene el cargo de `registra` y quien tiene el de `confirma` firman juntos la asistencia, la retirada, el conflicto de intereses y el voto de quien no los firma. El acto está en el [registro](../registro/README.md#lo-registrado-en-la-sesión-d68).
+- **El cálculo no cambia** (D22). El motor recibe los presentes, las exclusiones y los votos que valen, sin saber cuáles se registraron. Un voto registrado cumple lo mismo que uno firmado: quien vota tiene voto, asiste, no está excluido, y la opción está en `voto.opciones`.
+- **Los plazos** son los de la sesión: ninguna asistencia se registra antes de la hora convocada, y ningún voto antes de abrir la ronda ni después de cerrarla.
+- **Miembros sin credencial.** Con este campo, el censo puede tener miembros sin credencial, y cuentan en las bases del quórum y de la mayoría como los demás. Un asunto con alguno de ellos en el censo solo se trata en sesión: por escrito no podría oponerse ni votar. Vale igual para quien se queda sin credencial por una baja, hasta que da de alta otra.
+- **Cuándo se comprueba.** Al cargar las reglas, la comprobación semántica exige que los dos cargos estén en `cargos` y sean distintos, que el voto sea `nominal`, que el asunto no lo pueda cambiar (`el_asunto_puede_cambiarlo: false`) y que `modalidades.sesion` tenga `presencial` o `mixta`.
+
+Conviene que el cargo de `confirma` no sea el de `credenciales.da_fe`: así, dar de alta a un miembro sin credencial y registrar su voto pide a dos personas ([modelo de amenazas](../modelo-de-amenazas.md), M10).
+
 ## Validación
 
 Hay dos niveles.
@@ -171,6 +191,7 @@ El CI valida los ejemplos en cada cambio (workflow `modelo-de-reglas`).
 - **Competencias**: qué asuntos corresponden a cada órgano y qué asuntos necesitan la aprobación previa de otro.
 - **El contenido detallado de la convocatoria** más allá del orden del día: lugar, enlace de conexión y documentación a disposición.
 - **Plazos en meses, en años o en días hábiles.** Los días hábiles dependen de un calendario de festivos.
+- **Un recuento a mano alzada sin nombres y una delegación en papel.** Lo que se registra en una sesión dice siempre de quién es cada voto, y la delegación la firma quien delega (D68).
 - **Voto secreto verificable de extremo a extremo** con muchos votantes. Está fuera del alcance inicial (ver [requisitos](../requisitos.md)).
 - **Cómo se aprueba un cambio de estas reglas.** Es un acuerdo del órgano que la organización tenga para ello. El modelo solo versiona el esquema, y el registro guarda qué configuración se aplicó a cada asunto.
 

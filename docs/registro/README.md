@@ -117,6 +117,40 @@ Cada entrada tiene una **cabecera** y un **contenido**:
 
   Si una sesión trata varios asuntos, cada asistente firma su asistencia en cada uno: el quórum se cuenta en cada votación.
 
+### Lo registrado en la sesión (D68)
+
+**Diseñado y sin implementar.** Hoy los verificadores y la instancia rechazan este tipo de entrada.
+
+En una sesión presencial o mixta puede haber miembros que no firman: votan en papel o a mano alzada. Si las reglas lo admiten (`voto.fuera_de_la_plataforma`, [modelo de reglas](../modelo-de-reglas/README.md#votos-fuera-de-la-plataforma)), dos cargos firman por ellos una entrada `registrado_en_sesion`:
+
+```json
+{
+  "acto": {
+    "formato": "votaciones/v1/acto", "organo": "asamblea_de_prueba", "asunto": "A-1",
+    "tipo": "registrado_en_sesion",
+    "apertura": "<hash de la entrada de apertura>", "cabeza": "<cabeza que vio quien registra>",
+    "convocatoria": "<hash de la entrada convocatoria>",
+    "que": "voto", "medio": "papel", "ronda": 1, "sha256_texto": "<SHA-256 del texto fijado en la ronda>",
+    "votos": [ { "miembro": "M4", "opcion": "a_favor" }, { "miembro": "M5", "opcion": "abstencion" } ],
+    "fecha": "2026-03-06T18:20:00Z"
+  },
+  "firmas": [ { "miembro": "M2", "firma": { … } }, { "miembro": "M1", "firma": { … } } ]
+}
+```
+
+- **`que`** es `asistencia`, `retirada`, `conflicto` o `voto`, uno por acto. Con `voto` van `medio`, `ronda`, `sha256_texto` y `votos`. Con los demás va solo `miembros`, la lista de seudónimos.
+- **Las firmas, en este orden:** la de quien registra y la de quien confirma, sobre el mismo acto. Son dos miembros distintos, con el cargo de `registra` y el de `confirma` en el censo de la apertura o, si el acto cita `registro_organo`, en esa posición, como en la firma del acta (D50). Los dos han firmado antes su propia asistencia a esa convocatoria, y no su retirada.
+- **La lista** no lleva a nadie dos veces, ni a quien no está en el censo, ni a ninguno de los dos que firman.
+- **La `cabeza`** es, como pronto, la de la convocatoria; con `voto`, la de la apertura de su ronda.
+- **Lo que firma el titular prevalece.** Si en la ronda hay un voto firmado por el miembro, cuenta ese, esté antes o después del registrado. Entre varios de la misma clase se aplica la regla de siempre (D67): el primero, o el último si las reglas permiten cambiarlo.
+- **Un voto firmado deja sin efecto** para ese miembro, en esa ronda, la retirada y el conflicto que registraron otros. Si no, bastaría con registrarlos en falso para quitarle el voto. La retirada y el conflicto que firmó él mismo valen siempre: una asistencia registrada después no lo devuelve a la sesión, que solo cambia si firma otra. Si el conflicto excluye de la votación y lo firma después de que se registrara su voto, el voto registrado no cuenta.
+- **El cierre** cita en `votos` también las entradas con votos registrados, y lleva `registrados`: cuántos de los votos que cuentan son registrados. Solo va si hay alguno; un `registrados: 0` es un fallo, como con el bloqueo (D57).
+- **El acta** marca cada voto registrado, si lleva el voto de cada miembro, y dice siempre cuántos hay, por qué medio, y quién los registró y quién los confirmó.
+- **La papeleta no entra** en el registro, ni su copia ni su hash. La custodia la organización.
+- **En la instancia**, el acto llega con sus dos firmas en un solo envío, como un alta de credencial (D38). Responde un recibo, que guardan los dos. Rechaza un voto registrado de quien ya firmó el suyo en la ronda; el firmado entra aunque haya uno registrado.
+
+Una lista equivocada no se rehace si las reglas no permiten cambiar el voto. Antes del cierre, lo arregla el titular firmando su voto, si tiene credencial. Por eso confirma otra persona.
+
 ### Borrado (R17)
 
 Para borrar el contenido de una entrada cuando vence su plazo de conservación, se destruyen el contenido y su nonce:
@@ -320,6 +354,12 @@ Cada asunto se verifica solo, así que el servidor podría ocultar uno entero. T
 - **Las credenciales activas** en una posición son las de la composición de la constitución con las altas y bajas aplicadas en orden: el alta añade la credencial al final de las del miembro y la baja la quita. Es un fallo dar de alta una credencial que ya está activa, dar de baja una que no lo está, o un miembro que no está en la composición. **El estado del registro en una posición** es la composición con esas credenciales, y es lo que tiene que ser el censo de un asunto que la cita.
 - **El cargo que da fe** sale de las reglas, la única fuente: al verificar un asunto, de las reglas fijadas en su apertura. Si cambia, el registro del órgano lo guarda con un cambio de composición (D51, abajo), y cada entrada se comprueba con el cargo de su posición. Sin reglas, el verificador comprueba las firmas y avisa de que no comprueba el cargo.
 
+**Un miembro sin credencial** (D68, diseñado y sin implementar) está en la composición con `"credenciales": []`, si las reglas del órgano admiten votos fuera de la plataforma:
+- en la constitución no firma, y lo respaldan las firmas de todos los que tienen credencial. Tiene que haber al menos uno con el cargo que da fe;
+- después entra con un cambio de composición cuyo `entra` no lleva `credencial`: lo firma solo quien da fe;
+- cuando tiene una, la da de alta como cualquiera, con sus dos firmas (D37), y desde entonces firma sus actos;
+- quien se queda sin ninguna por una baja está en el mismo caso hasta que da de alta otra. Con unas reglas sin esta opción, todo sigue como ahora.
+
 **La copia en un asunto** (D25). Si hay asuntos abiertos, la capa añade a cada uno una entrada `credencial` con el acto, sus firmas y la posición del registro del órgano en la que está:
 
 ```json
@@ -493,6 +533,14 @@ Los dos verificadores hacen el registro del órgano entero: la constitución con
 
     Las fechas son las de las cabeceras. Las pone el servidor, y las acotan los sellos y los recibos ([modelo de amenazas](../modelo-de-amenazas.md), A13).
 16. Quien firma el acta tiene el cargo que piden las reglas para su papel (R9): con `levanta`, el de `acta.levanta`; con `visa`, el de `acta.visa`. El cargo es el que tiene en el censo de la apertura, aunque haya salido del órgano después (D42), o, si la firma cita `registro_organo`, el que tiene en esa posición del registro del órgano, que comprueba el paso 9 (D50). Sin el registro del órgano, eso se avisa. Quien firma está siempre en el censo de la apertura: su firma se comprueba con sus credenciales en el asunto. Si las reglas no piden visto bueno, una firma con `visa` es un fallo.
+
+**Con votos fuera de la plataforma** (D68, diseñado y sin implementar), los pasos comprueban además:
+- **4 y 5:** la forma del acto `registrado_en_sesion`, sus dos firmas, de dos miembros distintos que firmaron su asistencia, su `cabeza`, su lista y, con `voto`, que cada uno tiene voto y que el texto es el de la ronda;
+- **6:** qué voto vale de cada miembro, con lo firmado por delante, y `registrados`. Cuántos votos son registrados se avisa, y es un aviso normal. Un voto registrado que contradice al firmado se avisa aparte y pide atención;
+- **el registro del órgano:** la constitución no pide la firma de quien no tiene credencial, y un `entra` sin `credencial` lleva solo la de quien da fe. Los dos se avisan, con el número de miembros sin credencial. No son un fallo, porque el registro del órgano no lleva las reglas de cada momento;
+- **9:** el censo tiene los mismos miembros sin credencial que el estado del registro del órgano, y si el acto cita `registro_organo`, los dos que firman tienen su cargo en esa posición;
+- **12 y 13:** los presentes y las exclusiones salen de lo firmado y de lo registrado, en el orden de la cadena;
+- **el nivel 2, además:** las reglas admiten los votos fuera de la plataforma y su medio, la forma convocada es `presencial` o `mixta`, y quienes firman tienen los cargos de `registra` y `confirma`. Con esas reglas, un asunto por escrito con un miembro sin credencial en su censo es un fallo.
 
 **Lo que la verificación no prueba** está en el [modelo de amenazas](../modelo-de-amenazas.md), con lo que lo mitiga. Lo principal: con una passkey, el navegador no enseña el acto que se firma, lo enseña la interfaz de la capa (A7); y lo que la capa no leyó de la deliberación no queda probado (H2).
 
@@ -677,5 +725,6 @@ Hecho: el lenguaje (D20), los algoritmos (D21), el motor de reglas que carga y v
 ## Lo que el diseño deja fuera a propósito
 
 - **El voto secreto verificable** (ver arriba).
+- **Un recuento sin nombres y una delegación en papel** (D68).
 - **La firma del acta en PDF** (PAdES) para presentarla ante una administración. Lo que se presenta fuera se firma fuera, como en el [marco legal de las asociaciones españolas](../marco-legal/es/asociaciones.md), §3.
 - **Cadenas de bloques que no sean la que usa OpenTimestamps.** Otro servicio de sellado se añade como otra prueba del mismo `c`.

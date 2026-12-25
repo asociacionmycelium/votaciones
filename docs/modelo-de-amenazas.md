@@ -1,6 +1,6 @@
 # Modelo de amenazas de la capa de procedimiento y sellado
 
-Qué puede salir mal, quién podría provocarlo y qué lo impide o lo detecta. Se aplica a la capa de procedimiento y sellado (D4): las piezas, el [registro](registro/README.md) y la verificación. Las decisiones que salen de aquí son D14 a D19 y D21, en [`decisiones.md`](decisiones.md).
+Qué puede salir mal, quién podría provocarlo y qué lo impide o lo detecta. Se aplica a la capa de procedimiento y sellado (D4): las piezas, el [registro](registro/README.md) y la verificación. Las decisiones que salen de aquí son D14 a D19 y D21, en [`decisiones.md`](decisiones.md). Lo que dice de los votos fuera de la plataforma (A12, M9 y M10) es el diseño de D68, que no está implementado.
 
 La idea de partida: **el servidor no es de confianza para la integridad.** Quien lo administra puede leer y cambiar todo lo que guarda. Puede ser también un miembro del órgano. El diseño no intenta impedirle que toque los datos: hace que lo que toque se note.
 
@@ -89,7 +89,7 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 | A9 | No sellar, o sellar tarde | El verificador avisa de un sello que falta. Las cabezas vistas siguen atando la historia a las firmas | Sin sello, la fecha solo la dicen las firmas y los recibos |
 | A10 | Leer los datos personales: los votos nominales, los comentarios, el censo | No es integridad, es confidencialidad frente a quien aloja la plataforma. La minimización y el borrado (R17, D19). La organización documenta el tratamiento ([marco legal UE](marco-legal/ue.md), §4) | Quien administra ve lo que la plataforma guarda |
 | A11 | Borrar todo o no dar la exportación | Los miembros guardan las exportaciones y las actas (R16). El acta va al libro de actas | La disponibilidad depende de las copias que haya fuera del servidor |
-| A12 | Inflar o rebajar el quórum de una sesión | Cada asistente firma su asistencia, y su retirada si se va (D23). El nivel 2 cuenta los presentes de cada ronda con esas firmas. Quitar una asistencia es omitir un acto (A2) | Quien se va sin firmar su retirada sigue contando como presente. El acta lo puede recoger |
+| A12 | Inflar o rebajar el quórum de una sesión | Cada asistente firma su asistencia, y su retirada si se va (D23). El nivel 2 cuenta los presentes de cada ronda con esas firmas. Quitar una asistencia es omitir un acto (A2) | Quien se va sin firmar su retirada sigue contando como presente. El acta lo puede recoger. Si las reglas admiten registrar asistencias (D68), las de quien no firma dependen de dos cargos (M9) |
 | A13 | Cambiar las fechas de las entradas para cumplir un plazo, como la deliberación mínima o la antelación de la convocatoria | Los sellos (D13) y los recibos (D17) acotan cada fecha. Los actos firmados llevan la suya | Entre dos sellos, la fecha de una entrada la dice el servidor |
 | A14 | Usar el inicio de sesión para conseguir la firma de un acto: mandar como reto la huella de un voto que el miembro no ha visto | El reto de inicio de sesión lleva su propia etiqueta (`votaciones/v1/sesion`) y lo calcula la página con el núcleo: nunca es la huella de un acto (D34) | Una página que no sea la publicada, como en A7 |
 
@@ -105,6 +105,8 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 | M6 | Que quien abre un asunto ponga un censo que no es el del órgano | El verificador cuadra el censo con el registro del órgano en el punto que cita la apertura (D15, D16) | — |
 | M7 | Abusar del procedimiento, con oposiciones o conflictos para bloquear | No es técnico: lo deciden las reglas del órgano (R1, R5) | — |
 | M8 | Firmar la asistencia sin estar en la sesión, o desde fuera en una sesión presencial | No es técnico: la plataforma prueba quién firma, no dónde está. Lo ven los demás asistentes, y el acta lo recoge | Lo que no se ve en la sesión |
+| M9 | Registrar un voto, una asistencia, una retirada o un conflicto que no fueron así, en una sesión que admite votos fuera de la plataforma (D68, sin implementar) | Firman dos miembros distintos, con dos cargos distintos, y los dos responden. Si el titular firma su voto, cuenta el suyo, y la retirada y el conflicto registrados por otros no se lo quitan. El acta dice qué votos se registraron y quién lo hizo. El verificador avisa, y pide atención si uno contradice a un voto firmado | Que los dos cargos se pongan de acuerdo. Quien no tiene credencial no puede entrar a ver qué se registró a su nombre: depende del acta, de quienes estaban en la sala y de las papeletas, que guarda la organización |
+| M10 | Meter en el censo a un miembro inventado, sin credencial, para registrar después su voto o cambiar el quórum (D68, sin implementar) | En la constitución lo firman todos los que tienen credencial; después, quien da fe, y se avisa a todos (D65). El verificador dice cuántos miembros no tienen credencial. Su voto pide además las dos firmas de M9 | Que quien da fe colabore con los dos cargos, o que sea uno de ellos: las reglas pueden darle el alta y el voto a personas distintas. Solo por estar en el censo ya cambia la base del quórum |
 
 ### La herramienta de deliberación
 
@@ -152,6 +154,7 @@ Puede ser también miembro del órgano. Un atacante que se haga con el servidor 
 - **La confidencialidad frente a quien aloja (A10).** La plataforma minimiza y borra, pero no cifra frente a su propio administrador.
 - **El proveedor de identidad (E6).** Quien lo administra puede leer como cualquier miembro que haya enlazado su cuenta. La organización lo configura sabiéndolo, y cada miembro decide si enlaza la suya.
 - **La sesión (A12, A13, M8).** La plataforma prueba quién firmó su asistencia, no que estuviera en la sala ni que se quedara: quien se va sin firmar su retirada sigue contando. Tampoco prueba que la convocatoria llegó por los canales que piden las reglas. Las fechas de los plazos son las del servidor, acotadas por los sellos.
+- **Los votos fuera de la plataforma (M9, M10; D68, sin implementar).** Si las reglas los admiten, el voto de quien no firma vale lo que valgan los dos cargos que lo registran y lo confirman. La plataforma dice cuáles son, cuántos y quién responde de ellos, pero no prueba que esa persona votara así. Cada órgano lo admite sabiéndolo.
 - **Hace falta que alguien verifique.** Las garantías son de detección: si nadie junta recibos ni pasa el verificador, nadie nota la manipulación.
 
 ## 5. Para la sesión del stack
