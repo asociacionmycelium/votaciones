@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` a `v14-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json` a `v15-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -447,7 +447,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 68);
+    assert_eq!(casos.len(), 73);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
@@ -721,6 +721,58 @@ fn v14_no_cuenta_el_voto_de_quien_declara_un_conflicto() {
             "entrada 7 (voto): M3 declaró un conflicto de intereses en la entrada 8 y las reglas lo excluyen de la \
           votación: su voto no cuenta en la ronda 1"
         ]
+    );
+}
+
+#[test]
+fn v15_admite_miembros_sin_credencial() {
+    // M4 está en la constitución sin credencial y M5 entra después sin ella (D68):
+    // no firman, y el verificador lo avisa. M4 da de alta su primera passkey con el
+    // asunto abierto, y desde entonces firma su asistencia y su voto.
+    let informe = con_sus_recibos("v15", &leer("v15-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        "registro del órgano, entrada 1 (composicion): entra M5 (vocalia), sin credencial; firmado por M2",
+        "cierre 13: nivel 2: el resultado «adoptado» es el que dan las reglas",
+        "acta firmada: levanta, visa",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m == esperado),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+    let sin_credencial: Vec<_> = informe.avisos.iter().filter(|a| a.contains("sin credencial")).collect();
+    assert_eq!(
+        sin_credencial,
+        [
+            "registro del órgano, entrada 0 (constitucion): 1 miembro(s) sin credencial (M4): los respaldan las \
+             firmas de los demás",
+            "registro del órgano, entrada 1 (composicion): 1 miembro(s) sin credencial (M5): los respalda solo la \
+             firma de quien da fe",
+        ]
+    );
+}
+
+#[test]
+fn una_constitucion_sin_ninguna_credencial_es_un_fallo() {
+    // Nadie la firma: no hay nada que la respalde (D68). La constitución se vacía de
+    // credenciales y de firmas, sin rehacer la cadena.
+    let mut organo: Value = serde_json::from_slice(&leer("v1-organo.json")).unwrap();
+    let contenido = &mut organo["entradas"][0]["contenido"];
+    for m in contenido["acto"]["composicion"].as_array_mut().unwrap() {
+        m["credenciales"] = serde_json::json!([]);
+    }
+    contenido["firmas"] = serde_json::json!([]);
+    let informe =
+        votaciones_registro::verificar_organo(&serde_json::to_vec(&organo).unwrap(), &confianza(), Some("secretaria"));
+    assert!(
+        informe
+            .fallos
+            .iter()
+            .any(|f| f.ends_with("ningún miembro tiene una credencial con la que firmar")),
+        "{:#?}",
+        informe.fallos
     );
 }
 
@@ -1085,6 +1137,7 @@ fn los_ejemplos_verifican_con_sus_recibos() {
         ("v12", 6),
         ("v13", 7),
         ("v14", 7),
+        ("v15", 12),
     ];
     for (variante, cuantos) in variantes {
         let informe = con_sus_recibos(variante, &leer(&format!("{variante}-a1-recibos.json")));

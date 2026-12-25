@@ -40,7 +40,7 @@ test("los dos ejemplos verifican con su acta y la confianza de prueba", () => {
 
 test("cada manipulación da el primer fallo del índice", () => {
   const { casos } = JSON.parse(readFileSync(join(ejemplos, "manipulaciones/indice.json"), "utf8"));
-  assert.equal(casos.length, 68);
+  assert.equal(casos.length, 73);
   for (const caso of casos) {
     // Los del registro del órgano y los de los recibos se verifican con los
     // suyos: la página todavía no los pide, así que se llama al núcleo directamente.
@@ -121,6 +121,8 @@ const AVISOS_DEL_NUCLEO = {
     "entrada 8 (voto): M2 ya había votado en la ronda 1 y las reglas no permiten cambiar el voto: vale el de la entrada 6",
   voto_de_un_excluido:
     "entrada 7 (voto): M3 declaró un conflicto de intereses en la entrada 8 y las reglas lo excluyen de la votación: su voto no cuenta en la ronda 1",
+  miembros_sin_credencial:
+    "registro del órgano, entrada 0 (constitucion): 1 miembro(s) sin credencial (M4): los respaldan las firmas de los demás",
   da_fe_con_otro_cargo:
     "entrada 4 (credencial): firma de M1: no tiene en el censo el cargo que da fe en las reglas del asunto (secretaria); sin el registro del órgano no se comprueba",
   clave_rotada_por_compromiso: "paso 11, recibo 0: su clave se rotó por compromiso; quien la tenía pudo firmarlo",
@@ -141,11 +143,12 @@ test("cada tipo de aviso del núcleo tiene su clase, y lo que no se conoce pide 
   assert.deepEqual(desconocido.avisos, ["un aviso que el núcleo todavía no daba"]);
 });
 
-test("los normales son el algoritmo en cuestión, el sello pendiente, el contenido borrado, la falta del registro del órgano y el voto de un excluido", () => {
+test("los normales son el algoritmo en cuestión, el sello pendiente, el contenido borrado, la falta del registro del órgano, los miembros sin credencial y el voto de un excluido", () => {
   const normales = CLASES_DE_AVISO.filter((c) => c.grupo === "normal").map((c) => c.clave);
   assert.deepEqual(normales.sort(), [
     "algoritmo_en_cuestion",
     "contenido_borrado",
+    "miembros_sin_credencial",
     "recibo_de_contenido_borrado",
     "sello_pendiente",
     "sin_registro_del_organo",
@@ -162,6 +165,7 @@ test("los recibos sin el registro del órgano piden atención: no se han comprob
 
 test("los avisos del registro del órgano son de los mismos tipos que los del asunto", () => {
   for (const [aviso, clave] of [
+    ["registro del órgano, entrada 1 (composicion): 1 miembro(s) sin credencial (M5): los respalda solo la firma de quien da fe", "miembros_sin_credencial"],
     ["registro del órgano: 1 firma(s) de M1 con ES256: algoritmo en cuestión (D21); su prueba de fecha es el sello", "algoritmo_en_cuestion"],
     ["registro del órgano, sello constitucion: sin prueba de opentimestamps (no sellado)", "sin_sello"],
     ["registro del órgano, sello asunto_abierto: OpenTimestamps pendiente en https://a.pool.opentimestamps.org", "sello_pendiente"],

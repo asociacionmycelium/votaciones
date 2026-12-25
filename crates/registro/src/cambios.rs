@@ -124,6 +124,8 @@ pub(crate) fn composicion(
     let mut nuevo = estado.clone();
     let mut vistos: BTreeSet<&str> = BTreeSet::new();
     let mut entran: Vec<(&str, Value)> = Vec::new();
+    // Quienes entran sin credencial: no firman, y los respalda quien da fe (D68)
+    let mut sin_credencial: Vec<&str> = Vec::new();
     let mut resumen: Vec<String> = Vec::new();
     let mut da_fe_nuevo: Option<&str> = None;
     let vacio = Map::new();
@@ -165,7 +167,10 @@ pub(crate) fn composicion(
             return Err(Fallo::new(format!("{m} está más de una vez en el cambio")));
         }
         if claves.contains("entra") {
-            if claves != BTreeSet::from(["entra", "cargo", "voto", "credencial"]) {
+            let con_credencial = claves.contains("credencial");
+            if claves != BTreeSet::from(["entra", "cargo", "voto", "credencial"])
+                && claves != BTreeSet::from(["entra", "cargo", "voto"])
+            {
                 return Err(Fallo::new(format!(
                     "la entrada de {m} no lleva justo cargo, voto y credencial"
                 )));
@@ -174,6 +179,14 @@ pub(crate) fn composicion(
                 return Err(Fallo::new(format!("{m} ya está o estuvo en el órgano")));
             }
             let (cargo, voto) = cargo_y_voto(c, m)?;
+            if !con_credencial {
+                let miembro = json!({"miembro": m, "cargo": cargo, "voto": voto, "credenciales": []});
+                nuevo.miembros.push((m.to_string(), miembro));
+                nuevo.activas.insert(m.to_string(), vec![]);
+                sin_credencial.push(m);
+                resumen.push(format!("entra {m} ({cargo}), sin credencial"));
+                continue;
+            }
             let cred = c
                 .get("credencial")
                 .filter(|x| x.is_object())
@@ -250,17 +263,23 @@ pub(crate) fn composicion(
     let (s, alg) = firma_de_quien_da_fe(estado, acto, ultima, ctx)?;
     algoritmos.extend(alg.map(|a| (s.clone(), a)));
     let mut avisos = Vec::new();
+    if !sin_credencial.is_empty() {
+        avisos.push(format!(
+            "{} miembro(s) sin credencial ({}): los respalda solo la firma de quien da fe",
+            sin_credencial.len(),
+            sin_credencial.join(", ")
+        ));
+    }
     match ctx.da_fe {
         None => avisos.push(format!(
             "sin las reglas no se comprueba que {s} tenga el cargo que da fe, ni que quede alguien con él"
         )),
         Some(da_fe) => {
             let despues = da_fe_nuevo.unwrap_or(da_fe);
-            if !nuevo
-                .miembros
-                .iter()
-                .any(|(_, v)| v.get("cargo").and_then(Value::as_str) == Some(despues))
-            {
+            if !nuevo.miembros.iter().any(|(m, v)| {
+                // Quien entra ahora sin credencial no puede dar fe de nada (D68)
+                v.get("cargo").and_then(Value::as_str) == Some(despues) && !sin_credencial.contains(&m.as_str())
+            }) {
                 return Err(Fallo::new(format!(
                     "después del cambio no queda ningún miembro con el cargo que da fe ({despues})"
                 )));
@@ -272,6 +291,7 @@ pub(crate) fn composicion(
     quienes.push(&s);
     let texto = format!("{}; firmado por {}", resumen.join(", "), quienes.join(" y "));
     estuvieron.extend(entran.iter().map(|(m, _)| m.to_string()));
+    estuvieron.extend(sin_credencial.iter().map(|m| m.to_string()));
     *estado = nuevo;
     Ok(Comprobada {
         texto,

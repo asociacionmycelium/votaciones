@@ -355,11 +355,13 @@ Cada asunto se verifica solo, así que el servidor podría ocultar uno entero. T
 - **Las credenciales activas** en una posición son las de la composición de la constitución con las altas y bajas aplicadas en orden: el alta añade la credencial al final de las del miembro y la baja la quita. Es un fallo dar de alta una credencial que ya está activa, dar de baja una que no lo está, o un miembro que no está en la composición. **El estado del registro en una posición** es la composición con esas credenciales, y es lo que tiene que ser el censo de un asunto que la cita.
 - **El cargo que da fe** sale de las reglas, la única fuente: al verificar un asunto, de las reglas fijadas en su apertura. Si cambia, el registro del órgano lo guarda con un cambio de composición (D51, abajo), y cada entrada se comprueba con el cargo de su posición. Sin reglas, el verificador comprueba las firmas y avisa de que no comprueba el cargo.
 
-**Un miembro sin credencial** (D68, diseñado y sin implementar) está en la composición con `"credenciales": []`, si las reglas del órgano admiten votos fuera de la plataforma:
+**Un miembro sin credencial** (D68) está en la composición con `"credenciales": []`, si las reglas del órgano admiten votos fuera de la plataforma:
 - en la constitución no firma, y lo respaldan las firmas de todos los que tienen credencial. Tiene que haber al menos uno con el cargo que da fe;
-- después entra con un cambio de composición cuyo `entra` no lleva `credencial`: lo firma solo quien da fe;
+- después entra con un cambio de composición cuyo `entra` no lleva `credencial`: lo firma solo quien da fe. Quien entra así no puede ser el único con el cargo que da fe;
 - cuando tiene una, la da de alta como cualquiera, con sus dos firmas (D37), y desde entonces firma sus actos;
 - quien se queda sin ninguna por una baja está en el mismo caso hasta que da de alta otra. Con unas reglas sin esta opción, todo sigue como ahora.
+
+Lo comprueban los dos verificadores. La instancia todavía no admite a nadie sin credencial, ni en la constitución ni en un cambio de composición.
 
 **La copia en un asunto** (D25). Si hay asuntos abiertos, la capa añade a cada uno una entrada `credencial` con el acto, sus firmas y la posición del registro del órgano en la que está:
 
@@ -535,7 +537,7 @@ Los dos verificadores hacen el registro del órgano entero: la constitución con
     Las fechas son las de las cabeceras. Las pone el servidor, y las acotan los sellos y los recibos ([modelo de amenazas](../modelo-de-amenazas.md), A13).
 16. Quien firma el acta tiene el cargo que piden las reglas para su papel (R9): con `levanta`, el de `acta.levanta`; con `visa`, el de `acta.visa`. El cargo es el que tiene en el censo de la apertura, aunque haya salido del órgano después (D42), o, si la firma cita `registro_organo`, el que tiene en esa posición del registro del órgano, que comprueba el paso 9 (D50). Sin el registro del órgano, eso se avisa. Quien firma está siempre en el censo de la apertura: su firma se comprueba con sus credenciales en el asunto. Si las reglas no piden visto bueno, una firma con `visa` es un fallo.
 
-**Con votos fuera de la plataforma** (D68, diseñado y sin implementar), los pasos comprueban además:
+**Con votos fuera de la plataforma** (D68), los pasos comprueban además lo que sigue. Hoy está hecho lo de los miembros sin credencial; lo del acto `registrado_en_sesion` está diseñado y sin implementar:
 - **4 y 5:** la forma del acto `registrado_en_sesion`, sus dos firmas, de dos miembros distintos que firmaron su asistencia, su `cabeza`, su lista y, con `voto`, que cada uno tiene voto y que el texto es el de la ronda;
 - **6:** qué voto vale de cada miembro, con lo firmado por delante, y `registrados`. Cuántos votos son registrados se avisa, y es un aviso normal. Un voto registrado que contradice al firmado se avisa aparte y pide atención;
 - **el registro del órgano:** la constitución no pide la firma de quien no tiene credencial, y un `entra` sin `credencial` lleva solo la de quien da fe. Los dos se avisan, con el número de miembros sin credencial. No son un fallo, porque el registro del órgano no lleva las reglas de cada momento;
@@ -547,7 +549,7 @@ Los dos verificadores hacen el registro del órgano entero: la constitución con
 
 ## El ejemplo
 
-Hay catorce exportaciones del asunto A-1, una por variante, cada una con su registro del órgano. En todas, M1 y M2 firman con passkey (ES256, salvo M2 en V8), M3 firma con certificado (RSA, salvo en V9; en CAdES-B en V10), y M2 levanta el acta y M1 la visa, salvo en V6. Todas usan las reglas de `junta-de-prueba-a.yaml`, salvo V11 y V12.
+Hay quince exportaciones del asunto A-1, una por variante, cada una con su registro del órgano. En todas, M1 y M2 firman con passkey (ES256, salvo M2 en V8), M3 firma con certificado (RSA, salvo en V9; en CAdES-B en V10), y M2 levanta el acta y M1 la visa, salvo en V6. Todas usan las reglas de `junta-de-prueba-a.yaml`, salvo V11, V12 y V15.
 - `ejemplos/v1-a1.json`, la variante V1: por escrito y sin oposición. Tiene 12 entradas y 4 sellos.
 - `ejemplos/v2-a1.json`, la variante V2 (D23): M2 se opone, el procedimiento escrito termina y el asunto pasa a sesión. M1, que tiene el cargo que convoca, convoca una sesión telemática. Asisten M1 y M2, y M3 no: el quórum es de 2 de 3. Tiene 14 entradas y 5 sellos; el fin del procedimiento escrito también se sella.
 - `ejemplos/v3-a1.json`, la variante V3 (D25, D37): por escrito, como V1, con altas y bajas de credenciales. Antes de abrir el asunto, M3 da de alta una passkey, con la firma de M2, que tiene el cargo que da fe (`secretaria`): el censo de la apertura ya la lleva, y M3 vota con ella. Con el asunto abierto, M1 da de alta una passkey nueva, con la firma de M2, y da de baja la suya, por `sustitucion`, firmando con la nueva. Las dos van copiadas al asunto en entradas `credencial`, y M1 vota y visa el acta con la nueva. Tiene 14 entradas y 4 sellos.
@@ -562,14 +564,15 @@ Hay catorce exportaciones del asunto A-1, una por variante, cada una con su regi
 - `ejemplos/v12-a1.json`, la variante V12 (D59): como V5, con unas reglas que piden el acuse de lectura. El script las saca de `junta-de-prueba-a.yaml`, con `acuse: true` en `dar_cuenta`, y la apertura las cita como `junta-de-prueba-a-con-acuse.yaml`. M1 firma el acuse de la versión v1 y, cuando llega la v2, el de la v2; M3 firma el de la v2, y M2 ninguno. El fin llega igual, en `deliberacion_hasta`, y el acta dice que M1 y M3 firmaron el acuse de la v2 y M2 no. Tiene 11 entradas y 3 sellos.
 - `ejemplos/v13-a1.json`, la variante V13 (D67): como V1, con un segundo voto de M2, en contra, después de los tres votos. Las reglas no permiten cambiar el voto: vale el primero, a favor, y el acuerdo se adopta (con el segundo, se rechazaría). El cierre cita los cuatro votos, y el verificador avisa del repetido. Tiene 13 entradas y 4 sellos.
 - `ejemplos/v14-a1.json`, la variante V14 (D69): como V1, y M3, que votó en contra, declara un conflicto de intereses con la votación abierta. Las reglas lo excluyen de la votación: su voto no cuenta, y sale también de la base del quórum. El cierre cita los tres votos y cuenta dos, el acuerdo se adopta por 2 a 0, y el verificador avisa del voto que no cuenta. Tiene 13 entradas y 4 sellos.
-- `ejemplos/v1-organo.json` a `ejemplos/v14-organo.json`, el registro del órgano de cada variante: la constitución el día antes, firmada por los tres y con la clave de la instancia, y el asunto A-1 abierto después de su apertura y cerrado después de su último sello. En V1 y V2 tiene 3 entradas y 3 sellos. En V3 tiene además las dos altas y la baja: 6 entradas y 6 sellos. En V4, los dos cambios de composición, el alta, la baja y la rotación de la clave: 8 entradas y 8 sellos. En V5, como en V1. En V6, además el cambio de composición: 4 entradas y 4 sellos. En V7, el cambio del cargo que da fe y el alta: 5 entradas y 5 sellos. En V8 a V14, como en V1. Cada variante tiene el suyo porque todas son el mismo asunto A-1 con aperturas distintas.
+- `ejemplos/v15-a1.json`, la variante V15 (D68): un órgano con miembros sin credencial y una sesión presencial. El script saca las reglas de `junta-de-prueba-a.yaml`, con el cargo `vocalia`, las sesiones presencial y mixta y `voto.fuera_de_la_plataforma`, y la apertura las cita como `junta-de-prueba-a-con-votos-fuera.yaml`. M4 está en la constitución sin credencial y no la firma. Después entra M5, también sin credencial, con la firma de M2, que da fe. Con el asunto abierto, M4 da de alta su primera passkey, que se copia al asunto, y con ella firma su asistencia y su voto. M5 no asiste, y cuenta en la base: el quórum es de 4 de 5. Todavía no hay votos registrados por otros. Tiene 17 entradas y 4 sellos.
+- `ejemplos/v1-organo.json` a `ejemplos/v15-organo.json`, el registro del órgano de cada variante: la constitución el día antes, firmada por los tres y con la clave de la instancia, y el asunto A-1 abierto después de su apertura y cerrado después de su último sello. En V1 y V2 tiene 3 entradas y 3 sellos. En V3 tiene además las dos altas y la baja: 6 entradas y 6 sellos. En V4, los dos cambios de composición, el alta, la baja y la rotación de la clave: 8 entradas y 8 sellos. En V5, como en V1. En V6, además el cambio de composición: 4 entradas y 4 sellos. En V7, el cambio del cargo que da fe y el alta: 5 entradas y 5 sellos. En V8 a V14, como en V1. En V15, la entrada de M5 y el alta de M4: 5 entradas y 5 sellos, y la constitución no lleva la firma de M4. Cada variante tiene el suyo porque todas son el mismo asunto A-1 con aperturas distintas.
 - `ejemplos/v1-a1-borrado.json`, V1 después de borrar lo vencido (D39): todo el contenido menos el de la apertura. Las cabeceras y los sellos se quedan. Y `ejemplos/v1-libro.json`, el libro de actas del órgano con el acta de A-1, como lo da la instancia (D47). Con el libro, el acta se coteja sin avisar (D52).
-- `ejemplos/v1-a1-recibos.json` a `ejemplos/v14-a1-recibos.json`, los recibos ML-DSA-87 de cada variante: uno por cada acto firmado del asunto (6 en V1, 9 en V2, 6 en V3, 6 en V4, 3 en V5, 6 en V6, 6 en V7, 6 en V8, 6 en V9, 6 en V10, 6 en V11, 6 en V12, 7 en V13 y 7 en V14), con la fecha de su entrada más un segundo. En V4, el de la apertura va con la clave de la constitución, y los demás, con la de la rotación. Las entradas `credencial` las escribe la capa y no tienen recibo. Van juntos en un fichero; en uso real, cada miembro guarda los suyos.
+- `ejemplos/v1-a1-recibos.json` a `ejemplos/v15-a1-recibos.json`, los recibos ML-DSA-87 de cada variante: uno por cada acto firmado del asunto (6 en V1, 9 en V2, 6 en V3, 6 en V4, 3 en V5, 6 en V6, 6 en V7, 6 en V8, 6 en V9, 6 en V10, 6 en V11, 6 en V12, 7 en V13, 7 en V14 y 12 en V15), con la fecha de su entrada más un segundo. En V4, el de la apertura va con la clave de la constitución, y los demás, con la de la rotación. Las entradas `credencial` las escribe la capa y no tienen recibo. Van juntos en un fichero; en uso real, cada miembro guarda los suyos.
 
 ```bash
 pip install cryptography==50.0.2 dilithium-py==1.5.1   # y el programa openssl
-python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los catorce ejemplos con su registro del órgano y sus recibos, V1 con el acta borrada (avisa, #28), V1 borrada con el libro de actas (coteja, D52), una passkey EdDSA de orden pequeño (D53) y un certificado P-521 (D54)
-python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 68 manipulaciones; todas se detectan
+python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los quince ejemplos con su registro del órgano y sus recibos, V1 con el acta borrada (avisa, #28), V1 borrada con el libro de actas (coteja, D52), una passkey EdDSA de orden pequeño (D53) y un certificado P-521 (D54)
+python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 73 manipulaciones; todas se detectan
 python3 docs/registro/ejemplos/registro_ejemplo.py generar     # los regenera, igual byte a byte
 ```
 
@@ -661,6 +664,13 @@ Dos casos son del conflicto declarado después de votar (D69):
 - el cierre de V14 cuenta el voto de M3, que las reglas excluyen;
 - con unas reglas en las que un conflicto no excluye de la votación, el cierre deja sin contar el voto de M3.
 
+Cinco casos son de los miembros sin credencial (D68). Los cuatro primeros van con su registro del órgano:
+- M2, que tiene el cargo que da fe, está en la constitución de V1 sin credencial: nadie que la firme puede dar fe;
+- M4 firma la constitución de V15 con una passkey que la composición no lleva;
+- M5 entra en V15 sin dar su credencial, y el cambio lleva una firma suya;
+- M2 deja la Secretaría en V15, y quien entra a cubrirla no tiene credencial;
+- un asunto por escrito con M4, sin credencial, en su censo, y unas reglas que admiten votos fuera de la plataforma (nivel 2).
+
 Los demás van sin registro del órgano. Cada vector dice también su nivel:
 - **nivel 1**: lo detecta la integridad. El script y el verificador en Rust dan el mismo primer fallo;
 - **nivel 2**: la integridad está bien y lo detecta el motor de reglas, por el resultado o por los plazos. Por ejemplo, un quórum que cuenta a quien no firmó su asistencia, o una votación abierta pese a la oposición. El script, que solo hace el nivel 1, comprueba que pasan la integridad, y el primer fallo lo da el verificador en Rust. `generar` escribe también `confianza-de-prueba.json`, las dos AC inventadas que hacen de lista de confianza. Quien verifica la da desde fuera, nunca la toma de la exportación. El CI hace todo eso en cada cambio y comprueba que los ficheros son los que genera el script (workflow `registro`).
@@ -688,7 +698,7 @@ node --test crates/wasm/tests/node.mjs
 ```
 
 La prueba de Node carga el mismo pegamento que el navegador (`wasm-bindgen --target web`). Comprueba tres cosas:
-- los catorce ejemplos, sin y con su registro del órgano y sus recibos, V1 borrada con el libro de actas y las 68 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
+- los quince ejemplos, sin y con su registro del órgano y sus recibos, V1 borrada con el libro de actas y las 73 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
 - la huella de cada acto firmado con passkey es el `challenge` que escribió el script de Python;
 - una entrada que no vale da un error de JavaScript, no un pánico.
 
