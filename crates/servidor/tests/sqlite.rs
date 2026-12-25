@@ -455,3 +455,15 @@ async fn vueltas_que_no_valen() {
     let dir = Directorio::nuevo();
     comun::oidc::vueltas_que_no_valen(dir.sqlite()).await;
 }
+
+#[tokio::test]
+async fn conflicto_despues_de_votar() {
+    let dir = Directorio::nuevo();
+    comun::extremo::conflicto_despues_de_votar(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn conflicto_de_todos() {
+    let dir = Directorio::nuevo();
+    comun::extremo::conflicto_de_todos(dir.sqlite()).await;
+}

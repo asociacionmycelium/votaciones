@@ -466,10 +466,10 @@ test("la frase del conflicto de intereses sale de las reglas del órgano (R5, #4
   const conflicto = { formato: "votaciones/v1/acto", tipo: "conflicto", miembro: "M3" };
   const con = (/** @type {string[]} */ excluye_de) => /** @type {any} */ ({ conflicto_de_intereses: { excluye_de } });
   assert.deepEqual(resumenDeActo(conflicto, con(["deliberacion", "votacion"])), [
-    "M3 declara un conflicto de intereses en este asunto: no delibera ni vota en él.",
+    "M3 declara un conflicto de intereses en este asunto: no delibera ni vota en él. Si ya ha votado y la votación sigue abierta, su voto deja de contar.",
   ]);
   assert.deepEqual(resumenDeActo(conflicto, con(["votacion"])), [
-    "M3 declara un conflicto de intereses en este asunto: no vota en él, pero puede deliberar.",
+    "M3 declara un conflicto de intereses en este asunto: no vota en él, pero puede deliberar. Si ya ha votado y la votación sigue abierta, su voto deja de contar.",
   ]);
   assert.deepEqual(resumenDeActo(conflicto, con(["deliberacion"])), [
     "M3 declara un conflicto de intereses en este asunto: no delibera en él, pero puede votar.",

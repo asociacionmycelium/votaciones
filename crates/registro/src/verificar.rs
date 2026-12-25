@@ -172,6 +172,29 @@ fn votos_que_valen<'a>(
     Ok(valen)
 }
 
+/// La entrada en la que cada miembro declaró por primera vez un conflicto de
+/// intereses, si las reglas excluyen de la votación a quien lo declara (R5,
+/// D69). Si no lo excluyen, o sin unas reglas que se puedan leer, ninguna.
+fn excluidos_de_votar<'a>(reglas: Option<&Reglas>, h: &'a Hechos<'_>) -> BTreeMap<&'a str, usize> {
+    let mut excluidos: BTreeMap<&str, usize> = BTreeMap::new();
+    if reglas.is_some_and(|r| r.conflicto_de_intereses.excluye_de.iter().any(|x| x == "votacion")) {
+        for c in &h.conflictos {
+            let desde = excluidos.entry(c.miembro.as_str()).or_insert(c.i);
+            *desde = c.i.min(*desde);
+        }
+    }
+    excluidos
+}
+
+/// Si un voto de `miembro` cuenta en el cierre `i`: no, si antes del cierre
+/// declaró un conflicto que lo excluye, aunque votara antes de declararlo (D69).
+fn cuenta_en(excluidos: &BTreeMap<&str, usize>, voto: &Value, i: usize) -> bool {
+    voto.get("miembro")
+        .and_then(Value::as_str)
+        .and_then(|m| excluidos.get(m))
+        .is_none_or(|desde| *desde > i)
+}
+
 /// El recuento de los votos que valen.
 fn contar(valen: &BTreeMap<&str, (usize, &Value)>, fecha_de: &impl Fn(usize) -> String) -> Result<Contados, Fallo> {
     let mut recuento: BTreeMap<&str, u64> = [("a_favor", 0), ("en_contra", 0), ("abstencion", 0)].into();
@@ -221,15 +244,20 @@ fn proponer(
         return Err(format!("la ronda {ronda} no tiene apertura de votación"));
     }
     // El cierre cita todos los votos válidos de la ronda, en el orden de la
-    // cadena; de cada miembro vale uno (D67).
+    // cadena; de cada miembro vale uno (D67), y ninguno de quien está excluido
+    // por un conflicto (D69).
     let mut de_la_ronda: Vec<(&String, usize, &Value)> = votos_validos
         .iter()
         .filter(|(_, (_, v))| v.get("ronda").and_then(Value::as_i64) == Some(ronda))
         .map(|(hv, (j, v))| (hv, *j, *v))
         .collect();
     de_la_ronda.sort_by_key(|(_, j, _)| *j);
+    let excluidos = excluidos_de_votar(Some(reglas), h);
     let valen = votos_que_valen(
-        de_la_ronda.iter().map(|(_, j, v)| (*j, *v)),
+        de_la_ronda
+            .iter()
+            .map(|(_, j, v)| (*j, *v))
+            .filter(|(_, v)| cuenta_en(&excluidos, v, i)),
         reglas.voto.se_puede_cambiar_hasta_el_cierre,
     )
     .map_err(|f| f.0)?;
@@ -795,6 +823,26 @@ fn verificar_en(
             }
         }
     }
+    // Los votos de quien declara un conflicto que lo excluye de la votación no
+    // cuentan en una ronda que no se había cerrado, y se avisa (D69).
+    let excluidos = excluidos_de_votar(reglas_validas.as_ref(), &hechos);
+    if !excluidos.is_empty() {
+        let mut por_orden: Vec<(usize, &Value)> = votos_validos.values().copied().collect();
+        por_orden.sort_by_key(|(j, _)| *j);
+        for (j, v) in por_orden {
+            let (ronda, miembro) = (entero(v, "ronda")?, texto(v, "miembro")?);
+            let cerrada = entradas.iter().enumerate().position(|(i, e)| {
+                tipos[i] == "cierre" && e.pointer("/contenido/ronda").and_then(Value::as_i64) == Some(ronda)
+            });
+            if !cuenta_en(&excluidos, v, cerrada.unwrap_or(usize::MAX)) {
+                let desde = excluidos.get(miembro).copied().unwrap_or_default();
+                inf.avisos.push(format!(
+                    "entrada {j} (voto): {miembro} declaró un conflicto de intereses en la entrada {desde} y las \
+                     reglas lo excluyen de la votación: su voto no cuenta en la ronda {ronda}"
+                ));
+            }
+        }
+    }
     let mut cierres: Vec<CierreLeido<'_>> = Vec::new();
     for (i, e) in entradas.iter().enumerate() {
         let Some(cierre) = e.get("contenido").filter(|c| !c.is_null() && tipos[i] == "cierre") else {
@@ -808,7 +856,9 @@ fn verificar_en(
                 None => inf
                     .fallos
                     .push(format!("cierre {i}: cuenta un voto que no es válido o no existe")),
-                Some((j, v)) if v.get("ronda").and_then(Value::as_i64) == Some(ronda) => {
+                Some((j, v))
+                    if v.get("ronda").and_then(Value::as_i64) == Some(ronda) && cuenta_en(&excluidos, v, i) =>
+                {
                     de_la_ronda.push((*j, v));
                 }
                 Some(_) => {}

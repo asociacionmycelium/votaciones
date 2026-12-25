@@ -3236,3 +3236,111 @@ pub async fn cambio_de_voto<A: Almacen + 'static>(almacen: A) {
     );
     p.volcar("cambio_de_voto", &exp, &acta).await;
 }
+
+/// Quien ha votado y declara después un conflicto de intereses, con unas
+/// reglas que lo excluyen de la votación, deja de contar (D69): el asunto se
+/// cierra sin su voto. Antes no se podía cerrar. Y quien lo ha declarado no vota.
+pub async fn conflicto_despues_de_votar<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    hasta_votar(&p).await;
+    p.a_las(3 * DIA + 2 * HORA);
+    for (miembro, opcion) in [("M1", "a_favor"), ("M2", "a_favor"), ("M3", "en_contra")] {
+        assert_eq!(p.votar(miembro, opcion).await.0, StatusCode::CREATED);
+    }
+    p.a_las(4 * DIA);
+    let (codigo, cuerpo) = p.acto("conflicto", "M3", json!({})).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{cuerpo}");
+    // Ya no vota: lo dice el conflicto, no el voto repetido.
+    let antes = p.exportacion().await;
+    let (codigo, cuerpo) = p.votar("M3", "a_favor").await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "{cuerpo}");
+    assert!(
+        cuerpo
+            .to_string()
+            .contains("M3 declaró un conflicto de intereses, y las reglas lo excluyen de la votación"),
+        "{cuerpo}"
+    );
+    assert_eq!(p.exportacion().await, antes, "un voto rechazado no deja rastro");
+
+    p.a_las(5 * DIA);
+    p.avanzar().await;
+    let exp = p.exportacion().await;
+    let cierre = cierre_de(&exp);
+    assert_eq!(cierre["votos"].as_array().unwrap().len(), 3, "los cita todos");
+    assert_eq!(
+        cierre["recuento"],
+        json!({ "a_favor": 2, "en_contra": 0, "abstencion": 0 })
+    );
+    assert_eq!(cierre["quorum"], json!({ "base": 2, "asistentes": 2, "cumple": true }));
+    assert_eq!(cierre["resultado"], "adoptado");
+    let acta = p.firmar_acta(5 * DIA + 2 * HORA).await;
+    let texto_acta = String::from_utf8(acta.clone()).unwrap();
+    assert!(
+        texto_acta.contains("Exclusiones por conflicto de intereses: M3"),
+        "{texto_acta}"
+    );
+    assert!(!texto_acta.contains("M3, tesoreria: en contra"), "{texto_acta}");
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    assert!(
+        informe
+            .avisos
+            .iter()
+            .any(|a| a.contains("su voto no cuenta en la ronda 1")),
+        "{:#?}",
+        informe.avisos
+    );
+    p.volcar("conflicto_despues_de_votar", &exp, &acta).await;
+}
+
+/// El conflicto declarado antes de votar, y el de todos los miembros con voto
+/// después de votar: el asunto termina como dicen las reglas (R5, D69), también
+/// si una versión anterior aceptó el voto de quien ya lo había declarado.
+pub async fn conflicto_de_todos<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    hasta_votar(&p).await;
+    p.a_las(3 * DIA + 2 * HORA);
+    assert_eq!(p.acto("conflicto", "M2", json!({})).await.0, StatusCode::CREATED);
+    assert_eq!(p.votar("M2", "a_favor").await.0, StatusCode::CONFLICT);
+    // El voto que aceptó una versión anterior: directo al almacén.
+    let exp = p.exportacion().await;
+    let votacion = exp["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rfind(|e| e["cabecera"]["tipo"] == "apertura_votacion")
+        .unwrap()["contenido"]
+        .clone();
+    let campos = json!({ "ronda": 1, "sha256_texto": votacion["sha256_texto"], "opcion": "a_favor" });
+    let voto = p.acto_firmado("voto", "M2", campos, &p.passkey("M2")).await;
+    p.estado
+        .almacen
+        .anadir(ORGANO, Some(ASUNTO), "voto", &p.fecha(), &voto, &[7; 32])
+        .await
+        .unwrap();
+    for miembro in ["M1", "M3"] {
+        assert_eq!(p.votar(miembro, "a_favor").await.0, StatusCode::CREATED);
+        assert_eq!(p.acto("conflicto", miembro, json!({})).await.0, StatusCode::CREATED);
+    }
+    p.a_las(5 * DIA);
+    p.avanzar().await;
+    let exp = p.exportacion().await;
+    let cierre = cierre_de(&exp);
+    assert_eq!(cierre["votos"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        cierre["recuento"],
+        json!({ "a_favor": 0, "en_contra": 0, "abstencion": 0 })
+    );
+    assert_eq!(cierre["resultado"], "elevado");
+    let acta = p.firmar_acta(5 * DIA + 2 * HORA).await;
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    let sin_contar = informe
+        .avisos
+        .iter()
+        .filter(|a| a.contains("su voto no cuenta en la ronda 1"));
+    assert_eq!(sin_contar.count(), 3, "{:#?}", informe.avisos);
+    p.volcar("conflicto_de_todos", &exp, &acta).await;
+}

@@ -40,7 +40,7 @@ test("los dos ejemplos verifican con su acta y la confianza de prueba", () => {
 
 test("cada manipulación da el primer fallo del índice", () => {
   const { casos } = JSON.parse(readFileSync(join(ejemplos, "manipulaciones/indice.json"), "utf8"));
-  assert.equal(casos.length, 66);
+  assert.equal(casos.length, 68);
   for (const caso of casos) {
     // Los del registro del órgano y los de los recibos se verifican con los
     // suyos: la página todavía no los pide, así que se llama al núcleo directamente.
@@ -119,6 +119,8 @@ const AVISOS_DEL_NUCLEO = {
     "entrada 4 (credencial): firma de M5: no está en el censo del asunto; sin el registro del órgano no se comprueba",
   voto_repetido:
     "entrada 8 (voto): M2 ya había votado en la ronda 1 y las reglas no permiten cambiar el voto: vale el de la entrada 6",
+  voto_de_un_excluido:
+    "entrada 7 (voto): M3 declaró un conflicto de intereses en la entrada 8 y las reglas lo excluyen de la votación: su voto no cuenta en la ronda 1",
   da_fe_con_otro_cargo:
     "entrada 4 (credencial): firma de M1: no tiene en el censo el cargo que da fe en las reglas del asunto (secretaria); sin el registro del órgano no se comprueba",
   clave_rotada_por_compromiso: "paso 11, recibo 0: su clave se rotó por compromiso; quien la tenía pudo firmarlo",
@@ -139,7 +141,7 @@ test("cada tipo de aviso del núcleo tiene su clase, y lo que no se conoce pide 
   assert.deepEqual(desconocido.avisos, ["un aviso que el núcleo todavía no daba"]);
 });
 
-test("los normales son el algoritmo en cuestión, el sello pendiente, el contenido borrado y la falta del registro del órgano", () => {
+test("los normales son el algoritmo en cuestión, el sello pendiente, el contenido borrado, la falta del registro del órgano y el voto de un excluido", () => {
   const normales = CLASES_DE_AVISO.filter((c) => c.grupo === "normal").map((c) => c.clave);
   assert.deepEqual(normales.sort(), [
     "algoritmo_en_cuestion",
@@ -147,6 +149,7 @@ test("los normales son el algoritmo en cuestión, el sello pendiente, el conteni
     "recibo_de_contenido_borrado",
     "sello_pendiente",
     "sin_registro_del_organo",
+    "voto_de_un_excluido",
   ]);
 });
 

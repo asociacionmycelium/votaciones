@@ -209,6 +209,7 @@ Lo que firma quien actúa es un **acto**: un objeto JSON con todo lo que hace fa
   Si dos miembros firman a la vez y ven la misma cabeza, no pasa nada: basta con que sea la de una entrada anterior.
 - La **huella** del acto es `H("votaciones/v1/acto", JCS(acto))`.
 - **Cambio de voto** (R7, D67): si las reglas lo permiten (`voto.se_puede_cambiar_hasta_el_cierre`), cada cambio es una entrada `voto` nueva. Se guardan todas y cuenta la última de cada miembro en la ronda. Si no lo permiten, la instancia rechaza el segundo voto; si en el registro hay más de uno, cuenta el primero y el verificador avisa de los demás. El orden es el de la cadena, no el de la lista `votos` del cierre.
+- **Conflicto de intereses** (R5, D69): si las reglas excluyen de la votación a quien lo declara (`conflicto_de_intereses.excluye_de` con `votacion`), no cuenta ningún voto suyo en una ronda que se cierra después de su acto `conflicto`, aunque votara antes. El cierre lo cita y no lo cuenta, y el verificador avisa. La instancia rechaza el voto de quien ya lo ha declarado. Un conflicto posterior al cierre de la ronda no la cambia.
 
 ### Métodos de firma
 
@@ -546,7 +547,7 @@ Los dos verificadores hacen el registro del órgano entero: la constitución con
 
 ## El ejemplo
 
-Hay trece exportaciones del asunto A-1, una por variante, cada una con su registro del órgano. En todas, M1 y M2 firman con passkey (ES256, salvo M2 en V8), M3 firma con certificado (RSA, salvo en V9; en CAdES-B en V10), y M2 levanta el acta y M1 la visa, salvo en V6. Todas usan las reglas de `junta-de-prueba-a.yaml`, salvo V11 y V12.
+Hay catorce exportaciones del asunto A-1, una por variante, cada una con su registro del órgano. En todas, M1 y M2 firman con passkey (ES256, salvo M2 en V8), M3 firma con certificado (RSA, salvo en V9; en CAdES-B en V10), y M2 levanta el acta y M1 la visa, salvo en V6. Todas usan las reglas de `junta-de-prueba-a.yaml`, salvo V11 y V12.
 - `ejemplos/v1-a1.json`, la variante V1: por escrito y sin oposición. Tiene 12 entradas y 4 sellos.
 - `ejemplos/v2-a1.json`, la variante V2 (D23): M2 se opone, el procedimiento escrito termina y el asunto pasa a sesión. M1, que tiene el cargo que convoca, convoca una sesión telemática. Asisten M1 y M2, y M3 no: el quórum es de 2 de 3. Tiene 14 entradas y 5 sellos; el fin del procedimiento escrito también se sella.
 - `ejemplos/v3-a1.json`, la variante V3 (D25, D37): por escrito, como V1, con altas y bajas de credenciales. Antes de abrir el asunto, M3 da de alta una passkey, con la firma de M2, que tiene el cargo que da fe (`secretaria`): el censo de la apertura ya la lleva, y M3 vota con ella. Con el asunto abierto, M1 da de alta una passkey nueva, con la firma de M2, y da de baja la suya, por `sustitucion`, firmando con la nueva. Las dos van copiadas al asunto en entradas `credencial`, y M1 vota y visa el acta con la nueva. Tiene 14 entradas y 4 sellos.
@@ -560,14 +561,15 @@ Hay trece exportaciones del asunto A-1, una por variante, cada una con su regist
 - `ejemplos/v11-a1.json`, la variante V11 (D57): como V1, con unas reglas que admiten el voto de bloqueo y lo cuentan como en contra. El script las saca de `junta-de-prueba-a.yaml`, con `bloqueo` en `voto.opciones` y `bloqueo_cuenta_como: en_contra`, y la apertura las cita como `junta-de-prueba-a-con-bloqueo.yaml`. M1 vota a favor, M2 bloquea y M3 vota en contra. El recuento del cierre lleva el bloqueo aparte (`"bloqueo": 1`), y el nivel 2 lo cuenta como en contra: la propuesta se rechaza (contado como abstención, habría empate). Tiene 12 entradas y 4 sellos.
 - `ejemplos/v12-a1.json`, la variante V12 (D59): como V5, con unas reglas que piden el acuse de lectura. El script las saca de `junta-de-prueba-a.yaml`, con `acuse: true` en `dar_cuenta`, y la apertura las cita como `junta-de-prueba-a-con-acuse.yaml`. M1 firma el acuse de la versión v1 y, cuando llega la v2, el de la v2; M3 firma el de la v2, y M2 ninguno. El fin llega igual, en `deliberacion_hasta`, y el acta dice que M1 y M3 firmaron el acuse de la v2 y M2 no. Tiene 11 entradas y 3 sellos.
 - `ejemplos/v13-a1.json`, la variante V13 (D67): como V1, con un segundo voto de M2, en contra, después de los tres votos. Las reglas no permiten cambiar el voto: vale el primero, a favor, y el acuerdo se adopta (con el segundo, se rechazaría). El cierre cita los cuatro votos, y el verificador avisa del repetido. Tiene 13 entradas y 4 sellos.
-- `ejemplos/v1-organo.json` a `ejemplos/v13-organo.json`, el registro del órgano de cada variante: la constitución el día antes, firmada por los tres y con la clave de la instancia, y el asunto A-1 abierto después de su apertura y cerrado después de su último sello. En V1 y V2 tiene 3 entradas y 3 sellos. En V3 tiene además las dos altas y la baja: 6 entradas y 6 sellos. En V4, los dos cambios de composición, el alta, la baja y la rotación de la clave: 8 entradas y 8 sellos. En V5, como en V1. En V6, además el cambio de composición: 4 entradas y 4 sellos. En V7, el cambio del cargo que da fe y el alta: 5 entradas y 5 sellos. En V8 a V13, como en V1. Cada variante tiene el suyo porque todas son el mismo asunto A-1 con aperturas distintas.
+- `ejemplos/v14-a1.json`, la variante V14 (D69): como V1, y M3, que votó en contra, declara un conflicto de intereses con la votación abierta. Las reglas lo excluyen de la votación: su voto no cuenta, y sale también de la base del quórum. El cierre cita los tres votos y cuenta dos, el acuerdo se adopta por 2 a 0, y el verificador avisa del voto que no cuenta. Tiene 13 entradas y 4 sellos.
+- `ejemplos/v1-organo.json` a `ejemplos/v14-organo.json`, el registro del órgano de cada variante: la constitución el día antes, firmada por los tres y con la clave de la instancia, y el asunto A-1 abierto después de su apertura y cerrado después de su último sello. En V1 y V2 tiene 3 entradas y 3 sellos. En V3 tiene además las dos altas y la baja: 6 entradas y 6 sellos. En V4, los dos cambios de composición, el alta, la baja y la rotación de la clave: 8 entradas y 8 sellos. En V5, como en V1. En V6, además el cambio de composición: 4 entradas y 4 sellos. En V7, el cambio del cargo que da fe y el alta: 5 entradas y 5 sellos. En V8 a V14, como en V1. Cada variante tiene el suyo porque todas son el mismo asunto A-1 con aperturas distintas.
 - `ejemplos/v1-a1-borrado.json`, V1 después de borrar lo vencido (D39): todo el contenido menos el de la apertura. Las cabeceras y los sellos se quedan. Y `ejemplos/v1-libro.json`, el libro de actas del órgano con el acta de A-1, como lo da la instancia (D47). Con el libro, el acta se coteja sin avisar (D52).
-- `ejemplos/v1-a1-recibos.json` a `ejemplos/v13-a1-recibos.json`, los recibos ML-DSA-87 de cada variante: uno por cada acto firmado del asunto (6 en V1, 9 en V2, 6 en V3, 6 en V4, 3 en V5, 6 en V6, 6 en V7, 6 en V8, 6 en V9, 6 en V10, 6 en V11, 6 en V12 y 7 en V13), con la fecha de su entrada más un segundo. En V4, el de la apertura va con la clave de la constitución, y los demás, con la de la rotación. Las entradas `credencial` las escribe la capa y no tienen recibo. Van juntos en un fichero; en uso real, cada miembro guarda los suyos.
+- `ejemplos/v1-a1-recibos.json` a `ejemplos/v14-a1-recibos.json`, los recibos ML-DSA-87 de cada variante: uno por cada acto firmado del asunto (6 en V1, 9 en V2, 6 en V3, 6 en V4, 3 en V5, 6 en V6, 6 en V7, 6 en V8, 6 en V9, 6 en V10, 6 en V11, 6 en V12, 7 en V13 y 7 en V14), con la fecha de su entrada más un segundo. En V4, el de la apertura va con la clave de la constitución, y los demás, con la de la rotación. Las entradas `credencial` las escribe la capa y no tienen recibo. Van juntos en un fichero; en uso real, cada miembro guarda los suyos.
 
 ```bash
 pip install cryptography==50.0.2 dilithium-py==1.5.1   # y el programa openssl
-python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los trece ejemplos con su registro del órgano y sus recibos, V1 con el acta borrada (avisa, #28), V1 borrada con el libro de actas (coteja, D52), una passkey EdDSA de orden pequeño (D53) y un certificado P-521 (D54)
-python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 66 manipulaciones; todas se detectan
+python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los catorce ejemplos con su registro del órgano y sus recibos, V1 con el acta borrada (avisa, #28), V1 borrada con el libro de actas (coteja, D52), una passkey EdDSA de orden pequeño (D53) y un certificado P-521 (D54)
+python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 68 manipulaciones; todas se detectan
 python3 docs/registro/ejemplos/registro_ejemplo.py generar     # los regenera, igual byte a byte
 ```
 
@@ -655,6 +657,10 @@ Dos casos son del voto repetido (D67):
 - el cierre de V13 cuenta el segundo voto de M2, que las reglas no permiten, en lugar del primero;
 - con unas reglas que permiten cambiar el voto, M2 lo cambia, y el cierre cita sus dos votos al revés y cuenta el primero.
 
+Dos casos son del conflicto declarado después de votar (D69):
+- el cierre de V14 cuenta el voto de M3, que las reglas excluyen;
+- con unas reglas en las que un conflicto no excluye de la votación, el cierre deja sin contar el voto de M3.
+
 Los demás van sin registro del órgano. Cada vector dice también su nivel:
 - **nivel 1**: lo detecta la integridad. El script y el verificador en Rust dan el mismo primer fallo;
 - **nivel 2**: la integridad está bien y lo detecta el motor de reglas, por el resultado o por los plazos. Por ejemplo, un quórum que cuenta a quien no firmó su asistencia, o una votación abierta pese a la oposición. El script, que solo hace el nivel 1, comprueba que pasan la integridad, y el primer fallo lo da el verificador en Rust. `generar` escribe también `confianza-de-prueba.json`, las dos AC inventadas que hacen de lista de confianza. Quien verifica la da desde fuera, nunca la toma de la exportación. El CI hace todo eso en cada cambio y comprueba que los ficheros son los que genera el script (workflow `registro`).
@@ -682,7 +688,7 @@ node --test crates/wasm/tests/node.mjs
 ```
 
 La prueba de Node carga el mismo pegamento que el navegador (`wasm-bindgen --target web`). Comprueba tres cosas:
-- los trece ejemplos, sin y con su registro del órgano y sus recibos, V1 borrada con el libro de actas y las 66 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
+- los catorce ejemplos, sin y con su registro del órgano y sus recibos, V1 borrada con el libro de actas y las 68 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
 - la huella de cada acto firmado con passkey es el `challenge` que escribió el script de Python;
 - una entrada que no vale da un error de JavaScript, no un pánico.
 

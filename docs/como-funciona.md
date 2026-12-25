@@ -82,6 +82,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - decidir por escrito de principio a fin: abrir el asunto, la propuesta, votar, el cierre, el recuento con las reglas y el acta firmada por los cargos que piden las reglas: la instancia no acepta la firma de otro cargo, y la verificación la da como fallo. Si quien tiene el cargo no puede firmar, su sustituto firma el acta de los asuntos abiertos cuando quien da fe registra la sustitución en el órgano (D50);
 - volver a votar por escrito cuando no ha votado bastante gente, si las reglas lo piden: la ronda sin quórum se repite las veces que digan, y la página dice que se repite por falta de quórum y no por empate (D61);
 - cambiar el voto hasta el cierre, si las reglas lo permiten; si no, cada miembro vota una vez en cada ronda y la instancia rechaza el segundo voto. Hasta la versión 0.16.0 lo aceptaba y contaba el último; desde la 0.16.1 cuenta el primero (D67);
+- declarar un conflicto de intereses, también después de votar: si las reglas excluyen de la votación a quien lo declara, su voto no cuenta. Hasta la versión 0.16.1, un asunto con un voto así no se podía cerrar (D69);
 - votar con bloqueo, si las reglas lo tienen: queda como bloqueo en el recuento y en el acta, y para el resultado cuenta como dicen las reglas, en contra o abstención (D57);
 - dar cuenta por escrito de un asunto que no se vota, como un informe: se abre desde la página, sin votación, y al acabar la deliberación la instancia da cuenta del texto y escribe el acta (D46). Si las reglas lo piden, cada miembro firma que ha leído el texto, y el acta dice quién lo firmó y quién no (D59);
 - la oposición al procedimiento escrito, que lleva el asunto a una reunión, y la reunión desde la página: quien la convoca según las reglas firma la convocatoria (y la vuelve a convocar si hace falta) y, llegada la hora, abre y cierra la votación o termina el punto si no se vota;
@@ -104,7 +105,6 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - entrar también con la cuenta de la organización, si la instancia lo configura y el miembro la enlaza con su passkey: sirve para leer desde otro dispositivo, y cada acto lo sigue firmando la passkey. Desde la versión 0.16.0 ([#23](https://github.com/asociacionmycelium/votaciones/issues/23), D66).
 
 **Falta:**
-- terminar de contar en las guías la interfaz para el uso diario ([#67](https://github.com/asociacionmycelium/votaciones/issues/67));
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
 - los votos en papel o a mano alzada ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));

@@ -727,6 +727,28 @@
       "libro": null,
       "nivel": 1,
       "primer_fallo": "cierre 9: el recuento no cuadra con los votos firmados"
+    },
+    {
+      "fichero": "67-v14-cuenta-el-voto-de-un-excluido.json",
+      "descripcion": "el cierre de V14 cuenta el voto de M3, que después declaró un conflicto que lo excluye de la votación, y se rehace la cadena",
+      "original": "v14-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 9: el recuento no cuadra con los votos firmados"
+    },
+    {
+      "fichero": "68-conflicto-que-no-excluye.json",
+      "descripcion": "con unas reglas en las que un conflicto no excluye de la votación, el cierre deja sin contar el voto de M3, que lo declaró después de votar",
+      "original": "v1-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 9: el recuento no cuadra con los votos firmados"
     }
   ]
 }
