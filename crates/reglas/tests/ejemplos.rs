@@ -2,11 +2,12 @@
 //! rechaza una variante hecha para romperla. Todos los datos son inventados.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
-use votaciones_reglas::{Error, cargar};
+use votaciones_reglas::{Error, MedioDeVoto, cargar};
 
 const JUNTA_A: &str = include_str!("../../../docs/modelo-de-reglas/ejemplos/junta-de-prueba-a.yaml");
 const JUNTA_B: &str = include_str!("../../../docs/modelo-de-reglas/ejemplos/junta-de-prueba-b.yaml");
 const ASAMBLEA: &str = include_str!("../../../docs/modelo-de-reglas/ejemplos/asamblea-de-prueba.yaml");
+const EN_PAPEL: &str = include_str!("../../../docs/modelo-de-reglas/ejemplos/asamblea-de-prueba-en-papel.yaml");
 
 const ORGANOS: &[&str] = &["junta_de_prueba", "asamblea_de_prueba"];
 
@@ -37,7 +38,7 @@ fn contiene(errores: &[String], trozo: &str) {
 
 #[test]
 fn los_ejemplos_cargan() {
-    for yaml in [JUNTA_A, JUNTA_B, ASAMBLEA] {
+    for yaml in [JUNTA_A, JUNTA_B, ASAMBLEA, EN_PAPEL] {
         let reglas = cargar(yaml).unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(reglas.version, 1);
         assert!(reglas.comprobar_organos(ORGANOS).is_empty());
@@ -237,6 +238,83 @@ fn repetir_sin_quorum_solo_con_veces() {
         assert!(
             errores.iter().all(|e| matches!(e, Error::Esquema { .. })),
             "{que}: {errores:?}"
+        );
+    }
+}
+
+#[test]
+fn votos_fuera_de_la_plataforma() {
+    // Es opcional (D68): solo lo lleva el ejemplo en papel.
+    for yaml in [JUNTA_A, JUNTA_B, ASAMBLEA] {
+        assert!(cargar(yaml).unwrap().voto.fuera_de_la_plataforma.is_none());
+    }
+    let fuera = cargar(EN_PAPEL).unwrap().voto.fuera_de_la_plataforma.unwrap();
+    assert_eq!(fuera.medios, [MedioDeVoto::Papel, MedioDeVoto::ManoAlzada]);
+    assert_eq!(fuera.registra.cargo, "secretaria");
+    assert_eq!(fuera.confirma.cargo, "presidencia");
+}
+
+#[test]
+fn votos_fuera_de_la_plataforma_que_las_reglas_no_admiten() {
+    let sesion = "sesion: [presencial, telematica, mixta]";
+    // Cada variante rompe una sola regla: da un solo error.
+    for (de, a, esperado) in [
+        (
+            "registra: { cargo: secretaria }",
+            "registra: { cargo: vocalia }",
+            "voto.fuera_de_la_plataforma.registra cita el cargo «vocalia»",
+        ),
+        (
+            "confirma: { cargo: presidencia }",
+            "confirma: { cargo: vocalia }",
+            "voto.fuera_de_la_plataforma.confirma cita el cargo «vocalia»",
+        ),
+        (
+            "confirma: { cargo: presidencia }",
+            "confirma: { cargo: secretaria }",
+            "registra y confirma el mismo cargo, «secretaria»",
+        ),
+        ("tipo: nominal", "tipo: secreto", "necesita «voto.tipo: nominal»"),
+        (
+            "el_asunto_puede_cambiarlo: false",
+            "el_asunto_puede_cambiarlo: true",
+            "necesita «voto.el_asunto_puede_cambiarlo: false»",
+        ),
+        (
+            sesion,
+            "sesion: [telematica]",
+            "necesita una sesión «presencial» o «mixta»",
+        ),
+    ] {
+        let errores = errores_semanticos(&cambiar(EN_PAPEL, de, a));
+        assert_eq!(errores.len(), 1, "{a}: {errores:?}");
+        contiene(&errores, esperado);
+    }
+    // Basta con una de las dos formas.
+    for forma in ["presencial", "mixta"] {
+        assert!(cargar(&cambiar(EN_PAPEL, sesion, &format!("sesion: [{forma}]"))).is_ok());
+    }
+}
+
+#[test]
+fn el_esquema_de_los_votos_fuera_de_la_plataforma() {
+    let medios = "medios: [papel, mano_alzada]";
+    for (de, a) in [
+        (medios, "medios: []"),
+        (medios, "medios: [papel, papel]"),
+        (medios, "medios: [correo_postal]"),
+        ("    medios: [papel, mano_alzada]\n", ""),
+        ("    registra: { cargo: secretaria }\n", ""),
+        (
+            "    confirma: { cargo: presidencia }   # no es quien da fe de las credenciales\n",
+            "",
+        ),
+        (medios, "medios: [papel]\n    custodia: { cargo: secretaria }"),
+    ] {
+        let errores = cargar(&cambiar(EN_PAPEL, de, a)).expect_err(a);
+        assert!(
+            errores.iter().all(|e| matches!(e, Error::Esquema { .. })),
+            "{de} -> {a}: {errores:?}"
         );
     }
 }

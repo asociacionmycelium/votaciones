@@ -1,7 +1,7 @@
 //! Comprobación semántica: lo que el esquema no puede expresar
 //! (`docs/modelo-de-reglas/README.md`, «Validación», punto 2).
 
-use crate::{Convocante, Error, Fraccion, ReglaEmpate, Reglas, TipoDeVoto};
+use crate::{Convocante, Error, FormaDeSesion, Fraccion, ReglaEmpate, Reglas, TipoDeVoto};
 
 fn error(mensaje: String) -> Error {
     Error::Semantica(mensaje)
@@ -26,6 +26,7 @@ pub(crate) fn comprobar(r: &Reglas) -> Vec<Error> {
     elevar_con_organo_superior(r, &mut errores);
     cadenas_terminan(r, &mut errores);
     voto_secreto(r, &mut errores);
+    fuera_de_la_plataforma(r, &mut errores);
     segunda_convocatoria(r, &mut errores);
     puede_decidir(r, &mut errores);
     duraciones(r, &mut errores);
@@ -45,6 +46,10 @@ fn cargos_citados(r: &Reglas, errores: &mut Vec<Error>) {
         citados.push(("acta.visa".into(), &visa.cargo));
     }
     citados.push(("credenciales.da_fe".into(), &r.credenciales.da_fe.cargo));
+    if let Some(fuera) = &r.voto.fuera_de_la_plataforma {
+        citados.push(("voto.fuera_de_la_plataforma.registra".into(), &fuera.registra.cargo));
+        citados.push(("voto.fuera_de_la_plataforma.confirma".into(), &fuera.confirma.cargo));
+    }
     for (donde, cadena) in cadenas_de_empate(r) {
         for regla in cadena {
             if let ReglaEmpate::VotoDeCalidad(ref_cargo) = regla {
@@ -138,6 +143,43 @@ fn voto_secreto(r: &Reglas, errores: &mut Vec<Error>) {
                 "{donde}: con voto secreto no se puede usar «voto_de_calidad», que revelaría el voto del cargo"
             )));
         }
+    }
+}
+
+/// Los votos fuera de la plataforma (D68): firman dos cargos distintos, dicen
+/// de quién es cada voto y se emiten en una sesión a la que se asiste en persona.
+fn fuera_de_la_plataforma(r: &Reglas, errores: &mut Vec<Error>) {
+    let Some(fuera) = &r.voto.fuera_de_la_plataforma else {
+        return;
+    };
+    if fuera.registra.cargo == fuera.confirma.cargo {
+        errores.push(error(format!(
+            "voto.fuera_de_la_plataforma: registra y confirma el mismo cargo, «{}», y tienen que ser dos distintos",
+            fuera.registra.cargo
+        )));
+    }
+    if r.voto.tipo != TipoDeVoto::Nominal {
+        errores.push(error(
+            "voto.fuera_de_la_plataforma necesita «voto.tipo: nominal»: quien registra un voto sabe de quién es"
+                .to_string(),
+        ));
+    }
+    if r.voto.el_asunto_puede_cambiarlo {
+        errores.push(error(
+            "voto.fuera_de_la_plataforma necesita «voto.el_asunto_puede_cambiarlo: false»: el voto es siempre nominal"
+                .to_string(),
+        ));
+    }
+    if !r
+        .modalidades
+        .sesion
+        .iter()
+        .any(|f| matches!(f, FormaDeSesion::Presencial | FormaDeSesion::Mixta))
+    {
+        errores.push(error(
+            "voto.fuera_de_la_plataforma necesita una sesión «presencial» o «mixta» en «modalidades.sesion»"
+                .to_string(),
+        ));
     }
 }
 
