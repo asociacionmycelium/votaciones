@@ -31,6 +31,7 @@ use crate::credenciales::{self, Contexto, Estado};
 use crate::firmas::{ALGORITMOS_EN_CUESTION, Confianza, Fallo, Instancia, verificar_firma_de_miembro};
 use crate::formato::{ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, hash_entrada, jcs};
 use crate::recibos::{self, AsuntoConRecibos, ClaveVigente};
+use crate::registrado;
 use crate::verificar::{Informe, campo, entero, hex_bytes, lista, prueba_ots, texto};
 
 /// Lo que los pasos 9 a 11 necesitan del asunto, ya verificado hasta el paso 8.
@@ -52,6 +53,9 @@ pub(crate) struct AsuntoLeido<'a> {
     pub da_fe: Option<&'a str>,
     /// Quién levanta y quién visa el acta, de las reglas del asunto (R9, D50).
     pub acta: Option<&'a votaciones_reglas::Acta>,
+    /// Quién registra y quién confirma los votos fuera de la plataforma, si las
+    /// reglas del asunto los admiten (D68).
+    pub fuera: Option<&'a votaciones_reglas::FueraDeLaPlataforma>,
 }
 
 /// Verifica el registro del órgano y los pasos 9 y 10 con el asunto, y el 11
@@ -224,18 +228,20 @@ pub(crate) fn comprobar(
     }
 
     // 9. Una firma del acta que cita el registro del órgano tiene en esa posición
-    // el cargo de su papel (D50)
+    // el cargo de su papel (D50), y las dos de lo registrado en la sesión, el suyo (D68)
     let cierre_en = match cerrado.as_slice() {
         [(j, _)] => Some(*j),
         _ => None,
     };
     for (i, e) in asunto.entradas.iter().enumerate() {
-        let es_firma = e.get("cabecera").and_then(|c| c.get("tipo")).and_then(Value::as_str) == Some("firma_acta");
-        let Some(acto) = e
-            .get("contenido")
-            .filter(|c| es_firma && !c.is_null())
-            .and_then(|c| c.get("acto"))
+        let Some(tipo) = e
+            .pointer("/cabecera/tipo")
+            .and_then(Value::as_str)
+            .filter(|t| ["firma_acta", registrado::TIPO].contains(t))
         else {
+            continue;
+        };
+        let Some(acto) = e.get("contenido").and_then(|c| c.get("acto")) else {
             continue;
         };
         let Some(p) = acto.get("registro_organo").filter(|p| !p.is_null()) else {
@@ -248,51 +254,66 @@ pub(crate) fn comprobar(
             .filter(|k| *k < entradas.len());
         let Some(k) = k else {
             inf.fallos.push(format!(
-                "paso 9: la entrada {i} (firma_acta) cita una posición que no está en el registro del órgano"
+                "paso 9: la entrada {i} ({tipo}) cita una posición que no está en el registro del órgano"
             ));
             continue;
         };
         if p.get("cabeza").and_then(Value::as_str) != Some(cabezas[k].as_str()) {
             inf.fallos.push(format!(
-                "paso 9: la cabeza que cita la entrada {i} (firma_acta) no es la de esa posición del registro del órgano"
+                "paso 9: la cabeza que cita la entrada {i} ({tipo}) no es la de esa posición del registro del órgano"
             ));
             continue;
         }
         if posicion_citada.is_some_and(|n| k < n) {
             inf.fallos.push(format!(
-                "paso 9: la entrada {i} (firma_acta) cita una posición del registro del órgano anterior a la que cita la apertura"
+                "paso 9: la entrada {i} ({tipo}) cita una posición del registro del órgano anterior a la que cita la apertura"
             ));
             continue;
         }
         if cierre_en.is_some_and(|j| k >= j) {
             inf.fallos.push(format!(
-                "paso 9: la entrada {i} (firma_acta) cita una posición del registro del órgano en la que el asunto ya está cerrado"
+                "paso 9: la entrada {i} ({tipo}) cita una posición del registro del órgano en la que el asunto ya está cerrado"
             ));
             continue;
         }
-        let miembro = acto.get("miembro").and_then(Value::as_str).unwrap_or_default();
-        let papel = acto.get("papel").and_then(Value::as_str).unwrap_or_default();
         let Some(acta) = asunto.acta else {
             inf.avisos.push(format!(
-                "paso 9: sin las reglas no se comprueba el cargo con el que firma la entrada {i} (firma_acta) \
+                "paso 9: sin las reglas no se comprueba el cargo con el que firma la entrada {i} ({tipo}) \
                  en la posición {k} del registro del órgano"
             ));
             continue;
         };
-        // Un papel que las reglas no tienen lo dice el nivel 2 (paso 16)
-        let Some(pedido) = acta.cargo_del_papel(papel) else {
-            continue;
+        // Quién firma y con qué cargo. Un papel que las reglas no tienen, o unas
+        // reglas sin votos fuera de la plataforma, lo dice el nivel 2 (paso 16)
+        let texto_de = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        let pares: Vec<(String, &str)> = if tipo == "firma_acta" {
+            acta.cargo_del_papel(&texto_de(acto, "papel"))
+                .map(|pedido| (texto_de(acto, "miembro"), pedido))
+                .into_iter()
+                .collect()
+        } else {
+            let firmas = e.pointer("/contenido/firmas").and_then(Value::as_array);
+            asunto
+                .fuera
+                .map(|f| [f.registra.cargo.as_str(), f.confirma.cargo.as_str()])
+                .into_iter()
+                .flatten()
+                .zip(firmas.into_iter().flatten())
+                .map(|(pedido, f)| (texto_de(f, "miembro"), pedido))
+                .collect()
         };
         let estado: Vec<Value> = serde_json::from_slice(&estados[k]).map_err(|_| Fallo::new("estado ilegible"))?;
-        let cargo = Estado::desde(&estado).cargo(miembro).map(str::to_string);
-        if cargo.as_deref() == Some(pedido) {
-            inf.ok.push(format!(
-                "paso 9: en la posición {k} del registro del órgano, {miembro} tiene el cargo con el que firma la entrada {i} (firma_acta)"
-            ));
-        } else {
-            inf.fallos.push(format!(
-                "paso 9: en la posición {k} del registro del órgano, {miembro} no tiene el cargo «{pedido}» con el que firma la entrada {i} (firma_acta)"
-            ));
+        let estado = Estado::desde(&estado);
+        for (miembro, pedido) in pares {
+            if estado.cargo(&miembro) == Some(pedido) {
+                inf.ok.push(format!(
+                    "paso 9: en la posición {k} del registro del órgano, {miembro} tiene el cargo con el que firma la entrada {i} ({tipo})"
+                ));
+            } else {
+                inf.fallos.push(format!(
+                    "paso 9: en la posición {k} del registro del órgano, {miembro} no tiene el cargo «{pedido}» con el que firma la entrada {i} ({tipo})"
+                ));
+            }
         }
     }
 

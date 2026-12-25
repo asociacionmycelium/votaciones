@@ -150,9 +150,9 @@ export const CLASES_DE_AVISO = [
   {
     clave: "voto_de_un_excluido",
     grupo: "normal",
-    patron: /^entrada \d+ \(voto\): \S+ declaró un conflicto de intereses en la entrada \d+ y las reglas lo excluyen de la votación: su voto no cuenta en la ronda \d+$/,
+    patron: /^entrada \d+ \((voto|registrado_en_sesion)\): \S+ (declaró un conflicto de intereses|tiene un conflicto de intereses registrado) en la entrada \d+ y las reglas lo excluyen de la votación: su voto no cuenta en la ronda \d+$/,
     explicacion:
-      "Alguien votó y declaró un conflicto de intereses antes de que se cerrara la votación. Las reglas del órgano lo excluyen de votar, así que su voto no cuenta: el recuento que ves ya lo tiene en cuenta.",
+      "Alguien votó y, antes de que se cerrara la votación, declaró un conflicto de intereses o quedó registrado en la sesión. Las reglas del órgano lo excluyen de votar, así que su voto no cuenta: el recuento que ves ya lo tiene en cuenta.",
   },
   {
     clave: "miembros_sin_credencial",
@@ -160,6 +160,27 @@ export const CLASES_DE_AVISO = [
     patron: /^registro del órgano, entrada \d+ \((constitucion|composicion)\): \d+ miembro\(s\) sin credencial \([^)]*\): los (respaldan las firmas de los demás|respalda solo la firma de quien da fe)$/,
     explicacion:
       "Estos miembros entraron en el órgano sin una passkey ni un certificado, así que no firmaron su entrada: responden de ella quienes sí firmaron. Cuentan como los demás para saber si hay quórum. Si no sabes quiénes son, pregunta a quien da fe en el órgano.",
+  },
+  {
+    clave: "votos_registrados",
+    grupo: "normal",
+    patron: /^cierre \d+: \d+ de los votos que cuentan no los firmó su titular: los registraron y confirmaron otros dos miembros$/,
+    explicacion:
+      "En esta sesión hubo votos en papel o a mano alzada, y las reglas del órgano los admiten. Quien vota así no firma: responden de su voto los dos miembros que lo registraron y lo confirmaron. El acta dice cuáles son.",
+  },
+  {
+    clave: "registrado_que_contradice",
+    grupo: "atencion",
+    patron: /^entrada \d+ \(registrado_en_sesion\): (el voto registrado de \S+ en la ronda \d+ no es el que firmó en la entrada \d+: vale el que firmó|el conflicto de intereses registrado de \S+ no lo excluye de la ronda \d+: firmó su voto en la entrada \d+)$/,
+    explicacion:
+      "Dos miembros registraron en la sesión algo de otra persona que no cuadra con el voto que ella firmó. Cuenta lo que firmó ella, y el recuento que ves ya lo tiene en cuenta. Puede ser un error al anotar; pregunta a quienes lo registraron.",
+  },
+  {
+    clave: "cargo_de_lo_registrado_sin_comprobar",
+    grupo: "atencion",
+    patron: /^entrada \d+ \(registrado_en_sesion\): \S+ (registra|confirma) con el cargo «[^»]+» del registro del órgano; sin el registro del órgano no se comprueba \(D50\)$/,
+    explicacion:
+      "Quien registró o confirmó algo en la sesión no tenía ese cargo al abrirse el asunto: dice que lo tiene en el registro del órgano, por ejemplo porque sustituye a quien lo tenía. Eso solo se comprueba con el registro del órgano. Da también el registro del órgano.",
   },
   {
     clave: "da_fe_sin_comprobar",
@@ -171,9 +192,9 @@ export const CLASES_DE_AVISO = [
   {
     clave: "voto_repetido",
     grupo: "atencion",
-    patron: /^entrada \d+ \(voto\): \S+ ya había votado en la ronda \d+ y las reglas no permiten cambiar el voto: vale el de la entrada \d+$/,
+    patron: /^entrada \d+ \((voto\): \S+ ya había votado|registrado_en_sesion\): el voto de \S+ ya estaba registrado) en la ronda \d+ y las reglas no permiten cambiar el voto: vale el de la entrada \d+$/,
     explicacion:
-      "Alguien votó más de una vez en la misma ronda, y las reglas del órgano no permiten cambiar el voto. Cuenta solo el primero: el recuento que ves ya lo tiene en cuenta. Una instancia al día rechaza el segundo.",
+      "Hay más de un voto de la misma persona en una ronda, y las reglas del órgano no permiten cambiar el voto. Cuenta solo el primero: el recuento que ves ya lo tiene en cuenta. Una instancia al día rechaza el segundo.",
   },
   {
     clave: "da_fe_fuera_del_censo",
@@ -199,9 +220,9 @@ export const CLASES_DE_AVISO = [
   {
     clave: "cargo_del_acta_sin_reglas",
     grupo: "atencion",
-    patron: /^paso 9: sin las reglas no se comprueba el cargo con el que firma la entrada \d+ \(firma_acta\) en la posición \d+ del registro del órgano$/,
+    patron: /^paso 9: sin las reglas no se comprueba el cargo con el que firma la entrada \d+ \((firma_acta|registrado_en_sesion)\) en la posición \d+ del registro del órgano$/,
     explicacion:
-      "Quien firma el acta cita el registro del órgano para su cargo, pero sin unas reglas que se puedan leer no se sabe qué cargo piden. Compruébalo con las reglas del órgano.",
+      "Quien firma el acta, o lo registrado en la sesión, cita el registro del órgano para su cargo, pero sin unas reglas que se puedan leer no se sabe qué cargo piden. Compruébalo con las reglas del órgano.",
   },
   {
     clave: "clave_rotada_por_compromiso",

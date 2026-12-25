@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use votaciones_reglas::{
     ActoFechado, AcusesLeidos, Calculo, Comprobacion, ConvocatoriaLeida, DelegacionDeVoto, Entrada, FinPorOposicion,
-    FinSinVotacionEnSesion, FormaDeSesion, MiembroDelCenso, Modalidad, NumeroDeConvocatoria, OpcionDeVoto,
+    FinSinVotacionEnSesion, FormaDeSesion, MedioDeVoto, MiembroDelCenso, Modalidad, NumeroDeConvocatoria, OpcionDeVoto,
     ProcedimientoEscritoLeido, Reglas, SesionLeida, VotacionEnSesion, VotacionEscrita, calcular, comprobar_acuses,
     comprobar_procedimiento_escrito, comprobar_sesion,
 };
@@ -39,6 +39,22 @@ pub(crate) struct ActoDeSesion {
     /// En quién delega (solo en una delegación).
     pub en: Option<String>,
     pub fecha: String,
+    /// Si lo registraron otros en la sesión, y no lo firmó el miembro (D68).
+    pub registrado: bool,
+}
+
+/// Un acto `registrado_en_sesion` válido (D68): lo que comprueban las reglas.
+pub(crate) struct ActoRegistrado<'a> {
+    pub i: usize,
+    /// El hash de la entrada de su convocatoria.
+    pub convocatoria: &'a str,
+    /// Con votos, por qué medio se emitieron.
+    pub medio: Option<&'a str>,
+    /// Quien registra y quien confirma.
+    pub firmantes: [&'a str; 2],
+    /// Si cita una posición del registro del órgano (D50): sus cargos pueden
+    /// venir de ella, y los comprueba el paso 9.
+    pub cita_el_registro: bool,
 }
 
 /// Una convocatoria con firma válida.
@@ -74,6 +90,9 @@ pub(crate) struct CierreLeido<'a> {
     pub cierre: &'a Value,
     /// El último voto válido de cada miembro: miembro y opción.
     pub votos: BTreeMap<String, String>,
+    /// Quiénes firmaron su voto en la ronda: para ellos no valen la retirada ni
+    /// el conflicto que registraron otros (D68).
+    pub firmaron: BTreeSet<String>,
     /// Cuándo se cierra.
     pub fecha: String,
     /// La fecha de cada voto que cuenta.
@@ -97,6 +116,10 @@ pub(crate) struct Hechos<'a> {
     pub apertura: &'a Value,
     pub fecha_apertura: String,
     pub conflictos: Vec<Fechado>,
+    /// Los conflictos que registraron otros en la sesión (D68).
+    pub conflictos_registrados: Vec<Fechado>,
+    /// Los actos `registrado_en_sesion` válidos (D68).
+    pub registrados: Vec<ActoRegistrado<'a>>,
     pub oposiciones: Vec<Fechado>,
     pub fines: Vec<FinLeido>,
     pub convocatorias: Vec<ConvocatoriaDelRegistro<'a>>,
@@ -122,6 +145,8 @@ impl<'a> Hechos<'a> {
             apertura,
             fecha_apertura,
             conflictos: Vec::new(),
+            conflictos_registrados: Vec::new(),
+            registrados: Vec::new(),
             oposiciones: Vec::new(),
             fines: Vec::new(),
             convocatorias: Vec::new(),
@@ -266,6 +291,11 @@ pub(crate) fn calcular_cierre(
     let excluidos: BTreeSet<String> = h
         .conflictos
         .iter()
+        .chain(
+            h.conflictos_registrados
+                .iter()
+                .filter(|x| !c.firmaron.contains(&x.miembro)),
+        )
         .filter(|x| x.i < i)
         .map(|x| x.miembro.clone())
         .collect();
@@ -284,18 +314,35 @@ pub(crate) fn calcular_cierre(
                 return Err(NoCalculado::YaAnotado);
             };
             // Asisten quienes firmaron su asistencia antes de la apertura,
-            // menos quienes firmaron después su retirada, también antes.
-            let mut eventos: Vec<(usize, &str, bool)> = h
+            // menos quienes firmaron después su retirada, también antes. Lo mismo
+            // con lo que registraron otros, salvo la retirada de quien firmó su
+            // voto en la ronda, y la asistencia de quien firmó su retirada (D68).
+            let mut eventos: Vec<(&ActoDeSesion, bool)> = h
                 .asistencias
                 .iter()
                 .map(|a| (a, true))
                 .chain(h.retiradas.iter().map(|r| (r, false)))
                 .filter(|(a, _)| a.convocatoria == conv.hash && a.i < v.i)
-                .map(|(a, entra)| (a.i, a.miembro.as_str(), entra))
                 .collect();
-            eventos.sort_by_key(|(j, _, _)| *j);
+            eventos.sort_by_key(|(a, _)| a.i);
             let mut presentes: BTreeSet<String> = BTreeSet::new();
-            for (_, m, entra) in eventos {
+            let mut firmo_su_retirada: BTreeSet<&str> = BTreeSet::new();
+            for (a, entra) in eventos {
+                let m = a.miembro.as_str();
+                if a.registrado {
+                    let sin_efecto = if entra {
+                        firmo_su_retirada.contains(m)
+                    } else {
+                        c.firmaron.contains(m)
+                    };
+                    if sin_efecto {
+                        continue;
+                    }
+                } else if entra {
+                    firmo_su_retirada.remove(m);
+                } else {
+                    firmo_su_retirada.insert(m);
+                }
                 if entra {
                     presentes.insert(m.to_string());
                 } else {
@@ -350,6 +397,70 @@ pub(crate) fn calcular_cierre(
         votos,
     };
     calcular(reglas, &entrada).map_err(|e| NoCalculado::Fallo(e.to_string()))
+}
+
+/// Un acto `registrado_en_sesion` (D68): las reglas lo admiten, la sesión es en
+/// persona al menos en parte, y quienes firman tienen sus cargos en el censo de
+/// la apertura o, si el acto cita el registro del órgano, en esa posición. Eso
+/// último lo comprueba el paso 9; sin el registro del órgano, se avisa.
+fn de_lo_registrado(
+    inf: &mut Informe,
+    reglas: &Reglas,
+    h: &Hechos<'_>,
+    censo: &[MiembroDelCenso],
+    r: &ActoRegistrado<'_>,
+) {
+    let entrada = format!("entrada {} (registrado_en_sesion)", r.i);
+    let Some(fuera) = &reglas.voto.fuera_de_la_plataforma else {
+        inf.fallos.push(format!(
+            "{entrada}: nivel 2: las reglas no admiten votos fuera de la plataforma"
+        ));
+        return;
+    };
+    let mut bien = true;
+    if let Some(medio) = r.medio
+        && !leer::<MedioDeVoto>(Some(&Value::String(medio.to_string()))).is_some_and(|m| fuera.medios.contains(&m))
+    {
+        bien = false;
+        inf.fallos.push(format!(
+            "{entrada}: nivel 2: las reglas no admiten votos por el medio «{medio}»"
+        ));
+    }
+    let forma: Option<FormaDeSesion> = h
+        .convocatorias
+        .iter()
+        .find(|c| c.hash == r.convocatoria)
+        .and_then(|c| leer(c.acto.get("forma")));
+    if !matches!(forma, Some(FormaDeSesion::Presencial | FormaDeSesion::Mixta)) {
+        bien = false;
+        inf.fallos
+            .push(format!("{entrada}: nivel 2: la sesión no es presencial ni mixta"));
+    }
+    let [registra, confirma] = r.firmantes;
+    for (m, hace, pedido) in [
+        (registra, "registra", &fuera.registra.cargo),
+        (confirma, "confirma", &fuera.confirma.cargo),
+    ] {
+        let cargo = censo.iter().find(|x| x.miembro == m).and_then(|x| x.cargo.as_deref());
+        if cargo == Some(pedido.as_str()) || (r.cita_el_registro && h.con_registro_organo) {
+            continue;
+        }
+        if r.cita_el_registro {
+            inf.avisos.push(format!(
+                "{entrada}: {m} {hace} con el cargo «{pedido}» del registro del órgano; sin el registro del órgano \
+                 no se comprueba (D50)"
+            ));
+        } else {
+            bien = false;
+            inf.fallos.push(format!(
+                "{entrada}: nivel 2: {m} {hace} sin el cargo que piden las reglas («{pedido}»)"
+            ));
+        }
+    }
+    if bien {
+        inf.ok
+            .push(format!("{entrada}: nivel 2: las reglas admiten lo que registra"));
+    }
 }
 
 /// Comprueba los plazos y recalcula cada cierre.
@@ -576,6 +687,11 @@ pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'
         );
     }
 
+    // Lo que registraron otros en la sesión (D68)
+    for r in &h.registrados {
+        de_lo_registrado(inf, reglas, h, censo, r);
+    }
+
     // Los acuses de lectura (D59), por escrito o en sesión: hasta el fin sin votación
     if !h.acuses.is_empty() {
         let acuses = AcusesLeidos {
@@ -766,6 +882,7 @@ mod tests {
             ronda,
             cierre: c,
             votos: votos(v),
+            firmaron: v.iter().map(|(m, _)| (*m).to_string()).collect(),
             fecha: "2026-03-07T09:00:00Z".into(),
             fechas_votos: v
                 .iter()
@@ -1065,6 +1182,7 @@ mod tests {
             convocatoria: CONVOCATORIA.into(),
             en: None,
             fecha: fecha.into(),
+            registrado: false,
         }
     }
 
@@ -1168,6 +1286,37 @@ mod tests {
             inf.ok
                 .iter()
                 .any(|m| m.contains("«sin_quorum» es el que dan las reglas"))
+        );
+    }
+
+    #[test]
+    fn la_asistencia_registrada_no_devuelve_a_quien_firmo_su_retirada() {
+        // M3 firma su retirada, y otros registran después su asistencia (D68): no
+        // vuelve. La retirada que registran otros sí la deshace otra asistencia.
+        let (a, conv, av) = (
+            apertura("procedimiento_escrito"),
+            convocatoria("presencial"),
+            apertura_en_sesion(),
+        );
+        let registrado = |i, m| ActoDeSesion {
+            registrado: true,
+            ..de_sesion(i, m, "2026-03-06T18:05:00Z")
+        };
+        let c = cierre(3, 2, true, true, "adoptado");
+        let mut h = sesion_v2(&a, &conv, &av, &c, &[("M1", "a_favor"), ("M2", "a_favor")]);
+        h.votaciones[0].i = 9;
+        h.asistencias.push(de_sesion(6, "M3", "2026-03-06T18:01:00Z"));
+        h.retiradas.push(de_sesion(7, "M3", "2026-03-06T18:02:00Z"));
+        h.asistencias.push(registrado(8, "M3"));
+        let quorum = |h: &Hechos<'_>| {
+            let fallos = informe(JUNTA_A, h).fallos;
+            fallos.into_iter().filter(|f| f.contains("quórum")).collect::<Vec<_>>()
+        };
+        assert!(quorum(&h).is_empty(), "{:?}", quorum(&h));
+        h.retiradas[0] = registrado(7, "M3");
+        assert_eq!(
+            quorum(&h),
+            ["cierre 10: nivel 2: según las reglas, el quórum es 3 de 3 y se cumple"]
         );
     }
 

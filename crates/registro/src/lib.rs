@@ -13,6 +13,7 @@ mod nivel2;
 mod organo;
 pub mod ots;
 mod recibos;
+mod registrado;
 mod verificar;
 
 pub use firmas::{ALGORITMOS_EN_CUESTION, Confianza};
