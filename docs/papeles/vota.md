@@ -22,7 +22,7 @@ Cuando entras en la página que firma, «Lo que te toca» te dice qué hacer en 
 
 **Si la votación se repite**, vuelves a votar en la ronda nueva: tu voto de la anterior no cuenta. Se repite si hay empate y las reglas lo piden, o en un procedimiento escrito sin quórum si las reglas piden repetir la ronda. La página dice cuál de las dos cosas ha pasado junto al número de la ronda.
 
-**El conflicto de intereses** está en «Otros actos», «Declarar un conflicto de intereses». Decláralo antes de que se cierre la votación. Las reglas de tu órgano dicen qué pasa después: por ejemplo, que no votas en ese asunto o que no cuentas para el quórum.
+**El conflicto de intereses** está en «Otros actos», «Declarar un conflicto de intereses». Decláralo antes de que se cierre la votación, mejor antes de votar. Las reglas de tu órgano dicen qué pasa después: por ejemplo, que no votas en ese asunto o que no cuentas para el quórum. Si te excluyen de la votación y ya habías votado, tu voto deja de contar. Sigue en el registro, pero el recuento no lo incluye.
 
 ## Antes de firmar, comprueba
 

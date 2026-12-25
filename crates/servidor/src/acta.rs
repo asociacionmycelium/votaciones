@@ -149,7 +149,15 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
     const NO_APLICA: &str = "no aplica, porque el asunto no se vota";
     // Los votos que cuenta el cierre, que los cita en el orden de la cadena: el
     // último de cada miembro si las reglas permiten cambiarlo y, si no, el
-    // primero (D67).
+    // primero (D67). No los de quien declaró antes del cierre un conflicto que
+    // lo excluye de la votación (D69).
+    let n_cierre = entradas.iter().rfind(|e| e.tipo == "cierre").map(|e| e.n);
+    let excluye = reglas.conflicto_de_intereses.excluye_de.iter().any(|x| x == "votacion");
+    let excluidos: BTreeSet<&str> = entradas
+        .iter()
+        .filter(|e| excluye && e.tipo == "conflicto" && n_cierre.is_some_and(|n| e.n < n))
+        .filter_map(|e| e.contenido?.pointer("/acto/miembro")?.as_str())
+        .collect();
     let mut votos: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
     for hv in cierre.get("votos").and_then(Value::as_array).into_iter().flatten() {
         let Some(e) = hv.as_str().and_then(|h| por_hash.get(h)) else {
@@ -161,7 +169,8 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
         if let (Some(m), Some(o)) = (
             acto.get("miembro").and_then(Value::as_str),
             acto.get("opcion").and_then(Value::as_str),
-        ) && (reglas.voto.se_puede_cambiar_hasta_el_cierre || !votos.contains_key(m))
+        ) && !excluidos.contains(m)
+            && (reglas.voto.se_puede_cambiar_hasta_el_cierre || !votos.contains_key(m))
         {
             votos.insert(m, (o, e.fecha));
         }

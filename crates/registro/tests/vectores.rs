@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` a `v13-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json` a `v14-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -447,7 +447,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 66);
+    assert_eq!(casos.len(), 68);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
@@ -693,6 +693,33 @@ fn v13_cuenta_el_primer_voto() {
         [
             "entrada 8 (voto): M2 ya había votado en la ronda 1 y las reglas no permiten cambiar el voto: \
           vale el de la entrada 6"
+        ]
+    );
+}
+
+#[test]
+fn v14_no_cuenta_el_voto_de_quien_declara_un_conflicto() {
+    // M3 vota en contra y después declara un conflicto, con unas reglas que lo
+    // excluyen de la votación (D69): su voto no cuenta y el verificador avisa.
+    let informe = con_sus_recibos("v14", &leer("v14-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        "cierre 9: recuento {\"a_favor\":2,\"abstencion\":0,\"en_contra\":0}",
+        "cierre 9: nivel 2: el resultado «adoptado» es el que dan las reglas",
+        "acta firmada: levanta, visa",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m == esperado),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+    let excluidos: Vec<_> = informe.avisos.iter().filter(|a| a.contains("conflicto")).collect();
+    assert_eq!(
+        excluidos,
+        [
+            "entrada 7 (voto): M3 declaró un conflicto de intereses en la entrada 8 y las reglas lo excluyen de la \
+          votación: su voto no cuenta en la ronda 1"
         ]
     );
 }
@@ -1057,6 +1084,7 @@ fn los_ejemplos_verifican_con_sus_recibos() {
         ("v11", 6),
         ("v12", 6),
         ("v13", 7),
+        ("v14", 7),
     ];
     for (variante, cuantos) in variantes {
         let informe = con_sus_recibos(variante, &leer(&format!("{variante}-a1-recibos.json")));

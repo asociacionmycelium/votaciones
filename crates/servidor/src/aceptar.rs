@@ -150,6 +150,7 @@ pub async fn aceptar_acto<A: Almacen>(
         }
         opcion_admitida(&del_asunto, contenido)?;
         ronda_abierta(&entradas_actuales, contenido, fecha)?;
+        voto_sin_conflicto(&del_asunto, &entradas_actuales, contenido)?;
         voto_sin_repetir(&del_asunto, &entradas_actuales, contenido)?;
     }
 
@@ -618,6 +619,26 @@ fn ronda_abierta(entradas: &[Value], contenido: &Value, fecha: &str) -> Result<(
         return Err(Rechazo::Acto(vec![format!(
             "la votación de la ronda {ronda} terminó el {hasta}: el voto llega fuera de plazo"
         )]));
+    }
+    Ok(())
+}
+
+/// Quien ha declarado un conflicto de intereses no vota si las reglas lo
+/// excluyen de la votación (R5, D69). El voto que ya había emitido se queda en
+/// el registro y no cuenta: lo descarta el cierre.
+fn voto_sin_conflicto(reglas: &Reglas, entradas: &[Value], contenido: &Value) -> Result<(), Rechazo> {
+    let Some(miembro) = contenido.pointer("/acto/miembro").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    let excluye = reglas.conflicto_de_intereses.excluye_de.iter().any(|x| x == "votacion");
+    let declarado = entradas.iter().any(|e| {
+        e.pointer("/cabecera/tipo").and_then(Value::as_str) == Some("conflicto")
+            && e.pointer("/contenido/acto/miembro").and_then(Value::as_str) == Some(miembro)
+    });
+    if excluye && declarado {
+        return Err(Rechazo::Conflicto(format!(
+            "{miembro} declaró un conflicto de intereses, y las reglas lo excluyen de la votación"
+        )));
     }
     Ok(())
 }

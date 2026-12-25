@@ -181,6 +181,38 @@ test("quien ya ha votado no vuelve a votar si las reglas no lo permiten (D67, V1
   assert.equal(frases(undefined)[0], "M2 votó.");
 });
 
+test("el voto de quien declara después un conflicto que lo excluye no cuenta (D69, V14)", () => {
+  const con = (/** @type {string[]} */ excluye_de) => ({ ...REGLAS, conflicto_de_intereses: { excluye_de } });
+  const excluye = con(["deliberacion", "votacion"]);
+  // V14: 5 M1, 6 M2, 7 M3, 8 el conflicto de M3, 9 cierre.
+  const votando = hasta("v14-a1.json", 9);
+  const deM3 = actosQueTocan(votando, "tesoreria", excluye, "M3");
+  assert.deepEqual(deM3.cerrados, ["voto"]);
+  assert.ok(!deM3.principales.includes("voto") && !deM3.otros.includes("voto"));
+  assert.match(notaDelVoto(votando, excluye, "M3") ?? "", /el voto que habías emitido no cuenta/);
+  assert.deepEqual(comoVaElAsunto(votando, excluye), [
+    "Han votado 2 de 3 miembros con voto. El resultado se sabe al cerrar la votación.",
+    "No vota, por un conflicto de intereses: M3.",
+  ]);
+  const ahora = new Date("2026-03-06T17:00:00Z");
+  const fila = pendienteDelAsunto({ exportacion: votando, reglas: excluye, miembro: "M3", ahora });
+  assert.deepEqual(fila.deberes, []);
+  assert.equal(fila.hecho, "No votas: has declarado un conflicto de intereses.");
+  assert.equal(historiaDelAsunto(votando, excluye)[0].frase, "M3 declaró un conflicto de intereses. Su voto no cuenta.");
+  // Los demás siguen igual.
+  assert.equal(pendienteDelAsunto({ exportacion: votando, reglas: excluye, miembro: "M2", ahora }).hecho, "Ya has votado.");
+  // Quien lo declara sin haber votado tampoco vota.
+  const sinVotar = hasta("v14-a1.json", 9);
+  sinVotar.entradas.splice(7, 1);
+  assert.deepEqual(actosQueTocan(sinVotar, "tesoreria", excluye, "M3").cerrados, ["voto"]);
+  assert.match(notaDelVoto(sinVotar, excluye, "M3") ?? "", /te excluyen de esta votación\.$/);
+  // Si las reglas no lo excluyen de votar, no cambia nada.
+  const deja = con(["deliberacion"]);
+  assert.ok(actosQueTocan(votando, "tesoreria", deja, "M3").principales.includes("voto"));
+  assert.equal(comoVaElAsunto(votando, deja).length, 1);
+  assert.equal(historiaDelAsunto(votando, deja)[0].frase, "M3 declaró un conflicto de intereses.");
+});
+
 test("lo que ha pasado, de lo último a lo primero, también con el contenido borrado", () => {
   const v1 = historiaDelAsunto(exportacion("v1-a1.json"));
   assert.equal(v1.length, 12);

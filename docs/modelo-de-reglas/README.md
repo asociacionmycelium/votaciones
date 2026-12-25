@@ -136,7 +136,7 @@ El motor comprueba también los plazos de un asunto, con datos abstractos como e
 
 ### Conflicto de intereses
 
-Quien declara un conflicto en un asunto queda fuera de lo que dice `excluye_de`, en ese asunto. Si todos los miembros con voto lo declaran, el procedimiento termina sin votación y se aplica `si_todos_afectados`.
+Quien declara un conflicto en un asunto queda fuera de lo que dice `excluye_de`, en ese asunto. Si lleva `votacion`, no cuenta ningún voto suyo en una ronda que se cierra después de la declaración, tampoco el que ya había emitido (D69). Si todos los miembros con voto lo declaran, el procedimiento termina sin votación y se aplica `si_todos_afectados`.
 
 ### Votos fuera de la plataforma
 

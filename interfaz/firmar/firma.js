@@ -1672,7 +1672,8 @@ export function citaParaElActa(papel, miembro, censo, posicion, reglas) {
  * - El voto, a la vista mientras hay una votación abierta. En un asunto que
  *   no se vota (D46), nunca. Cuando `miembro` ya ha votado en la última ronda
  *   y las reglas no permiten cambiar el voto (D67), no está en ninguna de las
- *   dos listas, sino en `cerrados`: la instancia no aceptaría otro.
+ *   dos listas, sino en `cerrados`: la instancia no aceptaría otro. Tampoco
+ *   cuando ha declarado un conflicto que lo excluye de la votación (D69).
  * - La oposición, a la vista mientras el asunto va por escrito y está en su
  *   plazo: hasta que se abre la votación o hasta que se cierra, según las
  *   reglas (hasta el cierre si no lo dicen). En un asunto que no se vota,
@@ -1734,7 +1735,9 @@ export function actosQueTocan(exportacion, cargo, reglas, miembro = null) {
       !(miembro && acusoLaUltimaVersion(exportacion, miembro)),
   };
   const cerrado = (/** @type {ActoDeMiembro} */ t) =>
-    t === "voto" && reglas?.voto?.se_puede_cambiar_hasta_el_cierre === false && yaHaVotado(exportacion, miembro);
+    t === "voto" &&
+    (excluidoDeVotar(exportacion, reglas, miembro) ||
+      (reglas?.voto?.se_puede_cambiar_hasta_el_cierre === false && yaHaVotado(exportacion, miembro)));
   return {
     principales: ACTOS_DE_MIEMBRO.filter((t) => aLaVista[t] && !cerrado(t)),
     otros: ACTOS_DE_MIEMBRO.filter((t) => !aLaVista[t] && !cerrado(t)),
@@ -1754,9 +1757,28 @@ export function yaHaVotado(exportacion, miembro) {
 }
 
 /**
+ * Si `miembro` ha declarado un conflicto de intereses y las reglas lo excluyen
+ * de la votación (R5, D69). Sin las reglas no se sabe: no.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {string | null | undefined} miembro
+ * @returns {boolean}
+ */
+export function excluidoDeVotar(exportacion, reglas, miembro) {
+  return (
+    Boolean(miembro) &&
+    Boolean(reglas?.conflicto_de_intereses?.excluye_de?.includes("votacion")) &&
+    entradasDe(exportacion).some((e) => e?.cabecera?.tipo === "conflicto" && e?.contenido?.acto?.miembro === miembro)
+  );
+}
+
+/**
  * Lo que la página dice a quien ya ha votado, con la votación abierta: si
- * puede cambiar su voto o no, según las reglas (R7, D67). `null` si no ha
- * votado, si no hay una votación abierta o si las reglas no lo dicen.
+ * puede cambiar su voto o no, según las reglas (R7, D67). A quien está
+ * excluido por un conflicto, que no vota y, si había votado, que su voto no
+ * cuenta (D69). `null` si no ha votado, si no hay una votación abierta o si
+ * las reglas no lo dicen.
  *
  * @param {Json} exportacion
  * @param {InfoOrgano["reglas"] | undefined} reglas
@@ -1764,6 +1786,11 @@ export function yaHaVotado(exportacion, miembro) {
  * @returns {string | null}
  */
 export function notaDelVoto(exportacion, reglas, miembro) {
+  if (votacionAbierta(exportacion) && excluidoDeVotar(exportacion, reglas, miembro)) {
+    return yaHaVotado(exportacion, miembro)
+      ? "Has declarado un conflicto de intereses, y las reglas del órgano te excluyen de esta votación: el voto que habías emitido no cuenta."
+      : "Has declarado un conflicto de intereses, y las reglas del órgano te excluyen de esta votación.";
+  }
   const cambia = reglas?.voto?.se_puede_cambiar_hasta_el_cierre;
   if (cambia === undefined || !votacionAbierta(exportacion) || !yaHaVotado(exportacion, miembro)) return null;
   return cambia
@@ -2403,10 +2430,14 @@ export function comoVaElAsunto(exportacion, reglas) {
   if (votacionAbierta(exportacion)) {
     const apertura = posicion("apertura_votacion");
     const ronda = entradas[apertura]?.contenido?.ronda;
-    const votos = quienes("voto", apertura).size;
+    const votos = [...quienes("voto", apertura)].filter((m) => !excluidoDeVotar(exportacion, reglas, m)).length;
+    const excluidos = censo.filter((/** @type {Json} */ m) => m.voto && excluidoDeVotar(exportacion, reglas, m.miembro));
     lineas.push(
       `${typeof ronda === "number" && ronda > 1 ? `Ronda ${ronda}: h` : "H"}an votado ${votos} de ${conVoto} miembros con voto. El resultado se sabe al cerrar la votación.`,
     );
+    if (excluidos.length) {
+      lineas.push(`No ${excluidos.length === 1 ? "vota" : "votan"}, por un conflicto de intereses: ${excluidos.map((/** @type {Json} */ m) => m.miembro).join(", ")}.`);
+    }
   }
   const cierre = cierreConResultado(exportacion);
   if (cierre) {
@@ -2458,7 +2489,8 @@ export function comoVaElAsunto(exportacion, reglas) {
 /**
  * Lo que ha pasado en el asunto, de lo último a lo primero, una frase por
  * entrada. Con el contenido borrado (R17), lo que dice su tipo. Con las
- * reglas, dice qué pasa con el segundo voto de un miembro en una ronda (D67).
+ * reglas, dice qué pasa con el segundo voto de un miembro en una ronda (D67) y
+ * con el de quien declara después un conflicto que lo excluye (D69).
  *
  * @param {Json} exportacion
  * @param {InfoOrgano["reglas"]} [reglas]
@@ -2468,8 +2500,13 @@ export function historiaDelAsunto(exportacion, reglas) {
   const cambia = reglas?.voto?.se_puede_cambiar_hasta_el_cierre;
   /** @type {Set<string>} */
   const votaron = new Set();
+  /** @type {Set<string>} quienes han votado en la ronda que sigue abierta */
+  const enLaRonda = new Set();
+  const excluye = Boolean(reglas?.conflicto_de_intereses?.excluye_de?.includes("votacion"));
   return entradasDe(exportacion)
     .map((e) => {
+      const tipo = e?.cabecera?.tipo;
+      if (tipo === "apertura_votacion" || tipo === "cierre") enLaRonda.clear();
       const acto = e?.cabecera?.tipo === "voto" ? e?.contenido?.acto : null;
       let frase = fraseDeEntrada(e);
       if (typeof acto?.miembro === "string") {
@@ -2478,6 +2515,11 @@ export function historiaDelAsunto(exportacion, reglas) {
           frase = cambia ? `${acto.miembro} cambió su voto.` : `${acto.miembro} votó otra vez. Cuenta su primer voto.`;
         }
         votaron.add(clave);
+        enLaRonda.add(acto.miembro);
+      }
+      const declara = tipo === "conflicto" ? e?.contenido?.acto?.miembro : null;
+      if (excluye && typeof declara === "string" && enLaRonda.has(declara)) {
+        frase = `${declara} declaró un conflicto de intereses. Su voto no cuenta.`;
       }
       return { fecha: String(e?.cabecera?.fecha ?? ""), frase };
     })
@@ -2614,8 +2656,9 @@ export function efectoDelConflicto(reglas) {
   if (!Array.isArray(excluye)) return ". Lo que supone lo dicen las reglas del órgano.";
   const delibera = excluye.includes("deliberacion");
   const vota = excluye.includes("votacion");
-  if (delibera && vota) return ": no delibera ni vota en él.";
-  if (vota) return ": no vota en él, pero puede deliberar.";
+  const yaVotado = " Si ya ha votado y la votación sigue abierta, su voto deja de contar.";
+  if (delibera && vota) return `: no delibera ni vota en él.${yaVotado}`;
+  if (vota) return `: no vota en él, pero puede deliberar.${yaVotado}`;
   if (delibera) return ": no delibera en él, pero puede votar.";
   return ": sigue deliberando y votando; la declaración queda en el registro y en el acta.";
 }
@@ -2848,6 +2891,9 @@ export function mensajeDeRechazo(estado, cuerpo) {
     if (/ya ha votado en la ronda \d+, y las reglas no permiten cambiar el voto/.test(error)) {
       return "Ya habías votado en esta ronda, y las reglas del órgano no permiten cambiar el voto: cuenta el que ya está registrado.";
     }
+    if (/declaró un conflicto de intereses, y las reglas lo excluyen de la votación/.test(error)) {
+      return "Has declarado un conflicto de intereses en este asunto, y las reglas del órgano te excluyen de la votación.";
+    }
     if (/ya está firmado el acuse de lectura de esta versión/.test(error)) {
       return "Ya habías firmado el acuse de lectura de esta versión: no hace falta otra vez.";
     }
@@ -3012,7 +3058,12 @@ export function pendienteDelAsunto({ exportacion, reglas, miembro, posicion = nu
     if (sesion.cerrar) deberes.push({ clave: "cerrar", titulo: "Te toca cerrar la votación de la sesión", boton: "Cerrar la votación" });
     if (sesion.terminar.length) deberes.push({ clave: "terminar", titulo: "Te toca terminar el punto en la sesión", boton: "Terminar el punto" });
     const ya = [...(votacionAbierta(exportacion) ? cerrados : []), ...principales].filter((a) => !pendientes.includes(a) && YA_HECHO[a]);
-    hecho = ya.length ? YA_HECHO[ya[0]] : "";
+    hecho =
+      ya[0] === "voto" && excluidoDeVotar(exportacion, reglas, miembro)
+        ? "No votas: has declarado un conflicto de intereses."
+        : ya.length
+          ? YA_HECHO[ya[0]]
+          : "";
   }
   if (operador && tramo?.clave === "deliberacion" && !ultimaDeTipo(exportacion, "version_propuesta")) {
     deberes.push({ clave: "propuesta", titulo: "Te toca enviar la propuesta", boton: "Enviar la propuesta" });

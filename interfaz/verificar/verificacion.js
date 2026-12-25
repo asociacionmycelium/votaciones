@@ -148,6 +148,13 @@ export const CLASES_DE_AVISO = [
       "Estas fases no tienen una prueba de fecha independiente: la instancia no las selló, y nada de fuera prueba cuándo se escribió el registro. En una prueba con datos inventados es lo esperado; en un acuerdo real, pregunta a quien administra la instancia.",
   },
   {
+    clave: "voto_de_un_excluido",
+    grupo: "normal",
+    patron: /^entrada \d+ \(voto\): \S+ declaró un conflicto de intereses en la entrada \d+ y las reglas lo excluyen de la votación: su voto no cuenta en la ronda \d+$/,
+    explicacion:
+      "Alguien votó y declaró un conflicto de intereses antes de que se cerrara la votación. Las reglas del órgano lo excluyen de votar, así que su voto no cuenta: el recuento que ves ya lo tiene en cuenta.",
+  },
+  {
     clave: "da_fe_sin_comprobar",
     grupo: "atencion",
     patron: /: sin las reglas no se comprueba que \S+ tenga el cargo que da fe(, ni que quede alguien con él)?$/,

@@ -34,14 +34,14 @@ de semillas de prueba publicadas aquí, para que el ejemplo se pueda
 reproducir byte a byte. NO SON SECRETOS: nunca se usan fuera de este ejemplo.
 
 Uso:
-  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v13-a1.json,
+  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v14-a1.json,
                                                 sus actas, sus registros del órgano
                                                 (vN-organo.json), sus recibos
                                                 (vN-a1-recibos.json) y confianza-de-prueba.json
   registro_ejemplo.py comprobar [EXPORTACION] [--acta FICHERO] [--organo FICHERO]
                                 [--recibos FICHERO]
                                                 verificador de nivel 1; sin argumentos,
-                                                comprueba los trece ejemplos con su acta,
+                                                comprueba los catorce ejemplos con su acta,
                                                 su registro del órgano y sus recibos
   registro_ejemplo.py manipular [--salida DIR]  cambia el ejemplo de varias formas
                                                 y comprueba que cada cambio se detecta;
@@ -605,6 +605,17 @@ class Material:
         otro.reglas_fichero = REGLAS.name.replace(".yaml", "-con-cambio-de-voto.yaml")
         return otro
 
+    def con_conflicto_que_deja_votar(self) -> Material:
+        """El mismo material, con unas reglas en las que un conflicto excluye de deliberar y no de votar (D69)."""
+        otro = copy.copy(self)
+        sin = "  excluye_de: [deliberacion, votacion]\n"
+        assert self.reglas_yaml.count(sin) == 1
+        otro.reglas_yaml = (
+            f"# Variante de {REGLAS.name} en la que quien declara un conflicto vota (R5), que saca registro_ejemplo.py.\n"
+            + self.reglas_yaml.replace(sin, "  excluye_de: [deliberacion]\n"))
+        otro.reglas_fichero = REGLAS.name.replace(".yaml", "-con-conflicto-que-deja-votar.yaml")
+        return otro
+
     def firmar_recibo(self, recibo: dict, clave: int = 0) -> dict:
         """El recibo firmado por la instancia: ML-DSA-87 puro, contexto vacío, sobre JCS(recibo).
 
@@ -933,14 +944,15 @@ def variante_v1(mat: Material, censo: list[dict] | None = None,
                 registro_organo: dict | None = None, tipo_de_asunto: str = "acuerdo",
                 firmas_acta: tuple | None = None, prefijo: str = "",
                 votos_de: tuple = V1_VOTOS, cierre: dict | None = None,
-                plantilla: str | None = None, voto_repetido: tuple | None = None) -> tuple[dict, str, dict, dict]:
+                plantilla: str | None = None, voto_repetido: tuple | None = None,
+                conflicto: str | None = None) -> tuple[dict, str, dict, dict]:
     """V1: sin oposición, por escrito; el acuerdo se adopta.
 
     `censo`, `registro_organo` y `tipo_de_asunto` cambian lo que cita la apertura, y `firmas_acta` quién firma el
     acta y con qué papel, para las manipulaciones. `prefijo` separa los nonces de otra variante que sigue a V1 (V8).
     `votos_de` (miembro y opción, en el orden de V1), `cierre` (sin la ronda ni los votos) y `plantilla` (la del
     acta) cambian la votación (V11). `voto_repetido` (miembro y opción) es otro voto de quien ya votó, después de
-    los tres (V13).
+    los tres (V13). `conflicto` es el miembro que declara un conflicto de intereses después de votar (V14).
     """
     o = constituido(mat, prefijo)
     a = Asunto(mat, prefijo)
@@ -976,11 +988,14 @@ def variante_v1(mat: Material, censo: list[dict] | None = None,
         m, opcion = voto_repetido
         votos.append(a.acto("voto", fecha(4, horas=7), {"ronda": 1, "sha256_texto": sha256_hex(TEXTO_V2.encode()),
                                                         "miembro": m, "opcion": opcion}))
+    if conflicto is not None:
+        a.acto("conflicto", fecha(4, horas=7), {"miembro": conflicto})
 
     # 8-11. Cierre (el resultado se recalcula en el nivel 2), acta y sus firmas
     acta = a.cerrar_con_acta({
         "ronda": 1, "votos": votos, **(V1_CIERRE if cierre is None else cierre)},
-        fecha(5), ACTA_PLANTILLA if plantilla is None else plantilla, ultimo_voto=fecha(4, horas=5),
+        fecha(5), ACTA_PLANTILLA if plantilla is None else plantilla,
+        ultimo_voto=fecha(4, horas=5 if conflicto is None else 1),
         **({} if firmas_acta is None else {"firmas_acta": firmas_acta}))
     o.asunto_cerrado("A-1", a.sellos[-1]["cabeza"], desplazar(a.sellos[-1]["fecha"], minutos=1))
     return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
@@ -1411,6 +1426,22 @@ def variante_v13(mat: Material) -> tuple[dict, str, dict, dict]:
     return variante_v1(mat, prefijo="v13/", voto_repetido=("M2", "en_contra"))
 
 
+
+V14_CIERRE = {"recuento": {"a_favor": 2, "en_contra": 0, "abstencion": 0},
+              "quorum": {"base": 2, "asistentes": 2, "cumple": True},
+              "mayoria": {"cumple": True},
+              "resultado": "adoptado"}
+
+
+def variante_v14(mat: Material) -> tuple[dict, str, dict, dict]:
+    """V14: como V1, y M3 declara un conflicto de intereses después de votar (D69).
+
+    Las reglas excluyen de la votación a quien lo declara, y la votación sigue abierta: el voto de M3 no
+    cuenta. El cierre cita los tres votos y cuenta dos, y el verificador avisa del que no cuenta.
+    """
+    return variante_v1(mat, prefijo="v14/", conflicto="M3", cierre=V14_CIERRE, plantilla=ACTA_PLANTILLA_V14)
+
+
 VARIANTES = {
     "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json", "v1-a1-recibos.json"),
     "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", "v2-a1-recibos.json"),
@@ -1425,6 +1456,7 @@ VARIANTES = {
     "v11": (variante_v11, "v11-a1.json", "v11-a1-acta.txt", "v11-organo.json", "v11-a1-recibos.json"),
     "v12": (variante_v12, "v12-a1.json", "v12-a1-acta.txt", "v12-organo.json", "v12-a1-recibos.json"),
     "v13": (variante_v13, "v13-a1.json", "v13-a1-acta.txt", "v13-organo.json", "v13-a1-recibos.json"),
+    "v14": (variante_v14, "v14-a1.json", "v14-a1-acta.txt", "v14-organo.json", "v14-a1-recibos.json"),
 }
 
 
@@ -1548,6 +1580,25 @@ Exclusiones por conflicto de intereses: ninguna.
 Quórum: no aplica, porque el asunto no se vota.
 Resultado: se da cuenta; el asunto no se vota.
 Fecha del último voto: no aplica, porque el asunto no se vota.
+Levanta el acta: la Secretaría (M2). Visto bueno: la Presidencia (M1).
+Integridad: registro {cabeza} · sello {compromiso}
+"""
+
+ACTA_PLANTILLA_V14 = """\
+Acta del acuerdo A-1 · Junta de prueba · Asociación de Ejemplo
+(Ejemplo con datos inventados.)
+
+Sistema seguido: procedimiento escrito y sin sesión. Ningún miembro se opuso
+  al procedimiento dentro del plazo (días 0 a 3).
+Asunto: contratar un servicio de alojamiento para la web de la asociación.
+Propuesta votada: versión v2 (entrada 3 del registro).
+Votos (nominal):
+  M1, Presidencia: a favor
+  M2, Secretaría: a favor
+Exclusiones por conflicto de intereses: M3.
+Quórum: 2 de 2 miembros con derecho a voto en el asunto.
+Resultado: acuerdo adoptado por mayoría (2 a favor, 0 en contra).
+Fecha del último voto: {ultimo_voto}.
 Levanta el acta: la Secretaría (M2). Visto bueno: la Presidencia (M1).
 Integridad: registro {cabeza} · sello {compromiso}
 """
@@ -1841,6 +1892,16 @@ def leer_se_puede_cambiar_el_voto(yaml: str) -> bool:
     """
     m = re.search(r"^\s*se_puede_cambiar_hasta_el_cierre:\s*(true|false)\s*(?:#.*)?$", yaml, re.M)
     return m is None or m[1] == "true"
+
+
+def leer_conflicto_excluye_de_votar(yaml: str) -> bool:
+    """Si las reglas excluyen de la votación a quien declara un conflicto de intereses (R5, D69).
+
+    Solo entiende la forma de las reglas de ejemplo. Si no encuentra el campo,
+    que el esquema exige, False, como el verificador en Rust sin reglas.
+    """
+    m = re.search(r"^\s*excluye_de:\s*\[([^\]]*)\]", yaml, re.M)
+    return m is not None and "votacion" in [x.strip() for x in m[1].split(",")]
 
 
 def comprobar_credencial(acto, firmas, tipo: str | None, organo: str, miembros: dict[str, dict],
@@ -2286,12 +2347,14 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
     da_fe = None
     cargos_del_acta = None
     se_puede_cambiar = True
+    conflicto_excluye = False
     if sha256_hex(exp["reglas"]["yaml"].encode()) != a["reglas"]["sha256"]:
         falla("las reglas de la exportación no son las de la apertura")
     else:
         da_fe = leer_da_fe(exp["reglas"]["yaml"])
         cargos_del_acta = leer_cargos_del_acta(exp["reglas"]["yaml"])
         se_puede_cambiar = leer_se_puede_cambiar_el_voto(exp["reglas"]["yaml"])
+        conflicto_excluye = leer_conflicto_excluye_de_votar(exp["reglas"]["yaml"])
         ok(f"reglas: {a['reglas']['fichero']}, versión de esquema {a['reglas']['version_esquema']}"
            " (la validación contra el esquema la hace el workflow modelo-de-reglas)")
     censo = {m["miembro"]: m for m in a["censo"]}
@@ -2302,6 +2365,7 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
     rondas_desde: dict[int, int] = {}  # ronda -> entrada de su apertura_votacion
     ultima_acta = -1
     votos_validos: dict[str, dict] = {}
+    excluidos: dict[str, int] = {}  # quien declaró un conflicto que lo excluye de votar, y en qué entrada (D69)
     oposiciones_validas: dict[str, int] = {}  # hash de la entrada -> número
     convocatorias: dict[str, int] = {}  # hash de la entrada -> número (D23)
     # Las versiones de la propuesta que puede citar un acuse de lectura (D59): hash de la entrada -> número
@@ -2405,6 +2469,8 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
                     raise Fallo("delega quien no tiene voto")
                 if acto.get("en") not in censo:
                     raise Fallo("delega en quien no está en el censo")
+            if tipo == "conflicto" and conflicto_excluye:
+                excluidos.setdefault(acto["miembro"], i)
             if tipo == "oposicion":
                 oposiciones_validas[cabezas[i]] = i
             if tipo == "convocatoria":
@@ -2473,6 +2539,18 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
             if primero != j:
                 avisos.append(f"entrada {j} (voto): {v['miembro']} ya había votado en la ronda {v['ronda']} y las "
                               f"reglas no permiten cambiar el voto: vale el de la entrada {primero}")
+    # Los votos de quien declara un conflicto que lo excluye de la votación no cuentan
+    # en una ronda que no se había cerrado, y se avisa (D69).
+    for j, hv in enumerate(cabezas):
+        if hv not in votos_validos or votos_validos[hv]["miembro"] not in excluidos:
+            continue
+        v = votos_validos[hv]
+        cerrada = next((i for i, e in enumerate(entradas) if e["cabecera"]["tipo"] == "cierre"
+                        and e["contenido"] is not None and e["contenido"]["ronda"] == v["ronda"]), len(entradas))
+        if excluidos[v["miembro"]] <= cerrada:
+            avisos.append(f"entrada {j} (voto): {v['miembro']} declaró un conflicto de intereses en la entrada "
+                          f"{excluidos[v['miembro']]} y las reglas lo excluyen de la votación: su voto no cuenta en "
+                          f"la ronda {v['ronda']}")
     for i, e in enumerate(entradas):
         if e["cabecera"]["tipo"] != "cierre" or e["contenido"] is None:
             continue
@@ -2483,7 +2561,7 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
                 falla(f"cierre {i}: cuenta un voto que no es válido o no existe")
                 continue
             v = votos_validos[hv]
-            if v["ronda"] == cierre["ronda"]:
+            if v["ronda"] == cierre["ronda"] and excluidos.get(v["miembro"], len(entradas)) > i:
                 j = cabezas.index(hv)
                 anterior = valen.get(v["miembro"])
                 if anterior is None or (j > anterior[0] if se_puede_cambiar else j < anterior[0]):
@@ -3658,6 +3736,21 @@ def manipular(salida: Path | None = None) -> int:
         votos = exp["entradas"][idx(exp, "cierre")]["contenido"]["votos"]
         votos[1], votos[3] = votos[3], votos[1]
         return con_recuento(exp, V1_CIERRE["recuento"])
+
+    # El conflicto declarado después de votar (D69): el voto no cuenta si las reglas
+    # excluyen de la votación, y cuenta si no.
+    @caso("v14-cuenta-el-voto-de-un-excluido", "el cierre de V14 cuenta el voto de M3, que después declaró un "
+          "conflicto que lo excluye de la votación, y se rehace la cadena", "v14")
+    def _(exp):
+        return con_recuento(exp, V1_CIERRE["recuento"])
+
+    @caso("conflicto-que-no-excluye", "con unas reglas en las que un conflicto no excluye de la votación, el cierre "
+          "deja sin contar el voto de M3, que lo declaró después de votar")
+    def _(exp):
+        nuevo, _, _, _ = variante_v1(mat().con_conflicto_que_deja_votar(), conflicto="M3")
+        exp.clear()
+        exp.update(nuevo)
+        return con_recuento(exp, V14_CIERRE["recuento"])
 
     errores = 0
     print("Comprobación de los originales:")

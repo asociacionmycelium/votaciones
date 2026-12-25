@@ -108,6 +108,7 @@ import {
   comoVaElAsunto,
   historiaDelAsunto,
   notaDelVoto,
+  excluidoDeVotar,
   actosPendientes,
   quedaHasta,
   fechaCorta,
@@ -1424,12 +1425,14 @@ function cargoParaElActa() {
  * El bloque de firmar (D64): destacado si queda algo que firmar, con lo más
  * urgente en el título; si no, lo dice, y los actos siguen en «Otros actos».
  * @param {readonly ActoDeMiembro[]} principales
- * @param {readonly ActoDeMiembro[]} cerrados los que ya ha firmado y no puede repetir
+ * @param {readonly ActoDeMiembro[]} cerrados los que ya no puede firmar: el voto que no se repite, o el de quien está excluido
  */
 function pintarLoQueToca(principales, cerrados) {
   const pendientes = exportacionActual ? actosPendientes(exportacionActual, principales, quienSoy().yo) : [];
   const titulo = LO_QUE_TOCA.find(([t]) => pendientes.includes(t))?.[1];
-  const yaFirmado = principales.length + cerrados.length > 0 && pendientes.length === 0;
+  // Quien está excluido de votar por un conflicto no ha firmado su voto: no lo cuenta (D69).
+  const excluido = Boolean(exportacionActual) && excluidoDeVotar(exportacionActual, reglasEnUso(), quienSoy().yo);
+  const yaFirmado = principales.length + (excluido ? 0 : cerrados.length) > 0 && pendientes.length === 0;
   const nota = exportacionActual ? notaDelVoto(exportacionActual, reglasEnUso(), quienSoy().yo) : null;
   elementoFirma("nota-del-voto", HTMLElement).textContent = nota ?? "";
   elementoFirma("nota-del-voto", HTMLElement).hidden = nota === null;

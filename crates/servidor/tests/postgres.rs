@@ -106,6 +106,10 @@ con_postgres!(reglas_que_cambian_con_el_asunto_abierto, |a| {
 con_postgres!(voto_de_bloqueo, |a| comun::extremo::voto_de_bloqueo(a));
 con_postgres!(voto_repetido, |a| comun::extremo::voto_repetido(a));
 con_postgres!(cambio_de_voto, |a| comun::extremo::cambio_de_voto(a));
+con_postgres!(conflicto_despues_de_votar, |a| {
+    comun::extremo::conflicto_despues_de_votar(a)
+});
+con_postgres!(conflicto_de_todos, |a| comun::extremo::conflicto_de_todos(a));
 con_postgres!(dar_cuenta_por_escrito, |a| comun::extremo::dar_cuenta_por_escrito(a));
 con_postgres!(acuse_de_lectura, |a| comun::extremo::acuse_de_lectura(a));
 con_postgres!(dar_cuenta_pasa_a_sesion, |a| comun::extremo::dar_cuenta_pasa_a_sesion(
