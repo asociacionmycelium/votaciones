@@ -1101,6 +1101,105 @@
       "libro": null,
       "nivel": 2,
       "primer_fallo": "cierre 12: nivel 2: según las reglas, el quórum es 4 de 4 y se cumple"
+    },
+    {
+      "fichero": "101-v16-registrado-con-otro-tipo.json",
+      "descripcion": "el acto con los votos registrados dice que es de otro tipo",
+      "original": "v16-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 9 (registrado_en_sesion): el acto no es del tipo de la entrada"
+    },
+    {
+      "fichero": "102-v16-registrado-con-otro-asunto.json",
+      "descripcion": "el acto con los votos registrados es de otro asunto",
+      "original": "v16-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 9 (registrado_en_sesion): el acto es de otro asunto"
+    },
+    {
+      "fichero": "103-v16-registrado-con-otro-apertura.json",
+      "descripcion": "el acto con los votos registrados apunta a otra apertura",
+      "original": "v16-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 9 (registrado_en_sesion): el acto no apunta a la apertura de este asunto"
+    },
+    {
+      "fichero": "104-v16-registrado-con-otro-cabeza.json",
+      "descripcion": "el acto con los votos registrados lleva una cabeza que no es de este registro",
+      "original": "v16-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 9 (registrado_en_sesion): la cabeza que vio quien firma no es la de una entrada anterior del registro"
+    },
+    {
+      "fichero": "105-v16-registrado-con-otro-que.json",
+      "descripcion": "el acto registra una oposición, que no se puede registrar por otro",
+      "original": "v16-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 9 (registrado_en_sesion): lo que registra no es una asistencia, una retirada, un conflicto ni votos"
+    },
+    {
+      "fichero": "106-v16-lista-vacia.json",
+      "descripcion": "el acto registra una lista de votos vacía",
+      "original": "v16-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 9 (registrado_en_sesion): la lista de miembros está vacía o no se puede leer"
+    },
+    {
+      "fichero": "107-v16-registran-sin-ver-la-convocatoria.json",
+      "descripcion": "registran la asistencia de M4 con la cabeza que había antes de la convocatoria",
+      "original": "v16-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 6 (registrado_en_sesion): quien firma no vio su convocatoria"
+    },
+    {
+      "fichero": "108-v16-confirma-quien-no-esta-en-el-censo.json",
+      "descripcion": "confirma los votos M5, que no está en el censo",
+      "original": "v16-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 9 (registrado_en_sesion): M5 firma y no está en el censo"
+    },
+    {
+      "fichero": "109-v16-confirma-con-una-credencial-dada-de-baja.json",
+      "descripcion": "M1 sustituye su passkey con el asunto abierto, y confirma los votos con la que dio de baja",
+      "original": "v16-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 11 (registrado_en_sesion): firma de M1: credencial dada de baja"
     }
   ]
 }

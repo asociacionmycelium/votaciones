@@ -84,7 +84,7 @@ test("sin ancla de confianza la firma con certificado no vale", () => {
 
 test("cada manipulación se detecta con su primer fallo", () => {
   const { casos } = JSON.parse(texto("manipulaciones/indice.json"));
-  assert.equal(casos.length, 100);
+  assert.equal(casos.length, 109);
   for (const caso of casos) {
     const i = informe(
       `manipulaciones/${caso.fichero}`,

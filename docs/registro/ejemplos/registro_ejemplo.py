@@ -1568,7 +1568,7 @@ def variante_v16(mat: Material, *, forma: str = "presencial", asisten: tuple = (
                  votos: tuple = (("M3", "a_favor"), ("M4", "a_favor")), campos: dict | None = None,
                  quita: tuple = (), firman: tuple = ("M2", "M1"), altera=None, m3_vota: bool = True,
                  tras_los_votos=None, con_reglas: Material | None = None, cierre: dict | None = None,
-                 omite_registrados: bool = False) -> tuple[dict, str, dict, dict]:
+                 omite_registrados: bool = False, voto_m1_con: str | None = None) -> tuple[dict, str, dict, dict]:
     """V16: una sesión presencial con votos en papel, que registra M2 y confirma M1 (D68).
 
     M4 no tiene credencial y M3 no trae la suya. M2, de la Secretaría, registra la asistencia y el voto de los dos,
@@ -1576,7 +1576,7 @@ def variante_v16(mat: Material, *, forma: str = "presencial", asisten: tuple = (
     contra: vale el que firma. De los cuatro votos que cuentan, uno está registrado, el de M4.
 
     Los parámetros cambian algo para las manipulaciones: `campos` y `quita`, los del acto con los votos; `altera`, su
-    contenido después de firmarlo; `antes_de_abrir` y `tras_los_votos` añaden entradas.
+    contenido después de firmarlo; `antes_de_abrir` y `tras_los_votos` añaden entradas, y `voto_m1_con` es la passkey con la que vota M1.
     """
     mat = con_reglas or mat.con_votos_fuera()
     o = constituido(mat, "v16/")
@@ -1622,7 +1622,10 @@ def variante_v16(mat: Material, *, forma: str = "presencial", asisten: tuple = (
         return a.acto("voto", desplazar(sesion, minutos=minuto), {
             "ronda": 1, "sha256_texto": sha256_hex(TEXTO_V1.encode()), "miembro": m, "opcion": opcion})
 
+    if voto_m1_con:
+        a.con["M1"] = voto_m1_con
     ctx["votos"] = [votar("M1", "a_favor", 15), votar("M2", "a_favor", 16)]
+    a.con.pop("M1", None)
     del_acto = {"convocatoria": h_convocatoria, "que": "voto", "medio": "papel", "ronda": 1,
                 "sha256_texto": sha256_hex(TEXTO_V1.encode()),
                 "votos": [{"miembro": m, "opcion": opcion} for m, opcion in votos],
@@ -4429,6 +4432,44 @@ def manipular(salida: Path | None = None) -> int:
         return v16_con(exp, antes_de_abrir=lambda a, ctx: otro_acto(a, ctx, "retirada", ["M3"], 7),
                        cierre={**V16_CIERRE, "quorum": {"base": 4, "asistentes": 3, "cumple": True}},
                        nivel_2="cierre 12: nivel 2: según las reglas, el quórum es 4 de 4 y se cumple")
+
+    # Un campo del acto con los votos, cambiado antes de que M2 y M1 lo firmen.
+    for clave, nombre, campos in (
+            ("tipo", "el acto con los votos registrados dice que es de otro tipo", {"tipo": "voto"}),
+            ("asunto", "el acto con los votos registrados es de otro asunto", {"asunto": "A-2"}),
+            ("apertura", "el acto con los votos registrados apunta a otra apertura", {"apertura": "0" * 64}),
+            ("cabeza", "el acto con los votos registrados lleva una cabeza que no es de este registro",
+             {"cabeza": "0" * 64}),
+            ("que", "el acto registra una oposición, que no se puede registrar por otro", {"que": "oposicion"}),
+            ("lista-vacia", "el acto registra una lista de votos vacía", {"votos": []})):
+        @caso(f"v16-registrado-con-otro-{clave}" if clave != "lista-vacia" else "v16-lista-vacia", nombre, "v16")
+        def _(exp, campos=campos):
+            return v16_con(exp, campos=campos)
+
+    @caso("v16-registran-sin-ver-la-convocatoria", "registran la asistencia de M4 con la cabeza que había antes de "
+          "la convocatoria", "v16")
+    def _(exp):
+        def registra(a, ctx):
+            otro_acto(a, ctx, "asistencia", ["M4"], 6, cabeza=hash_entrada(a.entradas[1]["cabecera"]))
+        return v16_con(exp, registra_asistencia=("M3",), antes_de_abrir=registra)
+
+    @caso("v16-confirma-quien-no-esta-en-el-censo", "confirma los votos M5, que no está en el censo", "v16")
+    def _(exp):
+        return v16_con(exp, firman=("M2", "M5"))
+
+    @caso("v16-confirma-con-una-credencial-dada-de-baja", "M1 sustituye su passkey con el asunto abierto, y confirma "
+          "los votos con la que dio de baja", "v16")
+    def _(exp):
+        def sustituye(a, ctx):
+            o = ctx["organo"]
+            for minuto, hacer in ((6, lambda t: o.alta("M1", "M1-nueva", "M2", t)),
+                                  (7, lambda t: o.baja("M1", "M1", "sustitucion", "M1", "M1-nueva", t))):
+                cuando = desplazar(ctx["sesion"], minutos=minuto)
+                a.credencial(hacer(cuando), o.posicion(), cuando)
+
+        def con_la_nueva(a, ctx):
+            a.con["M1"] = "M1-nueva"
+        return v16_con(exp, antes_de_abrir=sustituye, voto_m1_con="M1-nueva", tras_los_votos=con_la_nueva)
 
     errores = 0
     print("Comprobación de los originales:")

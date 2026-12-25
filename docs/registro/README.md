@@ -573,7 +573,7 @@ Hay dieciséis exportaciones del asunto A-1, una por variante, cada una con su r
 ```bash
 pip install cryptography==50.0.2 dilithium-py==1.5.1   # y el programa openssl
 python3 docs/registro/ejemplos/registro_ejemplo.py comprobar   # verificador de nivel 1, de los dieciséis ejemplos con su registro del órgano y sus recibos, V1 con el acta borrada (avisa, #28), V1 borrada con el libro de actas (coteja, D52), una passkey EdDSA de orden pequeño (D53) y un certificado P-521 (D54)
-python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 100 manipulaciones; todas se detectan
+python3 docs/registro/ejemplos/registro_ejemplo.py manipular   # 109 manipulaciones; todas se detectan
 python3 docs/registro/ejemplos/registro_ejemplo.py generar     # los regenera, igual byte a byte
 ```
 
@@ -672,10 +672,10 @@ Cinco casos son de los miembros sin credencial (D68). Los cuatro primeros van co
 - M2 deja la Secretaría en V15, y quien entra a cubrirla no tiene credencial;
 - un asunto por escrito con M4, sin credencial, en su censo, y unas reglas que admiten votos fuera de la plataforma (nivel 2).
 
-Veintisiete casos son de lo registrado en la sesión (D68). Todos salen de V16, menos el `registrados` con 0, que sale de V1:
-- **las firmas:** solo registra M2 y nadie confirma; M2 registra y confirma; confirma M3, que no firmó su asistencia; confirma M1, que firmó su retirada; y el voto de M4 cambia después de las firmas;
-- **la lista:** un voto de quien no está en el censo; dos votos de M4; el voto de M1, que confirma; y un voto de quien no tiene voto;
-- **el acto:** los votos con el SHA-256 de otro texto; con la cabeza de antes de abrir la votación; con una convocatoria que no existe; con la convocatoria de otra sesión; y sin el medio;
+Treinta y seis casos son de lo registrado en la sesión (D68). Todos salen de V16, menos el `registrados` con 0, que sale de V1:
+- **las firmas:** solo registra M2 y nadie confirma; M2 registra y confirma; confirma M3, que no firmó su asistencia; confirma M1, que firmó su retirada; confirma M5, que no está en el censo; M1 confirma con una passkey que dio de baja; y el voto de M4 cambia después de las firmas;
+- **la lista:** está vacía; un voto de quien no está en el censo; dos votos de M4; el voto de M1, que confirma; y un voto de quien no tiene voto;
+- **el acto:** es de otro tipo; es de otro asunto; apunta a otra apertura; lleva una cabeza que no es de este registro; registra una oposición, que no se puede; registra una asistencia con la cabeza de antes de la convocatoria; los votos con el SHA-256 de otro texto; con la cabeza de antes de abrir la votación; con una convocatoria que no existe; con la convocatoria de otra sesión; y sin el medio;
 - **el cierre:** cuenta el voto registrado de M3 y no el que firmó; deja fuera los votos registrados; no lleva `registrados`; y lleva `registrados` con 0;
 - **el conflicto de intereses:** registran uno de M3, que firmó su voto, y el cierre deja de contarlo; M3 lo firma después de que registren su voto, y el cierre lo cuenta; y registran uno de M4, y el cierre cuenta su voto registrado;
 - **el cargo en el registro del órgano** (paso 9): M3 pasa a la Presidencia y confirma, y el acto cita la posición de antes del cambio. Va con su registro del órgano;
@@ -708,7 +708,7 @@ node --test crates/wasm/tests/node.mjs
 ```
 
 La prueba de Node carga el mismo pegamento que el navegador (`wasm-bindgen --target web`). Comprueba tres cosas:
-- los dieciséis ejemplos, sin y con su registro del órgano y sus recibos, V1 borrada con el libro de actas y las 100 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
+- los dieciséis ejemplos, sin y con su registro del órgano y sus recibos, V1 borrada con el libro de actas y las 109 manipulaciones dan el mismo informe, línea a línea, que el programa nativo;
 - la huella de cada acto firmado con passkey es el `challenge` que escribió el script de Python;
 - una entrada que no vale da un error de JavaScript, no un pánico.
 
