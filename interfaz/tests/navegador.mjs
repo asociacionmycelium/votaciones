@@ -533,6 +533,9 @@ function escribirConfig(puerto, credencialDeOperador, puertoCorreo, emisor) {
   const rapidas = readFileSync(join(raiz, "crates/servidor/ejemplos/junta-de-prueba-rapida.yaml"), "utf8");
   const ANTELACION = "antelacion_minima: PT72H";
   if (!rapidas.includes(ANTELACION)) throw new Error(`las reglas rápidas ya no llevan «${ANTELACION}»: revisa la copia de navegador.mjs`);
+  // Y la oposición, hasta el cierre: para ver qué se dice a quien ya ha votado (#100).
+  const OPOSICION = "plazo: hasta_abrir_votacion";
+  if (!rapidas.includes(OPOSICION)) throw new Error(`las reglas rápidas ya no llevan «${OPOSICION}»: revisa la copia de navegador.mjs`);
   const DAR_CUENTA = "dar_cuenta: { se_vota: false }";
   if (!rapidas.includes(DAR_CUENTA)) throw new Error(`las reglas rápidas ya no llevan «${DAR_CUENTA}»: revisa la copia de navegador.mjs`);
   const reglas = join(temporal, "junta-de-prueba-sesion.yaml");
@@ -541,9 +544,10 @@ function escribirConfig(puerto, credencialDeOperador, puertoCorreo, emisor) {
     rapidas
       .replace(
         /^# Reglas de la Junta de prueba con plazos de minutos/,
-        "# Copia de la prueba en navegador: la antelación de la convocatoria, de un minuto, y el acuse de lectura en dar_cuenta.\n$&",
+        "# Copia de la prueba en navegador: la antelación de la convocatoria, de un minuto, la oposición hasta el cierre y el acuse de lectura en dar_cuenta.\n$&",
       )
       .replace(ANTELACION, "antelacion_minima: PT1M")
+      .replace(OPOSICION, "plazo: hasta_cerrar_votacion")
       .replace(DAR_CUENTA, "dar_cuenta: { se_vota: false, acuse: true }"),
   );
   const texto = `# Instancia local de la prueba en navegador (interfaz/tests/navegador.mjs). Datos inventados.
@@ -1525,6 +1529,14 @@ async function principal() {
         assert.match(await votarOtraVez(pestana, urlFirmar, miembro, antes), /Ya habías votado en esta ronda/);
         assert.equal(tipos(await asunto.exportacion()).filter((t) => t === "voto").length, 3, "el segundo voto de M3 no se registra");
         paso("M3 no puede votar otra vez: la página no lo ofrece y la instancia lo rechaza");
+        if (!remoto) {
+          // Puede oponerse hasta el cierre, pero en «Otros actos» y sabiendo
+          // qué pasa con su voto (#100). No lo firma.
+          await elegir(pestana, urlFirmar, miembro, "oposicion");
+          assert.equal(await pestana.evaluar(`document.querySelector('#tipos-otros input[value="oposicion"]') !== null`), true);
+          assert.match(await pestana.texto("detalle-oposicion"), /^Ya has votado\. .*el asunto pasa a una reunión, y los votos de esta ronda, también el tuyo, no cuentan/);
+          paso("M3 ya ha votado: la oposición está en «Otros actos», con lo que pasa con su voto");
+        }
       }
     }
 

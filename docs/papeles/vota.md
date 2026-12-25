@@ -18,6 +18,8 @@ Cuando entras en la página que firma, «Lo que te toca» te dice qué hacer en 
 
 **El acuse de lectura**, si las reglas lo piden en ese tipo de asunto: cuando has leído el texto, eliges «Firmar el acuse de lectura del texto». La página enseña la versión y su texto, y firmas que lo conoces. Si llega una versión nueva antes de que acabe la deliberación, la página te lo vuelve a ofrecer: firma también la nueva. El acuse no impide que el asunto termine, pero el acta dice quién firmó el de la última versión, quién solo el de una anterior y quién no lo firmó. Lo firman todos los miembros, también los que no votan (D59).
 
+**Si ya has votado y quieres oponerte al procedimiento escrito**, puedes hacerlo si las reglas de tu órgano lo permiten hasta el cierre. Está en «Otros actos», «Oponerme al procedimiento escrito». No es votar en contra: pides que el asunto no se decida por escrito. Si se oponen bastantes miembros, los votos de esa ronda no cuentan, tampoco el tuyo. La página te lo dice antes de firmar.
+
 **El bloqueo**, si las reglas de tu órgano lo tienen, es una opción más del voto. Sirve para dejar constancia de que te opones con firmeza, y en el recuento cuenta como lo dicen las reglas: la página lo pone junto a la opción, por ejemplo «Bloqueo (cuenta como en contra)». El acta dice que bloqueaste y cuenta tu voto así.
 
 **Si la votación se repite**, vuelves a votar en la ronda nueva: tu voto de la anterior no cuenta. Se repite si hay empate y las reglas lo piden, o en un procedimiento escrito sin quórum si las reglas piden repetir la ronda. La página dice cuál de las dos cosas ha pasado junto al número de la ronda.

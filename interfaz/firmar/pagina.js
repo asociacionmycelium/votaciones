@@ -108,6 +108,7 @@ import {
   comoVaElAsunto,
   historiaDelAsunto,
   notaDelVoto,
+  notaDeLaOposicion,
   excluidoDeVotar,
   actosPendientes,
   quedaHasta,
@@ -1488,6 +1489,10 @@ async function pintarDetalle() {
   acta.hidden = tipo !== "firma_acta";
   elementoFirma("detalle-acuse", HTMLElement).hidden = tipo !== "enterado";
   elementoFirma("detalle-pegado", HTMLElement).hidden = tipo !== "pegado";
+  const sobreOponerse =
+    tipo === "oposicion" && exportacionActual ? notaDeLaOposicion(exportacionActual, reglasEnUso(), quienSoy().yo) : null;
+  elementoFirma("detalle-oposicion", HTMLElement).textContent = sobreOponerse ?? "";
+  elementoFirma("detalle-oposicion", HTMLElement).hidden = sobreOponerse === null;
   elementoFirma("revisar", HTMLElement).hidden = true;
   preparado = null;
   if (tipo === "voto" && exportacionActual) {
