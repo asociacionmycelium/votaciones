@@ -284,7 +284,7 @@ pub enum PlazoOposicion {
 }
 
 /// Qué pasa si hay oposición.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EfectoOposicion {
     /// El asunto va a sesión.

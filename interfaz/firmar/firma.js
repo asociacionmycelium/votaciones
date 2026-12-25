@@ -645,7 +645,8 @@ export function entradaConHuella(exportacion, nucleo, huellaHex) {
  * @property {{ fichero: string, yaml: string, version_esquema: number, cargos: string[],
  *   tipos_de_asunto: Record<string, { se_vota: boolean, admite_procedimiento_escrito: boolean, acuse?: boolean }>,
  *   procedimiento_escrito: { permitido: boolean, plazos_minimos: { deliberacion: string, votacion: string } | null,
- *     oposicion_hasta?: "hasta_abrir_votacion" | "hasta_cerrar_votacion" | null },
+ *     oposicion_hasta?: "hasta_abrir_votacion" | "hasta_cerrar_votacion" | null,
+ *     oposicion_minimo?: number | null, oposicion_efecto?: "pasa_a_sesion" | "decae" | null },
  *   voto?: { opciones: OpcionDeVoto[], bloqueo_cuenta_como?: "en_contra" | "abstencion" | null,
  *     se_puede_cambiar_hasta_el_cierre?: boolean },
  *   conflicto_de_intereses?: { excluye_de: string[] },
@@ -1677,7 +1678,9 @@ export function citaParaElActa(papel, miembro, censo, posicion, reglas) {
  * - La oposición, a la vista mientras el asunto va por escrito y está en su
  *   plazo: hasta que se abre la votación o hasta que se cierra, según las
  *   reglas (hasta el cierre si no lo dicen). En un asunto que no se vota,
- *   hasta el fin sin votación, con los dos plazos.
+ *   hasta el fin sin votación, con los dos plazos. Para quien ya ha votado en
+ *   la ronda abierta, plegada: puede oponerse, pero no es un paso pendiente
+ *   (#100).
  * - La asistencia y la retirada, a la vista mientras la sesión sigue
  *   abierta: hay convocatoria, y ni la votación se ha cerrado con un
  *   resultado, ni el punto ha terminado sin votación, ni hay acta (#71). La
@@ -1697,8 +1700,6 @@ export function citaParaElActa(papel, miembro, censo, posicion, reglas) {
  * @returns {{ principales: ActoDeMiembro[], otros: ActoDeMiembro[], cerrados: ActoDeMiembro[] }}
  */
 export function actosQueTocan(exportacion, cargo, reglas, miembro = null) {
-  const apertura = aperturaDe(exportacion);
-  const porEscrito = apertura?.modalidad === "procedimiento_escrito" && !ultimaDeTipo(exportacion, "fin_procedimiento_escrito");
   // La sesión sigue abierta con una convocatoria y hasta que la votación se
   // cierra con un resultado, el punto termina sin votación o hay acta (#71).
   const sesionAbierta =
@@ -1707,22 +1708,11 @@ export function actosQueTocan(exportacion, cargo, reglas, miembro = null) {
     !ultimaDeTipo(exportacion, "fin_sin_votacion") &&
     !ultimaDeTipo(exportacion, "acta");
   const acta = Boolean(ultimaDeTipo(exportacion, "acta")) && (!reglas?.acta || papelEnElActa(cargo, reglas) !== null);
-  const hayVotacion = Boolean(ultimaDeTipo(exportacion, "apertura_votacion"));
-  const hayCierre = Boolean(ultimaDeTipo(exportacion, "cierre"));
-  const hasta = reglas?.procedimiento_escrito?.oposicion_hasta;
   const seVota = seVotaElAsunto(exportacion, reglas);
-  const enPlazoDeOposicion =
-    hasta === null
-      ? false
-      : !seVota
-        ? !ultimaDeTipo(exportacion, "fin_sin_votacion")
-        : hasta === "hasta_abrir_votacion"
-          ? !hayVotacion
-          : !hayCierre;
   /** @type {Record<ActoDeMiembro, boolean>} */
   const aLaVista = {
     voto: seVota && votacionAbierta(exportacion),
-    oposicion: porEscrito && enPlazoDeOposicion,
+    oposicion: enPlazoDeOposicion(exportacion, reglas) && !haVotadoEnLaRondaAbierta(exportacion, miembro),
     conflicto: false,
     // La asistencia, hasta que quien ha entrado la firma para la última convocatoria.
     asistencia: sesionAbierta && !(miembro && actosPendientes(exportacion, ["asistencia"], miembro).length === 0),
@@ -1743,6 +1733,58 @@ export function actosQueTocan(exportacion, cargo, reglas, miembro = null) {
     otros: ACTOS_DE_MIEMBRO.filter((t) => !aLaVista[t] && !cerrado(t)),
     cerrados: ACTOS_DE_MIEMBRO.filter(cerrado),
   };
+}
+
+/**
+ * Si el asunto va por escrito y todavía se puede alguien oponer (R1), según
+ * el plazo de las reglas.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @returns {boolean}
+ */
+function enPlazoDeOposicion(exportacion, reglas) {
+  const porEscrito =
+    aperturaDe(exportacion)?.modalidad === "procedimiento_escrito" && !ultimaDeTipo(exportacion, "fin_procedimiento_escrito");
+  const hasta = reglas?.procedimiento_escrito?.oposicion_hasta;
+  if (!porEscrito || hasta === null) return false;
+  if (!seVotaElAsunto(exportacion, reglas)) return !ultimaDeTipo(exportacion, "fin_sin_votacion");
+  return !ultimaDeTipo(exportacion, hasta === "hasta_abrir_votacion" ? "apertura_votacion" : "cierre");
+}
+
+/** @param {Json} exportacion @param {string | null | undefined} miembro */
+function haVotadoEnLaRondaAbierta(exportacion, miembro) {
+  return votacionAbierta(exportacion) && yaHaVotado(exportacion, miembro);
+}
+
+/**
+ * Lo que la página dice, antes de que firme la oposición, a quien ya ha
+ * votado en la ronda abierta (#100): que no es votar en contra, y qué pasa con
+ * su voto si las oposiciones llegan al mínimo de las reglas (D28). `null` si
+ * no ha votado, si su voto ya no cuenta (D69) o si no es el momento de oponerse.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {string | null | undefined} miembro
+ * @returns {string | null}
+ */
+export function notaDeLaOposicion(exportacion, reglas, miembro) {
+  if (
+    !enPlazoDeOposicion(exportacion, reglas) ||
+    !haVotadoEnLaRondaAbierta(exportacion, miembro) ||
+    excluidoDeVotar(exportacion, reglas, miembro)
+  ) {
+    return null;
+  }
+  const { oposicion_minimo: minimo, oposicion_efecto: efecto } = reglas?.procedimiento_escrito ?? {};
+  const cuando = minimo === 1 ? "Basta con que se oponga un miembro:" : `Si se oponen ${minimo ?? "bastantes"} miembros:`;
+  const pasa =
+    efecto === "pasa_a_sesion"
+      ? `${cuando} el asunto pasa a una reunión, y los votos de esta ronda, también el tuyo, no cuentan. Se vota otra vez en la reunión.`
+      : efecto === "decae"
+        ? `${cuando} el asunto termina sin acuerdo, y los votos de esta ronda, también el tuyo, no cuentan.`
+        : "Si las oposiciones llegan al mínimo de las reglas del órgano, los votos de esta ronda, también el tuyo, no cuentan.";
+  return `Ya has votado. Oponerte no es votar en contra: es pedir que el asunto no se decida por escrito. ${pasa}`;
 }
 
 /**

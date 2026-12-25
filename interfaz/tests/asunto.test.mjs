@@ -15,6 +15,7 @@ import {
   firmasDelActa,
   historiaDelAsunto,
   notaDelVoto,
+  notaDeLaOposicion,
   actosQueTocan,
   pendienteDelAsunto,
   quedaHasta,
@@ -211,6 +212,36 @@ test("el voto de quien declara después un conflicto que lo excluye no cuenta (D
   assert.ok(actosQueTocan(votando, "tesoreria", deja, "M3").principales.includes("voto"));
   assert.equal(comoVaElAsunto(votando, deja).length, 1);
   assert.equal(historiaDelAsunto(votando, deja)[0].frase, "M3 declaró un conflicto de intereses.");
+});
+
+test("la oposición, en «Otros actos» para quien ya ha votado, con lo que pasa con su voto (#100)", () => {
+  const con = (/** @type {any} */ escrito, /** @type {any} */ mas = {}) => ({
+    ...REGLAS,
+    ...mas,
+    procedimiento_escrito: { ...REGLAS.procedimiento_escrito, oposicion_hasta: "hasta_cerrar_votacion", ...escrito },
+  });
+  const sesion = con({ oposicion_minimo: 1, oposicion_efecto: "pasa_a_sesion" });
+  // V1: 5 M1, 6 M2, 7 M3, 8 cierre. Con el voto de M1, y no el de M3.
+  const votando = hasta("v1-a1.json", 6);
+  const deM1 = actosQueTocan(votando, "presidencia", sesion, "M1");
+  assert.ok(!deM1.principales.includes("oposicion") && deM1.otros.includes("oposicion"));
+  const nota = notaDeLaOposicion(votando, sesion, "M1") ?? "";
+  assert.match(nota, /^Ya has votado\. Oponerte no es votar en contra/);
+  assert.match(nota, /Basta con que se oponga un miembro: el asunto pasa a una reunión, y los votos de esta ronda, también el tuyo, no cuentan/);
+  assert.match(notaDeLaOposicion(votando, con({ oposicion_minimo: 2, oposicion_efecto: "decae" }), "M1") ?? "", /Si se oponen 2 miembros: el asunto termina sin acuerdo/);
+  // Una instancia que no dice el efecto.
+  assert.match(notaDeLaOposicion(votando, con({}), "M1") ?? "", /llegan al mínimo de las reglas/);
+  // Quien no ha votado, igual que antes.
+  assert.ok(actosQueTocan(votando, "tesoreria", sesion, "M3").principales.includes("oposicion"));
+  assert.equal(notaDeLaOposicion(votando, sesion, "M3"), null);
+  // Fuera de plazo no hay nada que avisar.
+  assert.equal(notaDeLaOposicion(votando, REGLAS, "M1"), null);
+  assert.equal(notaDeLaOposicion(hasta("v1-a1.json", 9), sesion, "M1"), null);
+  // Quien está excluido por un conflicto ya sabe que su voto no cuenta (D69).
+  const excluye = con({ oposicion_minimo: 1, oposicion_efecto: "pasa_a_sesion" }, { conflicto_de_intereses: { excluye_de: ["votacion"] } });
+  assert.equal(notaDeLaOposicion(hasta("v14-a1.json", 9), excluye, "M3"), null);
+  // Un asunto que no se vota no cambia.
+  assert.ok(actosQueTocan(hasta("v5-a1.json", 4), "tesoreria", sesion, "M3").principales.includes("oposicion"));
 });
 
 test("lo que ha pasado, de lo último a lo primero, también con el contenido borrado", () => {

@@ -659,6 +659,10 @@ fn reglas_para_la_pagina(fichero: &str, yaml: &str, reglas: &Reglas) -> Value {
             "permitido": escrito.permitido,
             "plazos_minimos": plazos,
             "oposicion_hasta": escrito.oposicion.as_ref().map(|o| o.plazo),
+            // Cuántas bastan y qué pasa entonces: se lo dice a quien ya ha
+            // votado, antes de que firme la suya (#100).
+            "oposicion_minimo": escrito.oposicion.as_ref().map(|o| o.minimo),
+            "oposicion_efecto": escrito.oposicion.as_ref().map(|o| o.efecto),
             // Cuántas veces se repite una ronda sin quórum (D61): la página
             // que firma lo dice, y no lo confunde con un empate.
             "si_no_hay_quorum": escrito.si_no_hay_quorum.as_ref().map(|s| json!({
