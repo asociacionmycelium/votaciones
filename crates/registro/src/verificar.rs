@@ -19,10 +19,10 @@ use crate::credenciales::{self, Contexto, Estado};
 use crate::firmas::{ALGORITMOS_EN_CUESTION, Confianza, Fallo, Instancia, verificar_firma_de_miembro};
 use crate::formato::{ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, de_hex, hash_entrada, hex, sha256_hex};
 use crate::nivel2::{
-    self, ActoDeSesion, AperturaLeida, CierreLeido, ConvocatoriaDelRegistro, Fechado, FinLeido, FirmaDelActa, Hechos,
-    NoCalculado,
+    self, ActoDeSesion, ActoRegistrado, AperturaLeida, CierreLeido, ConvocatoriaDelRegistro, Fechado, FinLeido,
+    FirmaDelActa, Hechos, NoCalculado,
 };
-use crate::{organo, ots};
+use crate::{organo, ots, registrado};
 use votaciones_reglas::Reglas;
 
 /// El resultado de verificar una exportación.
@@ -141,6 +141,42 @@ struct Propuesta {
     cierre: Option<Result<Value, String>>,
 }
 
+/// Un voto válido: el que firma su titular o, si no, el que registran otros en
+/// la sesión (D68).
+#[derive(Clone, Copy)]
+struct VotoLeido<'a> {
+    /// La entrada en la que está.
+    j: usize,
+    ronda: i64,
+    miembro: &'a str,
+    /// El objeto que lleva la `opcion`: el acto o su elemento en la lista.
+    de: &'a Value,
+    /// Si lo registraron otros.
+    registrado: bool,
+}
+
+/// Los votos válidos del asunto, por el hash de su entrada. Una entrada
+/// `voto` lleva uno; una `registrado_en_sesion`, los de su lista, todos de la
+/// misma ronda.
+type VotosValidos<'a> = BTreeMap<String, Vec<VotoLeido<'a>>>;
+
+/// Todos los votos, en el orden de la cadena.
+fn en_orden<'a>(votos: &VotosValidos<'a>) -> Vec<VotoLeido<'a>> {
+    let mut todos: Vec<VotoLeido<'a>> = votos.values().flatten().copied().collect();
+    todos.sort_by_key(|v| v.j);
+    todos
+}
+
+/// Quiénes firmaron su voto en `ronda` antes de la entrada `i`.
+fn firmaron(votos: &VotosValidos<'_>, ronda: i64, i: usize) -> BTreeSet<String> {
+    votos
+        .values()
+        .flatten()
+        .filter(|v| !v.registrado && v.ronda == ronda && v.j < i)
+        .map(|v| v.miembro.to_string())
+        .collect()
+}
+
 /// Lo que cuenta un cierre a partir del voto que vale de cada miembro.
 struct Contados {
     /// `a_favor`, `en_contra` y `abstencion`, como va en el cierre, y
@@ -152,55 +188,94 @@ struct Contados {
     votos: BTreeMap<String, String>,
     /// La fecha de cada voto que cuenta: la de la cabecera de su entrada.
     fechas_votos: BTreeMap<String, String>,
+    /// Cuántos de los votos que cuentan registraron otros (D68).
+    registrados: usize,
 }
 
-/// El voto que vale de cada miembro entre los de una ronda (R7, D67), con su
-/// entrada: el último si las reglas permiten cambiar el voto y, si no, el
-/// primero. El orden es el de la cadena, no el de la lista del cierre, que
+/// El voto que vale de cada miembro entre los de una ronda (R7, D67). El que
+/// firma su titular va por delante de los que registran otros (D68). Entre los
+/// de la misma clase, el último si las reglas permiten cambiar el voto y, si no,
+/// el primero. El orden es el de la cadena, no el de la lista del cierre, que
 /// escribe quien lleva la instancia.
 fn votos_que_valen<'a>(
-    de_la_ronda: impl IntoIterator<Item = (usize, &'a Value)>,
+    de_la_ronda: impl IntoIterator<Item = VotoLeido<'a>>,
     se_puede_cambiar: bool,
-) -> Result<BTreeMap<&'a str, (usize, &'a Value)>, Fallo> {
-    let mut valen: BTreeMap<&str, (usize, &Value)> = BTreeMap::new();
-    for (j, v) in de_la_ronda {
-        let vale = valen.entry(texto(v, "miembro")?).or_insert((j, v));
-        if (se_puede_cambiar && j > vale.0) || (!se_puede_cambiar && j < vale.0) {
-            *vale = (j, v);
+) -> BTreeMap<&'a str, VotoLeido<'a>> {
+    let mut valen: BTreeMap<&str, VotoLeido> = BTreeMap::new();
+    for v in de_la_ronda {
+        let vale = valen.entry(v.miembro).or_insert(v);
+        let mejor = if v.registrado != vale.registrado {
+            !v.registrado
+        } else if se_puede_cambiar {
+            v.j > vale.j
+        } else {
+            v.j < vale.j
+        };
+        if mejor {
+            *vale = v;
         }
     }
-    Ok(valen)
+    valen
 }
 
-/// La entrada en la que cada miembro declaró por primera vez un conflicto de
-/// intereses, si las reglas excluyen de la votación a quien lo declara (R5,
-/// D69). Si no lo excluyen, o sin unas reglas que se puedan leer, ninguna.
-fn excluidos_de_votar<'a>(reglas: Option<&Reglas>, h: &'a Hechos<'_>) -> BTreeMap<&'a str, usize> {
-    let mut excluidos: BTreeMap<&str, usize> = BTreeMap::new();
-    if reglas.is_some_and(|r| r.conflicto_de_intereses.excluye_de.iter().any(|x| x == "votacion")) {
-        for c in &h.conflictos {
-            let desde = excluidos.entry(c.miembro.as_str()).or_insert(c.i);
-            *desde = c.i.min(*desde);
+/// Los conflictos de intereses que excluyen de la votación (R5, D69): la
+/// entrada del primero de cada miembro, el que firmó él y el que registraron
+/// otros (D68).
+struct Exclusiones<'a> {
+    firmadas: BTreeMap<&'a str, usize>,
+    registradas: BTreeMap<&'a str, usize>,
+    /// Quién firmó su voto, en qué ronda y en qué entrada.
+    votaron: Vec<(&'a str, i64, usize)>,
+}
+
+impl<'a> Exclusiones<'a> {
+    /// Si las reglas no excluyen de la votación, o sin unas reglas que se
+    /// puedan leer, no hay ninguna.
+    fn leer(reglas: Option<&Reglas>, h: &'a Hechos<'_>, votos: &VotosValidos<'a>) -> Self {
+        let excluyen = reglas.is_some_and(|r| r.conflicto_de_intereses.excluye_de.iter().any(|x| x == "votacion"));
+        let primeros = |lista: &'a [Fechado]| {
+            let mut primeros: BTreeMap<&str, usize> = BTreeMap::new();
+            for c in lista.iter().filter(|_| excluyen) {
+                let desde = primeros.entry(c.miembro.as_str()).or_insert(c.i);
+                *desde = c.i.min(*desde);
+            }
+            primeros
+        };
+        Exclusiones {
+            firmadas: primeros(&h.conflictos),
+            registradas: primeros(&h.conflictos_registrados),
+            votaron: votos
+                .values()
+                .flatten()
+                .filter(|v| !v.registrado)
+                .map(|v| (v.miembro, v.ronda, v.j))
+                .collect(),
         }
     }
-    excluidos
-}
 
-/// Si un voto de `miembro` cuenta en el cierre `i`: no, si antes del cierre
-/// declaró un conflicto que lo excluye, aunque votara antes de declararlo (D69).
-fn cuenta_en(excluidos: &BTreeMap<&str, usize>, voto: &Value, i: usize) -> bool {
-    voto.get("miembro")
-        .and_then(Value::as_str)
-        .and_then(|m| excluidos.get(m))
-        .is_none_or(|desde| *desde > i)
+    /// El conflicto por el que no cuenta en el cierre `i` ningún voto de
+    /// `miembro` en `ronda`, aunque votara antes de declararlo (D69), y si lo
+    /// registraron otros. El que registraron otros no vale en una ronda en la
+    /// que el miembro firmó su voto (D68).
+    fn desde(&self, miembro: &str, ronda: i64, i: usize) -> Option<(usize, bool)> {
+        if let Some(f) = self.firmadas.get(miembro).filter(|f| **f < i) {
+            return Some((*f, false));
+        }
+        let voto = self
+            .votaron
+            .iter()
+            .any(|(m, r, j)| *m == miembro && *r == ronda && *j < i);
+        let r = self.registradas.get(miembro).filter(|r| **r < i && !voto)?;
+        Some((*r, true))
+    }
 }
 
 /// El recuento de los votos que valen.
-fn contar(valen: &BTreeMap<&str, (usize, &Value)>, fecha_de: &impl Fn(usize) -> String) -> Result<Contados, Fallo> {
+fn contar(valen: &BTreeMap<&str, VotoLeido<'_>>, fecha_de: &impl Fn(usize) -> String) -> Result<Contados, Fallo> {
     let mut recuento: BTreeMap<&str, u64> = [("a_favor", 0), ("en_contra", 0), ("abstencion", 0)].into();
     let mut desconocidas = false;
-    for (_, v) in valen.values() {
-        match texto(v, "opcion")? {
+    for v in valen.values() {
+        match texto(v.de, "opcion")? {
             // El bloqueo va aparte, y solo si hay alguno (D57): los cierres
             // sin bloqueos no cambian.
             "bloqueo" => *recuento.entry("bloqueo").or_insert(0) += 1,
@@ -212,17 +287,15 @@ fn contar(valen: &BTreeMap<&str, (usize, &Value)>, fecha_de: &impl Fn(usize) -> 
     }
     let votos = valen
         .iter()
-        .map(|(m, (_, v))| Ok(((*m).to_string(), texto(v, "opcion")?.to_string())))
+        .map(|(m, v)| Ok(((*m).to_string(), texto(v.de, "opcion")?.to_string())))
         .collect::<Result<_, Fallo>>()?;
-    let fechas_votos = valen
-        .iter()
-        .map(|(m, (j, _))| ((*m).to_string(), fecha_de(*j)))
-        .collect();
+    let fechas_votos = valen.iter().map(|(m, v)| ((*m).to_string(), fecha_de(v.j))).collect();
     Ok(Contados {
         recuento: json!(recuento),
         desconocidas,
         votos,
         fechas_votos,
+        registrados: valen.values().filter(|v| v.registrado).count(),
     })
 }
 
@@ -230,7 +303,7 @@ fn contar(valen: &BTreeMap<&str, (usize, &Value)>, fecha_de: &impl Fn(usize) -> 
 fn proponer(
     reglas: Option<&Reglas>,
     h: &Hechos<'_>,
-    votos_validos: &BTreeMap<String, (usize, &Value)>,
+    votos_validos: &VotosValidos<'_>,
     i: usize,
     ronda: i64,
     fecha_de: &impl Fn(usize) -> String,
@@ -246,21 +319,18 @@ fn proponer(
     // El cierre cita todos los votos válidos de la ronda, en el orden de la
     // cadena; de cada miembro vale uno (D67), y ninguno de quien está excluido
     // por un conflicto (D69).
-    let mut de_la_ronda: Vec<(&String, usize, &Value)> = votos_validos
+    let mut de_la_ronda: Vec<(usize, &String)> = votos_validos
         .iter()
-        .filter(|(_, (_, v))| v.get("ronda").and_then(Value::as_i64) == Some(ronda))
-        .map(|(hv, (j, v))| (hv, *j, *v))
+        .filter_map(|(hv, votos)| votos.first().filter(|v| v.ronda == ronda).map(|v| (v.j, hv)))
         .collect();
-    de_la_ronda.sort_by_key(|(_, j, _)| *j);
-    let excluidos = excluidos_de_votar(Some(reglas), h);
+    de_la_ronda.sort_unstable();
+    let excluidos = Exclusiones::leer(Some(reglas), h, votos_validos);
     let valen = votos_que_valen(
-        de_la_ronda
-            .iter()
-            .map(|(_, j, v)| (*j, *v))
-            .filter(|(_, v)| cuenta_en(&excluidos, v, i)),
+        en_orden(votos_validos)
+            .into_iter()
+            .filter(|v| v.ronda == ronda && excluidos.desde(v.miembro, ronda, i).is_none()),
         reglas.voto.se_puede_cambiar_hasta_el_cierre,
-    )
-    .map_err(|f| f.0)?;
+    );
     let contados = contar(&valen, fecha_de).map_err(|f| f.0)?;
     if contados.desconocidas {
         return Err("un voto tiene una opción que el nivel 1 no sabe contar".into());
@@ -271,6 +341,7 @@ fn proponer(
         ronda,
         cierre: &sin_contenido,
         votos: contados.votos,
+        firmaron: firmaron(votos_validos, ronda, i),
         fecha: String::new(),
         fechas_votos: contados.fechas_votos,
     };
@@ -289,7 +360,7 @@ fn proponer(
     })?;
     let mut cierre = json!({
         "ronda": ronda,
-        "votos": de_la_ronda.iter().map(|(hv, _, _)| hv.as_str()).collect::<Vec<_>>(),
+        "votos": de_la_ronda.iter().map(|(_, hv)| hv.as_str()).collect::<Vec<_>>(),
         "recuento": contados.recuento,
         "resultado": calculo.resultado.nombre(),
     });
@@ -298,6 +369,10 @@ fn proponer(
     }
     if let Some(m) = calculo.mayoria {
         cierre["mayoria"] = json!({ "cumple": m.cumple });
+    }
+    // Solo si hay alguno: los cierres sin votos registrados no cambian (D68)
+    if contados.registrados > 0 {
+        cierre["registrados"] = json!(contados.registrados);
     }
     Ok(cierre)
 }
@@ -418,7 +493,9 @@ fn verificar_en(
     let mut rondas: BTreeMap<i64, String> = BTreeMap::new();
     let mut rondas_desde: BTreeMap<i64, usize> = BTreeMap::new();
     let mut ultima_acta: Option<usize> = None;
-    let mut votos_validos: BTreeMap<String, (usize, &Value)> = BTreeMap::new();
+    let mut votos_validos: VotosValidos<'_> = BTreeMap::new();
+    // Si cada miembro sigue en la sesión de cada convocatoria, según lo que ha firmado él (D68)
+    let mut asisten: BTreeMap<(String, String), bool> = BTreeMap::new();
     let mut en_cuestion: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut oposiciones_validas: BTreeMap<String, usize> = BTreeMap::new();
     let mut convocatorias_validas: BTreeMap<String, usize> = BTreeMap::new();
@@ -542,6 +619,78 @@ fn verificar_en(
             }
             continue;
         }
+        if tipo == registrado::TIPO {
+            let resultado = registrado::comprobar(
+                contenido,
+                &registrado::Contexto {
+                    organo,
+                    asunto,
+                    h_apertura: &h_apertura,
+                    cabezas: &cabezas[..i],
+                    censo: &censo,
+                    activas: &activas,
+                    dadas_de_baja: &dadas_de_baja,
+                    convocatorias: &convocatorias_validas,
+                    rondas: &rondas,
+                    rondas_desde: &rondas_desde,
+                    asisten: &asisten,
+                    instancia: &instancia,
+                    confianza,
+                },
+            );
+            match resultado {
+                Err(f) => inf.fallos.push(format!("entrada {i} ({tipo}): {}", f.0)),
+                Ok(r) => {
+                    inf.ok.push(format!(
+                        "entrada {i} ({tipo}): {} de {}; registra {} y confirma {}",
+                        r.que,
+                        r.miembros.join(", "),
+                        r.firmantes[0],
+                        r.firmantes[1]
+                    ));
+                    for (m, alg) in r.algoritmos {
+                        if ALGORITMOS_EN_CUESTION.contains(&alg.as_str()) {
+                            *en_cuestion.entry((m, alg)).or_default() += 1;
+                        }
+                    }
+                    let de_sesion = |m: &&str| ActoDeSesion {
+                        i,
+                        miembro: (*m).to_string(),
+                        convocatoria: r.convocatoria.to_string(),
+                        en: None,
+                        fecha: fecha_de(i),
+                        registrado: true,
+                    };
+                    match r.que {
+                        "asistencia" => hechos.asistencias.extend(r.miembros.iter().map(de_sesion)),
+                        "retirada" => hechos.retiradas.extend(r.miembros.iter().map(de_sesion)),
+                        "conflicto" => hechos.conflictos_registrados.extend(r.miembros.iter().map(|m| Fechado {
+                            i,
+                            miembro: (*m).to_string(),
+                            fecha: fecha_de(i),
+                        })),
+                        _ => {
+                            let votos = r.votos.iter().map(|(miembro, de)| VotoLeido {
+                                j: i,
+                                ronda: r.ronda.unwrap_or_default(),
+                                miembro,
+                                de,
+                                registrado: true,
+                            });
+                            votos_validos.insert(cabezas[i].clone(), votos.collect());
+                        }
+                    }
+                    hechos.registrados.push(ActoRegistrado {
+                        i,
+                        convocatoria: r.convocatoria,
+                        medio: r.medio,
+                        firmantes: r.firmantes,
+                        cita_el_registro: r.cita_el_registro,
+                    });
+                }
+            }
+            continue;
+        }
         let Some(acto) = contenido.get("acto") else { continue };
         let resultado = (|| -> Result<String, Fallo> {
             let firma = campo(contenido, "firma")?;
@@ -615,7 +764,14 @@ fn verificar_en(
                 if rondas.get(&entero(acto, "ronda")?).map(String::as_str) != Some(texto(acto, "sha256_texto")?) {
                     return Err(Fallo::new("el voto no es sobre el texto fijado en su ronda"));
                 }
-                votos_validos.insert(cabezas[i].clone(), (i, acto));
+                let voto = VotoLeido {
+                    j: i,
+                    ronda: entero(acto, "ronda")?,
+                    miembro: miembro_id,
+                    de: acto,
+                    registrado: false,
+                };
+                votos_validos.insert(cabezas[i].clone(), vec![voto]);
             }
             if tipo == "enterado" {
                 let j = acto
@@ -662,8 +818,13 @@ fn verificar_en(
                         convocatoria: texto(acto, "convocatoria")?.to_string(),
                         en: acto.get("en").and_then(Value::as_str).map(str::to_string),
                         fecha: fecha_de(i),
+                        registrado: false,
                     })
                 };
+                if matches!(tipo, "asistencia" | "retirada") {
+                    let convocatoria = texto(acto, "convocatoria")?.to_string();
+                    asisten.insert((miembro.clone(), convocatoria), tipo == "asistencia");
+                }
                 match tipo {
                     "conflicto" => hechos.conflictos.push(fechado),
                     "enterado" => hechos.acuses.push(fechado),
@@ -808,37 +969,93 @@ fn verificar_en(
     let se_puede_cambiar = reglas_validas
         .as_ref()
         .is_none_or(|r| r.voto.se_puede_cambiar_hasta_el_cierre);
+    // La entrada del primer cierre de una ronda
+    let cerrada = |ronda: i64| {
+        entradas
+            .iter()
+            .enumerate()
+            .position(|(i, e)| {
+                tipos[i] == "cierre" && e.pointer("/contenido/ronda").and_then(Value::as_i64) == Some(ronda)
+            })
+            .unwrap_or(usize::MAX)
+    };
     if !se_puede_cambiar {
-        let mut por_orden: Vec<(usize, &Value)> = votos_validos.values().copied().collect();
-        por_orden.sort_by_key(|(j, _)| *j);
-        let mut primeros: BTreeMap<(i64, &str), usize> = BTreeMap::new();
-        for (j, v) in por_orden {
-            let (ronda, miembro) = (entero(v, "ronda")?, texto(v, "miembro")?);
-            let primero = *primeros.entry((ronda, miembro)).or_insert(j);
-            if primero != j {
+        let mut primeros: BTreeMap<(i64, &str, bool), usize> = BTreeMap::new();
+        for v in en_orden(&votos_validos) {
+            let VotoLeido { j, ronda, miembro, .. } = v;
+            let primero = *primeros.entry((ronda, miembro, v.registrado)).or_insert(j);
+            if primero == j {
+                continue;
+            }
+            if !v.registrado {
                 inf.avisos.push(format!(
                     "entrada {j} (voto): {miembro} ya había votado en la ronda {ronda} y las reglas no permiten \
                      cambiar el voto: vale el de la entrada {primero}"
+                ));
+            } else if !firmaron(&votos_validos, ronda, cerrada(ronda)).contains(miembro) {
+                inf.avisos.push(format!(
+                    "entrada {j} ({}): el voto de {miembro} ya estaba registrado en la ronda {ronda} y las reglas \
+                     no permiten cambiar el voto: vale el de la entrada {primero}",
+                    registrado::TIPO
                 ));
             }
         }
     }
     // Los votos de quien declara un conflicto que lo excluye de la votación no
     // cuentan en una ronda que no se había cerrado, y se avisa (D69).
-    let excluidos = excluidos_de_votar(reglas_validas.as_ref(), &hechos);
-    if !excluidos.is_empty() {
-        let mut por_orden: Vec<(usize, &Value)> = votos_validos.values().copied().collect();
-        por_orden.sort_by_key(|(j, _)| *j);
-        for (j, v) in por_orden {
-            let (ronda, miembro) = (entero(v, "ronda")?, texto(v, "miembro")?);
-            let cerrada = entradas.iter().enumerate().position(|(i, e)| {
-                tipos[i] == "cierre" && e.pointer("/contenido/ronda").and_then(Value::as_i64) == Some(ronda)
-            });
-            if !cuenta_en(&excluidos, v, cerrada.unwrap_or(usize::MAX)) {
-                let desde = excluidos.get(miembro).copied().unwrap_or_default();
+    let excluidos = Exclusiones::leer(reglas_validas.as_ref(), &hechos, &votos_validos);
+    for VotoLeido { j, ronda, miembro, .. } in en_orden(&votos_validos) {
+        if let Some((desde, registrado)) = excluidos.desde(miembro, ronda, cerrada(ronda)) {
+            let conflicto = if registrado {
+                "tiene un conflicto de intereses registrado"
+            } else {
+                "declaró un conflicto de intereses"
+            };
+            inf.avisos.push(format!(
+                "entrada {j} ({}): {miembro} {conflicto} en la entrada {desde} y las \
+                 reglas lo excluyen de la votación: su voto no cuenta en la ronda {ronda}",
+                tipos[j]
+            ));
+        }
+    }
+    // Lo que registraron otros y no cuadra con lo que firmó el titular: vale lo
+    // que firmó él antes del cierre, y se avisa (D68).
+    let firmados = |ronda: i64| {
+        let hasta = cerrada(ronda);
+        votos_que_valen(
+            en_orden(&votos_validos)
+                .into_iter()
+                .filter(move |v| !v.registrado && v.ronda == ronda && v.j < hasta),
+            se_puede_cambiar,
+        )
+    };
+    for v in en_orden(&votos_validos).iter().filter(|v| v.registrado) {
+        if let Some(f) = firmados(v.ronda).get(v.miembro)
+            && f.de.get("opcion") != v.de.get("opcion")
+        {
+            inf.avisos.push(format!(
+                "entrada {} ({}): el voto registrado de {} en la ronda {} no es el que firmó en la entrada {}: vale \
+                 el que firmó",
+                v.j,
+                registrado::TIPO,
+                v.miembro,
+                v.ronda,
+                f.j
+            ));
+        }
+    }
+    for (miembro, r) in &excluidos.registradas {
+        for ronda in rondas.keys() {
+            let i = cerrada(*ronda);
+            if *r < i
+                && excluidos.desde(miembro, *ronda, i).is_none()
+                && let Some(f) = firmados(*ronda).get(miembro)
+            {
                 inf.avisos.push(format!(
-                    "entrada {j} (voto): {miembro} declaró un conflicto de intereses en la entrada {desde} y las \
-                     reglas lo excluyen de la votación: su voto no cuenta en la ronda {ronda}"
+                    "entrada {r} ({}): el conflicto de intereses registrado de {miembro} no lo excluye de la ronda \
+                     {ronda}: firmó su voto en la entrada {}",
+                    registrado::TIPO,
+                    f.j
                 ));
             }
         }
@@ -850,23 +1067,22 @@ fn verificar_en(
         };
         let ronda = entero(cierre, "ronda")?;
         let contados: Vec<&str> = lista(cierre, "votos")?.iter().filter_map(Value::as_str).collect();
-        let mut de_la_ronda: Vec<(usize, &Value)> = Vec::new();
+        let mut de_la_ronda: Vec<VotoLeido<'_>> = Vec::new();
         for hv in &contados {
             match votos_validos.get(*hv) {
                 None => inf
                     .fallos
                     .push(format!("cierre {i}: cuenta un voto que no es válido o no existe")),
-                Some((j, v))
-                    if v.get("ronda").and_then(Value::as_i64) == Some(ronda) && cuenta_en(&excluidos, v, i) =>
-                {
-                    de_la_ronda.push((*j, v));
-                }
-                Some(_) => {}
+                Some(votos) => de_la_ronda.extend(
+                    votos
+                        .iter()
+                        .filter(|v| v.ronda == ronda && excluidos.desde(v.miembro, ronda, i).is_none()),
+                ),
             }
         }
-        let omitidos = votos_validos.iter().any(|(hv, (j, v))| {
-            v.get("ronda").and_then(Value::as_i64) == Some(ronda) && *j < i && !contados.contains(&hv.as_str())
-        });
+        let omitidos = votos_validos
+            .iter()
+            .any(|(hv, votos)| votos.iter().any(|v| v.ronda == ronda && v.j < i) && !contados.contains(&hv.as_str()));
         if omitidos {
             inf.fallos
                 .push(format!("cierre {i}: deja fuera votos válidos de la ronda"));
@@ -876,7 +1092,8 @@ fn verificar_en(
             desconocidas,
             votos,
             fechas_votos,
-        } = contar(&votos_que_valen(de_la_ronda, se_puede_cambiar)?, &fecha_de)?;
+            registrados,
+        } = contar(&votos_que_valen(de_la_ronda, se_puede_cambiar), &fecha_de)?;
         if desconocidas {
             inf.fallos
                 .push(format!("cierre {i}: opción de voto que el nivel 1 no sabe contar"));
@@ -886,6 +1103,7 @@ fn verificar_en(
             ronda,
             cierre,
             votos,
+            firmaron: firmaron(&votos_validos, ronda, i),
             fecha: fecha_de(i),
             fechas_votos,
         });
@@ -894,6 +1112,19 @@ fn verificar_en(
                 .push(format!("cierre {i}: el recuento no cuadra con los votos firmados"));
         } else {
             inf.ok.push(format!("cierre {i}: recuento {recuento}"));
+        }
+        // Los registrados van solo si hay alguno, como el bloqueo (D57, D68)
+        let esperados = (registrados > 0).then(|| json!(registrados));
+        if cierre.get("registrados") != esperados.as_ref() {
+            inf.fallos.push(format!(
+                "cierre {i}: «registrados» no cuadra con los votos que cuentan y registraron otros ({registrados})"
+            ));
+        }
+        if registrados > 0 {
+            inf.avisos.push(format!(
+                "cierre {i}: {registrados} de los votos que cuentan no los firmó su titular: los registraron y \
+                 confirmaron otros dos miembros"
+            ));
         }
     }
 
@@ -1000,6 +1231,9 @@ fn verificar_en(
                     ultimo_sello: sellos.last().and_then(|s| s.get("cabeza")).and_then(Value::as_str),
                     da_fe: da_fe.as_deref(),
                     acta: reglas_validas.as_ref().map(|r| &r.acta),
+                    fuera: reglas_validas
+                        .as_ref()
+                        .and_then(|r| r.voto.fuera_de_la_plataforma.as_ref()),
                 };
                 if let Err(f) = organo::comprobar(inf, bytes_organo, &asunto_leido, confianza, aportado.recibos) {
                     inf.fallos.push(format!("registro del órgano: {}", f.0));

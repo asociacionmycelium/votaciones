@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` a `v15-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json` a `v16-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -447,7 +447,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 73);
+    assert_eq!(casos.len(), 109);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
@@ -750,6 +750,37 @@ fn v15_admite_miembros_sin_credencial() {
              firmas de los demás",
             "registro del órgano, entrada 1 (composicion): 1 miembro(s) sin credencial (M5): los respalda solo la \
              firma de quien da fe",
+        ]
+    );
+}
+
+#[test]
+fn v16_cuenta_los_votos_registrados() {
+    // M2 registra y M1 confirma los votos en papel de M3 y M4 (D68). M3 firma
+    // después el suyo, distinto: vale el que firma, y se avisa. Cuenta uno registrado.
+    let informe = con_sus_recibos("v16", &leer("v16-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        "entrada 9 (registrado_en_sesion): voto de M3, M4; registra M2 y confirma M1",
+        "entrada 9 (registrado_en_sesion): nivel 2: las reglas admiten lo que registra",
+        "cierre 11: recuento {\"a_favor\":3,\"abstencion\":0,\"en_contra\":1}",
+        "cierre 11: nivel 2: el resultado «adoptado» es el que dan las reglas",
+        "acta firmada: levanta, visa",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m == esperado),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+    let registrados: Vec<_> = informe.avisos.iter().filter(|a| a.contains("registra")).collect();
+    assert_eq!(
+        registrados,
+        [
+            "entrada 9 (registrado_en_sesion): el voto registrado de M3 en la ronda 1 no es el que firmó en la \
+             entrada 10: vale el que firmó",
+            "cierre 11: 1 de los votos que cuentan no los firmó su titular: los registraron y confirmaron otros dos \
+             miembros",
         ]
     );
 }
@@ -1138,6 +1169,7 @@ fn los_ejemplos_verifican_con_sus_recibos() {
         ("v13", 7),
         ("v14", 7),
         ("v15", 12),
+        ("v16", 11),
     ];
     for (variante, cuantos) in variantes {
         let informe = con_sus_recibos(variante, &leer(&format!("{variante}-a1-recibos.json")));
