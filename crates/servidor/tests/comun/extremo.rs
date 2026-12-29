@@ -3205,6 +3205,79 @@ pub async fn voto_repetido<A: Almacen + 'static>(almacen: A) {
     p.volcar("voto_repetido", &exp, &acta).await;
 }
 
+/// Un miembro firma el acta una vez con cada papel, y el acta visada no admite
+/// más firmas (R9, #116). Si en el registro ya hay una firma repetida, porque la
+/// aceptó una versión anterior, el asunto termina y se verifica igual.
+pub async fn firma_del_acta_repetida<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    hasta_votar(&p).await;
+    p.a_las(3 * DIA + 2 * HORA);
+    for miembro in ["M1", "M2", "M3"] {
+        assert_eq!(p.votar(miembro, "a_favor").await.0, StatusCode::CREATED);
+    }
+    p.a_las(5 * DIA);
+    p.avanzar().await;
+    let (codigo, acta) = p.acta().await;
+    assert_eq!(codigo, StatusCode::OK);
+    let firma = |papel: &str| json!({ "sha256_acta": sha256_hex(&acta), "papel": papel });
+
+    p.a_las(5 * DIA + HORA);
+    p.firmar_acta_como("M2", "levanta", &acta).await;
+    let antes = p.exportacion().await;
+    p.a_las(5 * DIA + 2 * HORA);
+    let (codigo, cuerpo) = p.acto("firma_acta", "M2", firma("levanta")).await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "{cuerpo}");
+    assert!(
+        cuerpo
+            .to_string()
+            .contains("M2 ya ha firmado esta acta como quien la levanta"),
+        "{cuerpo}"
+    );
+    // Con el otro papel no es una repetición: lo rechaza el verificador, por su cargo.
+    let (codigo, cuerpo) = p.acto("firma_acta", "M2", firma("visa")).await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
+    assert_eq!(p.exportacion().await, antes, "una firma rechazada no deja rastro");
+
+    // La firma repetida que guardó una versión anterior: directo al almacén.
+    let repetida = p
+        .acto_firmado("firma_acta", "M2", firma("levanta"), &p.passkey("M2"))
+        .await;
+    p.estado
+        .almacen
+        .anadir(ORGANO, Some(ASUNTO), "firma_acta", &p.fecha(), &repetida, &[7; 32])
+        .await
+        .unwrap();
+
+    // Falta el visto bueno: la repetida no cuenta por él.
+    p.avanzar().await;
+    assert!(!fases(&p.exportacion().await).contains(&"acta_visada".to_string()));
+    p.a_las(5 * DIA + 3 * HORA);
+    p.firmar_acta_como("M1", "visa", &acta).await;
+    p.avanzar().await;
+    let visada = p.exportacion().await;
+    assert!(fases(&visada).contains(&"acta_visada".to_string()));
+
+    // Visada, no admite más firmas.
+    p.a_las(6 * DIA);
+    for (miembro, papel) in [("M1", "visa"), ("M2", "levanta")] {
+        let (codigo, cuerpo) = p.acto("firma_acta", miembro, firma(papel)).await;
+        assert_eq!(codigo, StatusCode::CONFLICT, "{miembro}: {cuerpo}");
+    }
+    let (codigo, cuerpo) = p.acto("firma_acta", "M3", firma("levanta")).await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "{cuerpo}");
+    assert!(
+        cuerpo
+            .to_string()
+            .contains("ya tiene todas las firmas que piden las reglas"),
+        "{cuerpo}"
+    );
+    assert_eq!(p.exportacion().await, visada, "una firma rechazada no deja rastro");
+
+    let informe = p.verificar(&visada, Some(&acta)).await;
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    p.volcar("firma_del_acta_repetida", &visada, &acta).await;
+}
+
 /// Con unas reglas que permiten cambiar el voto hasta el cierre, entra el
 /// segundo y cuenta el último, sin aviso (R7, D67).
 pub async fn cambio_de_voto<A: Almacen + 'static>(almacen: A) {

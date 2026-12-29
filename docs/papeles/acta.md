@@ -12,6 +12,8 @@ La instancia escribe el acta sola, a partir del registro del asunto. Tú no la r
 | Cuando la has comprobado | Eliges «Firmar el acta» y lees el texto. La página marca tu papel, «quien la levanta» o «quien la visa», según tu cargo | Tu firma del acta, que cita el SHA-256 del texto |
 | Cuando han firmado los dos | La instancia sella el acta como visada y la guarda en el libro de actas del órgano | Nada |
 
+Cada cargo firma una vez. Cuando tu firma está registrada, la página te lo dice y deja de ofrecerte «Firmar el acta»; la instancia rechaza una segunda firma con el mismo papel, y cualquiera después de visada el acta.
+
 Da igual quién firme primero. Si las reglas no piden visto bueno, basta con la firma de quien la levanta.
 
 ## Antes de firmar, comprueba

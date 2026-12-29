@@ -111,6 +111,9 @@ import {
   notaDeLaOposicion,
   excluidoDeVotar,
   actosPendientes,
+  loPendiente,
+  notaDelActa,
+  papelesPorFirmar,
   quedaHasta,
   fechaCorta,
   LO_QUE_TOCA,
@@ -1422,19 +1425,30 @@ function cargoParaElActa() {
   return cargoParaElActaEn(yo, cargo, exportacionActual, organoActual?.info.registro_organo, reglasEnUso());
 }
 
+/** Los papeles con los que quien ha entrado firma el acta del asunto (R9, D50). */
+function misPapelesDelActa() {
+  const censo = exportacionActual ? aperturaDe(exportacionActual)?.censo : null;
+  return papelesDelActaEnElAsunto(quienSoy().yo, censo, organoActual?.info.registro_organo, reglasEnUso());
+}
+
 /**
  * El bloque de firmar (D64): destacado si queda algo que firmar, con lo más
  * urgente en el título; si no, lo dice, y los actos siguen en «Otros actos».
  * @param {readonly ActoDeMiembro[]} principales
- * @param {readonly ActoDeMiembro[]} cerrados los que ya no puede firmar: el voto que no se repite, o el de quien está excluido
+ * @param {readonly ActoDeMiembro[]} cerrados los que ya no puede firmar: el voto que no se repite, el de quien está excluido o el acta ya firmada
  */
 function pintarLoQueToca(principales, cerrados) {
-  const pendientes = exportacionActual ? actosPendientes(exportacionActual, principales, quienSoy().yo) : [];
+  const { yo } = quienSoy();
+  const pendientes = exportacionActual ? loPendiente(exportacionActual, principales, yo) : [];
   const titulo = LO_QUE_TOCA.find(([t]) => pendientes.includes(t))?.[1];
   // Quien está excluido de votar por un conflicto no ha firmado su voto: no lo cuenta (D69).
-  const excluido = Boolean(exportacionActual) && excluidoDeVotar(exportacionActual, reglasEnUso(), quienSoy().yo);
-  const yaFirmado = principales.length + (excluido ? 0 : cerrados.length) > 0 && pendientes.length === 0;
-  const nota = exportacionActual ? notaDelVoto(exportacionActual, reglasEnUso(), quienSoy().yo) : null;
+  const excluido = Boolean(exportacionActual) && excluidoDeVotar(exportacionActual, reglasEnUso(), yo);
+  // Un acta con todas las firmas está cerrada también para quien no la ha firmado.
+  const firmados = cerrados.filter((t) => !(t === "voto" && excluido) && actosPendientes(exportacionActual, [t], yo).length === 0);
+  const yaFirmado = principales.length + firmados.length > 0 && pendientes.length === 0;
+  const nota = exportacionActual
+    ? (notaDelVoto(exportacionActual, reglasEnUso(), yo) ?? notaDelActa(exportacionActual, reglasEnUso(), yo, misPapelesDelActa()))
+    : null;
   elementoFirma("nota-del-voto", HTMLElement).textContent = nota ?? "";
   elementoFirma("nota-del-voto", HTMLElement).hidden = nota === null;
   elementoFirma("preparar-titulo", HTMLElement).textContent = titulo ?? (yaFirmado ? "Ya has firmado lo que te tocaba" : "Ahora no te toca nada");
@@ -1445,7 +1459,7 @@ function pintarLoQueToca(principales, cerrados) {
 function pintarTipos() {
   const elegido = tipoElegido();
   const { principales, otros, cerrados } = exportacionActual
-    ? actosQueTocan(exportacionActual, cargoParaElActa(), reglasEnUso(), quienSoy().yo)
+    ? actosQueTocan(exportacionActual, cargoParaElActa(), reglasEnUso(), quienSoy().yo, misPapelesDelActa())
     : { principales: [], otros: [], cerrados: [] };
   const opcion = (/** @type {string} */ t) => {
     const etiqueta = crear("label");
@@ -1542,8 +1556,9 @@ async function pintarDetalle() {
   if (tipo === "firma_acta") {
     // Solo los papeles que las reglas dan al cargo de quien firma (R9), en el
     // censo o en el registro del órgano de hoy (D50): la instancia rechaza los demás.
-    const censo = exportacionActual ? aperturaDe(exportacionActual)?.censo : null;
-    const papeles = papelesDelActaEnElAsunto(quienSoy().yo, censo, organoActual?.info.registro_organo, reglasEnUso());
+    // Y de ellos, los que no ha firmado ya.
+    const suyos = misPapelesDelActa();
+    const papeles = exportacionActual ? papelesPorFirmar(exportacionActual, reglasEnUso(), quienSoy().yo, suyos) : [];
     for (const opcion of document.querySelectorAll('input[name="papel"]')) {
       if (!(opcion instanceof HTMLInputElement)) continue;
       const vale = papeles.some((p) => p === opcion.value);
@@ -1553,7 +1568,7 @@ async function pintarDetalle() {
       if (etiqueta) etiqueta.hidden = !vale;
       if (vale && papeles.length === 1) opcion.checked = true;
     }
-    elementoFirma("sin-papel-acta", HTMLElement).hidden = papeles.length > 0;
+    elementoFirma("sin-papel-acta", HTMLElement).hidden = suyos.length > 0;
     actaActual = await leerActa();
     const registrada = exportacionActual ? ultimaDeTipo(exportacionActual, "acta") : null;
     elementoFirma("texto-acta", HTMLElement).textContent = actaActual?.texto ?? "Todavía no hay acta.";

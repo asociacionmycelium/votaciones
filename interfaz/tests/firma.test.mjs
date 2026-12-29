@@ -80,6 +80,9 @@ import {
   propuestaDelAsunto,
   motivoDeLaRonda,
   filaVacia,
+  loPendiente,
+  notaDelActa,
+  papelesPorFirmar,
 } from "../firmar/firma.js";
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -948,6 +951,39 @@ test("la firma del acta está a la vista cuando hay acta, para quien la levanta 
   assert.ok(!actosQueTocan(hasta("v1-a1.json", 10), "tesoreria", REGLAS_CON_ACTA).principales.includes("firma_acta"));
 });
 
+test("la firma del acta no se ofrece a quien ya la ha firmado (#116)", () => {
+  const donde = (exp, cargo, miembro, papeles) => {
+    const a = actosQueTocan(exp, cargo, REGLAS_CON_ACTA, miembro, papeles);
+    return Object.keys(a).filter((k) => a[k].includes("firma_acta")).join();
+  };
+  // v1: M2 levanta en la entrada 10 y M1 visa en la 11.
+  const escrita = hasta("v1-a1.json", 10);
+  const levantada = hasta("v1-a1.json", 11);
+  const visada = exportacion("v1-a1.json");
+  assert.equal(donde(escrita, "secretaria", "M2"), "principales");
+  assert.equal(donde(levantada, "secretaria", "M2"), "cerrados");
+  assert.equal(donde(levantada, "presidencia", "M1"), "principales");
+  for (const [cargo, miembro] of [["secretaria", "M2"], ["presidencia", "M1"], ["tesoreria", "M3"]]) {
+    assert.equal(donde(visada, cargo, miembro), "cerrados", miembro);
+  }
+  // Quien tiene los dos papeles, por una sustitución (D50), firma con cada uno.
+  const dos = /** @type {const} */ (["levanta", "visa"]);
+  assert.equal(donde(levantada, "secretaria", "M2", dos), "principales");
+  assert.deepEqual(papelesPorFirmar(levantada, REGLAS_CON_ACTA, "M2", dos), ["visa"]);
+  assert.deepEqual(loPendiente(levantada, ["firma_acta"], "M2"), ["firma_acta"]);
+  assert.deepEqual(papelesPorFirmar(visada, REGLAS_CON_ACTA, "M2", dos), []);
+  // Lo que dice la página.
+  assert.equal(notaDelActa(escrita, REGLAS_CON_ACTA, "M2", ["levanta"]), null);
+  assert.match(notaDelActa(levantada, REGLAS_CON_ACTA, "M2", ["levanta"]) ?? "", /^Ya has firmado el acta: tu firma está registrada\. Falta la de quien la visa\.$/);
+  assert.equal(notaDelActa(levantada, REGLAS_CON_ACTA, "M2", dos), null);
+  assert.equal(notaDelActa(levantada, REGLAS_CON_ACTA, "M1", ["visa"]), null);
+  assert.match(notaDelActa(visada, REGLAS_CON_ACTA, "M1", ["visa"]) ?? "", /tiene todas las firmas/);
+  assert.equal(notaDelActa(visada, REGLAS_CON_ACTA, "M3", []), null);
+  // Y los rechazos de la instancia.
+  assert.match(mensajeDeRechazo(409, { error: "M2 ya ha firmado esta acta como quien la levanta" }), /Ya habías firmado esta acta/);
+  assert.match(mensajeDeRechazo(409, { error: "el acta ya tiene todas las firmas que piden las reglas: no admite más" }), /no admite más/);
+});
+
 test("en sesión, la asistencia y la retirada están a la vista solo con la sesión abierta (#71)", () => {
   const aLaVista = (n, miembro = null) =>
     actosQueTocan(hasta("v2-a1.json", n), "presidencia", REGLAS_CON_ACTA, miembro).principales;
@@ -960,10 +996,11 @@ test("en sesión, la asistencia y la retirada están a la vista solo con la sesi
   // Votando: el voto; la asistencia, a quien no la firmó.
   assert.deepEqual(aLaVista(8, "M1"), ["voto", "retirada"]);
   assert.deepEqual(aLaVista(8, "M3"), ["voto", "asistencia", "retirada"]);
-  // Con la votación cerrada, ninguno; con el acta, solo su firma.
+  // Con la votación cerrada, ninguno; con el acta visada, tampoco.
   assert.deepEqual(aLaVista(11, "M3"), []);
-  const { principales, otros } = actosQueTocan(exportacion("v2-a1.json"), "presidencia", REGLAS_CON_ACTA, "M1");
-  assert.deepEqual(principales, ["firma_acta"]);
+  const { principales, otros, cerrados } = actosQueTocan(exportacion("v2-a1.json"), "presidencia", REGLAS_CON_ACTA, "M1");
+  assert.deepEqual(principales, []);
+  assert.deepEqual(cerrados, ["firma_acta"]);
   assert.deepEqual(otros, ["voto", "oposicion", "conflicto", "asistencia", "retirada", "enterado"]);
 });
 

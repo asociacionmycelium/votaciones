@@ -854,12 +854,27 @@ async function prepararYFirmar(pestana, quien, { boton = "#boton-preparar", espe
  * @returns {Promise<string>} lo que dice la página
  */
 async function votarOtraVez(pestana, url, miembro, exp) {
-  const suyo = exp.entradas.find((e) => e.cabecera.tipo === "voto" && e.contenido.acto.miembro === miembro).contenido.acto;
+  return repetirActo(pestana, url, miembro, exp, "voto");
+}
+
+/**
+ * Comprueba que la página no ofrece a `miembro` un acto que ya ha firmado, lo
+ * envía otra vez, pegado en JSON y firmado con su passkey, y devuelve lo que
+ * dice la página del rechazo.
+ *
+ * @param {Pestana} pestana
+ * @param {string} url
+ * @param {string} miembro
+ * @param {any} exp la exportación del asunto
+ * @param {"voto" | "firma_acta"} tipo
+ */
+async function repetirActo(pestana, url, miembro, exp, tipo) {
+  const suyo = exp.entradas.find((e) => e.cabecera.tipo === tipo && e.contenido.acto.miembro === miembro).contenido.acto;
   const acto = { ...suyo, cabeza: nucleo.hashEntrada(JSON.stringify(exp.entradas.at(-1).cabecera)), fecha: fechaDeActo(new Date()) };
   await elegir(pestana, url, miembro, "pegado");
-  assert.equal(await pestana.evaluar(`document.querySelector('input[name="tipo"][value="voto"]') === null`), true, `la página ofrece otro voto a ${miembro}`);
+  assert.equal(await pestana.evaluar(`document.querySelector('input[name="tipo"][value="${tipo}"]') === null`), true, `la página ofrece otra vez «${tipo}» a ${miembro}`);
   await pestana.evaluar(`document.getElementById("acto-pegado").value = ${JSON.stringify(JSON.stringify(acto))}`);
-  const { resultado } = await prepararYFirmar(pestana, `otro voto de ${miembro}`, { esperado: "No registrado" });
+  const { resultado } = await prepararYFirmar(pestana, `${tipo} de ${miembro}, repetido`, { esperado: "No registrado" });
   return resultado;
 }
 
@@ -1953,6 +1968,11 @@ async function principal() {
       assert.match(sha, /Es el del registro\.$/, sha);
       await pestana.clic(`input[name="papel"][value="${papel}"]`);
       await prepararYFirmar(pestana, `firma del acta de ${miembro} (${papel})`);
+      // La firma del acta no se repite, ni antes ni después del visto bueno.
+      const rechazoActa = await repetirActo(pestana, urlFirmar, miembro, await asunto.exportacion(), "firma_acta");
+      assert.match(rechazoActa, /Ya habías firmado esta acta/, rechazoActa);
+      assert.match(await pestana.texto("nota-del-voto"), /^Ya has firmado el acta/);
+      paso(`${miembro} no puede firmar el acta otra vez: la página no lo ofrece y la instancia lo rechaza`);
     }
 
     // Con la votación cerrada, la página explica por qué no entra un voto.
