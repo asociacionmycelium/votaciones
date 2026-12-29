@@ -366,6 +366,12 @@ async fn permisos_de_cada_ruta() {
 }
 
 #[tokio::test]
+async fn firma_del_acta_repetida() {
+    let dir = Directorio::nuevo();
+    comun::extremo::firma_del_acta_repetida(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn voto_repetido() {
     let dir = Directorio::nuevo();
     comun::extremo::voto_repetido(dir.sqlite()).await;

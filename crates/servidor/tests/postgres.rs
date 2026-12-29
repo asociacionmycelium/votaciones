@@ -104,6 +104,7 @@ con_postgres!(reglas_que_cambian_con_el_asunto_abierto, |a| {
     comun::extremo::reglas_que_cambian_con_el_asunto_abierto(a)
 });
 con_postgres!(voto_de_bloqueo, |a| comun::extremo::voto_de_bloqueo(a));
+con_postgres!(firma_del_acta_repetida, |a| comun::extremo::firma_del_acta_repetida(a));
 con_postgres!(voto_repetido, |a| comun::extremo::voto_repetido(a));
 con_postgres!(cambio_de_voto, |a| comun::extremo::cambio_de_voto(a));
 con_postgres!(conflicto_despues_de_votar, |a| {

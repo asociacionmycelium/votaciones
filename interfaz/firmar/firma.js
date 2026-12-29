@@ -1687,7 +1687,9 @@ export function citaParaElActa(papel, miembro, censo, posicion, reglas) {
  *   asistencia, además, hasta que `miembro` la firma para la última
  *   convocatoria.
  * - La firma del acta, a la vista cuando hay acta, para el cargo que la
- *   levanta o la visa (para todos si las reglas no lo dicen).
+ *   levanta o la visa (para todos si las reglas no lo dicen). Cuando
+ *   `miembro` ya la ha firmado con cada uno de sus papeles, o el acta ya tiene
+ *   todas las firmas, está en `cerrados`: la instancia no aceptaría otra (#116).
  * - El conflicto de intereses, plegado.
  * - El acuse de lectura (D59), a la vista si el tipo de asunto lo pide, hay
  *   un texto y el asunto no ha terminado, mientras `miembro` no haya firmado
@@ -1697,9 +1699,10 @@ export function citaParaElActa(papel, miembro, censo, posicion, reglas) {
  * @param {string | null | undefined} cargo
  * @param {InfoOrgano["reglas"] | undefined} reglas
  * @param {string | null} [miembro] quien ha entrado
+ * @param {readonly ("levanta" | "visa")[]} [papeles] con los que firma el acta (`papelesDelActaEnElAsunto`); si no, los de `cargo`
  * @returns {{ principales: ActoDeMiembro[], otros: ActoDeMiembro[], cerrados: ActoDeMiembro[] }}
  */
-export function actosQueTocan(exportacion, cargo, reglas, miembro = null) {
+export function actosQueTocan(exportacion, cargo, reglas, miembro = null, papeles = papelesDelActa(cargo, reglas)) {
   // La sesión sigue abierta con una convocatoria y hasta que la votación se
   // cierra con un resultado, el punto termina sin votación o hay acta (#71).
   const sesionAbierta =
@@ -1724,10 +1727,12 @@ export function actosQueTocan(exportacion, cargo, reglas, miembro = null) {
       !ultimaDeTipo(exportacion, "fin_sin_votacion") &&
       !(miembro && acusoLaUltimaVersion(exportacion, miembro)),
   };
+  const actaCerrada = Boolean(miembro) && sinFirmasDelActaPendientes(exportacion, reglas, miembro, papeles);
   const cerrado = (/** @type {ActoDeMiembro} */ t) =>
-    t === "voto" &&
-    (excluidoDeVotar(exportacion, reglas, miembro) ||
-      (reglas?.voto?.se_puede_cambiar_hasta_el_cierre === false && yaHaVotado(exportacion, miembro)));
+    (t === "firma_acta" && actaCerrada) ||
+    (t === "voto" &&
+      (excluidoDeVotar(exportacion, reglas, miembro) ||
+        (reglas?.voto?.se_puede_cambiar_hasta_el_cierre === false && yaHaVotado(exportacion, miembro))));
   return {
     principales: ACTOS_DE_MIEMBRO.filter((t) => aLaVista[t] && !cerrado(t)),
     otros: ACTOS_DE_MIEMBRO.filter((t) => !aLaVista[t] && !cerrado(t)),
@@ -2271,6 +2276,58 @@ export function firmasDelActa(exportacion, reglas) {
 }
 
 /**
+ * De sus papeles, los que a `miembro` le quedan por firmar en la última acta.
+ * Con todas las firmas que piden las reglas, ninguno: un acta visada no admite
+ * más. Quien tiene los dos papeles, por una sustitución (D50), firma con cada uno.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {string | null | undefined} miembro
+ * @param {readonly ("levanta" | "visa")[]} papeles
+ * @returns {("levanta" | "visa")[]}
+ */
+export function papelesPorFirmar(exportacion, reglas, miembro, papeles) {
+  const acta = firmasDelActa(exportacion, reglas);
+  if (!acta || acta.faltan.length === 0) return [];
+  return papeles.filter((p) => !acta.firmadas.some((f) => f.papel === p && f.miembro === miembro));
+}
+
+/**
+ * Si el acta ya no espera ninguna firma de `miembro`: tiene todas las que
+ * piden las reglas, o él ya la ha firmado con cada uno de sus papeles.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {string | null | undefined} miembro
+ * @param {readonly ("levanta" | "visa")[]} papeles
+ * @returns {boolean}
+ */
+function sinFirmasDelActaPendientes(exportacion, reglas, miembro, papeles) {
+  const acta = firmasDelActa(exportacion, reglas);
+  if (!acta) return false;
+  return acta.faltan.length === 0 || (papeles.length > 0 && papelesPorFirmar(exportacion, reglas, miembro, papeles).length === 0);
+}
+
+/**
+ * Lo que la página dice a quien ya ha firmado el acta: que está registrada y
+ * qué falta. `null` si no la ha firmado o si le queda un papel por firmar.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {string | null | undefined} miembro
+ * @param {readonly ("levanta" | "visa")[]} papeles
+ * @returns {string | null}
+ */
+export function notaDelActa(exportacion, reglas, miembro, papeles) {
+  const acta = firmasDelActa(exportacion, reglas);
+  if (!miembro || !acta || !acta.firmadas.some((f) => f.miembro === miembro)) return null;
+  if (acta.faltan.length === 0) return "Ya has firmado el acta, y tiene todas las firmas que piden las reglas.";
+  if (papelesPorFirmar(exportacion, reglas, miembro, papeles).length > 0) return null;
+  const falta = acta.faltan.includes("levanta") ? "quien la levanta" : "quien la visa";
+  return `Ya has firmado el acta: tu firma está registrada. Falta la de ${falta}.`;
+}
+
+/**
  * De los actos que tocan (`actosQueTocan`), los que `miembro` todavía no ha
  * firmado: el voto de la ronda abierta, la asistencia a la última
  * convocatoria, la firma de la última acta y la oposición. El acuse ya sale
@@ -2303,6 +2360,21 @@ export function actosPendientes(exportacion, actos, miembro) {
     oposicion: firmo("oposicion", null),
   };
   return actos.filter((t) => !hecho[t]);
+}
+
+/**
+ * Como `actosPendientes`, para los actos a la vista de `actosQueTocan`: la
+ * firma del acta solo está entre ellos si a `miembro` le queda un papel por
+ * firmar, también si ya la firmó con el otro (D50).
+ *
+ * @param {Json} exportacion
+ * @param {readonly ActoDeMiembro[]} principales
+ * @param {string | null | undefined} miembro
+ * @returns {ActoDeMiembro[]}
+ */
+export function loPendiente(exportacion, principales, miembro) {
+  const pendientes = actosPendientes(exportacion, principales, miembro);
+  return principales.filter((t) => t === "firma_acta" || pendientes.includes(t));
 }
 
 /**
@@ -2930,6 +3002,10 @@ export function mensajeDeRechazo(estado, cuerpo) {
     if (/el acuse de lectura no cita la última versión del texto/.test(error)) {
       return "Ha llegado una versión nueva del texto: vuelve a cargar la página, léela y firma el acuse de esa.";
     }
+    if (/ya ha firmado esta acta como quien la/.test(error)) return "Ya habías firmado esta acta: no hace falta otra vez.";
+    if (/el acta ya tiene todas las firmas que piden las reglas/.test(error)) {
+      return "El acta ya tiene todas las firmas que piden las reglas del órgano: no admite más.";
+    }
     if (/ya ha votado en la ronda \d+, y las reglas no permiten cambiar el voto/.test(error)) {
       return "Ya habías votado en esta ronda, y las reglas del órgano no permiten cambiar el voto: cuenta el que ya está registrado.";
     }
@@ -3089,8 +3165,15 @@ export function pendienteDelAsunto({ exportacion, reglas, miembro, posicion = nu
   const deberes = [];
   let hecho = "";
   if (enCenso) {
-    const { principales, cerrados } = actosQueTocan(exportacion, cargoParaElActaEn(miembro, cargo, exportacion, posicion, reglas), reglas, miembro);
-    const pendientes = actosPendientes(exportacion, principales, miembro);
+    const papeles = papelesDelActaEnElAsunto(miembro, censo, posicion, reglas);
+    const { principales, cerrados } = actosQueTocan(
+      exportacion,
+      cargoParaElActaEn(miembro, cargo, exportacion, posicion, reglas),
+      reglas,
+      miembro,
+      papeles,
+    );
+    const pendientes = loPendiente(exportacion, principales, miembro);
     for (const [acto, titulo, boton] of LO_QUE_TOCA) {
       if (acto !== "oposicion" && pendientes.includes(acto)) deberes.push({ clave: acto, titulo, boton });
     }
@@ -3099,7 +3182,10 @@ export function pendienteDelAsunto({ exportacion, reglas, miembro, posicion = nu
     if (sesion.abrir.length) deberes.push({ clave: "abrir", titulo: "Te toca abrir la votación en la sesión", boton: "Abrir la votación" });
     if (sesion.cerrar) deberes.push({ clave: "cerrar", titulo: "Te toca cerrar la votación de la sesión", boton: "Cerrar la votación" });
     if (sesion.terminar.length) deberes.push({ clave: "terminar", titulo: "Te toca terminar el punto en la sesión", boton: "Terminar el punto" });
-    const ya = [...(votacionAbierta(exportacion) ? cerrados : []), ...principales].filter((a) => !pendientes.includes(a) && YA_HECHO[a]);
+    const cerradosDeAhora = cerrados.filter((a) =>
+      a === "voto" ? votacionAbierta(exportacion) : actosPendientes(exportacion, [a], miembro).length === 0,
+    );
+    const ya = [...cerradosDeAhora, ...principales].filter((a) => !pendientes.includes(a) && YA_HECHO[a]);
     hecho =
       ya[0] === "voto" && excluidoDeVotar(exportacion, reglas, miembro)
         ? "No votas: has declarado un conflicto de intereses."

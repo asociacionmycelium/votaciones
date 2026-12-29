@@ -94,6 +94,8 @@ test("lo que toca en un asunto por escrito que se vota, en cada momento (V1)", (
   const levantada = hasta("v1-a1.json", 11);
   assert.deepEqual(claves(pendienteDelAsunto({ exportacion: levantada, reglas: REGLAS, miembro: "M2", posicion: POSICION, ahora: tarde })), []);
   assert.deepEqual(claves(pendienteDelAsunto({ exportacion: levantada, reglas: REGLAS, miembro: "M1", posicion: POSICION, ahora: tarde })), ["firma_acta"]);
+  // Y a quien la levantó, el inicio le dice que ya la firmó.
+  assert.equal(pendienteDelAsunto({ exportacion: levantada, reglas: REGLAS, miembro: "M2", posicion: POSICION, ahora: tarde }).hecho, "Ya has firmado el acta.");
   // Visada, termina.
   assert.equal(pendienteDelAsunto({ exportacion: exportacion("v1-a1.json"), reglas: REGLAS, miembro: "M1", posicion: POSICION, ahora: tarde }).termino, "acta");
 });

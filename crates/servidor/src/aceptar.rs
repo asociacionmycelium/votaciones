@@ -30,6 +30,7 @@ use votaciones_registro::{Aportado, Informe, verificar_con, verificar_organo};
 use votaciones_reglas::{OpcionDeVoto, Reglas, fecha_unix};
 
 use crate::almacen::{self, Almacen, Error, ReglasExportadas, montar_exportacion, nonce_hex, nueva_cabecera};
+use crate::capa;
 use crate::config::{Config, Organo};
 use crate::registro_organo;
 
@@ -159,6 +160,12 @@ pub async fn aceptar_acto<A: Almacen>(
     // y que el asunto no haya terminado lo comprueba el verificador.
     if tipo == "enterado" {
         acuse_de_la_ultima_version(&entradas_actuales, contenido)?;
+    }
+
+    // Cada miembro firma el acta una vez con cada papel, y un acta visada no
+    // admite más firmas (R9, #116).
+    if tipo == "firma_acta" {
+        firma_del_acta_sin_repetir(actual.as_ref(), &entradas_actuales, contenido)?;
     }
 
     // D50: una firma del acta que cita el registro del órgano cita su última
@@ -665,6 +672,39 @@ fn voto_sin_repetir(reglas: &Reglas, entradas: &[Value], contenido: &Value) -> R
         return Err(Rechazo::Conflicto(format!(
             "{miembro} ya ha votado en la ronda {ronda}, y las reglas no permiten cambiar el voto"
         )));
+    }
+    Ok(())
+}
+
+/// Un miembro firma cada acta una vez con cada papel, y el acta visada no
+/// admite más firmas, tampoco si su plazo ya ha borrado el contenido de las que
+/// tiene (D39). Quien tiene los dos papeles, por una sustitución (D50), firma
+/// una vez con cada uno. Si no, 409. Si el acto no dice su miembro, su papel o
+/// su acta, lo rechaza el verificador.
+fn firma_del_acta_sin_repetir(actual: Option<&Value>, entradas: &[Value], contenido: &Value) -> Result<(), Rechazo> {
+    let datos = |c: &Value| -> Option<[String; 3]> {
+        let dato = |clave: &str| c.pointer(&format!("/acto/{clave}"))?.as_str().map(str::to_string);
+        Some([dato("miembro")?, dato("papel")?, dato("sha256_acta")?])
+    };
+    let Some(firma) = datos(contenido) else {
+        return Ok(());
+    };
+    let repetida = entradas.iter().any(|e| {
+        e.pointer("/cabecera/tipo").and_then(Value::as_str) == Some("firma_acta")
+            && e.get("contenido").and_then(datos).as_ref() == Some(&firma)
+    });
+    if repetida {
+        let [miembro, papel, _] = firma;
+        return Err(Rechazo::Conflicto(format!(
+            "{miembro} ya ha firmado esta acta como quien la {papel}"
+        )));
+    }
+    if let Some(exportacion) = actual
+        && capa::termino(exportacion)? == Some("acta")
+    {
+        return Err(Rechazo::Conflicto(
+            "el acta ya tiene todas las firmas que piden las reglas: no admite más".into(),
+        ));
     }
     Ok(())
 }
