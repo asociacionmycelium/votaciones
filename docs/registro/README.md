@@ -119,7 +119,7 @@ Cada entrada tiene una **cabecera** y un **contenido**:
 
 ### Lo registrado en la sesión (D68)
 
-Lo comprueban los dos verificadores, y la instancia lo admite por su API. La página que firma lo distingue de lo firmado y se lo dice a cada miembro, pero todavía no permite registrarlo.
+Lo comprueban los dos verificadores, y la instancia lo admite por su API. En la página que firma, quien tiene el cargo que registra prepara la lista en «La sesión», la firma y manda un enlace a quien confirma, que la lee entera, la firma y la envía. La página distingue lo registrado de lo firmado y se lo dice a cada miembro.
 
 En una sesión presencial o mixta puede haber miembros que no firman: votan en papel o a mano alzada. Si las reglas lo admiten (`voto.fuera_de_la_plataforma`, [modelo de reglas](../modelo-de-reglas/README.md#votos-fuera-de-la-plataforma)), dos cargos firman por ellos una entrada `registrado_en_sesion`:
 

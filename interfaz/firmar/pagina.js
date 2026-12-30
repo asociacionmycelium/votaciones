@@ -38,11 +38,13 @@ import {
   NOMBRES_DE_MOTIVO,
   NOMBRES_DE_MOTIVO_DE_ROTACION,
   OPCIONES_DE_VOTO,
+  QUE_SE_REGISTRA,
   TIPOS_DE_CREDENCIAL,
   actoDeAlta,
   actoDeBaja,
   actoDeComposicion,
   actoDeRotacion,
+  actoRegistrado,
   cambiosLegibles,
   cargoQueDaFe,
   cargoQueDaFePorRegistrar,
@@ -113,6 +115,7 @@ import {
   excluidoDeVotar,
   actosPendientes,
   loPendiente,
+  loQuePuedeRegistrar,
   notaDelActa,
   papelesPorFirmar,
   quedaHasta,
@@ -138,6 +141,7 @@ import {
  * @typedef {import("./firma.js").Paquete} Paquete
  * @typedef {import("./firma.js").Papel} Papel
  * @typedef {import("./firma.js").ClaveDeEnlace} ClaveDeEnlace
+ * @typedef {import("./firma.js").QueSeRegistra} QueSeRegistra
  * @typedef {import("./firma.js").Cambio} Cambio
  * @typedef {import("./firma.js").OrganoDelInicio} OrganoDelInicio
  * @typedef {import("./firma.js").FilaDelInicio} FilaDelInicio
@@ -210,7 +214,7 @@ let enlaceAbierto = null;
  * @type {{ accion: Accion, acto: Json, miembro: string, huella: HuellaDeActo, rpId: string, origen: string, passkeys: string[], papel?: Papel | undefined } | null}
  */
 let preparado = null;
-/** El acto del registro del órgano que se está firmando (D37, D38, D42, D43). @type {Paquete | null} */
+/** El acto del registro del órgano (D37, D38, D42, D43) o la lista de la sesión (D68) que se está firmando. @type {Paquete | null} */
 let paqueteActual = null;
 /** Los cambios de composición que prepara quien da fe, en orden (D42). @type {Cambio[]} */
 let cambiosActuales = [];
@@ -843,7 +847,8 @@ function pintarSesionDelAsunto() {
   const s = exportacionActual && enElCenso() ? laSesion(exportacionActual, miMiembro(), quienSoy().cargo, reglas, new Date()) : null;
   const convocatorias = s ? (s.abrir.length ? s.abrir : s.terminar) : [];
   const votacion = Boolean(s && (convocatorias.length || s.cerrar || s.desde));
-  seccion.hidden = !s || (!s.convocar && !s.reconvocar && !votacion);
+  const registra = pintarRegistrar();
+  seccion.hidden = !registra && (!s || (!s.convocar && !s.reconvocar && !votacion));
   if (!s) return;
   const reconvocando = s.reconvocar && reconvocandoTras === convocatoriasDelAsunto();
   if (!reconvocando) reconvocandoTras = -1;
@@ -883,6 +888,142 @@ function pintarSesionDelAsunto() {
   // Cuando llega la hora, la página ofrece lo que toca sin volver a cargarla.
   const falta = s.desde ? Date.parse(s.desde) - Date.now() : Number.NaN;
   if (falta > 0 && falta < 2 ** 31 - 1) horaDeLaSesion = setTimeout(pintarSesionDelAsunto, falta + 1000);
+}
+
+/** Lo que puede registrar en la sesión quien ha entrado (D68), o null. */
+function loQueRegistro() {
+  if (!exportacionActual || !enElCenso()) return null;
+  return loQuePuedeRegistrar(exportacionActual, miMiembro(), reglasEnUso(), organoActual?.info.registro_organo);
+}
+
+/** Lo que se registra, para quien lo elige. @type {Record<QueSeRegistra, string>} */
+const NOMBRES_DE_LO_QUE_SE_REGISTRA = {
+  asistencia: "que asisten a la sesión",
+  retirada: "que se han ido de la sesión",
+  conflicto: "que tienen un conflicto de intereses",
+  voto: "lo que han votado",
+};
+
+/** @param {HTMLSelectElement} select @param {[string, string][]} opciones el valor y su texto */
+function ponerOpciones(select, opciones) {
+  const elegido = select.value;
+  select.replaceChildren(
+    ...opciones.map(([valor, texto]) => {
+      const o = /** @type {HTMLOptionElement} */ (crear("option", texto));
+      o.value = valor;
+      return o;
+    }),
+  );
+  if (opciones.some(([valor]) => valor === elegido)) select.value = elegido;
+}
+
+/**
+ * «Registrar lo de quien no firma» (D68): solo para el cargo que registra, en
+ * una sesión presencial o mixta. Dice si se enseña.
+ * @returns {boolean}
+ */
+function pintarRegistrar() {
+  const puede = loQueRegistro();
+  elementoFirma("sesion-registrar", HTMLElement).hidden = !puede;
+  if (!puede) return false;
+  const motivo = elementoFirma("registrar-motivo", HTMLElement);
+  motivo.textContent = puede.motivo ?? "";
+  motivo.hidden = puede.motivo === null;
+  elementoFirma("registrar-formulario", HTMLElement).hidden = puede.motivo !== null;
+  if (puede.motivo !== null) return true;
+  const elegido = radioElegido("registrar-que");
+  // Los votos, solo con la votación abierta; lo demás, mientras dure la sesión.
+  const ofrecidos = QUE_SE_REGISTRA.filter((q) => puede.de[q].length > 0);
+  const que = ofrecidos.find((q) => q === elegido) ?? (ofrecidos.includes("voto") ? "voto" : ofrecidos[0]);
+  elementoFirma("registrar-que", HTMLElement).replaceChildren(
+    ...ofrecidos.map((q) => {
+      const etiqueta = crear("label");
+      const radio = /** @type {HTMLInputElement} */ (crear("input"));
+      radio.type = "radio";
+      radio.name = "registrar-que";
+      radio.value = q;
+      radio.checked = q === que;
+      radio.addEventListener("change", pintarListaDeRegistrar);
+      etiqueta.append(radio, ` ${NOMBRES_DE_LO_QUE_SE_REGISTRA[q]}`);
+      return etiqueta;
+    }),
+  );
+  ponerOpciones(
+    elementoFirma("registrar-medio", HTMLSelectElement),
+    puede.medios.map((m) => [m, m === "papel" ? "en papel" : m === "mano_alzada" ? "a mano alzada" : m]),
+  );
+  ponerOpciones(
+    elementoFirma("registrar-confirma", HTMLSelectElement),
+    puede.confirman.map((c) => [c.miembro, c.miembro]),
+  );
+  pintarListaDeRegistrar();
+  return true;
+}
+
+/** Los miembros de los que se puede registrar lo elegido: una casilla cada uno o, con votos, su opción. */
+function pintarListaDeRegistrar() {
+  const puede = loQueRegistro();
+  if (!puede) return;
+  const que = QUE_SE_REGISTRA.find((q) => q === radioElegido("registrar-que"));
+  const confirma = elementoFirma("registrar-confirma", HTMLSelectElement).value;
+  // Nadie registra lo suyo: ni quien prepara la lista ni quien la confirma.
+  const miembros = que ? puede.de[que].filter((m) => m !== confirma) : [];
+  const reglas = reglasEnUso();
+  const admitidas = reglas?.voto?.opciones ?? [];
+  elementoFirma("registrar-campo-medio", HTMLElement).hidden = que !== "voto";
+  elementoFirma("registrar-de", HTMLElement).textContent = que === "voto" ? "Qué ha votado cada uno" : "De quién";
+  elementoFirma("registrar-lista", HTMLElement).replaceChildren(
+    ...miembros.map((m) => {
+      const etiqueta = crear("label");
+      if (que === "voto") {
+        const select = /** @type {HTMLSelectElement} */ (crear("select"));
+        select.dataset["miembro"] = m;
+        ponerOpciones(select, [
+          ["", "sin registrar"],
+          ...OPCIONES_DE_VOTO.filter((o) => admitidas.includes(o)).map((o) => /** @type {[string, string]} */ ([o, nombreDeOpcion(o, reglas)])),
+        ]);
+        etiqueta.append(`${m}: `, select);
+      } else {
+        const casilla = /** @type {HTMLInputElement} */ (crear("input"));
+        casilla.type = "checkbox";
+        casilla.dataset["miembro"] = m;
+        etiqueta.append(casilla, ` ${m}`);
+      }
+      return etiqueta;
+    }),
+  );
+  elementoFirma("registrar-campo-lista", HTMLElement).hidden = miembros.length === 0;
+  elementoFirma("boton-registrar", HTMLButtonElement).hidden = miembros.length === 0;
+  const nadie = elementoFirma("registrar-nadie", HTMLElement);
+  nadie.textContent = miembros.length === 0 ? "Ahora no hay nada que registrar de nadie." : "";
+  nadie.hidden = miembros.length > 0;
+}
+
+/** La lista de la sesión, para que la firme quien registra (D68). */
+function prepararLista() {
+  if (!exportacionActual) throw new Error("el asunto no está abierto");
+  const que = radioElegido("registrar-que");
+  const campos = [...elementoFirma("registrar-lista", HTMLElement).querySelectorAll("[data-miembro]")];
+  const votos = campos.flatMap((c) =>
+    c instanceof HTMLSelectElement && c.value ? [{ miembro: c.dataset["miembro"] ?? "", opcion: c.value }] : [],
+  );
+  const miembros = campos.flatMap((c) => (c instanceof HTMLInputElement && c.checked ? [c.dataset["miembro"] ?? ""] : []));
+  const acto = actoRegistrado(
+    exportacionActual,
+    nucleoFirma,
+    {
+      que: que ?? null,
+      confirma: elementoFirma("registrar-confirma", HTMLSelectElement).value,
+      medio: elementoFirma("registrar-medio", HTMLSelectElement).value,
+      miembros,
+      votos,
+    },
+    miMiembro(),
+    reglasEnUso(),
+    organoActual?.info.registro_organo,
+    fechaDeActo(),
+  );
+  empezarPaquete({ acto, firmas: [] }, "registra");
 }
 
 /** El formulario de la convocatoria, con lo que dicen las reglas del órgano. */
@@ -2087,6 +2228,7 @@ async function comprobarRegistro(huella, recibo, guardado, errorRecibo) {
   pintarResultado(bien, bien ? "Registrado" : "Revísalo", lineas);
   avisar(bien ? "Tu acto está registrado y el registro verifica." : "Algo no cuadra: descarga la exportación y verifícala sin conexión.");
   pintarAsunto();
+  pintarSesionDelAsunto();
   pintarTipos();
   // Ningún acto queda elegido: se esconden sus detalles y la revisión.
   await pintarDetalle();
@@ -2311,6 +2453,7 @@ const TITULOS_DE_PAQUETE = /** @type {Record<string, string>} */ ({
   baja_credencial: "La baja de una passkey",
   composicion: "Un cambio de composición",
   clave_instancia: "La clave nueva de la instancia",
+  registrado_en_sesion: "Una lista de la sesión",
 });
 
 /**
@@ -2323,8 +2466,10 @@ function pintarPaquete() {
   seccion.hidden = !paquete;
   if (!paquete) return;
   const baja = paquete.acto.tipo === "baja_credencial";
+  const lista = paquete.acto.tipo === "registrado_en_sesion";
+  const fuera = lista ? reglasEnUso()?.voto?.fuera_de_la_plataforma : null;
   elementoFirma("paquete-titulo", HTMLElement).textContent = TITULOS_DE_PAQUETE[paquete.acto.tipo] ?? "Un acto del registro del órgano";
-  elementoFirma("paquete-resumen", HTMLElement).replaceChildren(...resumenDeActo(paquete.acto).map((l) => crear("p", l)));
+  elementoFirma("paquete-resumen", HTMLElement).replaceChildren(...resumenDeActo(paquete.acto, reglasEnUso()).map((l) => crear("p", l)));
   const faltan = papelesQueFaltan(paquete);
   const firmado = paquete.firmas.map((f) => f.miembro);
   const cargo = organoActual ? cargoQueDaFe(organoActual.info) : null;
@@ -2335,7 +2480,9 @@ function pintarPaquete() {
         ? `${p.slice(6)}, que entra, con su passkey nueva`
         : p === "da_fe"
           ? `quien da fe${cargo ? ` (el cargo «${cargo}»)` : ""}`
-          : `${paquete.acto.miembro}, con otra passkey suya`;
+          : p === "registra" || p === "confirma"
+            ? `quien ${p}${fuera ? ` (el cargo «${fuera[p]}»)` : ""}`
+            : `${paquete.acto.miembro}, con otra passkey suya`;
   elementoFirma("paquete-firmas", HTMLElement).textContent =
     `Han firmado: ${firmado.length ? firmado.join(", ") : "nadie todavía"}. ` +
     (faltan.length === 0
@@ -2345,7 +2492,7 @@ function pintarPaquete() {
         : `Falta: ${faltan.map(queFalta).join(" y ")}.`);
   // Si quien ha entrado da fe, su papel va el primero: el de una passkey nueva
   // es de otra persona.
-  const posibles = papelesPosibles(paquete, organoActual?.info ?? null, miMiembro()).sort(
+  const posibles = papelesPosibles(paquete, organoActual?.info ?? null, miMiembro(), exportacionActual, reglasEnUso()).sort(
     (a, b) => Number(b === "da_fe" && Boolean(miMiembro())) - Number(a === "da_fe" && Boolean(miMiembro())),
   );
   elementoFirma("paquete-firmar", HTMLElement).hidden = posibles.length === 0;
@@ -2357,13 +2504,14 @@ function pintarPaquete() {
     }),
   );
   const completo = faltan.length === 0;
-  const puedeEnviar = completo && Boolean(miMiembro()) && !misAsuntosDeSalida();
+  // Una lista de la sesión la envía cualquier miembro del asunto, también quien salió del órgano (D42).
+  const puedeEnviar = completo && (lista ? enElCenso() : Boolean(miMiembro()) && !misAsuntosDeSalida());
   elementoFirma("boton-paquete-enviar", HTMLButtonElement).hidden = !puedeEnviar;
   elementoFirma("boton-paquete-compartir", HTMLButtonElement).hidden = !puedeCompartir();
   elementoFirma("paquete-siguiente", HTMLElement).textContent = puedeEnviar
     ? "Pulsa «Enviar a la instancia». Si prefieres que lo envíe otro miembro, copia el enlace y mándaselo."
     : completo
-      ? "Copia el enlace y mándaselo a quien da fe, o a otro miembro que pueda entrar: lo envía un miembro que haya entrado con su passkey."
+      ? `Copia el enlace y mándaselo a ${lista ? "un miembro del asunto" : "quien da fe, o a otro miembro"} que pueda entrar: lo envía un miembro que haya entrado con su passkey.`
       : posibles.length
         ? "Firma tú, o copia el enlace y mándaselo a quien tiene que firmar."
         : "Copia el enlace y mándaselo a quien tiene que firmar, por el canal que uséis. Al abrirlo, verá esto mismo.";
@@ -2426,18 +2574,33 @@ function prepararBaja() {
   empezarPaquete(paquete, papel);
 }
 
+/** Por qué quien ha entrado no puede poner la firma que falta. @param {Paquete} paquete */
+function porQueNoFirmo(paquete) {
+  try {
+    firmanteDe(paquete, papelesQueFaltan(paquete)[0], organoActual?.info ?? null, miMiembro(), exportacionActual, reglasEnUso());
+    return "";
+  } catch (e) {
+    return mensajeDe(e);
+  }
+}
+
 /** Lee lo que han mandado y enseña qué falta. */
 function leerPaquetePegado() {
-  const paquete = leerPaquete(deEstaInstancia(elementoFirma("paquete-pegado", HTMLTextAreaElement).value), organo);
+  const paquete = leerPaquete(deEstaInstancia(elementoFirma("paquete-pegado", HTMLTextAreaElement).value), organo, asunto);
   empezarPaquete(paquete);
-  const posibles = papelesPosibles(paquete, organoActual?.info ?? null, miMiembro());
+  const lista = paquete.acto.tipo === "registrado_en_sesion";
+  const posibles = papelesPosibles(paquete, organoActual?.info ?? null, miMiembro(), exportacionActual, reglasEnUso());
   avisar(
     posibles.length
-      ? "Revisa el alta o la baja y, si está bien, prepara tu firma."
+      ? lista
+        ? "Comprueba la lista entera con lo que ha pasado en la sesión y, si está bien, prepara tu firma."
+        : "Revisa el alta o la baja y, si está bien, prepara tu firma."
       : papelesQueFaltan(paquete).length === 0
         ? "Ya tiene todas las firmas."
         : sesionActual
-          ? "Te faltan permisos para firmarlo: mira abajo quién tiene que firmar."
+          ? lista
+            ? `No puedes firmar la lista: ${porQueNoFirmo(paquete)}.`
+            : "Te faltan permisos para firmarlo: mira abajo quién tiene que firmar."
           : "Sin entrar solo se firma con una passkey nueva: la de un alta o la de quien entra en el órgano. Para lo demás, entra con tu passkey.",
   );
 }
@@ -2448,7 +2611,14 @@ function leerPaquetePegado() {
  */
 function prepararFirmaDelPaquete(papel) {
   if (!paqueteActual) throw new Error("no hay nada que firmar del registro del órgano");
-  const { miembro, passkeys } = firmanteDe(paqueteActual, papel, organoActual?.info ?? null, miMiembro());
+  const { miembro, passkeys } = firmanteDe(
+    paqueteActual,
+    papel,
+    organoActual?.info ?? null,
+    miMiembro(),
+    exportacionActual,
+    reglasEnUso(),
+  );
   mostrarParaFirmar(paqueteActual.acto, instanciaDeLaPagina(), "credencial", miembro, { passkeys, papel });
 }
 
@@ -2479,7 +2649,7 @@ function firmaDelPaquete(firma) {
  * @param {Paquete} paquete
  */
 function enlaceDePaquete(paquete) {
-  return enlaceDe(location.origin, organo, "paquete", paquete);
+  return enlaceDe(location.origin, organo, "paquete", paquete, paquete.acto.asunto ?? "");
 }
 
 async function copiarPaquete() {
@@ -2494,12 +2664,41 @@ async function compartirPaquete() {
 }
 
 /**
+ * Envía una lista de la sesión con sus dos firmas (D68). Es un acto del asunto:
+ * da un recibo, y se busca en su registro como los demás.
+ * @param {Paquete} lista
+ */
+async function enviarLista(lista) {
+  const respuesta = await api(rutaApi("actos"), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(lista),
+  });
+  const cuerpo = await respuesta.json().catch(() => null);
+  if (!respuesta.ok) {
+    pintarRechazo(respuesta, cuerpo, "No registrado");
+    avisar("La instancia no ha registrado la lista.");
+    return;
+  }
+  paqueteActual = null;
+  pintarPaquete();
+  const recibo = cuerpo?.recibo ?? null;
+  const guardado = recibo ? guardarRecibo(recibo) : false;
+  avisar("Comprobando el registro…");
+  await comprobarRegistro(huellaDe(nucleoFirma, lista.acto), recibo, guardado, typeof cuerpo?.error_recibo === "string" ? cuerpo.error_recibo : "");
+}
+
+/**
  * Envía el paquete completo. Después lee otra vez el registro del órgano, lo
  * verifica aquí con el cargo que da fe y busca el acto por su huella.
  */
 async function enviarPaquete() {
   if (!paqueteActual) throw new Error("no hay nada que enviar");
   avisar("Enviando…");
+  if (paqueteActual.acto.tipo === "registrado_en_sesion") {
+    await enviarLista(paqueteActual);
+    return;
+  }
   // Las altas y bajas van por su ruta de siempre; los cambios de composición
   // y la rotación de la clave, por la del registro del órgano (D44).
   const credencial = /** @type {readonly string[]} */ (TIPOS_DE_CREDENCIAL).includes(paqueteActual.acto.tipo);
@@ -2748,6 +2947,9 @@ function deEstaInstancia(texto) {
   if (enlace && (enlace.organo || enlace.clave === "paquete") && enlace.organo !== organo) {
     throw new Error(`el enlace es del órgano ${enlace.organo ?? "(ninguno)"} y esta página es del órgano ${organo}`);
   }
+  if (enlace?.asunto && enlace.asunto !== asunto) {
+    throw new Error(`el enlace es del asunto ${enlace.asunto}: ábrelo, o pégalo en ese asunto`);
+  }
   return texto;
 }
 
@@ -2785,6 +2987,11 @@ function usarLoLlegado() {
   if (!llegado) return;
   try {
     if (llegado.clave === "paquete") {
+      // Una lista de la sesión (D68) se firma con la sesión abierta: espera a que entre.
+      if (leerEnlace(llegado.texto)?.asunto && !sesionActual) {
+        avisar("Te han mandado una lista de la sesión. Entra con tu passkey: la lista queda lista para que la compruebes.");
+        return;
+      }
       llegadoPorEnlace = null;
       elementoFirma("paquete-pegado", HTMLTextAreaElement).value = llegado.texto;
       elementoFirma("paquete-pegar", HTMLDetailsElement).open = true;
@@ -3206,6 +3413,8 @@ async function empezar() {
   alPulsar("boton-cambio-quitar", quitarCambio);
   alPulsar("boton-cambio-preparar", prepararCambio);
   alPulsar("boton-rotacion", prepararRotacion);
+  alPulsar("boton-registrar", prepararLista);
+  elementoFirma("registrar-confirma", HTMLSelectElement).addEventListener("change", pintarListaDeRegistrar);
   for (const radio of document.querySelectorAll('input[name="cambio"]')) radio.addEventListener("change", pintarTipoDeCambio);
   elementoFirma("baja-miembro", HTMLSelectElement).addEventListener("change", pintarPasskeysDeBaja);
   elementoFirma("abrir-tipo", HTMLSelectElement).addEventListener("change", pintarTipoDeApertura);

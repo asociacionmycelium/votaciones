@@ -308,6 +308,25 @@ details.guia > summary { font-size: 1.05rem; }
 <button type="button" id="boton-sesion-terminar" hidden>Terminar el punto: se da cuenta del texto</button>
 </p>
 </div>
+<div id="sesion-registrar" hidden>
+<h3>Registrar lo de quien no firma</h3>
+<p class="entrada">Para quien está en la sesión y no firma con un dispositivo. Tú preparas la lista y la firmas, y otro miembro la comprueba, la firma y la envía. Hasta entonces no hay nada registrado. Si un miembro firma después su voto, cuenta el que firma él.</p>
+<p id="registrar-motivo" hidden></p>
+<div id="registrar-formulario">
+<fieldset>
+  <legend>Qué registras</legend>
+  <div class="opciones" id="registrar-que"></div>
+</fieldset>
+<p id="registrar-campo-medio" hidden><label for="registrar-medio">Cómo se ha votado</label><br><select id="registrar-medio"></select></p>
+<p id="registrar-campo-confirma"><label for="registrar-confirma">Quién lo confirma</label><br><select id="registrar-confirma"></select></p>
+<fieldset id="registrar-campo-lista">
+  <legend id="registrar-de">De quién</legend>
+  <div class="opciones" id="registrar-lista"></div>
+</fieldset>
+<p class="dato" id="registrar-nadie" hidden></p>
+<p><button type="button" id="boton-registrar">Preparar la lista</button></p>
+</div>
+</div>
 </section>
 <section class="panel" id="propuesta-asunto" aria-labelledby="propuesta-asunto-titulo" hidden>
 <h2 id="propuesta-asunto-titulo">La propuesta</h2>
@@ -493,7 +512,7 @@ details.guia > summary { font-size: 1.05rem; }
 </section>
 
 <details class="plegado" id="paquete-pegar">
-<summary>Firmar o enviar un alta, una baja o un cambio que te han mandado</summary>
+<summary>Firmar o enviar un alta, una baja, un cambio o una lista de la sesión que te han mandado</summary>
 <p class="entrada">Lo más fácil es abrir el enlace que te han mandado: la página lo trae aquí sola. También puedes pegarlo. La página te enseña qué es, quién lo ha firmado ya y qué firma falta. Si has perdido tu única passkey, o si entras en el órgano, aquí firmas con tu passkey nueva sin entrar: el enlace que te da se lo devuelves a quien da fe de las passkeys, que lo envía.</p>
 <p><label for="paquete-pegado">El enlace que te han mandado (o el texto)</label><br><textarea id="paquete-pegado" spellcheck="false" placeholder="https://…/firmar?organo=…#paquete=…"></textarea></p>
 <p><button type="button" id="boton-paquete-leer">Leerlo</button></p>

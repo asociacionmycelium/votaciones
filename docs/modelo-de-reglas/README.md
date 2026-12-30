@@ -143,7 +143,7 @@ Quien declara un conflicto en un asunto queda fuera de lo que dice `excluye_de`,
 
 ### Votos fuera de la plataforma
 
-**Implementado por partes (D68):** el esquema tiene este campo, el motor lo comprueba, y los verificadores y la instancia lo aplican. Falta la página que firma: todavía no ofrece registrar nada por otros ni lo enseña ([#110](https://github.com/asociacionmycelium/votaciones/issues/110)). Hasta entonces, lo registrado solo se puede enviar por la API.
+**Implementado por partes (D68):** el esquema tiene este campo, el motor lo comprueba, los verificadores y la instancia lo aplican, y la página que firma deja registrar y confirmar. Falta que la página deje poner en el órgano a un miembro sin credencial y abrir un asunto en sesión, sin pasar por el procedimiento escrito ([#110](https://github.com/asociacionmycelium/votaciones/issues/110)). Hasta entonces, eso solo se puede enviar por la API.
 
 ```yaml
 voto:

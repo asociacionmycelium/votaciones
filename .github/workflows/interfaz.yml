@@ -118,6 +118,8 @@ jobs:
         run: target/release/votaciones-verificar "$SALIDA/dar-cuenta-exportacion.json" --acta "$SALIDA/dar-cuenta-acta.txt" --confianza docs/registro/ejemplos/confianza-de-prueba.json --organo "$SALIDA/organo.json" --recibos "$SALIDA/dar-cuenta-recibos.json"
       - name: la del asunto que pasa a sesión (#31), en el verificador
         run: target/release/votaciones-verificar "$SALIDA/sesion-exportacion.json" --acta "$SALIDA/sesion-acta.txt" --confianza docs/registro/ejemplos/confianza-de-prueba.json --organo "$SALIDA/organo.json" --recibos "$SALIDA/sesion-recibos.json"
+      - name: la del asunto con un voto en papel (#110), en el verificador
+        run: target/release/votaciones-verificar "$SALIDA/papel-exportacion.json" --acta "$SALIDA/papel-acta.txt" --confianza docs/registro/ejemplos/confianza-de-prueba.json --organo "$SALIDA/organo.json" --recibos "$SALIDA/papel-recibos.json"
 
   tipos:
     runs-on: ubuntu-latest

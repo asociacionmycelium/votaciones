@@ -302,6 +302,7 @@ test("lo que manda un miembro viaja en un enlace con el fragmento, y se lee igua
   assert.deepEqual(leerEnlace(enlace), {
     origen: "https://votaciones.example",
     organo: "junta_de_prueba",
+    asunto: null,
     clave: "envio",
     json: JSON.stringify(envio),
   });

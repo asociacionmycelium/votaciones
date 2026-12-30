@@ -3217,7 +3217,7 @@ pub async fn voto_de_bloqueo<A: Almacen + 'static>(almacen: A) {
     assert_eq!(codigo, StatusCode::OK, "{organo}");
     assert_eq!(
         organo["reglas"]["voto"],
-        json!({ "opciones": ["a_favor", "en_contra", "abstencion", "bloqueo"], "bloqueo_cuenta_como": "en_contra", "se_puede_cambiar_hasta_el_cierre": false })
+        json!({ "opciones": ["a_favor", "en_contra", "abstencion", "bloqueo"], "bloqueo_cuenta_como": "en_contra", "se_puede_cambiar_hasta_el_cierre": false, "fuera_de_la_plataforma": null })
     );
     let (codigo, del_asunto) = p
         .al_organo_como("M2", "GET", &format!("asuntos/{ASUNTO}/reglas"), None)
