@@ -108,6 +108,7 @@ import {
   comoVaElAsunto,
   historiaDelAsunto,
   notaDelVoto,
+  notasDeLoRegistrado,
   notaDeLaOposicion,
   excluidoDeVotar,
   actosPendientes,
@@ -1451,6 +1452,9 @@ function pintarLoQueToca(principales, cerrados) {
     : null;
   elementoFirma("nota-del-voto", HTMLElement).textContent = nota ?? "";
   elementoFirma("nota-del-voto", HTMLElement).hidden = nota === null;
+  const registrado = exportacionActual ? notasDeLoRegistrado(exportacionActual, reglasEnUso(), yo) : [];
+  elementoFirma("nota-registrado", HTMLElement).replaceChildren(...registrado.map((n) => crear("p", n)));
+  elementoFirma("nota-registrado", HTMLElement).hidden = registrado.length === 0;
   elementoFirma("preparar-titulo", HTMLElement).textContent = titulo ?? (yaFirmado ? "Ya has firmado lo que te tocaba" : "Ahora no te toca nada");
   elementoFirma("preparar", HTMLElement).classList.toggle("accion", Boolean(titulo));
   elementoFirma("preparar-nada", HTMLElement).hidden = Boolean(titulo);

@@ -15,6 +15,8 @@ import {
   firmasDelActa,
   historiaDelAsunto,
   faltaALaVotacion,
+  loPendiente,
+  notasDeLoRegistrado,
   notaDelVoto,
   notaDeLaOposicion,
   actosQueTocan,
@@ -280,6 +282,86 @@ test("en la sesión solo se ofrece votar a quien asistía al abrirse la votació
   assert.equal(faltaALaVotacion(otraRonda, "M3"), null);
   // Por escrito no hay asistencia.
   assert.equal(faltaALaVotacion(hasta("v1-a1.json", 6), "M3"), null);
+});
+
+test("lo registrado en la sesión se distingue de lo firmado (#110, D68, V16)", () => {
+  // V16: 3 asiste M1, 4 M2, 5 registrada la de M3 y M4, 6 se abre la votación,
+  // 7 vota M1, 8 M2, 9 registrados los votos de M3 y M4, 10 vota M3, 11 cierre.
+  const ahora = new Date("2026-03-06T18:19:00Z");
+  const reglas = { ...REGLAS, conflicto_de_intereses: { excluye_de: ["deliberacion", "votacion"] } };
+  const pendiente = (/** @type {any} */ exp, /** @type {string} */ miembro) => pendienteDelAsunto({ exportacion: exp, reglas, miembro, ahora });
+
+  // La asistencia: ni pendiente ni un impedimento para votar.
+  const asistidos = hasta("v16-a1.json", 6);
+  assert.match(comoVaElAsunto(asistidos, reglas).join(" "), /Han firmado su asistencia 2 de 4 miembros, y otros dos miembros han registrado la de 2 más\./);
+  assert.ok(!actosQueTocan(asistidos, "tesoreria", reglas, "M3").principales.includes("asistencia"));
+  assert.equal(notaDelVoto(asistidos, reglas, "M3"), null);
+  assert.deepEqual(notasDeLoRegistrado(asistidos, reglas, "M3"), [
+    "Tu asistencia a la sesión está registrada, aunque no la has firmado. La registró M2 y la confirmó M1.",
+  ]);
+  assert.deepEqual(notasDeLoRegistrado(asistidos, reglas, "M1"), []);
+  assert.equal(faltaALaVotacion(hasta("v16-a1.json", 7), "M3"), null);
+  assert.deepEqual(pendiente(hasta("v16-a1.json", 7), "M3").deberes.map((d) => d.clave), ["voto"]);
+
+  // El voto registrado cuenta, y M3 puede firmar el suyo: no es un deber.
+  const votado = hasta("v16-a1.json", 10);
+  const va = comoVaElAsunto(votado, reglas).join(" ");
+  assert.match(va, /Han votado 4 de 4 miembros con voto\./);
+  assert.match(va, /De esos votos, 2 no los firmó su titular: los registraron y confirmaron otros dos miembros\./);
+  assert.doesNotMatch(va, /favor|contra/);
+  const deM3 = actosQueTocan(votado, "tesoreria", reglas, "M3");
+  assert.ok(deM3.principales.includes("voto"));
+  assert.ok(!loPendiente(votado, deM3.principales, "M3").includes("voto"));
+  assert.deepEqual(pendiente(votado, "M3").deberes, []);
+  assert.equal(pendiente(votado, "M3").hecho, "Tu voto está registrado: no lo has firmado tú.");
+  assert.match(notasDeLoRegistrado(votado, reglas, "M3")[1], /^Tu voto está registrado en papel: a favor\. Lo registró M2 y lo confirmó M1\. Si no es lo que votaste, firma el tuyo/);
+
+  // M3 firma el suyo: vale ese.
+  const firmado = hasta("v16-a1.json", 11);
+  assert.match(comoVaElAsunto(firmado, reglas).join(" "), /Han votado 4 de 4.*De esos votos, 1 no lo firmó su titular: lo registraron/);
+  assert.match(notasDeLoRegistrado(firmado, reglas, "M3").at(-1) ?? "", /^También está registrado un voto tuyo en papel: a favor\..*Cuenta el que firmaste tú\.$/);
+  assert.equal(pendiente(firmado, "M3").hecho, "Ya has votado.");
+  const cerrado = hasta("v16-a1.json", 12);
+  assert.match(comoVaElAsunto(cerrado, reglas).join(" "), /De los votos que cuentan, 1 no lo firmó su titular/);
+  assert.deepEqual(notasDeLoRegistrado(cerrado, reglas, "M4"), ["En la votación contó el voto que tienes registrado en papel: a favor. Lo registró M2 y lo confirmó M1."]);
+
+  // Lo que ha pasado dice quién registró qué, y no qué votó nadie.
+  const frases = historiaDelAsunto(firmado, reglas).map((h) => h.frase);
+  assert.equal(frases[0], "M3 firmó su voto. Cuenta este, y no el que tenía registrado.");
+  assert.equal(frases[1], "M2 registró y M1 confirmó los votos en papel de M3 y M4.");
+  assert.equal(frases[5], "M2 registró y M1 confirmó la asistencia de M3 y M4.");
+  const borrada = structuredClone(asistidos);
+  borrada.entradas[5].contenido = null;
+  assert.equal(historiaDelAsunto(borrada, reglas)[0].frase, "Lo que dos miembros registraron en la sesión por quien no firma.");
+
+  // Una salida o un conflicto registrados: prevalece el voto que firma el miembro.
+  const registro = (/** @type {string} */ que, /** @type {string[]} */ miembros) => ({
+    cabecera: { tipo: "registrado_en_sesion" },
+    contenido: { acto: { que, miembros }, firmas: [{ miembro: "M2" }, { miembro: "M1" }] },
+  });
+  const con = (/** @type {number} */ n, /** @type {any[]} */ mas) => {
+    const exp = hasta("v16-a1.json", n);
+    exp.entradas.push(...mas);
+    return exp;
+  };
+  const conConflicto = con(10, [registro("conflicto", ["M3"])]);
+  assert.match(comoVaElAsunto(conConflicto, reglas).join(" "), /Han votado 3 de 4.*No vota, por un conflicto de intereses: M3\./);
+  assert.ok(actosQueTocan(conConflicto, "tesoreria", reglas, "M3").principales.includes("voto"), "puede firmar el suyo");
+  const notas = notasDeLoRegistrado(conConflicto, reglas, "M3").join(" ");
+  assert.match(notas, /Está registrado que tienes un conflicto de intereses, y las reglas del órgano te excluyen.*firma tu voto/);
+  assert.match(notas, /No cuenta, por el conflicto de intereses\./);
+  const votoDeM3 = exportacion("v16-a1.json").entradas[10];
+  assert.match(comoVaElAsunto(con(10, [registro("conflicto", ["M3"]), votoDeM3]), reglas).join(" "), /Han votado 4 de 4/);
+  assert.equal(historiaDelAsunto(conConflicto, reglas)[0].frase, "M2 registró y M1 confirmó un conflicto de intereses de M3.");
+  const seFue = con(6, [registro("retirada", ["M3", "M4"])]);
+  assert.match(notasDeLoRegistrado(seFue, reglas, "M3")[0], /Está registrado que te fuiste de la sesión\..*firma tu asistencia/);
+  assert.equal(historiaDelAsunto(seFue, reglas)[0].frase, "M2 registró y M1 confirmó que M3 y M4 se fueron de la sesión.");
+  // Quien firmó su salida no vuelve porque otros registren su asistencia.
+  const salio = hasta("v16-a1.json", 7);
+  salio.entradas.splice(5, 0, { cabecera: { tipo: "retirada" }, contenido: { acto: { miembro: "M3" } } });
+  assert.equal(faltaALaVotacion(salio, "M3"), "salida");
+  // Otra convocatoria deja atrás lo registrado en la anterior.
+  assert.deepEqual(notasDeLoRegistrado(con(6, [exportacion("v16-a1.json").entradas[2]]), reglas, "M3"), []);
 });
 
 test("la oposición, en «Otros actos» para quien ya ha votado, con lo que pasa con su voto (#100)", () => {
