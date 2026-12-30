@@ -60,14 +60,13 @@ Cómo leer el triaje sin equivocarse:
   - *una hija por encima de su épica*: D8 le da a la épica la prioridad de su hija más alta. Propón subir la de la épica.
   - *hija de una épica cerrada*, o *de una issue sin la etiqueta `épica`*: el enlace está mal. Propón moverla o quitarle el padre.
 
-Añade después datos baratos que el triaje no trae:
+Añade después datos baratos que el triaje no trae. El estado y el siguiente paso ya los tienes en contexto, en la sección «Estado» de `CLAUDE.md`:
 
 ```bash
 git status -sb                                  # ¿quedó algo sin commitear o sin subir?
 git log --oneline -15                           # qué se hizo; una issue puede estar ya resuelta
 gh pr list -R asociacionmycelium/votaciones     # normalmente solo Dependabot (D3: no hay PR externos)
 grep -n '^| D[0-9]' docs/decisiones.md | tail -3   # últimas decisiones
-sed -n '/^## Estado/,/^## /p' CLAUDE.md          # estado y siguiente paso
 ```
 
 Si el trabajo toca a la primera organización usuaria (una prueba con su órgano, sus reglas como configuración), mira sus asuntos con la skill `instancia-mycelium`. No crees issues durante la revisión.
@@ -96,9 +95,9 @@ Lee también lo que citan: la decisión, el requisito, el doc del marco legal. B
 - **Si necesita a alguien de fuera** aunque la issue no lo diga: la Junta de la organización (una prueba con sus cargos, la licencia dual, el CLA) o una cita legal que hay que cotejar.
 - **Si depende de otra** aunque el triaje no lo vea, por ejemplo porque toca el mismo fichero o el mismo formato.
 
-### El grafo de código, cuando lo haya
+### El grafo de código
 
-Hoy el repositorio es documentación. Cuando haya código indexado en `codebase-memory`, úsalo para acotar el alcance de una candidata dudosa (`search_graph`, `trace_path`). Hasta entonces, abre los ficheros.
+El código está en `crates/` y en `interfaz/`. Para acotar el alcance de una candidata dudosa, usa el grafo de `codebase-memory` (`search_graph`, `trace_path`) y abre los ficheros que no son código.
 
 ## 3. Ordenar
 
@@ -160,7 +159,7 @@ Reglas de la presentación:
 Cierra con una recomendación explícita y su porqué, en dos o tres frases, y **espera**. La elección es de la persona: puede querer la tercera porque hoy tiene media hora, o ninguna.
 
 Cuando confirme, entra en plan mode con esa issue. Ya la has leído entera con lo que cita: no vuelvas a tirar de `gh` ni rehagas el análisis. Lo que falta es mirar los ficheros y escribir el plan, con cómo se verifica:
-- tests, cuando haya código;
+- tests, si toca código;
 - guardia y revisor, para lo que se publica;
 - verificador legal, para lo legal.
 
