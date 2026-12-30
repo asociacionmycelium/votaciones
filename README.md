@@ -33,10 +33,15 @@ La [Asociación Mycelium](https://asociacionmycelium.org) promueve el proyecto y
 ## Licencia
 [GNU Affero General Public License v3.0 o posterior](LICENSE). Puedes usar, estudiar, modificar y compartir esta plataforma. Si la modificas y la ofreces como servicio en red, tienes que ofrecer el código de tu versión a sus usuarios.
 
-La titular de los derechos es la Asociación Mycelium. La asociación prevé ofrecer también **licencias comerciales**, para quien quiera usar la plataforma sin cumplir las condiciones de la AGPL. Antes, su Asamblea General tiene que aprobarlo. Hasta entonces solo rige la AGPL.
+La Asociación Mycelium publica el proyecto con esa licencia. Más adelante podría ofrecer también **licencias comerciales**, para quien quiera usar la plataforma sin cumplir las condiciones de la AGPL. Antes hacen falta tres cosas, y ninguna está hecha:
+- que quienes han escrito el código le cedan los derechos por escrito;
+- una política de contribuciones con cesión de derechos;
+- que lo apruebe su Asamblea General.
+
+Hasta entonces solo rige la AGPL.
 
 ## Contribuir
-Todavía no se aceptan contribuciones externas de código. Para ofrecer licencias comerciales, la asociación necesita una política de contribuciones con cesión de derechos, que está pendiente. Mientras tanto, se agradecen las issues con ideas, dudas o errores. Detalle en [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Todavía no se aceptan contribuciones externas de código. Antes tiene que haber una política de contribuciones, que está pendiente. Mientras tanto, se agradecen las issues con ideas, dudas o errores. Detalle en [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Contacto
 administracion@asociacionmycelium.org
