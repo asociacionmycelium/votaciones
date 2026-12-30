@@ -40,7 +40,7 @@ test("los dos ejemplos verifican con su acta y la confianza de prueba", () => {
 
 test("cada manipulación da el primer fallo del índice", () => {
   const { casos } = JSON.parse(readFileSync(join(ejemplos, "manipulaciones/indice.json"), "utf8"));
-  assert.equal(casos.length, 109);
+  assert.equal(casos.length, 125);
   for (const caso of casos) {
     // Los del registro del órgano y los de los recibos se verifican con los
     // suyos: la página todavía no los pide, así que se llama al núcleo directamente.
@@ -123,6 +123,9 @@ const AVISOS_DEL_NUCLEO = {
     "entrada 7 (voto): M3 declaró un conflicto de intereses en la entrada 8 y las reglas lo excluyen de la votación: su voto no cuenta en la ronda 1",
   delegacion_que_no_cuenta:
     "entrada 6 (delegacion): la delegación de M3 en M1 no cuenta en la ronda 1: las reglas no admiten la delegación de voto",
+  voto_delegado_que_no_cuenta: "entrada 9 (voto_delegado): el voto de M1 en nombre de M3 no cuenta en la ronda 1: M3 asiste",
+  voto_delegado_que_contradice:
+    "entrada 9 (voto_delegado): el voto de M1 en nombre de M3 en la ronda 1 no es el que firmó en la entrada 10: vale el que firmó",
   miembros_sin_credencial:
     "registro del órgano, entrada 0 (constitucion): 1 miembro(s) sin credencial (M4): los respaldan las firmas de los demás",
   votos_registrados:
@@ -151,7 +154,7 @@ test("cada tipo de aviso del núcleo tiene su clase, y lo que no se conoce pide 
   assert.deepEqual(desconocido.avisos, ["un aviso que el núcleo todavía no daba"]);
 });
 
-test("los normales son el algoritmo en cuestión, el sello pendiente, el contenido borrado, la falta del registro del órgano, los miembros sin credencial, los votos registrados, el voto de un excluido y la delegación que no cuenta", () => {
+test("los normales son el algoritmo en cuestión, el sello pendiente, el contenido borrado, la falta del registro del órgano, los miembros sin credencial, los votos registrados, el voto de un excluido, la delegación que no cuenta y el voto delegado que no cuenta o que el titular cambia", () => {
   const normales = CLASES_DE_AVISO.filter((c) => c.grupo === "normal").map((c) => c.clave);
   assert.deepEqual(normales.sort(), [
     "algoritmo_en_cuestion",
@@ -162,6 +165,8 @@ test("los normales son el algoritmo en cuestión, el sello pendiente, el conteni
     "sello_pendiente",
     "sin_registro_del_organo",
     "voto_de_un_excluido",
+    "voto_delegado_que_contradice",
+    "voto_delegado_que_no_cuenta",
     "votos_registrados",
   ]);
 });
@@ -178,6 +183,9 @@ test("los avisos del registro del órgano son de los mismos tipos que los del as
     ["registro del órgano, entrada 1 (composicion): 1 miembro(s) sin credencial (M5): los respalda solo la firma de quien da fe", "miembros_sin_credencial"],
     ["entrada 9 (registrado_en_sesion): M4 tiene un conflicto de intereses registrado en la entrada 11 y las reglas lo excluyen de la votación: su voto no cuenta en la ronda 1", "voto_de_un_excluido"],
     ["entrada 11 (registrado_en_sesion): el voto de M4 ya estaba registrado en la ronda 1 y las reglas no permiten cambiar el voto: vale el de la entrada 9", "voto_repetido"],
+    ["entrada 10 (voto_delegado): M1 ya había votado en nombre de M3 en la ronda 1 y las reglas no permiten cambiar el voto: vale el de la entrada 9", "voto_repetido"],
+    ["entrada 9 (voto_delegado): M3 declaró un conflicto de intereses en la entrada 10 y las reglas lo excluyen de la votación: su voto no cuenta en la ronda 1", "voto_de_un_excluido"],
+    ["entrada 10 (registrado_en_sesion): el voto registrado de M3 en la ronda 1 no es el que firmó M1 en su nombre en la entrada 9: vale el que firmó M1", "registrado_que_contradice"],
     ["entrada 11 (registrado_en_sesion): el conflicto de intereses registrado de M3 no lo excluye de la ronda 1: firmó su voto en la entrada 10", "registrado_que_contradice"],
     ["paso 9: sin las reglas no se comprueba el cargo con el que firma la entrada 10 (registrado_en_sesion) en la posición 2 del registro del órgano", "cargo_del_acta_sin_reglas"],
     ["registro del órgano: 1 firma(s) de M1 con ES256: algoritmo en cuestión (D21); su prueba de fecha es el sello", "algoritmo_en_cuestion"],

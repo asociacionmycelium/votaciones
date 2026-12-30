@@ -150,7 +150,7 @@ export const CLASES_DE_AVISO = [
   {
     clave: "voto_de_un_excluido",
     grupo: "normal",
-    patron: /^entrada \d+ \((voto|registrado_en_sesion)\): \S+ (declaró un conflicto de intereses|tiene un conflicto de intereses registrado) en la entrada \d+ y las reglas lo excluyen de la votación: su voto no cuenta en la ronda \d+$/,
+    patron: /^entrada \d+ \((voto|voto_delegado|registrado_en_sesion)\): \S+ (declaró un conflicto de intereses|tiene un conflicto de intereses registrado) en la entrada \d+ y las reglas lo excluyen de la votación: su voto no cuenta en la ronda \d+$/,
     explicacion:
       "Alguien votó y, antes de que se cerrara la votación, declaró un conflicto de intereses o quedó registrado en la sesión. Las reglas del órgano lo excluyen de votar, así que su voto no cuenta: el recuento que ves ya lo tiene en cuenta.",
   },
@@ -160,6 +160,20 @@ export const CLASES_DE_AVISO = [
     patron: /^entrada \d+ \(delegacion\): la delegación de \S+ en \S+ no cuenta en la ronda \d+: .+$/,
     explicacion:
       "Alguien delegó su voto y esa delegación no cuenta en la votación, por ejemplo porque asistió, porque su representante no estaba, porque delegó otra vez o porque las reglas del órgano no lo admiten. El quórum que ves ya lo tiene en cuenta.",
+  },
+  {
+    clave: "voto_delegado_que_no_cuenta",
+    grupo: "normal",
+    patron: /^entrada \d+ \(voto_delegado\): el voto de \S+ en nombre de \S+ no cuenta en la ronda \d+: .+$/,
+    explicacion:
+      "Alguien votó en nombre de otra persona, y ese voto no cuenta: la delegación no valía en esa votación, o a quien votó por ella lo excluye un conflicto de intereses. El recuento que ves ya lo tiene en cuenta.",
+  },
+  {
+    clave: "voto_delegado_que_contradice",
+    grupo: "normal",
+    patron: /^entrada \d+ \(voto_delegado\): el voto de \S+ en nombre de \S+ en la ronda \d+ no es el que firmó en la entrada \d+: vale el que firmó$/,
+    explicacion:
+      "Alguien delegó su voto, y después votó también en persona, con otra opción que la de su representante. Cuenta lo que firmó quien delegó: el recuento que ves ya lo tiene en cuenta.",
   },
   {
     clave: "miembros_sin_credencial",
@@ -178,9 +192,9 @@ export const CLASES_DE_AVISO = [
   {
     clave: "registrado_que_contradice",
     grupo: "atencion",
-    patron: /^entrada \d+ \(registrado_en_sesion\): (el voto registrado de \S+ en la ronda \d+ no es el que firmó en la entrada \d+: vale el que firmó|el conflicto de intereses registrado de \S+ no lo excluye de la ronda \d+: firmó su voto en la entrada \d+)$/,
+    patron: /^entrada \d+ \(registrado_en_sesion\): (el voto registrado de \S+ en la ronda \d+ no es el que firmó (\S+ en su nombre )?en la entrada \d+: vale el que firmó( \S+)?|el conflicto de intereses registrado de \S+ no lo excluye de la ronda \d+: firmó su voto en la entrada \d+)$/,
     explicacion:
-      "Dos miembros registraron en la sesión algo de otra persona que no cuadra con el voto que ella firmó. Cuenta lo que firmó ella, y el recuento que ves ya lo tiene en cuenta. Puede ser un error al anotar; pregunta a quienes lo registraron.",
+      "Dos miembros registraron en la sesión algo de otra persona que no cuadra con el voto que firmó ella, o quien la representa. Cuenta lo firmado, y el recuento que ves ya lo tiene en cuenta. Puede ser un error al anotar; pregunta a quienes lo registraron.",
   },
   {
     clave: "cargo_de_lo_registrado_sin_comprobar",
@@ -199,9 +213,9 @@ export const CLASES_DE_AVISO = [
   {
     clave: "voto_repetido",
     grupo: "atencion",
-    patron: /^entrada \d+ \((voto\): \S+ ya había votado|registrado_en_sesion\): el voto de \S+ ya estaba registrado) en la ronda \d+ y las reglas no permiten cambiar el voto: vale el de la entrada \d+$/,
+    patron: /^entrada \d+ \((voto\): \S+ ya había votado|voto_delegado\): \S+ ya había votado en nombre de \S+|registrado_en_sesion\): el voto de \S+ ya estaba registrado) en la ronda \d+ y las reglas no permiten cambiar el voto: vale el de la entrada \d+$/,
     explicacion:
-      "Hay más de un voto de la misma persona en una ronda, y las reglas del órgano no permiten cambiar el voto. Cuenta solo el primero: el recuento que ves ya lo tiene en cuenta. Una instancia al día rechaza el segundo.",
+      "Hay más de un voto de la misma persona, o en su nombre, en una ronda, y las reglas del órgano no permiten cambiar el voto. Cuenta solo el primero: el recuento que ves ya lo tiene en cuenta. Una instancia al día rechaza el segundo.",
   },
   {
     clave: "da_fe_fuera_del_censo",

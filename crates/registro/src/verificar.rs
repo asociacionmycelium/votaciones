@@ -162,22 +162,58 @@ enum Pregunta<'p> {
     Delegacion(&'p mut Option<Result<Option<DelegacionSinEfecto>, String>>),
 }
 
-/// Un voto válido: el que firma su titular o, si no, el que registran otros en
-/// la sesión (D68).
+/// El acto con el que un representante vota en nombre de quien delegó en él (D71).
+pub(crate) const VOTO_DELEGADO: &str = "voto_delegado";
+
+/// Quién responde de un voto. El orden es el de preferencia: lo que firma el
+/// titular va por delante de lo que firma su representante, y eso, de lo que
+/// registran otros (D68, D71).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Clase<'a> {
+    /// Lo firma su titular.
+    Titular,
+    /// Lo firma quien lo representa, con la delegación de esa entrada (D71).
+    Representante { por: &'a str, delegacion: usize },
+    /// Lo registran otros en la sesión (D68).
+    Registrado,
+}
+
+impl Clase<'_> {
+    /// El puesto de la clase, sin mirar quién representa.
+    fn puesto(self) -> u8 {
+        match self {
+            Clase::Titular => 0,
+            Clase::Representante { .. } => 1,
+            Clase::Registrado => 2,
+        }
+    }
+}
+
+/// Un voto válido.
 #[derive(Clone, Copy)]
 struct VotoLeido<'a> {
     /// La entrada en la que está.
     j: usize,
     ronda: i64,
+    /// De quién es el voto: con una delegación, de quien delega.
     miembro: &'a str,
     /// El objeto que lleva la `opcion`: el acto o su elemento en la lista.
     de: &'a Value,
-    /// Si lo registraron otros.
-    registrado: bool,
+    clase: Clase<'a>,
+}
+
+impl VotoLeido<'_> {
+    fn es_del_titular(&self) -> bool {
+        self.clase == Clase::Titular
+    }
+
+    fn registrado(&self) -> bool {
+        self.clase == Clase::Registrado
+    }
 }
 
 /// Los votos válidos del asunto, por el hash de su entrada. Una entrada
-/// `voto` lleva uno; una `registrado_en_sesion`, los de su lista, todos de la
+/// `voto` o `voto_delegado` lleva uno; una `registrado_en_sesion`, los de su lista, todos de la
 /// misma ronda.
 type VotosValidos<'a> = BTreeMap<String, Vec<VotoLeido<'a>>>;
 
@@ -193,7 +229,7 @@ fn firmaron(votos: &VotosValidos<'_>, ronda: i64, i: usize) -> BTreeSet<String> 
     votos
         .values()
         .flatten()
-        .filter(|v| !v.registrado && v.ronda == ronda && v.j < i)
+        .filter(|v| v.es_del_titular() && v.ronda == ronda && v.j < i)
         .map(|v| v.miembro.to_string())
         .collect()
 }
@@ -211,11 +247,13 @@ struct Contados {
     fechas_votos: BTreeMap<String, String>,
     /// Cuántos de los votos que cuentan registraron otros (D68).
     registrados: usize,
+    /// Cuántos de los votos que cuentan firmó un representante (D71).
+    delegados: usize,
 }
 
 /// El voto que vale de cada miembro entre los de una ronda (R7, D67). El que
-/// firma su titular va por delante de los que registran otros (D68). Entre los
-/// de la misma clase, el último si las reglas permiten cambiar el voto y, si no,
+/// firma su titular va por delante del que firma quien lo representa (D71), y
+/// ese, de los que registran otros (D68). Entre los de la misma clase, el último si las reglas permiten cambiar el voto y, si no,
 /// el primero. El orden es el de la cadena, no el de la lista del cierre, que
 /// escribe quien lleva la instancia.
 fn votos_que_valen<'a>(
@@ -225,8 +263,8 @@ fn votos_que_valen<'a>(
     let mut valen: BTreeMap<&str, VotoLeido> = BTreeMap::new();
     for v in de_la_ronda {
         let vale = valen.entry(v.miembro).or_insert(v);
-        let mejor = if v.registrado != vale.registrado {
-            !v.registrado
+        let mejor = if v.clase.puesto() != vale.clase.puesto() {
+            v.clase.puesto() < vale.clase.puesto()
         } else if se_puede_cambiar {
             v.j > vale.j
         } else {
@@ -268,7 +306,7 @@ impl<'a> Exclusiones<'a> {
             votaron: votos
                 .values()
                 .flatten()
-                .filter(|v| !v.registrado)
+                .filter(|v| v.es_del_titular())
                 .map(|v| (v.miembro, v.ronda, v.j))
                 .collect(),
         }
@@ -288,6 +326,56 @@ impl<'a> Exclusiones<'a> {
             .any(|(m, r, j)| *m == miembro && *r == ronda && *j < i);
         let r = self.registradas.get(miembro).filter(|r| **r < i && !voto)?;
         Some((*r, true))
+    }
+}
+
+/// Lo que hace falta para saber si cuenta un voto delegado (D71).
+struct Representacion<'r, 'a, 'h> {
+    /// Las reglas y lo que dice la apertura. Sin unas que se puedan leer, que ya
+    /// es un fallo, se cuentan todos los votos delegados.
+    base: Option<(&'r Reglas, nivel2::Base<'r>)>,
+    hechos: &'r Hechos<'h>,
+    excluidos: &'r Exclusiones<'a>,
+    votos: &'r VotosValidos<'a>,
+}
+
+impl<'r, 'a, 'h> Representacion<'r, 'a, 'h> {
+    fn leer(
+        reglas: Option<&'r Reglas>,
+        hechos: &'r Hechos<'h>,
+        excluidos: &'r Exclusiones<'a>,
+        votos: &'r VotosValidos<'a>,
+    ) -> Self {
+        // Lo que no se lee de la apertura lo anota el nivel 2.
+        let base = reglas.and_then(|r| Some((r, nivel2::base(&mut Informe::default(), hechos)?)));
+        Representacion {
+            base,
+            hechos,
+            excluidos,
+            votos,
+        }
+    }
+
+    /// Por qué no cuenta en el cierre `i` de su ronda un voto delegado: su
+    /// delegación no vale en ella (D70), o a quien representa lo excluye de la
+    /// votación un conflicto de intereses. `None` si cuenta, o si no es delegado.
+    fn sin_efecto(&self, v: &VotoLeido<'_>, i: usize) -> Option<String> {
+        let Clase::Representante { por, delegacion } = v.clase else {
+            return None;
+        };
+        let (reglas, b) = self.base.as_ref()?;
+        let firmaron = firmaron(self.votos, v.ronda, i);
+        nivel2::delegacion_que_no_autoriza(reglas, self.hechos, b, (i, v.ronda), &firmaron, delegacion).or_else(|| {
+            self.excluidos.desde(por, v.ronda, i).map(|(desde, _)| {
+                format!("a {por} lo excluye de la votación el conflicto de intereses de la entrada {desde}")
+            })
+        })
+    }
+
+    /// Si un voto cuenta en el cierre `i` de su ronda: ni a su titular lo
+    /// excluye un conflicto (D69), ni es un voto delegado que no vale (D71).
+    fn cuenta(&self, v: &VotoLeido<'_>, i: usize) -> bool {
+        self.excluidos.desde(v.miembro, v.ronda, i).is_none() && self.sin_efecto(v, i).is_none()
     }
 }
 
@@ -316,7 +404,11 @@ fn contar(valen: &BTreeMap<&str, VotoLeido<'_>>, fecha_de: &impl Fn(usize) -> St
         desconocidas,
         votos,
         fechas_votos,
-        registrados: valen.values().filter(|v| v.registrado).count(),
+        registrados: valen.values().filter(|v| v.registrado()).count(),
+        delegados: valen
+            .values()
+            .filter(|v| matches!(v.clase, Clase::Representante { .. }))
+            .count(),
     })
 }
 
@@ -339,17 +431,18 @@ fn proponer(
     }
     // El cierre cita todos los votos válidos de la ronda, en el orden de la
     // cadena; de cada miembro vale uno (D67), y ninguno de quien está excluido
-    // por un conflicto (D69).
+    // por un conflicto (D69) ni con una delegación que no vale (D71).
     let mut de_la_ronda: Vec<(usize, &String)> = votos_validos
         .iter()
         .filter_map(|(hv, votos)| votos.first().filter(|v| v.ronda == ronda).map(|v| (v.j, hv)))
         .collect();
     de_la_ronda.sort_unstable();
     let excluidos = Exclusiones::leer(Some(reglas), h, votos_validos);
+    let representacion = Representacion::leer(Some(reglas), h, &excluidos, votos_validos);
     let valen = votos_que_valen(
         en_orden(votos_validos)
             .into_iter()
-            .filter(|v| v.ronda == ronda && excluidos.desde(v.miembro, ronda, i).is_none()),
+            .filter(|v| v.ronda == ronda && representacion.cuenta(v, i)),
         reglas.voto.se_puede_cambiar_hasta_el_cierre,
     );
     let contados = contar(&valen, fecha_de).map_err(|f| f.0)?;
@@ -520,6 +613,8 @@ fn verificar_en(
     let mut en_cuestion: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut oposiciones_validas: BTreeMap<String, usize> = BTreeMap::new();
     let mut convocatorias_validas: BTreeMap<String, usize> = BTreeMap::new();
+    // Las delegaciones que puede citar un voto delegado (D71): hash de la entrada -> número, quién y en quién
+    let mut delegaciones_validas: BTreeMap<String, (usize, &str, &str)> = BTreeMap::new();
     // Las versiones de la propuesta que puede citar un acuse de lectura (D59): hash de la entrada -> número
     let versiones: BTreeMap<&str, usize> = (0..entradas.len())
         .filter(|j| tipos[*j] == "version_propuesta")
@@ -696,7 +791,7 @@ fn verificar_en(
                                 ronda: r.ronda.unwrap_or_default(),
                                 miembro,
                                 de,
-                                registrado: true,
+                                clase: Clase::Registrado,
                             });
                             votos_validos.insert(cabezas[i].clone(), votos.collect());
                         }
@@ -732,7 +827,9 @@ fn verificar_en(
                     .ok_or_else(|| {
                         Fallo::new("la cabeza que vio quien firma no es la de una entrada anterior del registro")
                     })?;
-                if tipo == "voto" && vista < rondas_desde.get(&entero(acto, "ronda")?).copied().unwrap_or(i) {
+                if matches!(tipo, "voto" | VOTO_DELEGADO)
+                    && vista < rondas_desde.get(&entero(acto, "ronda")?).copied().unwrap_or(i)
+                {
                     return Err(Fallo::new("quien vota no vio la apertura de su ronda"));
                 }
                 if tipo == "firma_acta" && ultima_acta.is_some_and(|u| vista < u) {
@@ -778,7 +875,29 @@ fn verificar_en(
             {
                 *en_cuestion.entry((miembro_id.to_string(), alg)).or_default() += 1;
             }
-            if tipo == "voto" {
+            if matches!(tipo, "voto" | VOTO_DELEGADO) {
+                // De quién es el voto, y quién responde de él (D71)
+                let (titular, clase) = if tipo == VOTO_DELEGADO {
+                    let de = texto(acto, "en_nombre_de")?;
+                    let (delegacion, quien, en) = acto
+                        .get("delegacion")
+                        .and_then(Value::as_str)
+                        .and_then(|d| delegaciones_validas.get(d))
+                        .ok_or_else(|| Fallo::new("el voto no cita una delegación anterior del registro"))?;
+                    if *quien != de || *en != miembro_id {
+                        return Err(Fallo::new(format!(
+                            "la delegación que cita no es de {de} en {miembro_id}"
+                        )));
+                    }
+                    let clase = Clase::Representante {
+                        por: miembro_id,
+                        delegacion: *delegacion,
+                    };
+                    (de, clase)
+                } else {
+                    (miembro_id, Clase::Titular)
+                };
+                let miembro = censo.get(titular).copied().unwrap_or(miembro);
                 if miembro.get("voto").and_then(Value::as_bool) != Some(true) {
                     return Err(Fallo::new("vota quien no tiene voto"));
                 }
@@ -788,9 +907,9 @@ fn verificar_en(
                 let voto = VotoLeido {
                     j: i,
                     ronda: entero(acto, "ronda")?,
-                    miembro: miembro_id,
+                    miembro: titular,
                     de: acto,
-                    registrado: false,
+                    clase,
                 };
                 votos_validos.insert(cabezas[i].clone(), vec![voto]);
             }
@@ -813,15 +932,20 @@ fn verificar_en(
                 if miembro.get("voto").and_then(Value::as_bool) != Some(true) {
                     return Err(Fallo::new("delega quien no tiene voto"));
                 }
-                if !acto
+                let en = acto
                     .get("en")
                     .and_then(Value::as_str)
-                    .is_some_and(|en| censo.contains_key(en))
-                {
-                    return Err(Fallo::new("delega en quien no está en el censo"));
-                }
+                    .filter(|en| censo.contains_key(en))
+                    .ok_or_else(|| Fallo::new("delega en quien no está en el censo"))?;
+                delegaciones_validas.insert(cabezas[i].clone(), (i, miembro_id, en));
             }
-            Ok(format!("entrada {i} ({tipo}): firma de {miembro_id} con {metodo}"))
+            let por_otro = match acto.get("en_nombre_de").and_then(Value::as_str) {
+                Some(de) if tipo == VOTO_DELEGADO => format!(" en nombre de {de}"),
+                _ => String::new(),
+            };
+            Ok(format!(
+                "entrada {i} ({tipo}): firma de {miembro_id}{por_otro} con {metodo}"
+            ))
         })();
         match resultado {
             Ok(m) => {
@@ -1000,20 +1124,53 @@ fn verificar_en(
             })
             .unwrap_or(usize::MAX)
     };
+    let excluidos = Exclusiones::leer(reglas_validas.as_ref(), &hechos, &votos_validos);
+    let representacion = Representacion::leer(reglas_validas.as_ref(), &hechos, &excluidos, &votos_validos);
+    // El voto que vale antes del cierre de una ronda entre los que firmaron los
+    // titulares y entre los que firmaron sus representantes.
+    let valen_de = |ronda: i64, del_titular: bool| {
+        let hasta = cerrada(ronda);
+        votos_que_valen(
+            en_orden(&votos_validos).into_iter().filter(|v| {
+                v.ronda == ronda
+                    && v.j < hasta
+                    && !v.registrado()
+                    && v.es_del_titular() == del_titular
+                    && representacion.sin_efecto(v, hasta).is_none()
+            }),
+            se_puede_cambiar,
+        )
+    };
+    let firmados = |ronda: i64| valen_de(ronda, true);
+    let representados = |ronda: i64| valen_de(ronda, false);
     if !se_puede_cambiar {
-        let mut primeros: BTreeMap<(i64, &str, bool), usize> = BTreeMap::new();
+        let mut primeros: BTreeMap<(i64, &str, u8), usize> = BTreeMap::new();
         for v in en_orden(&votos_validos) {
             let VotoLeido { j, ronda, miembro, .. } = v;
-            let primero = *primeros.entry((ronda, miembro, v.registrado)).or_insert(j);
+            // De un voto delegado que no vale se avisa aparte (D71)
+            if representacion.sin_efecto(&v, cerrada(ronda)).is_some() {
+                continue;
+            }
+            let primero = *primeros.entry((ronda, miembro, v.clase.puesto())).or_insert(j);
             if primero == j {
                 continue;
             }
-            if !v.registrado {
+            // Si vale el voto de otra clase, el repetido no cambia nada
+            let firmo = firmados(ronda).contains_key(miembro);
+            if let Clase::Representante { por, .. } = v.clase {
+                if firmo {
+                    continue;
+                }
+                inf.avisos.push(format!(
+                    "entrada {j} ({VOTO_DELEGADO}): {por} ya había votado en nombre de {miembro} en la ronda {ronda} y \
+                     las reglas no permiten cambiar el voto: vale el de la entrada {primero}"
+                ));
+            } else if v.es_del_titular() {
                 inf.avisos.push(format!(
                     "entrada {j} (voto): {miembro} ya había votado en la ronda {ronda} y las reglas no permiten \
                      cambiar el voto: vale el de la entrada {primero}"
                 ));
-            } else if !firmaron(&votos_validos, ronda, cerrada(ronda)).contains(miembro) {
+            } else if !firmo && !representados(ronda).contains_key(miembro) {
                 inf.avisos.push(format!(
                     "entrada {j} ({}): el voto de {miembro} ya estaba registrado en la ronda {ronda} y las reglas \
                      no permiten cambiar el voto: vale el de la entrada {primero}",
@@ -1024,7 +1181,6 @@ fn verificar_en(
     }
     // Los votos de quien declara un conflicto que lo excluye de la votación no
     // cuentan en una ronda que no se había cerrado, y se avisa (D69).
-    let excluidos = Exclusiones::leer(reglas_validas.as_ref(), &hechos, &votos_validos);
     for VotoLeido { j, ronda, miembro, .. } in en_orden(&votos_validos) {
         if let Some((desde, registrado)) = excluidos.desde(miembro, ronda, cerrada(ronda)) {
             let conflicto = if registrado {
@@ -1039,31 +1195,49 @@ fn verificar_en(
             ));
         }
     }
-    // Lo que registraron otros y no cuadra con lo que firmó el titular: vale lo
-    // que firmó él antes del cierre, y se avisa (D68).
-    let firmados = |ronda: i64| {
-        let hasta = cerrada(ronda);
-        votos_que_valen(
-            en_orden(&votos_validos)
-                .into_iter()
-                .filter(move |v| !v.registrado && v.ronda == ronda && v.j < hasta),
-            se_puede_cambiar,
-        )
-    };
-    for v in en_orden(&votos_validos).iter().filter(|v| v.registrado) {
-        if let Some(f) = firmados(v.ronda).get(v.miembro)
-            && f.de.get("opcion") != v.de.get("opcion")
+    // Los votos delegados que no valen en su ronda no cuentan, y se avisa (D71).
+    for v in en_orden(&votos_validos) {
+        if let Clase::Representante { por, .. } = v.clase
+            && let Some(motivo) = representacion.sin_efecto(&v, cerrada(v.ronda))
         {
             inf.avisos.push(format!(
-                "entrada {} ({}): el voto registrado de {} en la ronda {} no es el que firmó en la entrada {}: vale \
-                 el que firmó",
-                v.j,
-                registrado::TIPO,
-                v.miembro,
-                v.ronda,
-                f.j
+                "entrada {} ({VOTO_DELEGADO}): el voto de {por} en nombre de {} no cuenta en la ronda {}: {motivo}",
+                v.j, v.miembro, v.ronda
             ));
         }
+    }
+    // Lo que votó un representante o registraron otros y no cuadra con lo que
+    // firmó el titular: vale lo que firmó él antes del cierre, y se avisa (D68, D71).
+    for v in en_orden(&votos_validos).iter().filter(|v| !v.es_del_titular()) {
+        let hasta = cerrada(v.ronda);
+        let firmado = firmados(v.ronda).get(v.miembro).copied();
+        let vale = firmado.or_else(|| {
+            representados(v.ronda)
+                .get(v.miembro)
+                .copied()
+                .filter(|_| v.registrado())
+        });
+        let Some(f) = vale else { continue };
+        if f.de.get("opcion") == v.de.get("opcion") || representacion.sin_efecto(v, hasta).is_some() {
+            continue;
+        }
+        let que = match v.clase {
+            Clase::Representante { por, .. } => format!("el voto de {por} en nombre de {}", v.miembro),
+            _ => format!("el voto registrado de {}", v.miembro),
+        };
+        let cual = match f.clase {
+            Clase::Representante { por, .. } => {
+                format!(
+                    "firmó {por} en su nombre en la entrada {}: vale el que firmó {por}",
+                    f.j
+                )
+            }
+            _ => format!("firmó en la entrada {}: vale el que firmó", f.j),
+        };
+        inf.avisos.push(format!(
+            "entrada {} ({}): {que} en la ronda {} no es el que {cual}",
+            v.j, tipos[v.j], v.ronda
+        ));
     }
     for (miembro, r) in &excluidos.registradas {
         for ronda in rondas.keys() {
@@ -1094,11 +1268,9 @@ fn verificar_en(
                 None => inf
                     .fallos
                     .push(format!("cierre {i}: cuenta un voto que no es válido o no existe")),
-                Some(votos) => de_la_ronda.extend(
-                    votos
-                        .iter()
-                        .filter(|v| v.ronda == ronda && excluidos.desde(v.miembro, ronda, i).is_none()),
-                ),
+                Some(votos) => {
+                    de_la_ronda.extend(votos.iter().filter(|v| v.ronda == ronda && representacion.cuenta(v, i)))
+                }
             }
         }
         let omitidos = votos_validos
@@ -1114,6 +1286,7 @@ fn verificar_en(
             votos,
             fechas_votos,
             registrados,
+            delegados,
         } = contar(&votos_que_valen(de_la_ronda, se_puede_cambiar), &fecha_de)?;
         if desconocidas {
             inf.fallos
@@ -1133,6 +1306,11 @@ fn verificar_en(
                 .push(format!("cierre {i}: el recuento no cuadra con los votos firmados"));
         } else {
             inf.ok.push(format!("cierre {i}: recuento {recuento}"));
+        }
+        if delegados > 0 {
+            inf.ok.push(format!(
+                "cierre {i}: {delegados} de los votos que cuentan los firmó quien representa a su titular"
+            ));
         }
         // Los registrados van solo si hay alguno, como el bloqueo (D57, D68)
         let esperados = (registrados > 0).then(|| json!(registrados));

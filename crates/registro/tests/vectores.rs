@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` a `v16-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json` a `v17-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -447,7 +447,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 109);
+    assert_eq!(casos.len(), 125);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
@@ -783,6 +783,101 @@ fn v16_cuenta_los_votos_registrados() {
              miembros",
         ]
     );
+}
+
+#[test]
+fn v17_cuenta_el_voto_delegado() {
+    // M3 no asiste y delegó en M1, que vota también en su nombre (D71). Sin ese
+    // voto habría empate.
+    let informe = con_sus_recibos("v17", &leer("v17-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        "entrada 9 (voto_delegado): firma de M1 en nombre de M3 con webauthn",
+        "cierre 10: recuento {\"a_favor\":2,\"abstencion\":0,\"en_contra\":1}",
+        "cierre 10: 1 de los votos que cuentan los firmó quien representa a su titular",
+        "cierre 10: nivel 2: el resultado «adoptado» es el que dan las reglas",
+        "acta firmada: levanta, visa",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m == esperado),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+    // Votar por quien delega es lo que dicen las reglas: no se avisa.
+    assert!(
+        !informe
+            .avisos
+            .iter()
+            .any(|a| a.contains("delega") || a.contains("en nombre de")),
+        "{:#?}",
+        informe.avisos
+    );
+}
+
+/// Los avisos de los votos delegados y registrados de una manipulación.
+fn avisos_de_los_votos(fichero: &str) -> Vec<String> {
+    verificar(&leer(&format!("manipulaciones/{fichero}.json")), None, &confianza())
+        .avisos
+        .into_iter()
+        .filter(|a| a.contains("(voto_delegado)") || a.contains("(registrado_en_sesion): el voto"))
+        .collect()
+}
+
+#[test]
+fn se_avisa_de_cada_voto_delegado_que_no_vale() {
+    // El voto no cuenta, y se dice por qué: ninguno de estos es un fallo de su
+    // entrada (D71). Lo que falla en cada caso es un cierre que cuenta mal.
+    for (fichero, aviso) in [
+        (
+            "116-v17-cuenta-el-del-representante",
+            "el voto de M1 en nombre de M3 en la ronda 1 no es el que firmó en la entrada 10: vale el que firmó",
+        ),
+        (
+            "117-v17-representante-con-conflicto",
+            "el voto de M1 en nombre de M3 no cuenta en la ronda 1: a M1 lo excluye de la votación el conflicto de \
+             intereses de la entrada 10",
+        ),
+        (
+            "118-v17-delega-quien-asiste",
+            "el voto de M1 en nombre de M3 no cuenta en la ronda 1: M3 asiste",
+        ),
+        (
+            "119-v17-representante-que-se-fue",
+            "el voto de M1 en nombre de M3 no cuenta en la ronda 1: M1 no asiste",
+        ),
+        (
+            "120-v17-delegacion-para-otra-convocatoria",
+            "el voto de M1 en nombre de M3 no cuenta en la ronda 1: la delegación es para otra convocatoria",
+        ),
+        (
+            "121-v17-delegacion-tardia",
+            "el voto de M1 en nombre de M3 no cuenta en la ronda 1: la delegación es posterior a la apertura de la \
+             votación",
+        ),
+        (
+            "122-v17-mas-delegaciones-del-maximo",
+            "el voto de M1 en nombre de M3 no cuenta en la ronda 1: M1 ya recibe el máximo de delegaciones",
+        ),
+        (
+            "123-v17-cuenta-el-segundo-voto-delegado",
+            "M1 ya había votado en nombre de M3 en la ronda 1 y las reglas no permiten cambiar el voto: vale el de la \
+             entrada 9",
+        ),
+        (
+            "124-v17-reglas-que-no-admiten-delegar",
+            "el voto de M1 en nombre de M3 no cuenta en la ronda 1: las reglas no admiten la delegación de voto",
+        ),
+        (
+            "125-v17-registrado-por-delante-del-representante",
+            "el voto registrado de M3 en la ronda 1 no es el que firmó M1 en su nombre en la entrada 9: vale el que \
+             firmó M1",
+        ),
+    ] {
+        let avisos = avisos_de_los_votos(fichero);
+        assert_eq!(avisos.len(), 1, "{fichero}: {avisos:#?}");
+        assert!(avisos[0].ends_with(&format!("): {aviso}")), "{fichero}: {avisos:#?}");
+    }
 }
 
 #[test]
@@ -1170,6 +1265,7 @@ fn los_ejemplos_verifican_con_sus_recibos() {
         ("v14", 7),
         ("v15", 12),
         ("v16", 11),
+        ("v17", 10),
     ];
     for (variante, cuantos) in variantes {
         let informe = con_sus_recibos(variante, &leer(&format!("{variante}-a1-recibos.json")));

@@ -69,7 +69,10 @@ Si la delegación está permitida (R8), cada delegación cumple todo esto:
 
 El motor rechaza una entrada con una delegación que no lo cumple. Quien lee el registro aparta antes las que no valen: no cuentan, y se avisa (D70, [registro](../registro/README.md#el-acto)).
 
-El voto de quien delega se registra a su nombre.
+El voto de quien delega cuenta a su nombre. Lo firma su representante, con un acto `voto_delegado` por cada representado, o él mismo: si firma los dos, cuenta el del titular (D71, [registro](../registro/README.md#votar-en-nombre-de-quien-delega-d71)). Al representante no lo puede excluir de la votación un conflicto de intereses: si lo excluye, no vota por nadie.
+
+- **`alcance`:** cada delegación vale para un asunto y una convocatoria, con `por_reunion` y con `por_asunto`. Si una reunión trata varios asuntos, se firma una en cada uno, como la asistencia, porque cada asunto se verifica solo (D11).
+- **`constancia`:** la delegación es un acto firmado del registro, que cumple `por_escrito` y `firma_electronica`.
 
 ### Mayoría
 
