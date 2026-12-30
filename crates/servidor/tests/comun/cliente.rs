@@ -523,6 +523,25 @@ impl Cliente {
         votacion_hasta: Option<i64>,
         posicion: Option<Value>,
     ) -> (StatusCode, Value) {
+        let mut acto = self.apertura(tipo_de_asunto, posicion).await;
+        acto["modalidad"] = json!("procedimiento_escrito");
+        acto["calendario"] = json!({ "deliberacion_hasta": fecha_rfc3339(deliberacion_hasta).unwrap() });
+        if let Some(v) = votacion_hasta {
+            acto["calendario"]["votacion_hasta"] = json!(fecha_rfc3339(v).unwrap());
+        }
+        self.post("actos", &self.firmado(acto)).await
+    }
+
+    /// Abre un acuerdo en sesión: sin calendario, porque sus fechas las pone la
+    /// convocatoria (D23). M1 firma la apertura.
+    pub async fn abrir_en_sesion(&self) -> (StatusCode, Value) {
+        let mut acto = self.apertura("acuerdo", None).await;
+        acto["modalidad"] = json!("sesion");
+        self.post("actos", &self.firmado(acto)).await
+    }
+
+    /// Lo que lleva cualquier apertura, sin su modalidad.
+    async fn apertura(&self, tipo_de_asunto: &str, posicion: Option<Value>) -> Value {
         let org = self.config.organos.iter().find(|o| o.id == ORGANO).unwrap();
         let instancia = &self.config.instancia;
         // Si el órgano está constituido, la apertura cita su registro y el
@@ -539,24 +558,17 @@ impl Cliente {
             "organo": ORGANO, "asunto": ASUNTO, "tipo": "apertura",
             "miembro": "M1", "fecha": self.fecha(),
             "asunto_detalle": { "tipo_de_asunto": tipo_de_asunto, "titulo": "Comprar sillas para la sala de reuniones (prueba)" },
-            "modalidad": "procedimiento_escrito",
-            "calendario": {
-                "deliberacion_hasta": fecha_rfc3339(deliberacion_hasta).unwrap(),
-            },
             "reglas": { "fichero": org.fichero_reglas, "sha256": sha256_hex(org.yaml.as_bytes()), "version_esquema": 1 },
             "instancia": { "origen": instancia.origen, "rp_id": instancia.rp_id },
             "deliberacion": { "herramienta": "manual", "hilo": null },
             "censo": censo,
         });
-        if let Some(v) = votacion_hasta {
-            acto["calendario"]["votacion_hasta"] = json!(fecha_rfc3339(v).unwrap());
-        }
         if let Some(posicion) = posicion {
             acto["registro_organo"] = posicion;
         } else if !registro.is_null() {
             acto["registro_organo"] = json!({ "n": registro["n"], "cabeza": registro["cabeza"] });
         }
-        self.post("actos", &self.firmado(acto)).await
+        acto
     }
 
     /// Un acto de un miembro sobre el asunto, con la cabeza que ve ahora.

@@ -26,8 +26,8 @@ use votaciones_servidor::{
 };
 
 use super::cliente::{ASUNTO, Cliente, OPERADOR, ORGANO, Transporte, fases};
-use super::config;
 use super::passkey::Passkey;
+use super::{config, config_con_votos_fuera};
 
 const DIA: i64 = 86_400;
 const HORA: i64 = 3_600;
@@ -2254,7 +2254,7 @@ pub async fn cambios_de_composicion<A: Almacen + 'static>(almacen: A) {
     let (codigo, r) = p.enviar_al_registro("M1", &cambio, &sin_fe).await;
     assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
     assert!(r.to_string().contains("no tiene el cargo que da fe"), "{r}");
-    // Entrar sin credencial lo admite el verificador, pero la instancia todavía no (D68).
+    // Entrar sin credencial lo admite el verificador, pero no estas reglas (D68).
     let sin_credencial = p
         .acto_del_registro(
             "composicion",
@@ -2264,10 +2264,7 @@ pub async fn cambios_de_composicion<A: Almacen + 'static>(almacen: A) {
     let de_quien_da_fe = [p.firma_con("M2", &p.passkey("M2"), &sin_credencial)];
     let (codigo, r) = p.enviar_al_registro("M2", &sin_credencial, &de_quien_da_fe).await;
     assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
-    assert!(
-        r.to_string().contains("todavía no admite miembros sin credencial"),
-        "{r}"
-    );
+    assert!(r.to_string().contains("no admiten votos fuera de la plataforma"), "{r}");
     // Quien opera no lo envía.
     assert_eq!(
         p.enviar_al_registro(OPERADOR, &cambio, &firmas).await.0,
@@ -2378,6 +2375,172 @@ pub async fn cambios_de_composicion<A: Almacen + 'static>(almacen: A) {
     );
     // Con el asunto cerrado, M3 ya no entra.
     assert_eq!(p.entrar_con(&p.passkey("M3")).await, StatusCode::UNAUTHORIZED);
+}
+
+/// La constitución con un miembro sin credencial (D68): no se le espera, nadie
+/// firma por él, y el órgano queda constituido con las firmas de los demás. Sin
+/// la opción en las reglas, o si quien da fe no tiene credencial, no entra ni el
+/// borrador.
+pub async fn constitucion_con_miembro_sin_credencial<A: Almacen + Clone + 'static>(almacen: A) {
+    let sin_opcion = Prueba::nueva(almacen);
+    let p = sin_opcion.reiniciada_con(config_con_votos_fuera(), Claves::solo(super::clave()));
+    p.a_las(-3 * DIA);
+    let mut acto = p.acto_de_constitucion().await;
+    // Con un cargo que está en las dos reglas, para que solo falle la credencial.
+    let m4 = json!({ "miembro": "M4", "cargo": "tesoreria", "voto": true, "credenciales": [] });
+    acto["composicion"].as_array_mut().unwrap().push(m4);
+
+    let (codigo, r) = sin_opcion
+        .al_organo("POST", "constitucion", Some(&json!({ "acto": acto })))
+        .await;
+    assert_eq!(codigo, StatusCode::BAD_REQUEST, "{r}");
+    assert!(r.to_string().contains("M4 no tiene credenciales"), "{r}");
+    let mut sin_fe = acto.clone();
+    sin_fe["composicion"][1]["credenciales"] = json!([]);
+    let mut sin_lista = acto.clone();
+    sin_lista["composicion"][3]["credenciales"] = Value::Null;
+    for (malo, esperado, texto) in [
+        (
+            &sin_fe,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "ningún miembro con credencial tiene el cargo que da fe (secretaria)",
+        ),
+        (&sin_lista, StatusCode::BAD_REQUEST, "M4 no tiene credenciales"),
+    ] {
+        let (codigo, r) = p
+            .al_organo("POST", "constitucion", Some(&json!({ "acto": malo })))
+            .await;
+        assert_eq!(codigo, esperado, "{r}");
+        assert!(r.to_string().contains(texto), "{r}");
+    }
+    let (_, estado) = p.al_organo("GET", "constitucion", None).await;
+    assert_eq!(estado["acto"], Value::Null, "{estado}");
+
+    let (codigo, estado) = p
+        .al_organo("POST", "constitucion", Some(&json!({ "acto": acto })))
+        .await;
+    assert_eq!(codigo, StatusCode::OK, "{estado}");
+    assert_eq!(estado["faltan"], json!(["M1", "M2", "M3"]));
+    // Nadie firma por M4, ni con una passkey recién hecha.
+    let ajena = p.firma_con("M4", &Passkey::nueva(), &acto);
+    let (codigo, r) = p
+        .al_organo_como("M1", "POST", "constitucion/firmas", Some(&ajena))
+        .await;
+    assert!(codigo.is_client_error(), "{codigo}: {r}");
+    for m in ["M3", "M1"] {
+        let (codigo, r) = p.firmar_constitucion(m).await;
+        assert_eq!(codigo, StatusCode::OK, "{m}: {r}");
+    }
+    let (_, estado) = p.al_organo("GET", "constitucion", None).await;
+    assert_eq!(estado["firmado_por"], json!(["M1", "M3"]));
+    assert_eq!(estado["faltan"], json!(["M2"]));
+    let (codigo, r) = p.firmar_constitucion("M2").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+
+    let registro = p.registro_del_organo().await.unwrap();
+    let firmas: Vec<&Value> = registro["entradas"][0]["contenido"]["firmas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| &f["miembro"])
+        .collect();
+    assert_eq!(firmas, [&json!("M1"), &json!("M2"), &json!("M3")]);
+    assert_eq!(tipos_del_registro(&p).await, ["constitucion"]);
+    let informe = votaciones_registro::verificar_organo(
+        &serde_json::to_vec(&registro).unwrap(),
+        &p.config.confianza,
+        p.config.da_fe(ORGANO),
+    );
+    assert!(
+        informe
+            .avisos
+            .iter()
+            .any(|a| a.contains("1 miembro(s) sin credencial (M4)")),
+        "{:#?}",
+        informe.avisos
+    );
+}
+
+/// Un miembro que entra sin credencial (D68), con la firma de quien da fe y
+/// ninguna más. No puede quedarse solo con el cargo que da fe, y con él en el
+/// censo un asunto no se abre por escrito, pero sí en sesión. Con el asunto
+/// abierto da de alta su primera passkey, que se copia al asunto.
+pub async fn miembro_que_entra_sin_credencial<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::con_config(almacen, config_con_votos_fuera());
+    p.constituir_antes_de_t0().await;
+    let entra = p
+        .acto_del_registro(
+            "composicion",
+            json!({ "cambios": [{ "entra": "M5", "cargo": "vocalia", "voto": true }] }),
+        )
+        .await;
+    let (codigo, r) = p
+        .enviar_al_registro("M1", &entra, &[p.firma_con("M1", &p.passkey("M1"), &entra)])
+        .await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    assert!(r.to_string().contains("no tiene el cargo que da fe"), "{r}");
+    assert_eq!(tipos_del_registro(&p).await, ["constitucion"]);
+    let (codigo, r) = p
+        .enviar_al_registro("M2", &entra, &[p.firma_con("M2", &p.passkey("M2"), &entra)])
+        .await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    let (_, info) = p.al_organo("GET", "", None).await;
+    assert_eq!(
+        info["registro_organo"]["composicion"][3],
+        json!({ "miembro": "M5", "cargo": "vocalia", "voto": true, "credenciales": [] })
+    );
+
+    // Si M5 se quedara con el cargo que da fe, nadie podría dar fe de nada.
+    let relevo = p
+        .acto_del_registro(
+            "composicion",
+            json!({ "cambios": [{ "cambia": "M5", "cargo": "secretaria", "voto": true }, { "sale": "M2" }] }),
+        )
+        .await;
+    let (codigo, r) = p
+        .enviar_al_registro("M2", &relevo, &[p.firma_con("M2", &p.passkey("M2"), &relevo)])
+        .await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    assert!(
+        r.to_string()
+            .contains("no queda ningún miembro con credencial y con el cargo que da fe (secretaria)"),
+        "{r}"
+    );
+    assert_eq!(tipos_del_registro(&p).await, ["constitucion", "composicion"]);
+
+    // Por escrito no podría oponerse ni votar.
+    let (codigo, r) = p.abrir().await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    assert!(
+        r.to_string()
+            .contains("no se puede abrir por escrito: en su censo hay miembros sin credencial (M5)"),
+        "{r}"
+    );
+    assert_eq!(tipos_del_registro(&p).await, ["constitucion", "composicion"]);
+    assert!(p.estado.almacen.asuntos(ORGANO).await.unwrap().is_empty());
+    let (codigo, r) = p.abrir_en_sesion().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+
+    // Su primera passkey: la firma con ella, y M2 da fe.
+    p.a_las(HORA);
+    let m5 = Arc::new(Passkey::nueva());
+    assert_eq!(p.entrar_con(&m5).await, StatusCode::UNAUTHORIZED);
+    let alta = p
+        .acto_de_credencial("alta_credencial", "M5", m5.credencial(), None)
+        .await;
+    let firmas = [
+        p.firma_con("M5", &m5, &alta),
+        p.firma_con("M2", &p.passkey("M2"), &alta),
+    ];
+    let (codigo, r) = p.enviar_credencial("M2", &alta, &firmas).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    assert_eq!(r["copias"], json!([ASUNTO]));
+    assert_eq!(p.tipos().await, ["apertura", "credencial"]);
+    assert_eq!(p.entrar_con(&m5).await, StatusCode::OK);
+    assert_eq!(
+        tipos_del_registro(&p).await,
+        ["constitucion", "composicion", "asunto_abierto", "alta_credencial"]
+    );
 }
 
 /// La rotación de la clave de la instancia (D43). El órgano se constituye con

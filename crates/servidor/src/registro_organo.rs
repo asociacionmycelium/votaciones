@@ -132,7 +132,8 @@ fn aplicar_cambio(composicion: &mut Vec<Value>, cambio: &Value) -> Option<()> {
             "miembro": m,
             "cargo": cambio.get("cargo")?,
             "voto": cambio.get("voto")?,
-            "credenciales": [cambio.get("credencial")?],
+            // Quien entra sin credencial no lleva el campo (D68)
+            "credenciales": cambio.get("credencial").into_iter().collect::<Vec<_>>(),
         }));
     } else if let Some(m) = cambio.get("sale").and_then(Value::as_str) {
         composicion.retain(|x| !es(x, m));
@@ -401,7 +402,7 @@ pub async fn estado<A: Almacen>(almacen: &A, config: &Config, organo: &str) -> R
 
 fn estado_del_borrador(borrador: &Value, descartadas: &[String]) -> Value {
     let firmas = borrador.get("firmas").and_then(Value::as_object);
-    let miembros = miembros_de(borrador.get("acto").unwrap_or(&Value::Null));
+    let miembros = firmantes_de(borrador.get("acto").unwrap_or(&Value::Null));
     let (firmado, faltan): (Vec<&str>, Vec<&str>) = miembros
         .iter()
         .copied()
@@ -415,14 +416,33 @@ fn estado_del_borrador(borrador: &Value, descartadas: &[String]) -> Value {
     })
 }
 
-/// Los miembros de la composición del acto, en su orden.
-fn miembros_de(acto: &Value) -> Vec<&str> {
+/// Los miembros que firman la constitución, en el orden de su composición: los
+/// que tienen alguna credencial. A quien no tiene ninguna lo respaldan las
+/// firmas de los demás (D68).
+fn firmantes_de(acto: &Value) -> Vec<&str> {
     acto.get("composicion")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
+        .filter(|m| con_credencial(m))
         .filter_map(|m| m.get("miembro").and_then(Value::as_str))
         .collect()
+}
+
+/// Si un miembro de una composición tiene alguna credencial (D68).
+pub(crate) fn con_credencial(miembro: &Value) -> bool {
+    miembro
+        .get("credenciales")
+        .and_then(Value::as_array)
+        .is_some_and(|c| !c.is_empty())
+}
+
+/// Si en la composición hay alguien con este cargo y una credencial con la que
+/// firmar (D68).
+fn puede_dar_fe(composicion: &[Value], cargo: &str) -> bool {
+    composicion
+        .iter()
+        .any(|m| con_credencial(m) && m.get("cargo").and_then(Value::as_str) == Some(cargo))
 }
 
 /// Guarda el borrador de la constitución (`{"acto": …}`), después de comprobar
@@ -542,7 +562,8 @@ fn comprobar_acto(
         let credenciales = m
             .get("credenciales")
             .and_then(Value::as_array)
-            .filter(|c| !c.is_empty())
+            // Sin ninguna, solo si las reglas admiten votos fuera de la plataforma (D68)
+            .filter(|c| !c.is_empty() || org.reglas.voto.fuera_de_la_plataforma.is_some())
             .ok_or_else(|| peticion(&format!("{miembro} no tiene credenciales")))?;
         for c in credenciales {
             if c.get("metodo").and_then(Value::as_str) != Some("webauthn") {
@@ -556,6 +577,13 @@ fn comprobar_acto(
                 )]));
             }
         }
+    }
+    // El verificador también lo mira, pero solo con la última firma.
+    let da_fe = &org.reglas.credenciales.da_fe.cargo;
+    if !composicion.iter().all(con_credencial) && !puede_dar_fe(composicion, da_fe) {
+        return Err(Rechazo::Acto(vec![format!(
+            "ningún miembro con credencial tiene el cargo que da fe ({da_fe})"
+        )]));
     }
     sin_repetir(composicion)
 }
@@ -696,7 +724,7 @@ pub async fn firmar<A: Almacen, S: Sellador>(
         .map_err(|f| Rechazo::Acto(vec![format!("la firma de {miembro} no vale: {}", f.0)]))?;
     firmas.insert(miembro.to_string(), firma.clone());
 
-    let miembros = miembros_de(&acto);
+    let miembros = firmantes_de(&acto);
     if !miembros.iter().all(|m| firmas.contains_key(*m)) {
         almacen.guardar_borrador(organo, &borrador).await?;
         return Ok(estado_del_borrador(&borrador, &[]));
@@ -903,7 +931,7 @@ pub fn leer_acto_del_registro(
     ahora: i64,
     tipos: &[&str],
 ) -> Result<(String, Value), Rechazo> {
-    organo_de(config, organo)?;
+    let org = organo_de(config, organo)?;
     let peticion = |m: &str| Rechazo::Peticion(format!("registro del órgano: {m}"));
     let (acto, firmas) = match cuerpo.as_object() {
         Some(o) if o.len() == 2 => (
@@ -971,15 +999,17 @@ pub fn leer_acto_del_registro(
                 .and_then(Value::as_array)
                 .filter(|c| !c.is_empty())
                 .ok_or_else(|| peticion("«cambios» es una lista con algún cambio"))?;
-            // El verificador admite que alguien entre sin credencial, pero la
-            // instancia todavía no: no sabría qué hacer con él (D67, D68).
-            if let Some(m) = cambios
-                .iter()
-                .filter(|c| c.get("credencial").is_none())
-                .find_map(|c| c.get("entra").and_then(Value::as_str))
+            // Alguien entra sin credencial solo si las reglas admiten votos
+            // fuera de la plataforma (D68). El verificador no lo sabe: el
+            // registro del órgano no lleva las reglas.
+            if org.reglas.voto.fuera_de_la_plataforma.is_none()
+                && let Some(m) = cambios
+                    .iter()
+                    .filter(|c| c.get("credencial").is_none())
+                    .find_map(|c| c.get("entra").and_then(Value::as_str))
             {
                 return Err(Rechazo::Acto(vec![format!(
-                    "{m} entra sin credencial: esta versión todavía no admite miembros sin credencial"
+                    "{m} entra sin credencial, y las reglas del órgano no admiten votos fuera de la plataforma"
                 )]));
             }
             cambios.iter().filter_map(|c| c.get("credencial")).collect()
@@ -1012,7 +1042,8 @@ pub fn leer_acto_del_registro(
 /// [`leer_acto_del_registro`], al final del registro, si el verificador no le
 /// encuentra ningún fallo nuevo (el cargo que da fe, el del registro: D51), y
 /// lo sella. Un cambio del cargo que da fe va al de la configuración, desde el
-/// vigente. Una credencial nueva no comparte el `id` ni la clave con otra
+/// vigente. Después de un cambio de composición queda alguien que puede dar fe,
+/// con una credencial activa (D68). Una credencial nueva no comparte el `id` ni la clave con otra
 /// activa del órgano. La copia de un alta o una baja a cada asunto abierto la hace la
 /// capa. Devuelve la cabecera.
 #[allow(clippy::too_many_arguments)]
@@ -1042,6 +1073,19 @@ pub async fn escribir_en_el_registro<A: Almacen, S: Sellador>(
     );
     if !nuevos.is_empty() {
         return Err(Rechazo::Acto(nuevos));
+    }
+    if tipo == "composicion"
+        && let Some(cargo) = &da_fe_despues
+    {
+        // El verificador solo descarta a quien entra sin credencial en este
+        // cambio. Si el cargo queda en alguien que ya estaba y no tiene
+        // ninguna, nadie podría dar fe de nada más (D68).
+        let queda = composicion_vigente(&candidata).unwrap_or(Value::Null);
+        if !puede_dar_fe(queda.as_array().map_or(&[], Vec::as_slice), cargo) {
+            return Err(Rechazo::Acto(vec![format!(
+                "después del cambio no queda ningún miembro con credencial y con el cargo que da fe ({cargo})"
+            )]));
+        }
     }
     nuevas_sin_repetir(contenido, &candidata)?;
     let guardada = almacen.anadir(organo, None, tipo, fecha, contenido, nonce).await?;

@@ -141,7 +141,7 @@ Quien declara un conflicto en un asunto queda fuera de lo que dice `excluye_de`,
 
 ### Votos fuera de la plataforma
 
-**Implementado solo en las reglas (D68):** el esquema tiene este campo y el motor lo comprueba. Los verificadores y la instancia todavía no lo aplican. Por eso la instancia no arranca con unas reglas que lo lleven, y `votaciones-servidor --comprobar` lo dice.
+**Implementado por partes (D68):** el esquema tiene este campo, el motor lo comprueba y los verificadores lo aplican. La instancia ya sabe tratar a los miembros sin credencial, pero todavía no admite lo registrado en la sesión. Por eso no arranca con unas reglas que lo lleven, y `votaciones-servidor --comprobar` lo dice.
 
 ```yaml
 voto:

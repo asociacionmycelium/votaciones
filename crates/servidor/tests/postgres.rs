@@ -94,6 +94,12 @@ con_postgres!(altas_y_bajas_de_credenciales, |a| {
     comun::extremo::altas_y_bajas_de_credenciales(a)
 });
 con_postgres!(cambios_de_composicion, |a| comun::extremo::cambios_de_composicion(a));
+con_postgres!(constitucion_con_miembro_sin_credencial, |a| {
+    comun::extremo::constitucion_con_miembro_sin_credencial(a)
+});
+con_postgres!(miembro_que_entra_sin_credencial, |a| {
+    comun::extremo::miembro_que_entra_sin_credencial(a)
+});
 con_postgres!(lista_de_asuntos, |a| comun::extremo::lista_de_asuntos(a));
 con_postgres!(asunto_que_decae, |a| comun::extremo::asunto_que_decae(a));
 con_postgres!(sustitucion_en_el_acta, |a| comun::extremo::sustitucion_en_el_acta(a));

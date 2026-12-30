@@ -437,6 +437,35 @@ pub fn config() -> Config {
     config
 }
 
+/// La configuración de prueba con la Junta que admite votos fuera de la
+/// plataforma (D68), con el cambio de reglas del ejemplo V15. Ningún fichero
+/// las carga todavía: la instancia no arranca con ellas.
+pub fn config_con_votos_fuera() -> Config {
+    let mut config = config();
+    let org = config.organos.iter_mut().find(|o| o.id == "junta_de_prueba").unwrap();
+    for (sin, con) in [
+        (
+            "cargos: [presidencia, secretaria, tesoreria]\n",
+            "cargos: [presidencia, secretaria, tesoreria, vocalia]\n",
+        ),
+        (
+            "  sesion: [telematica]\n",
+            "  sesion: [presencial, telematica, mixta]\n",
+        ),
+        (
+            "  se_puede_cambiar_hasta_el_cierre: false\n",
+            "  se_puede_cambiar_hasta_el_cierre: false\n  fuera_de_la_plataforma:\n    medios: [papel, mano_alzada]\n    \
+             registra: { cargo: secretaria }\n    confirma: { cargo: presidencia }\n",
+        ),
+    ] {
+        assert_eq!(org.yaml.matches(sin).count(), 1, "{sin}");
+        org.yaml = org.yaml.replace(sin, con);
+    }
+    org.reglas = votaciones_reglas::cargar(&org.yaml).unwrap();
+    assert!(org.reglas.voto.fuera_de_la_plataforma.is_some());
+    config
+}
+
 fn tiene_acto(e: &Value) -> bool {
     e["contenido"].get("acto").is_some()
 }
