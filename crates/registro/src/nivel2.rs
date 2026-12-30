@@ -410,9 +410,43 @@ pub(crate) fn delegacion_que_llega(
         .and_then(|(_, sin_efecto)| sin_efecto)
 }
 
+/// Por qué no cuenta, en la ronda del cierre `c`, un voto que cita la delegación
+/// de la entrada `delegacion` (D71). `None` si cuenta: es una de las que reparte
+/// [`delegaciones_en`] para calcular ese cierre.
+pub(crate) fn delegacion_que_no_autoriza(
+    reglas: &Reglas,
+    h: &Hechos<'_>,
+    b: &Base<'_>,
+    (i, ronda): (usize, i64),
+    firmaron: &BTreeSet<String>,
+    delegacion: usize,
+) -> Option<String> {
+    let Some(v) = apertura_de(h, i, ronda).filter(|v| b.en_sesion(v)) else {
+        return Some("la ronda no es de una sesión".into());
+    };
+    let Some(conv) = h.convocatorias.iter().rev().find(|x| x.i < v.i) else {
+        return Some("la ronda no tiene convocatoria".into());
+    };
+    let Some(d) = h.delegaciones.iter().find(|d| d.i == delegacion) else {
+        return Some("la delegación no vale".into());
+    };
+    if d.i > v.i {
+        return Some("la delegación es posterior a la apertura de la votación".into());
+    }
+    if d.convocatoria != conv.hash {
+        return Some("la delegación es para otra convocatoria".into());
+    }
+    let presentes = presentes_en(h, &conv.hash, v.i, firmaron);
+    delegaciones_en(reglas, &b.censo, h, &conv.hash, v.i, &presentes, false)
+        .into_iter()
+        .find(|(d, _)| d.i == delegacion)
+        .and_then(|(_, sin_efecto)| sin_efecto)
+        .map(|motivo| motivo.to_string())
+}
+
 /// Avisa de las delegaciones que no cuentan en la ronda de un cierre (D70).
 fn avisar_de_las_delegaciones(inf: &mut Informe, reglas: &Reglas, h: &Hechos<'_>, b: &Base<'_>, c: &CierreLeido<'_>) {
-    let Some(v) = apertura_de(h, c).filter(|v| b.en_sesion(v)) else {
+    let Some(v) = apertura_de(h, c.i, c.ronda).filter(|v| b.en_sesion(v)) else {
         return;
     };
     let Some(conv) = h.convocatorias.iter().rev().find(|x| x.i < v.i) else {
@@ -432,12 +466,12 @@ fn avisar_de_las_delegaciones(inf: &mut Informe, reglas: &Reglas, h: &Hechos<'_>
     }
 }
 
-/// La apertura de la votación que termina un cierre.
-fn apertura_de<'h, 'a>(h: &'h Hechos<'a>, c: &CierreLeido<'_>) -> Option<&'h AperturaLeida<'a>> {
+/// La apertura de la votación que termina el cierre `i` de una ronda.
+fn apertura_de<'h, 'a>(h: &'h Hechos<'a>, i: usize, ronda: i64) -> Option<&'h AperturaLeida<'a>> {
     h.votaciones
         .iter()
         .rev()
-        .find(|v| v.i < c.i && ronda_de(v) == Some(c.ronda))
+        .find(|v| v.i < i && ronda_de(v) == Some(ronda))
 }
 
 /// El resultado que dan las reglas para un cierre `c`, con los hechos
@@ -469,7 +503,7 @@ pub(crate) fn calcular_cierre(
         .filter(|x| x.i < i)
         .map(|x| x.miembro.clone())
         .collect();
-    let modalidad = match apertura_de(h, c) {
+    let modalidad = match apertura_de(h, c.i, c.ronda) {
         Some(v) if b.en_sesion(v) => {
             // La convocatoria de una ronda en sesión: la última anterior a su apertura.
             let Some(conv) = h.convocatorias.iter().rev().find(|x| x.i < v.i) else {

@@ -26,6 +26,7 @@ primeras del escenario de referencia (docs/escenarios/acuerdo-de-referencia.md):
 - V14: como V1, y M3 declara un conflicto de intereses después de votar (D69);
 - V15: en una sesión presencial, con dos miembros que entran sin credencial (D68);
 - V16: en una sesión presencial, con votos en papel que registra M2 y confirma M1 (D68).
+- V17: en sesión, con el voto de M3, que no asiste, firmado por M1, en quien delegó (D71).
 
 Cada variante tiene también el registro del órgano (D15): la constitución, con
 la clave de la instancia, las altas y bajas de credenciales de V3 y V4, los
@@ -38,7 +39,7 @@ de semillas de prueba publicadas aquí, para que el ejemplo se pueda
 reproducir byte a byte. NO SON SECRETOS: nunca se usan fuera de este ejemplo.
 
 Uso:
-  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v16-a1.json,
+  registro_ejemplo.py generar [--salida DIR]    escribe v1-a1.json a v17-a1.json,
                                                 sus actas, sus registros del órgano
                                                 (vN-organo.json), sus recibos
                                                 (vN-a1-recibos.json) y confianza-de-prueba.json
@@ -644,6 +645,25 @@ class Material:
             f"# Variante de {REGLAS.name} con votos fuera de la plataforma (D68), que saca registro_ejemplo.py.\n" + yaml)
         otro.reglas_fichero = REGLAS.name.replace(".yaml", "-con-votos-fuera.yaml")
         otro.censo = [*self.censo, {"miembro": "M4", "cargo": "vocalia", "voto": True, "credenciales": []}]
+        return otro
+
+    def con_delegacion(self, maximo: int = 1, *, cambio_de_voto: bool = False) -> Material:
+        """El mismo material, con unas reglas que admiten delegar el voto (R8, D71).
+
+        Sirve también sobre `con_votos_fuera`, para tener las dos opciones a la vez.
+        """
+        otro = copy.copy(self)
+        sin = "delegacion:\n  permitida: false\n"
+        assert self.reglas_yaml.count(sin) == 1
+        yaml = self.reglas_yaml.replace(
+            sin, "delegacion:\n  permitida: true\n  en: miembros_con_voto\n"
+                 f"  maximo_por_persona: {maximo}\n  constancia: firma_electronica\n  alcance: por_reunion\n")
+        if cambio_de_voto:
+            yaml = yaml.replace("  se_puede_cambiar_hasta_el_cierre: false\n",
+                                "  se_puede_cambiar_hasta_el_cierre: true\n")
+        otro.reglas_yaml = (
+            f"# Variante de {REGLAS.name} con la delegación de voto (R8), que saca registro_ejemplo.py.\n" + yaml)
+        otro.reglas_fichero = REGLAS.name.replace(".yaml", "-con-delegacion.yaml")
         return otro
 
     def firmar_recibo(self, recibo: dict, clave: int = 0) -> dict:
@@ -1646,6 +1666,98 @@ def variante_v16(mat: Material, *, forma: str = "presencial", asisten: tuple = (
     return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
 
 
+V17_CIERRE = {
+    "ronda": 1, "recuento": {"a_favor": 2, "en_contra": 1, "abstencion": 0},
+    "quorum": {"base": 3, "asistentes": 3, "cumple": True}, "mayoria": {"cumple": True},
+    "resultado": "adoptado"}
+
+
+def variante_v17(mat: Material, *, con_reglas: Material | None = None, delegan: tuple = (("M3", "M1"),),
+                 asisten: tuple = ("M1", "M2"), otra_convocatoria: bool = False, antes_de_abrir=None,
+                 votos: tuple = (("M1", "a_favor"), ("M2", "en_contra")),
+                 delegados: tuple = (("M1", "M3", "a_favor"),), campos: dict | None = None, tras_los_votos=None,
+                 cierre: dict | None = None, omite: tuple = ()) -> tuple[dict, str, dict, dict]:
+    """V17: una sesión en la que M1 vota en nombre de M3, que no asiste y delegó en él (D71).
+
+    M3 firma su delegación antes de la sesión. M1 vota a favor y M2 en contra, y el voto de M3, a favor, lo firma
+    M1 citando la delegación: decide el resultado.
+
+    Los parámetros cambian algo para las manipulaciones: `delegan` y `delegados`, quién delega en quién y qué votos
+    delegados hay; `campos`, los de esos votos; `antes_de_abrir` y `tras_los_votos` añaden entradas, y `omite` son
+    las posiciones de los votos que el cierre no cita.
+    """
+    mat = con_reglas or mat.con_delegacion()
+    o = constituido(mat, "v17/")
+    a = Asunto(mat, "v17/")
+    # 0-2. Apertura en sesión, la propuesta y la convocatoria
+    a.abrir(fecha(0), o.posicion(), o.composicion(), modalidad="sesion")
+    a.sellar("apertura", fecha(0, minutos=1))
+    o.asunto_abierto("A-1", a.h_apertura, fecha(0, minutos=2))
+    h_v1 = a.version("v1", TEXTO_V1, fecha(0, minutos=5))
+    sesion = fecha(4, horas=9)
+
+    def convocar(horas: int) -> str:
+        return a.acto("convocatoria", fecha(0, horas=horas), {
+            "miembro": "M1", "forma": "telematica", "primera": sesion, "canales": ["plataforma", "correo_electronico"]})
+
+    ctx = {"sesion": sesion, "convocatoria": convocar(1), "delegaciones": {}}
+
+    # 3. M3 delega en M1
+    def delegar(de: str, en: str, cuando: str) -> str:
+        ctx["delegaciones"][de] = a.acto("delegacion", cuando, {
+            "convocatoria": ctx["convocatoria"], "en": en, "miembro": de})
+        return ctx["delegaciones"][de]
+
+    ctx["delegar"] = delegar
+    for k, (de, en) in enumerate(delegan):
+        delegar(de, en, fecha(1, minutos=k))
+    if otra_convocatoria:
+        ctx["convocatoria"] = convocar(30)
+
+    # 4-5. Asisten M1 y M2
+    for minuto, m in enumerate(asisten):
+        a.acto("asistencia", desplazar(sesion, minutos=minuto), {"convocatoria": ctx["convocatoria"], "miembro": m})
+    if antes_de_abrir is not None:
+        antes_de_abrir(a, ctx)
+
+    # 6. Apertura de la votación
+    ctx["antes_de_la_ronda"] = a.cabeza()
+    a.anadir("apertura_votacion", desplazar(sesion, minutos=10), {
+        "ronda": 1, "version": "v1", "entrada_version": h_v1, "sha256_texto": sha256_hex(TEXTO_V1.encode()),
+        "convocatoria": "primera"})
+    a.sellar("apertura_votacion", desplazar(sesion, minutos=11))
+
+    # 7-9. Votan M1 y M2, y M1 en nombre de M3
+    def votar(m: str, opcion: str, minuto: int) -> str:
+        ctx["votos"].append(a.acto("voto", desplazar(sesion, minutos=minuto), {
+            "ronda": 1, "sha256_texto": sha256_hex(TEXTO_V1.encode()), "miembro": m, "opcion": opcion}))
+        return ctx["votos"][-1]
+
+    def votar_por(m: str, de: str, opcion: str, minuto: int, **otros) -> str:
+        campos_del_voto = {
+            "ronda": 1, "sha256_texto": sha256_hex(TEXTO_V1.encode()), "delegacion": ctx["delegaciones"].get(de, "0" * 64),
+            "en_nombre_de": de, "miembro": m, "opcion": opcion, **otros}
+        ctx["votos"].append(a.acto("voto_delegado", desplazar(sesion, minutos=minuto), campos_del_voto))
+        return ctx["votos"][-1]
+
+    ctx["votos"], ctx["votar"], ctx["votar_por"] = [], votar, votar_por
+    for k, (m, opcion) in enumerate(votos):
+        votar(m, opcion, 15 + k)
+    otros = {k: v(ctx) if callable(v) else v for k, v in (campos or {}).items()}
+    for k, (m, de, opcion) in enumerate(delegados):
+        votar_por(m, de, opcion, 20 + k, **otros)
+    if tras_los_votos is not None:
+        tras_los_votos(a, ctx)
+
+    # 10-13. Cierre, acta y sus firmas
+    citados = [v for k, v in enumerate(ctx["votos"]) if k not in omite]
+    acta = a.cerrar_con_acta({"votos": citados, **(V17_CIERRE if cierre is None else cierre)},
+                             desplazar(sesion, minutos=30), ACTA_PLANTILLA_V17,
+                             convocatoria=fecha(0, horas=1), sesion=sesion, ultimo_voto=desplazar(sesion, minutos=20))
+    o.asunto_cerrado("A-1", a.sellos[-1]["cabeza"], desplazar(a.sellos[-1]["fecha"], minutos=1))
+    return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
+
+
 VARIANTES = {
     "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json", "v1-a1-recibos.json"),
     "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", "v2-a1-recibos.json"),
@@ -1663,6 +1775,7 @@ VARIANTES = {
     "v14": (variante_v14, "v14-a1.json", "v14-a1-acta.txt", "v14-organo.json", "v14-a1-recibos.json"),
     "v15": (variante_v15, "v15-a1.json", "v15-a1-acta.txt", "v15-organo.json", "v15-a1-recibos.json"),
     "v16": (variante_v16, "v16-a1.json", "v16-a1-acta.txt", "v16-organo.json", "v16-a1-recibos.json"),
+    "v17": (variante_v17, "v17-a1.json", "v17-a1-acta.txt", "v17-organo.json", "v17-a1-recibos.json"),
 }
 
 
@@ -1852,6 +1965,29 @@ Votos registrados: 1, en papel. Lo registra la Secretaría (M2) y lo confirma la
 Exclusiones por conflicto de intereses: ninguna.
 Quórum: 4 de 4 miembros con derecho a voto.
 Resultado: acuerdo adoptado por mayoría (3 a favor, 1 en contra).
+Fecha del último voto: {ultimo_voto}.
+Levanta el acta: la Secretaría (M2). Visto bueno: la Presidencia (M1).
+Integridad: registro {cabeza} · sello {compromiso}
+"""
+
+ACTA_PLANTILLA_V17 = """\
+Acta del acuerdo A-1 · Junta de prueba · Asociación de Ejemplo
+(Ejemplo con datos inventados.)
+
+Sistema seguido: sesión telemática.
+Convocatoria: la Presidencia (M1), el {convocatoria}, para el {sesion}, en primera
+  convocatoria.
+Asunto: contratar un servicio de alojamiento para la web de la asociación.
+Propuesta votada: versión v1 (entrada 1 del registro).
+Asistentes: M1, Presidencia; M2, Secretaría.
+Representados: M3, Tesorería, por M1, Presidencia (delegación en la entrada 3 del registro).
+Votos (nominal):
+  M1, Presidencia: a favor
+  M2, Secretaría: en contra
+  M3, Tesorería: a favor (lo firma M1, Presidencia, en su nombre)
+Exclusiones por conflicto de intereses: ninguna.
+Quórum: 3 de 3 miembros con derecho a voto, presentes o representados.
+Resultado: acuerdo adoptado por mayoría (2 a favor, 1 en contra).
 Fecha del último voto: {ultimo_voto}.
 Levanta el acta: la Secretaría (M2). Visto bueno: la Presidencia (M1).
 Integridad: registro {cabeza} · sello {compromiso}
@@ -2167,6 +2303,75 @@ def leer_cargos_de_lo_registrado(yaml: str) -> list[str]:
     cargos = dict(re.findall(r"^\s*(registra|confirma):\s*\{\s*cargo:\s*([A-Za-z0-9_]+)\s*\}\s*$",
                              bloque[1] if bloque else "", re.M))
     return [cargos["registra"], cargos["confirma"]] if len(cargos) == 2 else []
+
+
+def leer_delegacion(yaml: str) -> dict:
+    """La delegación de voto de las reglas (R8): si se permite, en quién y cuántas puede recibir una persona.
+
+    Solo entiende la forma de las reglas de ejemplo. Si no encuentra algo, no se permite.
+    """
+    bloque = re.search(r"^delegacion:\n((?:  .*\n)*)", yaml, re.M)
+    campos = dict(re.findall(r"^  (\w+):\s*(\w+)\s*(?:#.*)?$", bloque[1] if bloque else "", re.M))
+    return {"permitida": campos.get("permitida") == "true", "en": campos.get("en"),
+            "maximo": int(campos["maximo_por_persona"]) if "maximo_por_persona" in campos else None}
+
+
+def presentes_en(sesion: list[dict], convocatoria: str, antes_de: int, firmaron: set[str]) -> set[str]:
+    """Quiénes asisten a una convocatoria justo antes de la entrada `antes_de` (D23).
+
+    `sesion` son las asistencias y las retiradas, en el orden de la cadena. Lo que registraron otros no vale contra
+    lo que firmó el titular: la retirada de quien está en `firmaron`, que firmó su voto en la ronda, ni la
+    asistencia de quien firmó antes su retirada (D68).
+    """
+    presentes: set[str] = set()
+    se_fueron: set[str] = set()
+    for x in sesion:
+        if x["convocatoria"] != convocatoria or x["i"] >= antes_de:
+            continue
+        m = x["miembro"]
+        if x["registrado"]:
+            if m in (se_fueron if x["entra"] else firmaron):
+                continue
+        elif x["entra"]:
+            se_fueron.discard(m)
+        else:
+            se_fueron.add(m)
+        (presentes.add if x["entra"] else presentes.discard)(m)
+    return presentes
+
+
+def delegaciones_sin_efecto(delegaciones: list[dict], r8: dict, censo: dict[str, dict], convocatoria: str,
+                            antes_de: int, presentes: set[str]) -> dict[int, str | None]:
+    """Cada delegación de una convocatoria anterior a la entrada `antes_de`, y por qué no cuenta (D70).
+
+    De cada miembro manda la última. Si alguien recibe más del máximo, cuentan las primeras. `None` si cuenta.
+    """
+    todas = [d for d in delegaciones if d["convocatoria"] == convocatoria and d["i"] < antes_de]
+    ultimas = {d["de"]: d["i"] for d in todas}
+    recibidas: dict[str, int] = {}
+    motivos: dict[int, str | None] = {}
+    for d in todas:
+        de, en = d["de"], d["en"]
+        motivo = None
+        if not r8["permitida"]:
+            motivo = "las reglas no admiten la delegación de voto"
+        elif de == en:
+            motivo = "nadie delega en sí mismo"
+        elif r8["en"] not in ("miembros_con_voto", "cualquier_miembro") or (
+                r8["en"] == "miembros_con_voto" and not censo[en]["voto"]):
+            motivo = f"{en} no puede recibir la delegación"
+        elif ultimas[de] != d["i"]:
+            motivo = f"{de} delegó después otra vez"
+        elif de in presentes:
+            motivo = f"{de} asiste"
+        elif en not in presentes:
+            motivo = f"{en} no asiste"
+        elif r8["maximo"] is not None and recibidas.get(en, 0) >= r8["maximo"]:
+            motivo = f"{en} ya recibe el máximo de delegaciones"
+        else:
+            recibidas[en] = recibidas.get(en, 0) + 1
+        motivos[d["i"]] = motivo
+    return motivos
 
 
 CAMPOS_DE_LO_REGISTRADO = {"formato", "organo", "asunto", "tipo", "apertura", "cabeza", "convocatoria", "que", "fecha"}
@@ -2721,6 +2926,7 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
     cargos_de_lo_registrado: list[str] = []
     se_puede_cambiar = True
     conflicto_excluye = False
+    r8 = None  # la delegación de voto (R8)
     if sha256_hex(exp["reglas"]["yaml"].encode()) != a["reglas"]["sha256"]:
         falla("las reglas de la exportación no son las de la apertura")
     else:
@@ -2729,6 +2935,7 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
         cargos_de_lo_registrado = leer_cargos_de_lo_registrado(exp["reglas"]["yaml"])
         se_puede_cambiar = leer_se_puede_cambiar_el_voto(exp["reglas"]["yaml"])
         conflicto_excluye = leer_conflicto_excluye_de_votar(exp["reglas"]["yaml"])
+        r8 = leer_delegacion(exp["reglas"]["yaml"])
         ok(f"reglas: {a['reglas']['fichero']}, versión de esquema {a['reglas']['version_esquema']}"
            " (la validación contra el esquema la hace el workflow modelo-de-reglas)")
     censo = {m["miembro"]: m for m in a["censo"]}
@@ -2738,13 +2945,16 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
     rondas: dict[int, str] = {}
     rondas_desde: dict[int, int] = {}  # ronda -> entrada de su apertura_votacion
     ultima_acta = -1
-    # Los votos válidos, en el orden de la cadena: su entrada, su ronda, de quién, qué y si los registraron otros (D68)
+    # Los votos válidos, en el orden de la cadena: su entrada, su ronda, de quién, qué, si los registraron otros (D68)
+    # y, si los firma un representante, quién es y la entrada de su delegación (D71)
     votos_validos: list[dict] = []
     excluidos: dict[str, int] = {}  # quien declaró un conflicto que lo excluye de votar, y en qué entrada (D69)
     excluidos_por_otros: dict[str, int] = {}  # lo mismo, si el conflicto lo registraron otros (D68)
     asisten: dict[tuple[str, str], bool] = {}  # si cada miembro sigue en la sesión, según lo que ha firmado él (D68)
     oposiciones_validas: dict[str, int] = {}  # hash de la entrada -> número
     convocatorias: dict[str, int] = {}  # hash de la entrada -> número (D23)
+    sesion: list[dict] = []  # las asistencias y las retiradas, también las registradas, en el orden de la cadena
+    delegaciones: list[dict] = []  # las delegaciones válidas, en el orden de la cadena (D70)
     # Las versiones de la propuesta que puede citar un acuse de lectura (D59): hash de la entrada -> número
     versiones = {cabezas[j]: j for j, e in enumerate(entradas) if e["cabecera"]["tipo"] == "version_propuesta"}
     # Las credenciales activas de cada miembro, que cambian con las entradas `credencial` (D25, D37)
@@ -2802,7 +3012,10 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
                     rondas, rondas_desde, asisten, ac_pem)
                 if acto["que"] == "voto":
                     votos_validos += [{"j": i, "ronda": acto["ronda"], "miembro": v["miembro"], "opcion": v["opcion"],
-                                       "registrado": True} for v in acto["votos"]]
+                                       "registrado": True, "por": None} for v in acto["votos"]]
+                if acto["que"] in ("asistencia", "retirada"):
+                    sesion += [{"i": i, "miembro": m, "convocatoria": acto["convocatoria"],
+                                "entra": acto["que"] == "asistencia", "registrado": True} for m in miembros]
                 if acto["que"] == "conflicto" and conflicto_excluye:
                     for m in miembros:
                         excluidos_por_otros.setdefault(m, i)
@@ -2826,7 +3039,7 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
                 if acto.get("cabeza") not in cabezas[:i]:
                     raise Fallo("la cabeza que vio quien firma no es la de una entrada anterior del registro")
                 vista = cabezas.index(acto["cabeza"])
-                if tipo == "voto" and vista < rondas_desde.get(acto["ronda"], i):
+                if tipo in ("voto", "voto_delegado") and vista < rondas_desde.get(acto["ronda"], i):
                     raise Fallo("quien vota no vio la apertura de su ronda")
                 if tipo == "firma_acta" and vista < ultima_acta:
                     raise Fallo("quien firma el acta no vio su entrada")
@@ -2852,7 +3065,18 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
                 if rondas.get(acto["ronda"]) != acto["sha256_texto"]:
                     raise Fallo("el voto no es sobre el texto fijado en su ronda")
                 votos_validos.append({"j": i, "ronda": acto["ronda"], "miembro": acto["miembro"],
-                                      "opcion": acto["opcion"], "registrado": False})
+                                      "opcion": acto["opcion"], "registrado": False, "por": None})
+            if tipo == "voto_delegado":
+                de = acto["en_nombre_de"]
+                d = next((d for d in delegaciones if d["hash"] == acto.get("delegacion")), None)
+                if d is None:
+                    raise Fallo("el voto no cita una delegación anterior del registro")
+                if (d["de"], d["en"]) != (de, acto["miembro"]):
+                    raise Fallo(f"la delegación que cita no es de {de} en {acto['miembro']}")
+                if rondas.get(acto["ronda"]) != acto["sha256_texto"]:
+                    raise Fallo("el voto no es sobre el texto fijado en su ronda")
+                votos_validos.append({"j": i, "ronda": acto["ronda"], "miembro": de, "opcion": acto["opcion"],
+                                      "registrado": False, "por": acto["miembro"], "delegacion": d["i"]})
             if tipo == "enterado":
                 citada = entradas[versiones[acto["entrada_version"]]]["contenido"]
                 if citada is not None and any(k not in citada or citada[k] != acto.get(k)
@@ -2863,15 +3087,20 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
                     raise Fallo("delega quien no tiene voto")
                 if acto.get("en") not in censo:
                     raise Fallo("delega en quien no está en el censo")
+                delegaciones.append({"i": i, "hash": cabezas[i], "de": acto["miembro"], "en": acto["en"],
+                                     "convocatoria": acto["convocatoria"]})
             if tipo == "conflicto" and conflicto_excluye:
                 excluidos.setdefault(acto["miembro"], i)
             if tipo in ("asistencia", "retirada"):
                 asisten[(acto["miembro"], acto["convocatoria"])] = tipo == "asistencia"
+                sesion.append({"i": i, "miembro": acto["miembro"], "convocatoria": acto["convocatoria"],
+                               "entra": tipo == "asistencia", "registrado": False})
             if tipo == "oposicion":
                 oposiciones_validas[cabezas[i]] = i
             if tipo == "convocatoria":
                 convocatorias[cabezas[i]] = i
-            ok(f"entrada {i} ({tipo}): firma de {acto['miembro']} con {firma['metodo']}")
+            por_otro = f" en nombre de {acto['en_nombre_de']}" if tipo == "voto_delegado" else ""
+            ok(f"entrada {i} ({tipo}): firma de {acto['miembro']}{por_otro} con {firma['metodo']}")
         except Fallo as ex:
             falla(f"entrada {i} ({tipo}): {ex}")
 
@@ -2925,16 +3154,20 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
     # 6. Recuento del cierre. Si las reglas no permiten cambiar el voto, vale el
     # primero de cada miembro en la ronda, y se avisa de los demás (D67). El orden
     # es el de la cadena, no el de la lista del cierre.
-    # Lo que firma el titular va por delante de lo que registran otros (D68).
+    # Lo que firma el titular va por delante de lo que firma su representante (D71), y
+    # eso, de lo que registran otros (D68).
+    def clase(v: dict) -> int:
+        return 2 if v["registrado"] else 0 if v["por"] is None else 1
+
     def vale(votos: list[dict]) -> dict | None:
         """El voto que vale entre los de un miembro en una ronda, en el orden de la cadena."""
-        de_la_clase = [v for v in votos if not v["registrado"]] or votos
+        de_la_clase = [v for v in votos if clase(v) == min(map(clase, votos))]
         return de_la_clase[-1 if se_puede_cambiar else 0] if de_la_clase else None
 
     def firmo(miembro: str, ronda: int, antes_de: int) -> dict | None:
         """El voto que vale de los que firmó un miembro en una ronda."""
         return vale([v for v in votos_validos if v["miembro"] == miembro and v["ronda"] == ronda
-                     and v["j"] < antes_de and not v["registrado"]])
+                     and v["j"] < antes_de and clase(v) == 0])
 
     def excluido_desde(miembro: str, ronda: int, i: int) -> int | None:
         """El conflicto por el que no cuenta en el cierre `i` ningún voto de un miembro (D69).
@@ -2947,21 +3180,64 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
             return excluidos_por_otros[miembro]
         return None
 
+    def no_autoriza(v: dict, i: int) -> str | None:
+        """Por qué no vale en el cierre `i` de su ronda la delegación que cita un voto delegado (D70, D71)."""
+        abre = next((j for j in range(min(i, len(entradas)) - 1, -1, -1) if tipos[j] == "apertura_votacion"
+                     and (entradas[j]["contenido"] or {}).get("ronda") == v["ronda"]), None)
+        fin = next((j for j, t in enumerate(tipos) if t == "fin_procedimiento_escrito"
+                    and entradas[j]["contenido"] is not None), None)
+        if abre is None or (a.get("modalidad") == "procedimiento_escrito" and (fin is None or abre < fin)):
+            return "la ronda no es de una sesión"
+        convocatoria = next((h for h, j in sorted(convocatorias.items(), key=lambda x: -x[1]) if j < abre), None)
+        if convocatoria is None:
+            return "la ronda no tiene convocatoria"
+        if v["delegacion"] > abre:
+            return "la delegación es posterior a la apertura de la votación"
+        if next(d for d in delegaciones if d["i"] == v["delegacion"])["convocatoria"] != convocatoria:
+            return "la delegación es para otra convocatoria"
+        firmaron = {x["miembro"] for x in votos_validos if clase(x) == 0 and x["ronda"] == v["ronda"] and x["j"] < i}
+        presentes = presentes_en(sesion, convocatoria, abre, firmaron)
+        return delegaciones_sin_efecto(delegaciones, r8, censo, convocatoria, abre, presentes)[v["delegacion"]]
+
+    def sin_efecto(v: dict, i: int) -> str | None:
+        """Por qué no cuenta en el cierre `i` de su ronda un voto delegado (D71). `None` si cuenta o no lo es.
+
+        Sin unas reglas que se puedan leer, que ya es un fallo, cuentan todos.
+        """
+        if v["por"] is None or r8 is None:
+            return None
+        motivo = no_autoriza(v, i)
+        if motivo is None and (desde := excluido_desde(v["por"], v["ronda"], i)) is not None:
+            motivo = f"a {v['por']} lo excluye de la votación el conflicto de intereses de la entrada {desde}"
+        return motivo
+
+    def representado(miembro: str, ronda: int, antes_de: int) -> dict | None:
+        """El voto que vale de los que firmaron por un miembro sus representantes en una ronda (D71)."""
+        return vale([v for v in votos_validos if v["miembro"] == miembro and v["ronda"] == ronda
+                     and v["j"] < antes_de and clase(v) == 1 and sin_efecto(v, antes_de) is None])
+
     def cerrada(ronda: int) -> int:
         return next((i for i, e in enumerate(entradas) if e["cabecera"]["tipo"] == "cierre"
                      and e["contenido"] is not None and e["contenido"]["ronda"] == ronda), len(entradas))
 
     if not se_puede_cambiar:
-        primeros: dict[tuple[int, str, bool], int] = {}
+        primeros: dict[tuple[int, str, int], int] = {}
         for v in votos_validos:
             j, ronda, m = v["j"], v["ronda"], v["miembro"]
-            primero = primeros.setdefault((ronda, m, v["registrado"]), j)
+            if sin_efecto(v, cerrada(ronda)) is not None:
+                continue  # de un voto delegado que no vale se avisa aparte (D71)
+            primero = primeros.setdefault((ronda, m, clase(v)), j)
             if primero == j:
                 continue
-            if not v["registrado"]:
+            if clase(v) == 1:
+                if firmo(m, ronda, cerrada(ronda)) is None:
+                    avisos.append(f"entrada {j} (voto_delegado): {v['por']} ya había votado en nombre de {m} en la "
+                                  f"ronda {ronda} y las reglas no permiten cambiar el voto: vale el de la entrada "
+                                  f"{primero}")
+            elif clase(v) == 0:
                 avisos.append(f"entrada {j} (voto): {m} ya había votado en la ronda {ronda} y las "
                               f"reglas no permiten cambiar el voto: vale el de la entrada {primero}")
-            elif firmo(m, ronda, cerrada(ronda)) is None:
+            elif firmo(m, ronda, cerrada(ronda)) is None and representado(m, ronda, cerrada(ronda)) is None:
                 avisos.append(f"entrada {j} (registrado_en_sesion): el voto de {m} ya estaba registrado en la ronda "
                               f"{ronda} y las reglas no permiten cambiar el voto: vale el de la entrada {primero}")
     # Los votos de quien declara un conflicto que lo excluye de la votación no cuentan
@@ -2974,13 +3250,26 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
             avisos.append(f"entrada {v['j']} ({entradas[v['j']]['cabecera']['tipo']}): {v['miembro']} {conflicto} en "
                           f"la entrada {desde} y las reglas lo excluyen de la votación: su voto no cuenta en "
                           f"la ronda {v['ronda']}")
-    # Lo que registraron otros y no cuadra con lo que firmó el titular: vale lo que firmó él
-    # antes del cierre, y se avisa (D68)
+    # Los votos delegados que no valen en su ronda no cuentan, y se avisa (D71)
     for v in votos_validos:
-        f = firmo(v["miembro"], v["ronda"], cerrada(v["ronda"]))
-        if v["registrado"] and f is not None and f["opcion"] != v["opcion"]:
-            avisos.append(f"entrada {v['j']} (registrado_en_sesion): el voto registrado de {v['miembro']} en la ronda "
-                          f"{v['ronda']} no es el que firmó en la entrada {f['j']}: vale el que firmó")
+        motivo = sin_efecto(v, cerrada(v["ronda"]))
+        if motivo is not None:
+            avisos.append(f"entrada {v['j']} (voto_delegado): el voto de {v['por']} en nombre de {v['miembro']} no "
+                          f"cuenta en la ronda {v['ronda']}: {motivo}")
+    # Lo que votó un representante o registraron otros y no cuadra con lo que firmó el titular:
+    # vale lo que firmó él antes del cierre, y se avisa (D68, D71)
+    for v in votos_validos:
+        hasta = cerrada(v["ronda"])
+        f = firmo(v["miembro"], v["ronda"], hasta)
+        if f is None and v["registrado"]:
+            f = representado(v["miembro"], v["ronda"], hasta)
+        if clase(v) == 0 or f is None or f["opcion"] == v["opcion"] or sin_efecto(v, hasta) is not None:
+            continue
+        que = f"el voto registrado de {v['miembro']}" if v["registrado"] else (
+            f"el voto de {v['por']} en nombre de {v['miembro']}")
+        cual = f"firmó en la entrada {f['j']}: vale el que firmó" if f["por"] is None else (
+            f"firmó {f['por']} en su nombre en la entrada {f['j']}: vale el que firmó {f['por']}")
+        avisos.append(f"entrada {v['j']} ({tipos[v['j']]}): {que} en la ronda {v['ronda']} no es el que {cual}")
     for m, r in excluidos_por_otros.items():
         for ronda in rondas:
             f = firmo(m, ronda, cerrada(ronda))
@@ -2997,7 +3286,7 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
                 falla(f"cierre {i}: cuenta un voto que no es válido o no existe")
         de_la_ronda = [v for v in votos_validos if v["ronda"] == cierre["ronda"]]
         citados = [v for v in de_la_ronda if cabezas[v["j"]] in cierre["votos"]
-                   and excluido_desde(v["miembro"], v["ronda"], i) is None]
+                   and excluido_desde(v["miembro"], v["ronda"], i) is None and sin_efecto(v, i) is None]
         valen = {m: vale([v for v in citados if v["miembro"] == m]) for m in {v["miembro"] for v in citados}}
         if any(v["j"] < i and cabezas[v["j"]] not in cierre["votos"] for v in de_la_ronda):
             falla(f"cierre {i}: deja fuera votos válidos de la ronda")
@@ -3017,6 +3306,9 @@ def comprobar_exportacion(exp: dict, acta: bytes | None, organo: dict | None = N
             falla(f"cierre {i}: el recuento no cuadra con los votos firmados")
         else:
             ok(f"cierre {i}: recuento {recuento} (el resultado se recalcula en el nivel 2)")
+        delegados = sum(clase(v) == 1 for v in valen.values())
+        if delegados:
+            ok(f"cierre {i}: {delegados} de los votos que cuentan los firmó quien representa a su titular")
         # Los registrados van solo si hay alguno, como el bloqueo (D57, D68).
         registrados = sum(v["registrado"] for v in valen.values())
         dice = cierre.get("registrados", 0)
@@ -4470,6 +4762,110 @@ def manipular(salida: Path | None = None) -> int:
         def con_la_nueva(a, ctx):
             a.con["M1"] = "M1-nueva"
         return v16_con(exp, antes_de_abrir=sustituye, voto_m1_con="M1-nueva", tras_los_votos=con_la_nueva)
+
+    # Votar en nombre de quien delega (D71): V17 con algo cambiado.
+    def v17_con(exp, recuento=None, **cambios):
+        """`recuento` es el del cierre, que en estos casos cuenta un voto que no vale o deja sin contar uno que vale."""
+        if recuento is not None:
+            cambios["cierre"] = {**V17_CIERRE, "recuento": dict(zip(("a_favor", "en_contra", "abstencion"), recuento))}
+        nuevo, _, _, _ = variante_v17(mat(), **cambios)
+        exp.clear()
+        exp.update(nuevo)
+        return {"sin_acta": True}
+
+    def en_la_sesion(tipo, miembro, minuto):
+        """Un acto de la sesión más, antes de abrir la votación o después de los votos."""
+        def anade(a, ctx):
+            convocatoria = {} if tipo == "conflicto" else {"convocatoria": ctx["convocatoria"]}
+            a.acto(tipo, desplazar(ctx["sesion"], minutos=minuto), {**convocatoria, "miembro": miembro})
+        return anade
+
+    @caso("v17-sin-delegacion", "M1 vota en nombre de M3, que no ha delegado en nadie", "v17")
+    def _(exp):
+        return v17_con(exp, delegan=())
+
+    @caso("v17-delegacion-en-otro", "M2 vota en nombre de M3 y cita su delegación, que es en M1", "v17")
+    def _(exp):
+        return v17_con(exp, delegados=(("M2", "M3", "a_favor"),))
+
+    @caso("v17-delegacion-de-otro", "M1 vota en nombre de M2 y cita la delegación de M3", "v17")
+    def _(exp):
+        return v17_con(exp, delegados=(("M1", "M2", "a_favor"),), campos={
+            "delegacion": lambda ctx: ctx["delegaciones"]["M3"]})
+
+    @caso("v17-voto-delegado-de-otro-texto", "M1 vota en nombre de M3 con el SHA-256 de un texto que no es el de la "
+          "ronda", "v17")
+    def _(exp):
+        return v17_con(exp, campos={"sha256_texto": sha256_hex(TEXTO_V2.encode())})
+
+    @caso("v17-voto-delegado-sin-ver-la-ronda", "M1 vota en nombre de M3 con la cabeza que había antes de abrir la "
+          "votación", "v17")
+    def _(exp):
+        return v17_con(exp, campos={"cabeza": lambda ctx: ctx["antes_de_la_ronda"]})
+
+    @caso("v17-omite-el-voto-delegado", "el cierre no cita el voto que M1 firma en nombre de M3", "v17")
+    def _(exp):
+        return v17_con(exp, recuento=(1, 1, 0), omite=(2,))
+
+    @caso("v17-cuenta-el-del-representante", "M3 firma su voto en contra después de que M1 vote en su nombre, y el "
+          "cierre cuenta el de M1", "v17")
+    def _(exp):
+        return v17_con(exp, recuento=(2, 1, 0), tras_los_votos=lambda a, ctx: ctx["votar"]("M3", "en_contra", 25))
+
+    @caso("v17-representante-con-conflicto", "M1 declara un conflicto que lo excluye de la votación, y el cierre "
+          "cuenta el voto que firmó en nombre de M3", "v17")
+    def _(exp):
+        return v17_con(exp, recuento=(1, 1, 0), tras_los_votos=en_la_sesion("conflicto", "M1", 25))
+
+    @caso("v17-delega-quien-asiste", "M3 delega en M1 y después asiste, y el cierre cuenta el voto que M1 firma en "
+          "su nombre", "v17")
+    def _(exp):
+        return v17_con(exp, recuento=(2, 1, 0), antes_de_abrir=en_la_sesion("asistencia", "M3", 5))
+
+    @caso("v17-representante-que-se-fue", "M1 se retira antes de abrirse la votación, y el cierre cuenta el voto que "
+          "firma en nombre de M3", "v17")
+    def _(exp):
+        return v17_con(exp, recuento=(1, 1, 0), votos=(("M2", "en_contra"),),
+                       antes_de_abrir=en_la_sesion("retirada", "M1", 5))
+
+    @caso("v17-delegacion-para-otra-convocatoria", "se vuelve a convocar la sesión después de que M3 delegue, y el "
+          "cierre cuenta el voto que M1 firma en su nombre", "v17")
+    def _(exp):
+        return v17_con(exp, recuento=(2, 1, 0), otra_convocatoria=True)
+
+    @caso("v17-delegacion-tardia", "M3 delega con la votación abierta, y el cierre cuenta el voto que M1 firma en su "
+          "nombre", "v17")
+    def _(exp):
+        def tarde(a, ctx):
+            ctx["delegar"]("M3", "M1", desplazar(ctx["sesion"], minutos=24))
+            ctx["votar_por"]("M1", "M3", "a_favor", 25)
+        return v17_con(exp, recuento=(2, 1, 0), delegan=(), delegados=(), tras_los_votos=tarde)
+
+    @caso("v17-mas-delegaciones-del-maximo", "M2 y M3 delegan en M1, las reglas permiten una por persona, y el cierre "
+          "cuenta los dos votos que firma en su nombre", "v17")
+    def _(exp):
+        return v17_con(exp, recuento=(3, 0, 0), delegan=(("M2", "M1"), ("M3", "M1")), asisten=("M1",),
+                       votos=(("M1", "a_favor"),), delegados=(("M1", "M2", "a_favor"), ("M1", "M3", "a_favor")))
+
+    @caso("v17-cuenta-el-segundo-voto-delegado", "M1 vota dos veces en nombre de M3, las reglas no permiten cambiar "
+          "el voto, y el cierre cuenta el segundo", "v17")
+    def _(exp):
+        return v17_con(exp, recuento=(1, 2, 0), delegados=(("M1", "M3", "a_favor"), ("M1", "M3", "en_contra")))
+
+    @caso("v17-reglas-que-no-admiten-delegar", "V17 con unas reglas que no admiten la delegación, y el cierre cuenta "
+          "el voto que M1 firma en nombre de M3", "v17")
+    def _(exp):
+        return v17_con(exp, recuento=(2, 1, 0), con_reglas=mat())
+
+    @caso("v17-registrado-por-delante-del-representante", "registran en papel el voto de M3, en contra, M1 firma otro "
+          "a favor en su nombre, y el cierre cuenta el registrado", "v17")
+    def _(exp):
+        def registran(a, ctx):
+            ctx["votos"].append(a.registrado(desplazar(ctx["sesion"], minutos=25), {
+                "convocatoria": ctx["convocatoria"], "que": "voto", "medio": "papel", "ronda": 1,
+                "sha256_texto": sha256_hex(TEXTO_V1.encode()), "votos": [{"miembro": "M3", "opcion": "en_contra"}]}))
+        return v17_con(exp, recuento=(1, 2, 0), con_reglas=mat().con_votos_fuera().con_delegacion(),
+                       tras_los_votos=registran)
 
     errores = 0
     print("Comprobación de los originales:")

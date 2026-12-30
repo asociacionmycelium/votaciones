@@ -1200,6 +1200,182 @@
       "libro": null,
       "nivel": 1,
       "primer_fallo": "entrada 11 (registrado_en_sesion): firma de M1: credencial dada de baja"
+    },
+    {
+      "fichero": "110-v17-sin-delegacion.json",
+      "descripcion": "M1 vota en nombre de M3, que no ha delegado en nadie",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 8 (voto_delegado): el voto no cita una delegación anterior del registro"
+    },
+    {
+      "fichero": "111-v17-delegacion-en-otro.json",
+      "descripcion": "M2 vota en nombre de M3 y cita su delegación, que es en M1",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 9 (voto_delegado): la delegación que cita no es de M3 en M2"
+    },
+    {
+      "fichero": "112-v17-delegacion-de-otro.json",
+      "descripcion": "M1 vota en nombre de M2 y cita la delegación de M3",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 9 (voto_delegado): la delegación que cita no es de M2 en M1"
+    },
+    {
+      "fichero": "113-v17-voto-delegado-de-otro-texto.json",
+      "descripcion": "M1 vota en nombre de M3 con el SHA-256 de un texto que no es el de la ronda",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 9 (voto_delegado): el voto no es sobre el texto fijado en su ronda"
+    },
+    {
+      "fichero": "114-v17-voto-delegado-sin-ver-la-ronda.json",
+      "descripcion": "M1 vota en nombre de M3 con la cabeza que había antes de abrir la votación",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "entrada 9 (voto_delegado): quien vota no vio la apertura de su ronda"
+    },
+    {
+      "fichero": "115-v17-omite-el-voto-delegado.json",
+      "descripcion": "el cierre no cita el voto que M1 firma en nombre de M3",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 10: deja fuera votos válidos de la ronda"
+    },
+    {
+      "fichero": "116-v17-cuenta-el-del-representante.json",
+      "descripcion": "M3 firma su voto en contra después de que M1 vote en su nombre, y el cierre cuenta el de M1",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 11: el recuento no cuadra con los votos firmados"
+    },
+    {
+      "fichero": "117-v17-representante-con-conflicto.json",
+      "descripcion": "M1 declara un conflicto que lo excluye de la votación, y el cierre cuenta el voto que firmó en nombre de M3",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 11: el recuento no cuadra con los votos firmados"
+    },
+    {
+      "fichero": "118-v17-delega-quien-asiste.json",
+      "descripcion": "M3 delega en M1 y después asiste, y el cierre cuenta el voto que M1 firma en su nombre",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 11: el recuento no cuadra con los votos firmados"
+    },
+    {
+      "fichero": "119-v17-representante-que-se-fue.json",
+      "descripcion": "M1 se retira antes de abrirse la votación, y el cierre cuenta el voto que firma en nombre de M3",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 10: el recuento no cuadra con los votos firmados"
+    },
+    {
+      "fichero": "120-v17-delegacion-para-otra-convocatoria.json",
+      "descripcion": "se vuelve a convocar la sesión después de que M3 delegue, y el cierre cuenta el voto que M1 firma en su nombre",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 11: el recuento no cuadra con los votos firmados"
+    },
+    {
+      "fichero": "121-v17-delegacion-tardia.json",
+      "descripcion": "M3 delega con la votación abierta, y el cierre cuenta el voto que M1 firma en su nombre",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 10: el recuento no cuadra con los votos firmados"
+    },
+    {
+      "fichero": "122-v17-mas-delegaciones-del-maximo.json",
+      "descripcion": "M2 y M3 delegan en M1, las reglas permiten una por persona, y el cierre cuenta los dos votos que firma en su nombre",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 10: el recuento no cuadra con los votos firmados"
+    },
+    {
+      "fichero": "123-v17-cuenta-el-segundo-voto-delegado.json",
+      "descripcion": "M1 vota dos veces en nombre de M3, las reglas no permiten cambiar el voto, y el cierre cuenta el segundo",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 11: el recuento no cuadra con los votos firmados"
+    },
+    {
+      "fichero": "124-v17-reglas-que-no-admiten-delegar.json",
+      "descripcion": "V17 con unas reglas que no admiten la delegación, y el cierre cuenta el voto que M1 firma en nombre de M3",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 10: el recuento no cuadra con los votos firmados"
+    },
+    {
+      "fichero": "125-v17-registrado-por-delante-del-representante.json",
+      "descripcion": "registran en papel el voto de M3, en contra, M1 firma otro a favor en su nombre, y el cierre cuenta el registrado",
+      "original": "v17-a1.json",
+      "acta": null,
+      "organo": null,
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "cierre 11: el recuento no cuadra con los votos firmados"
     }
   ]
 }
