@@ -75,7 +75,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 
 ## Qué funciona hoy y qué falta
 
-*Estado a 30/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas, y la [#62](https://github.com/asociacionmycelium/votaciones/issues/62), la interfaz para el uso diario. La primera, la prueba de un acuerdo de extremo a extremo ([#1](https://github.com/asociacionmycelium/votaciones/issues/1)), está cerrada: un órgano real ya ha adoptado un acuerdo con la plataforma, y se ha verificado sin ella.
+*Estado a 31/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas, la [#62](https://github.com/asociacionmycelium/votaciones/issues/62), la interfaz para el uso diario, y la [#135](https://github.com/asociacionmycelium/votaciones/issues/135), votar en nombre de quien delega. La primera, la prueba de un acuerdo de extremo a extremo ([#1](https://github.com/asociacionmycelium/votaciones/issues/1)), está cerrada: un órgano real ya ha adoptado un acuerdo con la plataforma, y se ha verificado sin ella.
 
 **Funciona:**
 - crear passkeys y constituir el órgano desde la página;
@@ -107,6 +107,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - entrar también con la cuenta de la organización, si la instancia lo configura y el miembro la enlaza con su passkey: sirve para leer desde otro dispositivo, y cada acto lo sigue firmando la passkey. Desde la versión 0.16.0 ([#23](https://github.com/asociacionmycelium/votaciones/issues/23), D66).
 
 **Falta:**
+- delegar el voto y votar en nombre de quien delegó, desde la página ([#148](https://github.com/asociacionmycelium/votaciones/issues/148)). La verificación ya cuenta esos votos y la instancia ya los admite, con quién representó a quién en el acta, pero todavía no está en ninguna versión publicada (D71);
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
 - comprobar un asunto desde la propia instancia, sin descargar la página de verificación ([#119](https://github.com/asociacionmycelium/votaciones/issues/119));
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
