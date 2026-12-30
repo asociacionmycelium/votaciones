@@ -493,6 +493,42 @@ async fn voto_de_quien_no_asiste() {
 }
 
 #[tokio::test]
+async fn delegacion_que_las_reglas_no_admiten() {
+    let dir = Directorio::nuevo();
+    comun::extremo::delegacion_que_las_reglas_no_admiten(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn delegacion_que_ya_estaba() {
+    let dir = Directorio::nuevo();
+    comun::extremo::delegacion_que_ya_estaba(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn delegacion_que_cuenta() {
+    let dir = Directorio::nuevo();
+    comun::extremo::delegacion_que_cuenta(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn delegaciones_que_no_entran() {
+    let dir = Directorio::nuevo();
+    comun::extremo::delegaciones_que_no_entran(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn delegaciones_que_dejan_de_valer() {
+    let dir = Directorio::nuevo();
+    comun::extremo::delegaciones_que_dejan_de_valer(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn delegar_y_asistir() {
+    let dir = Directorio::nuevo();
+    comun::extremo::delegar_y_asistir(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn aceptar_lo_registrado() {
     let dir = Directorio::nuevo();
     comun::aceptar_lo_registrado(&dir.sqlite()).await;

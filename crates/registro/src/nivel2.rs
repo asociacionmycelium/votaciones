@@ -270,6 +270,176 @@ pub(crate) enum NoCalculado {
     YaAnotado,
 }
 
+/// Quiénes asisten a una sesión justo antes de la entrada `antes_de`: quienes
+/// firmaron su asistencia a esa convocatoria, menos quienes firmaron después su
+/// retirada. Lo mismo con lo que registraron otros, salvo la retirada de quien
+/// firmó su voto en la ronda, y la asistencia de quien firmó su retirada (D68).
+fn presentes_en(
+    h: &Hechos<'_>,
+    convocatoria: &str,
+    antes_de: usize,
+    firmaron_su_voto: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let mut eventos: Vec<(&ActoDeSesion, bool)> = h
+        .asistencias
+        .iter()
+        .map(|a| (a, true))
+        .chain(h.retiradas.iter().map(|r| (r, false)))
+        .filter(|(a, _)| a.convocatoria == convocatoria && a.i < antes_de)
+        .collect();
+    eventos.sort_by_key(|(a, _)| a.i);
+    let mut presentes: BTreeSet<String> = BTreeSet::new();
+    let mut firmo_su_retirada: BTreeSet<&str> = BTreeSet::new();
+    for (a, entra) in eventos {
+        let m = a.miembro.as_str();
+        if a.registrado {
+            let sin_efecto = if entra {
+                firmo_su_retirada.contains(m)
+            } else {
+                firmaron_su_voto.contains(m)
+            };
+            if sin_efecto {
+                continue;
+            }
+        } else if entra {
+            firmo_su_retirada.remove(m);
+        } else {
+            firmo_su_retirada.insert(m);
+        }
+        if entra {
+            presentes.insert(m.to_string());
+        } else {
+            presentes.remove(m);
+        }
+    }
+    presentes
+}
+
+/// Por qué no cuenta una delegación (R8, D70).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DelegacionSinEfecto {
+    /// Las reglas no la admiten, pase lo que pase después.
+    PorLasReglas(String),
+    /// No vale tal como está ahora la sesión.
+    PorLaSesion(String),
+}
+
+impl std::fmt::Display for DelegacionSinEfecto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (DelegacionSinEfecto::PorLasReglas(m) | DelegacionSinEfecto::PorLaSesion(m)) = self;
+        f.write_str(m)
+    }
+}
+
+/// Las delegaciones de una convocatoria anteriores a la entrada `antes_de`, en
+/// el orden de la cadena, y por qué no cuenta cada una de las que no cuentan
+/// (R8, D70). De cada miembro manda la última. El motor de reglas rechaza una
+/// entrada con una que no cumple: aquí se apartan antes, porque el registro no
+/// se deshace y la ronda no se podría cerrar.
+///
+/// Con `puede_llegar`, no se descarta la que recibe quien todavía no asiste.
+fn delegaciones_en<'h>(
+    reglas: &Reglas,
+    censo: &[MiembroDelCenso],
+    h: &'h Hechos<'_>,
+    convocatoria: &str,
+    antes_de: usize,
+    presentes: &BTreeSet<String>,
+    puede_llegar: bool,
+) -> Vec<(&'h ActoDeSesion, Option<DelegacionSinEfecto>)> {
+    use DelegacionSinEfecto::{PorLaSesion, PorLasReglas};
+    let r8 = &reglas.delegacion;
+    let mut todas: Vec<&ActoDeSesion> = h
+        .delegaciones
+        .iter()
+        .filter(|d| d.convocatoria == convocatoria && d.i < antes_de)
+        .collect();
+    todas.sort_by_key(|d| d.i);
+    let ultimas: BTreeMap<&str, usize> = todas.iter().map(|d| (d.miembro.as_str(), d.i)).collect();
+    let mut recibidas: BTreeMap<&str, u32> = BTreeMap::new();
+    todas
+        .into_iter()
+        .map(|d| {
+            let de = d.miembro.as_str();
+            let en = d.en.as_deref().unwrap_or_default();
+            let quien_recibe = censo.iter().find(|m| m.miembro == en);
+            let puede_recibir = match r8.en.as_deref() {
+                Some("miembros_con_voto") => quien_recibe.is_some_and(|m| m.voto),
+                Some("cualquier_miembro") => quien_recibe.is_some(),
+                _ => false,
+            };
+            let sin_efecto = if !r8.permitida {
+                Some(PorLasReglas("las reglas no admiten la delegación de voto".into()))
+            } else if de == en {
+                Some(PorLasReglas("nadie delega en sí mismo".into()))
+            } else if !puede_recibir {
+                Some(PorLasReglas(format!("{en} no puede recibir la delegación")))
+            } else if ultimas.get(de).is_some_and(|ultima| *ultima != d.i) {
+                Some(PorLaSesion(format!("{de} delegó después otra vez")))
+            } else if presentes.contains(de) {
+                Some(PorLaSesion(format!("{de} asiste")))
+            } else if !puede_llegar && !presentes.contains(en) {
+                Some(PorLaSesion(format!("{en} no asiste")))
+            } else {
+                let n = recibidas.entry(en).or_default();
+                if r8.maximo_por_persona.is_some_and(|max| *n >= max) {
+                    Some(PorLaSesion(format!("{en} ya recibe el máximo de delegaciones")))
+                } else {
+                    *n += 1;
+                    None
+                }
+            };
+            (d, sin_efecto)
+        })
+        .collect()
+}
+
+/// Por qué no vale la delegación de la entrada `i`, la última de la cadena, tal
+/// como está la sesión al llegar. `None` si vale, o si puede valer cuando llegue
+/// quien la recibe.
+pub(crate) fn delegacion_que_llega(
+    reglas: &Reglas,
+    h: &Hechos<'_>,
+    b: &Base<'_>,
+    i: usize,
+) -> Option<DelegacionSinEfecto> {
+    let d = h.delegaciones.iter().find(|d| d.i == i)?;
+    let presentes = presentes_en(h, &d.convocatoria, i, &BTreeSet::new());
+    delegaciones_en(reglas, &b.censo, h, &d.convocatoria, i + 1, &presentes, true)
+        .pop()
+        .and_then(|(_, sin_efecto)| sin_efecto)
+}
+
+/// Avisa de las delegaciones que no cuentan en la ronda de un cierre (D70).
+fn avisar_de_las_delegaciones(inf: &mut Informe, reglas: &Reglas, h: &Hechos<'_>, b: &Base<'_>, c: &CierreLeido<'_>) {
+    let Some(v) = apertura_de(h, c).filter(|v| b.en_sesion(v)) else {
+        return;
+    };
+    let Some(conv) = h.convocatorias.iter().rev().find(|x| x.i < v.i) else {
+        return;
+    };
+    let presentes = presentes_en(h, &conv.hash, v.i, &c.firmaron);
+    for (d, sin_efecto) in delegaciones_en(reglas, &b.censo, h, &conv.hash, v.i, &presentes, false) {
+        if let Some(motivo) = sin_efecto {
+            inf.avisos.push(format!(
+                "entrada {} (delegacion): la delegación de {} en {} no cuenta en la ronda {}: {motivo}",
+                d.i,
+                d.miembro,
+                d.en.as_deref().unwrap_or("?"),
+                c.ronda
+            ));
+        }
+    }
+}
+
+/// La apertura de la votación que termina un cierre.
+fn apertura_de<'h, 'a>(h: &'h Hechos<'a>, c: &CierreLeido<'_>) -> Option<&'h AperturaLeida<'a>> {
+    h.votaciones
+        .iter()
+        .rev()
+        .find(|v| v.i < c.i && ronda_de(v) == Some(c.ronda))
+}
+
 /// El resultado que dan las reglas para un cierre `c`, con los hechos
 /// anteriores a él. Es el mismo cálculo para comprobar un cierre del registro
 /// y para proponer uno nuevo ([`crate::cierre_propuesto`]).
@@ -299,12 +469,7 @@ pub(crate) fn calcular_cierre(
         .filter(|x| x.i < i)
         .map(|x| x.miembro.clone())
         .collect();
-    let apertura = h
-        .votaciones
-        .iter()
-        .rev()
-        .find(|v| v.i < i && ronda_de(v) == Some(c.ronda));
-    let modalidad = match apertura {
+    let modalidad = match apertura_de(h, c) {
         Some(v) if b.en_sesion(v) => {
             // La convocatoria de una ronda en sesión: la última anterior a su apertura.
             let Some(conv) = h.convocatorias.iter().rev().find(|x| x.i < v.i) else {
@@ -313,47 +478,11 @@ pub(crate) fn calcular_cierre(
             let Some(numero) = leer::<NumeroDeConvocatoria>(v.contenido.get("convocatoria")) else {
                 return Err(NoCalculado::YaAnotado);
             };
-            // Asisten quienes firmaron su asistencia antes de la apertura,
-            // menos quienes firmaron después su retirada, también antes. Lo mismo
-            // con lo que registraron otros, salvo la retirada de quien firmó su
-            // voto en la ronda, y la asistencia de quien firmó su retirada (D68).
-            let mut eventos: Vec<(&ActoDeSesion, bool)> = h
-                .asistencias
-                .iter()
-                .map(|a| (a, true))
-                .chain(h.retiradas.iter().map(|r| (r, false)))
-                .filter(|(a, _)| a.convocatoria == conv.hash && a.i < v.i)
-                .collect();
-            eventos.sort_by_key(|(a, _)| a.i);
-            let mut presentes: BTreeSet<String> = BTreeSet::new();
-            let mut firmo_su_retirada: BTreeSet<&str> = BTreeSet::new();
-            for (a, entra) in eventos {
-                let m = a.miembro.as_str();
-                if a.registrado {
-                    let sin_efecto = if entra {
-                        firmo_su_retirada.contains(m)
-                    } else {
-                        c.firmaron.contains(m)
-                    };
-                    if sin_efecto {
-                        continue;
-                    }
-                } else if entra {
-                    firmo_su_retirada.remove(m);
-                } else {
-                    firmo_su_retirada.insert(m);
-                }
-                if entra {
-                    presentes.insert(m.to_string());
-                } else {
-                    presentes.remove(m);
-                }
-            }
-            let delegaciones = h
-                .delegaciones
-                .iter()
-                .filter(|d| d.convocatoria == conv.hash && d.i < v.i)
-                .map(|d| DelegacionDeVoto {
+            let presentes = presentes_en(h, &conv.hash, v.i, &c.firmaron);
+            let delegaciones = delegaciones_en(reglas, &b.censo, h, &conv.hash, v.i, &presentes, false)
+                .into_iter()
+                .filter(|(_, sin_efecto)| sin_efecto.is_none())
+                .map(|(d, _)| DelegacionDeVoto {
                     de: d.miembro.clone(),
                     en: d.en.clone().unwrap_or_default(),
                 })
@@ -741,6 +870,7 @@ pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'
             inf.fallos.push(format!("cierre {i}: nivel 2: {m}"));
             continue;
         }
+        avisar_de_las_delegaciones(inf, reglas, h, &b, c);
         let calculo = match calcular_cierre(reglas, h, &b, c) {
             Ok(calculo) => calculo,
             Err(NoCalculado::YaAnotado) => continue,
@@ -1328,14 +1458,22 @@ mod tests {
             apertura_en_sesion(),
         );
         let c = cierre(3, 3, true, true, "adoptado");
-        let mut h = sesion_v2(&a, &conv, &av, &c, V1);
+        let mut h = sesion_v2(&a, &conv, &av, &c, &[("M1", "a_favor"), ("M2", "a_favor")]);
         let mut d = de_sesion(6, "M3", "2026-03-06T17:00:00Z");
         d.en = Some("M1".into());
         h.delegaciones.push(d);
+        // La sesión la abren M1 y M2: la delegación de M3 no lo suma al quórum (D70).
         let inf = informe(JUNTA_A, &h);
         assert_eq!(
             inf.fallos,
-            ["cierre 10: nivel 2: el órgano no admite la delegación de voto"]
+            ["cierre 10: nivel 2: según las reglas, el quórum es 2 de 3 y se cumple"]
+        );
+        assert!(
+            inf.avisos.contains(
+                &"entrada 6 (delegacion): la delegación de M3 en M1 no cuenta en la ronda 1: las reglas no admiten la \
+              delegación de voto"
+                    .to_string()
+            )
         );
     }
 

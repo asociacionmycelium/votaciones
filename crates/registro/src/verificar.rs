@@ -19,8 +19,8 @@ use crate::credenciales::{self, Contexto, Estado};
 use crate::firmas::{ALGORITMOS_EN_CUESTION, Confianza, Fallo, Instancia, verificar_firma_de_miembro};
 use crate::formato::{ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, de_hex, hash_entrada, hex, sha256_hex};
 use crate::nivel2::{
-    self, ActoDeSesion, ActoRegistrado, AperturaLeida, CierreLeido, ConvocatoriaDelRegistro, Fechado, FinLeido,
-    FirmaDelActa, Hechos, NoCalculado,
+    self, ActoDeSesion, ActoRegistrado, AperturaLeida, CierreLeido, ConvocatoriaDelRegistro, DelegacionSinEfecto,
+    Fechado, FinLeido, FirmaDelActa, Hechos, NoCalculado,
 };
 use crate::{organo, ots, registrado};
 use votaciones_reglas::Reglas;
@@ -120,25 +120,46 @@ pub fn verificar_con(exportacion: &[u8], aportado: &Aportado, confianza: &Confia
 /// registro verifica ni si toca cerrar: eso lo comprueba quien escribe, con
 /// [`verificar`], antes de guardar el cierre.
 pub fn cierre_propuesto(exportacion: &[u8], confianza: &Confianza, ronda: i64) -> Result<Value, String> {
+    let mut cierre = None;
+    preguntar(exportacion, confianza, Pregunta::Cierre(ronda, &mut cierre))?;
+    cierre.unwrap_or_else(|| Err(SIN_LEER.into()))
+}
+
+/// Por qué no vale la delegación con la que termina la exportación de un
+/// asunto, tal como está la sesión (R8, D70). `None` si vale, o si puede valer
+/// cuando llegue quien la recibe. Un verificador no la da por fallo: solo avisa
+/// de que no cuenta. Sirve a quien escribe para no guardarla.
+///
+/// Sale del mismo reparto con el que se calcula un cierre. No dice si la firma
+/// vale: eso lo comprueba quien escribe, con [`verificar`].
+pub fn delegacion_sin_efecto(exportacion: &[u8], confianza: &Confianza) -> Result<Option<DelegacionSinEfecto>, String> {
+    let mut respuesta = None;
+    preguntar(exportacion, confianza, Pregunta::Delegacion(&mut respuesta))?;
+    respuesta.unwrap_or_else(|| Err(SIN_LEER.into()))
+}
+
+const SIN_LEER: &str = "no se ha podido leer el registro";
+
+/// Lee el registro como el verificador y contesta a la pregunta.
+fn preguntar(exportacion: &[u8], confianza: &Confianza, pregunta: Pregunta<'_>) -> Result<(), String> {
     let mut informe = Informe::default();
-    let mut propuesta = Propuesta { ronda, cierre: None };
     verificar_en(
         &mut informe,
         exportacion,
         &Aportado::default(),
         confianza,
-        Some(&mut propuesta),
+        Some(pregunta),
     )
-    .map_err(|f| f.0)?;
-    propuesta
-        .cierre
-        .unwrap_or_else(|| Err("no se ha podido leer el registro".into()))
+    .map_err(|f| f.0)
 }
 
-/// Lo que pide [`cierre_propuesto`] y lo que obtiene.
-struct Propuesta {
-    ronda: i64,
-    cierre: Option<Result<Value, String>>,
+/// Lo que se le pide a la lectura del registro en vez de un informe, y dónde
+/// deja la respuesta.
+enum Pregunta<'p> {
+    /// [`cierre_propuesto`], con su ronda.
+    Cierre(i64, &'p mut Option<Result<Value, String>>),
+    /// [`delegacion_sin_efecto`].
+    Delegacion(&'p mut Option<Result<Option<DelegacionSinEfecto>, String>>),
 }
 
 /// Un voto válido: el que firma su titular o, si no, el que registran otros en
@@ -382,7 +403,7 @@ fn verificar_en(
     bytes: &[u8],
     aportado: &Aportado,
     confianza: &Confianza,
-    propuesta: Option<&mut Propuesta>,
+    pregunta: Option<Pregunta<'_>>,
 ) -> Result<(), Fallo> {
     let mut exp: Value = serde_json::from_slice(bytes).map_err(|_| Fallo::new("la exportación no es JSON"))?;
     if exp.get("formato").and_then(Value::as_str) != Some("votaciones/v1/exportacion") {
@@ -1210,7 +1231,7 @@ fn verificar_en(
     }
 
     // 9 a 11. Con el registro del órgano
-    if propuesta.is_none() {
+    if pregunta.is_none() {
         match aportado.organo {
             None => {
                 inf.avisos
@@ -1244,16 +1265,27 @@ fn verificar_en(
 
     // Nivel 2: los plazos y el resultado de cada cierre
     hechos.cierres = cierres;
-    if let Some(p) = propuesta {
-        p.cierre = Some(proponer(
-            reglas_validas.as_ref(),
-            &hechos,
-            &votos_validos,
-            entradas.len(),
-            p.ronda,
-            &fecha_de,
-        ));
-        return Ok(());
+    match pregunta {
+        Some(Pregunta::Cierre(ronda, cierre)) => {
+            *cierre = Some(proponer(
+                reglas_validas.as_ref(),
+                &hechos,
+                &votos_validos,
+                entradas.len(),
+                ronda,
+                &fecha_de,
+            ));
+            return Ok(());
+        }
+        Some(Pregunta::Delegacion(respuesta)) => {
+            *respuesta = Some(match (&reglas_validas, nivel2::base(inf, &hechos)) {
+                (Some(reglas), Some(b)) => Ok(nivel2::delegacion_que_llega(reglas, &hechos, &b, entradas.len() - 1)),
+                (None, _) => Err("las reglas de la apertura no valen".into()),
+                (_, None) => Err("la apertura no se puede leer".into()),
+            });
+            return Ok(());
+        }
+        None => {}
     }
     hechos.con_registro_organo = aportado.organo.is_some();
     nivel2::comprobar(inf, reglas_validas.as_ref(), &hechos);

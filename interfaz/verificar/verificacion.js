@@ -155,6 +155,13 @@ export const CLASES_DE_AVISO = [
       "Alguien votó y, antes de que se cerrara la votación, declaró un conflicto de intereses o quedó registrado en la sesión. Las reglas del órgano lo excluyen de votar, así que su voto no cuenta: el recuento que ves ya lo tiene en cuenta.",
   },
   {
+    clave: "delegacion_que_no_cuenta",
+    grupo: "normal",
+    patron: /^entrada \d+ \(delegacion\): la delegación de \S+ en \S+ no cuenta en la ronda \d+: .+$/,
+    explicacion:
+      "Alguien delegó su voto y esa delegación no cuenta en la votación, por ejemplo porque asistió, porque su representante no estaba, porque delegó otra vez o porque las reglas del órgano no lo admiten. El quórum que ves ya lo tiene en cuenta.",
+  },
+  {
     clave: "miembros_sin_credencial",
     grupo: "normal",
     patron: /^registro del órgano, entrada \d+ \((constitucion|composicion)\): \d+ miembro\(s\) sin credencial \([^)]*\): los (respaldan las firmas de los demás|respalda solo la firma de quien da fe)$/,
