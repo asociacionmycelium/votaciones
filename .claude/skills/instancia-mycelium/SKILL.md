@@ -20,7 +20,7 @@ Si trabajas en un clon local con los repositorios hermanos, son `../documentos` 
 ## Qué espera de este repositorio
 | Épica | Para qué la espera | Al cerrarla |
 |---|---|---|
-| #1 (primer acuerdo de extremo a extremo) | La prueba de P-014: un acuerdo ficticio con los tres cargos de su Junta, antes de llevar P-014 a la Junta | Avisa a la persona, para que la organización pase su seguimiento de la prueba de P-014 de «Esperando a otro» a «Por hacer» |
+| #1 (primer acuerdo de extremo a extremo), **cerrada el 30/12/2026** | La prueba antes de llevar P-014 a la Junta. Se hizo con un asunto real, P-003, en lugar de un acuerdo ficticio | Avisa a la persona, para que la organización pase su seguimiento de la prueba de P-014 de «Esperando a otro» a «Por hacer» |
 
 **Los hitos del proyecto.** La organización sigue este proyecto en su herramienta de gestión (Odoo), en el proyecto «votaciones», con un hito por épica. El nombre de cada hito acaba en su épica, `(votaciones#N)`, para poder comprobar que un hito alcanzado tiene la épica cerrada, y al revés. Su página pública de proyectos sale de ahí. Es un paso de la persona, no del producto:
 - **al cerrar una épica**, dile a la persona que mire si el proyecto tiene un hito con `(votaciones#N)`. Si lo tiene, la persona lo marca como alcanzado;

@@ -75,11 +75,11 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 
 ## Qué funciona hoy y qué falta
 
-*Estado a 26/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#1](https://github.com/asociacionmycelium/votaciones/issues/1), la primera prueba de un acuerdo de extremo a extremo, la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas, y la [#62](https://github.com/asociacionmycelium/votaciones/issues/62), la interfaz para el uso diario.
+*Estado a 30/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#9](https://github.com/asociacionmycelium/votaciones/issues/9), los votos emitidos fuera de la plataforma, la [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas, y la [#62](https://github.com/asociacionmycelium/votaciones/issues/62), la interfaz para el uso diario. La primera, la prueba de un acuerdo de extremo a extremo ([#1](https://github.com/asociacionmycelium/votaciones/issues/1)), está cerrada: un órgano real ya ha adoptado un acuerdo con la plataforma, y se ha verificado sin ella.
 
 **Funciona:**
 - crear passkeys y constituir el órgano desde la página;
-- decidir por escrito de principio a fin: abrir el asunto, la propuesta, votar, el cierre, el recuento con las reglas y el acta firmada por los cargos que piden las reglas: la instancia no acepta la firma de otro cargo, y la verificación la da como fallo. Si quien tiene el cargo no puede firmar, su sustituto firma el acta de los asuntos abiertos cuando quien da fe registra la sustitución en el órgano (D50);
+- decidir por escrito de principio a fin: abrir el asunto, la propuesta, votar, el cierre, el recuento con las reglas y el acta firmada por los cargos que piden las reglas: la instancia no acepta la firma de otro cargo, y la verificación la da como fallo. Cada uno la firma una vez con cada papel que tenga: desde la versión 0.16.3, la instancia rechaza una firma repetida ([#116](https://github.com/asociacionmycelium/votaciones/issues/116)). Si quien tiene el cargo no puede firmar, su sustituto firma el acta de los asuntos abiertos cuando quien da fe registra la sustitución en el órgano (D50);
 - volver a votar por escrito cuando no ha votado bastante gente, si las reglas lo piden: la ronda sin quórum se repite las veces que digan, y la página dice que se repite por falta de quórum y no por empate (D61);
 - cambiar el voto hasta el cierre, si las reglas lo permiten; si no, cada miembro vota una vez en cada ronda y la instancia rechaza el segundo voto. Hasta la versión 0.16.0 lo aceptaba y contaba el último; desde la 0.16.1 cuenta el primero (D67);
 - declarar un conflicto de intereses, también después de votar: si las reglas excluyen de la votación a quien lo declara, su voto no cuenta. Hasta la versión 0.16.1, un asunto con un voto así no se podía cerrar (D69);
@@ -107,6 +107,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 **Falta:**
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
 - los votos en papel o a mano alzada: las reglas los describen y la verificación los comprueba, pero la instancia todavía no los admite ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));
+- comprobar un asunto desde la propia instancia, sin descargar la página de verificación ([#119](https://github.com/asociacionmycelium/votaciones/issues/119));
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
 - las passkeys poscuánticas (ML-DSA), cuando los dispositivos las den ([#14](https://github.com/asociacionmycelium/votaciones/issues/14)).
 
