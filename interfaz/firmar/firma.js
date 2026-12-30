@@ -1686,8 +1686,8 @@ export function citaParaElActa(papel, miembro, censo, posicion, reglas) {
  *   abierta: hay convocatoria, y ni la votación se ha cerrado con un
  *   resultado, ni el punto ha terminado sin votación, ni hay acta (#71). La
  *   asistencia, además, hasta que `miembro` la firma para la última
- *   convocatoria. Con la votación abierta sin él, plegada: ya no le deja votar
- *   en ella.
+ *   convocatoria o la registran otros (D68). Con la votación abierta sin él,
+ *   plegada: ya no le deja votar en ella.
  * - La firma del acta, a la vista cuando hay acta, para el cargo que la
  *   levanta o la visa (para todos si las reglas no lo dicen). Cuando
  *   `miembro` ya la ha firmado con cada uno de sus papeles, o el acta ya tiene
@@ -1721,7 +1721,11 @@ export function actosQueTocan(exportacion, cargo, reglas, miembro = null, papele
     oposicion: enPlazoDeOposicion(exportacion, reglas) && !haVotadoEnLaRondaAbierta(exportacion, miembro),
     conflicto: false,
     // La asistencia, hasta que quien ha entrado la firma para la última convocatoria.
-    asistencia: sesionAbierta && !sinAsistir && !(miembro && actosPendientes(exportacion, ["asistencia"], miembro).length === 0),
+    asistencia:
+      sesionAbierta &&
+      !sinAsistir &&
+      !registradoDe(exportacion, reglas, miembro).asistencia &&
+      !(miembro && actosPendientes(exportacion, ["asistencia"], miembro).length === 0),
     retirada: sesionAbierta,
     firma_acta: acta,
     enterado:
@@ -1830,9 +1834,12 @@ export function excluidoDeVotar(exportacion, reglas, miembro) {
  * asistencia a la última convocatoria; `tarde`, si la firmó con la votación ya
  * abierta; `salida`, si antes de abrirse firmó que se iba. `null` si puede, si
  * no hay una votación así o si no se sabe: quien delegó su voto puede estar
- * representado (R8), otros pueden haber registrado su asistencia (D68), y el
- * contenido de un acto puede estar borrado. La página no esconde nada que la
- * instancia pueda aceptar.
+ * representado (R8), y el contenido de un acto puede estar borrado. La página
+ * no esconde nada que la instancia pueda aceptar.
+ *
+ * La asistencia que registraron otros vale como la suya, salvo que antes
+ * firmara su salida. La salida que registraron otros no le quita el voto: si lo
+ * firma, cuenta (D68).
  *
  * @param {Json} exportacion
  * @param {string | null | undefined} miembro
@@ -1857,7 +1864,8 @@ export function faltaALaVotacion(exportacion, miembro) {
     const acto = entradas[i]?.contenido?.acto;
     if (!acto) return null;
     if (tipo === "registrado_en_sesion") {
-      if (acto.que === "asistencia" && Array.isArray(acto.miembros) && acto.miembros.includes(miembro)) return null;
+      const loSuyo = acto.que === "asistencia" && Array.isArray(acto.miembros) && acto.miembros.includes(miembro);
+      if (loSuyo && i < apertura && falta !== "salida") falta = null;
       continue;
     }
     if (acto.miembro !== miembro) continue;
@@ -2298,6 +2306,7 @@ export const NOMBRES_DE_ENTRADA = /** @type {Record<string, string>} */ ({
   convocatoria: "la convocatoria de la sesión",
   asistencia: "una asistencia a la sesión",
   retirada: "alguien se fue de la sesión",
+  registrado_en_sesion: "lo que dos miembros registraron en la sesión por quien no firma",
   cierre: "se cerró la votación",
   acta: "la instancia escribió el acta",
   firma_acta: "una firma del acta",
@@ -2458,7 +2467,158 @@ export function actosPendientes(exportacion, actos, miembro) {
  */
 export function loPendiente(exportacion, principales, miembro) {
   const pendientes = actosPendientes(exportacion, principales, miembro);
-  return principales.filter((t) => t === "firma_acta" || pendientes.includes(t));
+  const votoRegistrado = pendientes.includes("voto") && registradoDe(exportacion, undefined, miembro).voto !== null;
+  return principales.filter((t) => t === "firma_acta" || (pendientes.includes(t) && !(t === "voto" && votoRegistrado)));
+}
+
+// ---------------------------------------------------------------------------
+// Lo registrado en la sesión (D68): lo que dos cargos firman por quien no
+// firma. La página lo distingue siempre de lo firmado, y a quien le registran
+// algo se lo dice: lo que firma él prevalece.
+
+/**
+ * Lo que registra una entrada `registrado_en_sesion`.
+ * @typedef {{ i: number, que: string, medio: string | null, ronda: number | null, registra: string, confirma: string,
+ *   miembros: string[], votos: { miembro: string, opcion: string }[] }} Registrado
+ */
+
+/**
+ * Las entradas `registrado_en_sesion` con contenido, en el orden del registro.
+ * `miembros` son de quienes se registra algo, también con votos.
+ *
+ * @param {Json} exportacion
+ * @returns {Registrado[]}
+ */
+export function loRegistrado(exportacion) {
+  return entradasDe(exportacion).flatMap((e, i) => leerRegistrado(e, i) ?? []);
+}
+
+/** @param {Json} e @param {number} i @returns {Registrado | null} */
+function leerRegistrado(e, i) {
+  const acto = e?.cabecera?.tipo === "registrado_en_sesion" ? e?.contenido?.acto : null;
+  if (!acto) return null;
+  const firmas = Array.isArray(e.contenido.firmas) ? e.contenido.firmas : [];
+  const votos = (Array.isArray(acto.votos) ? acto.votos : []).filter(
+    (/** @type {Json} */ v) => typeof v?.miembro === "string" && typeof v?.opcion === "string",
+  );
+  const miembros = acto.que === "voto" ? votos.map((/** @type {Json} */ v) => v.miembro) : Array.isArray(acto.miembros) ? acto.miembros : [];
+  return {
+    i,
+    que: String(acto.que ?? ""),
+    medio: typeof acto.medio === "string" ? acto.medio : null,
+    ronda: typeof acto.ronda === "number" ? acto.ronda : null,
+    registra: String(firmas[0]?.miembro ?? "?"),
+    confirma: String(firmas[1]?.miembro ?? "?"),
+    miembros,
+    votos,
+  };
+}
+
+/** Por qué medio se votó, en palabras. @param {string | null} medio */
+function nombreDelMedio(medio) {
+  return medio === "papel" ? "en papel" : medio === "mano_alzada" ? "a mano alzada" : "fuera de la plataforma";
+}
+
+/**
+ * Lo que otros registraron de `miembro` y sigue valiendo, porque él no ha
+ * firmado nada que prevalezca (D68): su asistencia y su salida de la última
+ * convocatoria, su conflicto de intereses y su voto en la última ronda. `suyo`
+ * dice si en esa ronda firmó él su voto: entonces `voto` es el registrado que
+ * no cuenta.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {string | null | undefined} miembro
+ * @returns {{ asistencia: Registrado | null, retirada: Registrado | null, conflicto: Registrado | null,
+ *   voto: { de: Registrado, opcion: string } | null, suyo: boolean }}
+ */
+export function registradoDe(exportacion, reglas, miembro) {
+  /** @type {ReturnType<typeof registradoDe>} */
+  const r = { asistencia: null, retirada: null, conflicto: null, voto: null, suyo: false };
+  const suyos = miembro ? loRegistrado(exportacion).filter((x) => x.miembros.includes(miembro)) : [];
+  if (!miembro || suyos.length === 0) return r;
+  const entradas = entradasDe(exportacion);
+  const ronda = ultimaDeTipo(exportacion, "apertura_votacion")?.contenido?.ronda;
+  const cambia = reglas?.voto?.se_puede_cambiar_hasta_el_cierre === true;
+  let firmoSuSalida = false;
+  entradas.forEach((e, i) => {
+    const tipo = e?.cabecera?.tipo;
+    if (tipo === "convocatoria") {
+      r.asistencia = r.retirada = null;
+      firmoSuSalida = false;
+    }
+    const x = suyos.find((s) => s.i === i);
+    if (x?.que === "asistencia" && !firmoSuSalida) {
+      r.asistencia = x;
+      r.retirada = null;
+    } else if (x?.que === "retirada") {
+      r.retirada = x;
+      r.asistencia = null;
+    } else if (x?.que === "conflicto") {
+      r.conflicto = x;
+    } else if (x?.que === "voto" && x.ronda === ronda && (cambia || !r.voto)) {
+      r.voto = { de: x, opcion: x.votos.find((v) => v.miembro === miembro)?.opcion ?? "" };
+    }
+    if (e?.contenido?.acto?.miembro !== miembro) return;
+    if (tipo === "asistencia" || tipo === "retirada") {
+      r.asistencia = r.retirada = null;
+      firmoSuSalida = tipo === "retirada";
+    } else if (tipo === "voto" && e.contenido.acto.ronda === ronda) {
+      r.suyo = true;
+    }
+  });
+  if (r.suyo) r.retirada = r.conflicto = null;
+  if (entradas.some((e) => e?.cabecera?.tipo === "conflicto" && e?.contenido?.acto?.miembro === miembro)) r.conflicto = null;
+  return r;
+}
+
+/** Si las reglas excluyen de la votación a quien tiene un conflicto (R5). @param {InfoOrgano["reglas"] | undefined} reglas */
+function elConflictoExcluye(reglas) {
+  return Boolean(reglas?.conflicto_de_intereses?.excluye_de?.includes("votacion"));
+}
+
+/**
+ * Lo que la página dice a quien le han registrado algo en la sesión (D68): qué,
+ * quién lo registró y lo confirmó, y que cuenta lo que firme él. Una frase por
+ * cosa; ninguna si nadie ha registrado nada suyo.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {string | null | undefined} miembro
+ * @returns {string[]}
+ */
+export function notasDeLoRegistrado(exportacion, reglas, miembro) {
+  const { asistencia, retirada, conflicto, voto, suyo } = registradoDe(exportacion, reglas, miembro);
+  const abierta = votacionAbierta(exportacion);
+  const terminada = Boolean(cierreConResultado(exportacion) || ultimaDeTipo(exportacion, "fin_sin_votacion"));
+  const quienes = (/** @type {Registrado} */ x) => `Lo registró ${x.registra} y lo confirmó ${x.confirma}.`;
+  /** @type {string[]} */
+  const notas = [];
+  if (asistencia && !terminada) {
+    notas.push(`Tu asistencia a la sesión está registrada, aunque no la has firmado. La registró ${asistencia.registra} y la confirmó ${asistencia.confirma}.`);
+  }
+  if (retirada && !terminada) {
+    notas.push(
+      `Está registrado que te fuiste de la sesión. ${quienes(retirada)} Si no es así, ${abierta ? "firma tu voto" : "firma tu asistencia, en «Otros actos»"}: cuenta lo que firmas tú.`,
+    );
+  }
+  if (conflicto && !terminada) {
+    notas.push(
+      `Está registrado que tienes un conflicto de intereses${elConflictoExcluye(reglas) ? ", y las reglas del órgano te excluyen de la votación" : ""}. ${quienes(conflicto)}${elConflictoExcluye(reglas) ? " Si no es así, firma tu voto mientras la votación está abierta: cuenta lo que firmas tú." : ""}`,
+    );
+  }
+  if (voto) {
+    const cual = `${nombreDelMedio(voto.de.medio)}: ${nombreDeOpcion(voto.opcion, reglas).toLowerCase()}`;
+    const excluido = excluidoDeVotar(exportacion, reglas, miembro) || (conflicto !== null && elConflictoExcluye(reglas));
+    if (suyo) notas.push(`También está registrado un voto tuyo ${cual}. ${quienes(voto.de)} Cuenta el que firmaste tú.`);
+    else if (excluido) notas.push(`Está registrado un voto tuyo ${cual}. ${quienes(voto.de)} No cuenta, por el conflicto de intereses.`);
+    else if (abierta) {
+      notas.push(
+        `Tu voto está registrado ${cual}. ${quienes(voto.de)} Si no es lo que votaste, firma el tuyo antes de que se cierre la votación: cuenta el que firmas tú.`,
+      );
+    } else notas.push(`En la votación contó el voto que tienes registrado ${cual}. ${quienes(voto.de)}`);
+  }
+  return notas;
 }
 
 /**
@@ -2622,17 +2782,29 @@ export function comoVaElAsunto(exportacion, reglas) {
     const primera = entradas[convocatoria]?.contenido?.acto?.primera;
     if (typeof primera === "string") lineas.push(`La sesión está convocada para el ${fechaCorta(primera)}.`);
     const asistencias = quienes("asistencia", convocatoria).size;
-    lineas.push(`Han firmado su asistencia ${asistencias} de ${censo.length} miembros.`);
+    const registradas = censo.filter((/** @type {Json} */ m) => registradoDe(exportacion, reglas, m.miembro).asistencia).length;
+    lineas.push(
+      `Han firmado su asistencia ${asistencias} de ${censo.length} miembros${registradas ? `, y otros dos miembros han registrado la de ${registradas} más` : ""}.`,
+    );
   }
 
   if (votacionAbierta(exportacion)) {
     const apertura = posicion("apertura_votacion");
     const ronda = entradas[apertura]?.contenido?.ronda;
-    const votos = [...quienes("voto", apertura)].filter((m) => !excluidoDeVotar(exportacion, reglas, m)).length;
-    const excluidos = censo.filter((/** @type {Json} */ m) => m.voto && excluidoDeVotar(exportacion, reglas, m.miembro));
+    // El conflicto que registraron otros excluye a quien no ha firmado su voto (D68).
+    const excluido = (/** @type {string} */ m) =>
+      excluidoDeVotar(exportacion, reglas, m) || (elConflictoExcluye(reglas) && registradoDe(exportacion, reglas, m).conflicto !== null);
+    const firmados = [...quienes("voto", apertura)].filter((m) => !excluidoDeVotar(exportacion, reglas, m)).length;
+    const deOtros = censo.filter((/** @type {Json} */ m) => {
+      const { voto, suyo } = registradoDe(exportacion, reglas, m.miembro);
+      return voto !== null && !suyo && !excluido(m.miembro);
+    }).length;
+    const votos = firmados + deOtros;
+    const excluidos = censo.filter((/** @type {Json} */ m) => m.voto && excluido(m.miembro));
     lineas.push(
       `${typeof ronda === "number" && ronda > 1 ? `Ronda ${ronda}: h` : "H"}an votado ${votos} de ${conVoto} miembros con voto. El resultado se sabe al cerrar la votación.`,
     );
+    if (deOtros) lineas.push(notaDeVotosRegistrados(deOtros, "De esos votos"));
     if (excluidos.length) {
       lineas.push(`No ${excluidos.length === 1 ? "vota" : "votan"}, por un conflicto de intereses: ${excluidos.map((/** @type {Json} */ m) => m.miembro).join(", ")}.`);
     }
@@ -2652,6 +2824,7 @@ export function comoVaElAsunto(exportacion, reglas) {
         ? `La votación terminó: ${RESULTADOS[c.resultado] ?? `«${c.resultado}»`}. ${recuento.join(", ")}.`
         : "La votación terminó. El registro ya no guarda su resultado.",
     );
+    if (typeof c.registrados === "number" && c.registrados > 0) lineas.push(notaDeVotosRegistrados(c.registrados, "De los votos que cuentan"));
   }
   const finSinVotacion = ultimaDeTipo(exportacion, "fin_sin_votacion");
   if (finSinVotacion) lineas.push(`Se dio cuenta de la versión ${finSinVotacion.contenido?.version ?? "final"} del texto.`);
@@ -2698,6 +2871,8 @@ export function historiaDelAsunto(exportacion, reglas) {
   const cambia = reglas?.voto?.se_puede_cambiar_hasta_el_cierre;
   /** @type {Set<string>} */
   const votaron = new Set();
+  /** @type {Set<string>} como `votaron`, con los votos que registraron otros (D68) */
+  const registrados = new Set();
   /** @type {Set<string>} quienes han votado en la ronda que sigue abierta */
   const enLaRonda = new Set();
   const excluye = Boolean(reglas?.conflicto_de_intereses?.excluye_de?.includes("votacion"));
@@ -2712,8 +2887,13 @@ export function historiaDelAsunto(exportacion, reglas) {
         if (votaron.has(clave) && cambia !== undefined) {
           frase = cambia ? `${acto.miembro} cambió su voto.` : `${acto.miembro} votó otra vez. Cuenta su primer voto.`;
         }
+        if (registrados.has(clave)) frase = `${acto.miembro} firmó su voto. Cuenta este, y no el que tenía registrado.`;
         votaron.add(clave);
         enLaRonda.add(acto.miembro);
+      }
+      for (const v of leerRegistrado(e, 0)?.votos ?? []) {
+        registrados.add(JSON.stringify([e.contenido.acto.ronda, v.miembro]));
+        enLaRonda.add(v.miembro);
       }
       const declara = tipo === "conflicto" ? e?.contenido?.acto?.miembro : null;
       if (excluye && typeof declara === "string" && enLaRonda.has(declara)) {
@@ -2722,6 +2902,36 @@ export function historiaDelAsunto(exportacion, reglas) {
       return { fecha: String(e?.cabecera?.fecha ?? ""), frase };
     })
     .reverse();
+}
+
+/** Los nombres de una lista, en palabras: «M3», «M3 y M4», «M3, M4 y M5». @param {string[]} l */
+function enumerar(l) {
+  return l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} y ${l[l.length - 1]}`;
+}
+
+/** @param {number} n @param {string} de el principio de la frase */
+function notaDeVotosRegistrados(n, de) {
+  return `${de}, ${n} no ${n === 1 ? "lo firmó su titular: lo" : "los firmó su titular: los"} registraron y confirmaron otros dos miembros.`;
+}
+
+/**
+ * Quién registró qué de quién (D68), sin decir qué votó nadie. `null` si no se
+ * puede leer.
+ * @param {Json} e
+ * @returns {string | null}
+ */
+function fraseDeLoRegistrado(e) {
+  const r = leerRegistrado(e, 0);
+  if (!r || r.miembros.length === 0) return null;
+  const de = enumerar(r.miembros);
+  const varios = r.miembros.length > 1;
+  const que = /** @type {Record<string, string>} */ ({
+    asistencia: `la asistencia de ${de}`,
+    retirada: `que ${de} ${varios ? "se fueron" : "se fue"} de la sesión`,
+    conflicto: `un conflicto de intereses de ${de}`,
+    voto: `${varios ? "los votos" : "el voto"} ${nombreDelMedio(r.medio)} de ${de}`,
+  })[r.que];
+  return que ? `${r.registra} registró y ${r.confirma} confirmó ${que}.` : null;
 }
 
 /**
@@ -2773,6 +2983,8 @@ function fraseDeEntrada(e) {
       return quien ? `${quien} firmó su asistencia.` : generica();
     case "retirada":
       return quien ? `${quien} se fue de la sesión.` : generica();
+    case "registrado_en_sesion":
+      return fraseDeLoRegistrado(e) ?? generica();
     case "cierre":
       return c?.resultado === "repetir"
         ? "Se cerró la votación: se repite."
@@ -3275,9 +3487,11 @@ export function pendienteDelAsunto({ exportacion, reglas, miembro, posicion = nu
         ? "No votas: has declarado un conflicto de intereses."
         : ya[0] === "voto" && faltaALaVotacion(exportacion, miembro)
           ? "No votas: no asistías a la sesión cuando se abrió la votación."
-          : ya.length
-            ? YA_HECHO[ya[0]]
-            : "";
+          : ya[0] === "voto" && !yaHaVotado(exportacion, miembro)
+            ? "Tu voto está registrado: no lo has firmado tú."
+            : ya.length
+              ? YA_HECHO[ya[0]]
+              : "";
   }
   if (operador && tramo?.clave === "deliberacion" && !ultimaDeTipo(exportacion, "version_propuesta")) {
     deberes.push({ clave: "propuesta", titulo: "Te toca enviar la propuesta", boton: "Enviar la propuesta" });
