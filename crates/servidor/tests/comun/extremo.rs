@@ -3594,3 +3594,383 @@ pub async fn conflicto_de_todos<A: Almacen + 'static>(almacen: A) {
     assert_eq!(sin_contar.count(), 3, "{:#?}", informe.avisos);
     p.volcar("conflicto_de_todos", &exp, &acta).await;
 }
+
+/// El voto firmado de quien no asiste a la sesión no entra: el motor de reglas
+/// lo rechaza en el cierre, y la ronda se quedaría sin poder cerrarse. Si M3
+/// firma su asistencia con la votación ya abierta, tampoco vota en ella.
+pub async fn voto_de_quien_no_asiste<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    p.constituir_antes_de_t0().await;
+    let (codigo, r) = p.abrir_en_sesion().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    p.a_las(HORA);
+    let (codigo, r) = p
+        .post("propuesta", &json!({ "texto": "Se acuerda comprar seis sillas." }))
+        .await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    let (codigo, r) = p.convocar(4 * DIA).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    p.a_las(4 * DIA);
+    for m in ["M1", "M2"] {
+        let (codigo, r) = p.asistir(m).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{m}: {r}");
+    }
+    p.a_las(4 * DIA + 600);
+    let (codigo, r) = p.post("sesion/votacion", &json!({ "convocatoria": "primera" })).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    p.a_las(4 * DIA + 900);
+    let (codigo, r) = p.votar("M1", "a_favor").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    let antes = p.exportacion().await;
+    let (codigo, r) = p.votar("M3", "en_contra").await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    assert!(
+        r.to_string().contains("vota M3, que no asiste ni está representado"),
+        "{r}"
+    );
+    assert_eq!(p.exportacion().await, antes);
+
+    let (codigo, r) = p.asistir("M3").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    let (codigo, r) = p.votar("M3", "en_contra").await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+
+    let (codigo, r) = p.votar("M2", "a_favor").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    p.a_las(4 * DIA + 1800);
+    let (codigo, r) = p.post("sesion/cierre", &json!({})).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+}
+
+impl<A: Almacen + 'static> Prueba<A> {
+    /// Una sesión en un órgano que admite votos fuera de la plataforma (D68),
+    /// con M5 en el censo y sin credencial. M1 la convoca para cuatro días
+    /// después de `t0`, con esta forma, y el reloj se queda en esa hora.
+    async fn sesion_con_miembro_sin_credencial(&self, forma: &str) {
+        self.constituir_antes_de_t0().await;
+        let entra = self
+            .acto_del_registro(
+                "composicion",
+                json!({ "cambios": [{ "entra": "M5", "cargo": "vocalia", "voto": true }] }),
+            )
+            .await;
+        let firmas = [self.firma_con("M2", &self.passkey("M2"), &entra)];
+        let (codigo, r) = self.enviar_al_registro("M2", &entra, &firmas).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{r}");
+        let (codigo, r) = self.abrir_en_sesion().await;
+        assert_eq!(codigo, StatusCode::CREATED, "{r}");
+        self.a_las(HORA);
+        let texto = json!({ "texto": "Se acuerda comprar seis sillas." });
+        let (codigo, r) = self.post("propuesta", &texto).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{r}");
+        let campos = json!({
+            "forma": forma, "primera": fecha_rfc3339(self.t0 + 4 * DIA).unwrap(),
+            "canales": ["plataforma", "correo_electronico"],
+        });
+        let (codigo, r) = self.acto("convocatoria", "M1", campos).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{r}");
+        self.a_las(4 * DIA);
+    }
+
+    async fn asisten(&self, miembros: &[&str]) {
+        for m in miembros {
+            let (codigo, r) = self.asistir(m).await;
+            assert_eq!(codigo, StatusCode::CREATED, "{m}: {r}");
+        }
+    }
+
+    /// M2, que registra, y M1, que confirma, envían lo registrado: se acepta.
+    async fn registrar(&self, campos: Value) {
+        let contenido = self.registrado(&["M2", "M1"], campos).await;
+        let (codigo, r) = self.post_como("M1", "actos", &contenido).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    }
+
+    /// Se rechaza con este código y este texto, y no se escribe nada.
+    async fn no_entra(&self, contenido: &Value, esperado: StatusCode, texto: &str) {
+        let antes = self.exportacion().await;
+        let (codigo, r) = self.post_como("M2", "actos", contenido).await;
+        assert_eq!(codigo, esperado, "{texto}: {r}");
+        assert!(r.to_string().contains(texto), "falta «{texto}»: {r}");
+        assert_eq!(self.exportacion().await, antes, "{texto}");
+    }
+
+    async fn no_se_registra(&self, campos: Value, esperado: StatusCode, texto: &str) {
+        let contenido = self.registrado(&["M2", "M1"], campos).await;
+        self.no_entra(&contenido, esperado, texto).await;
+    }
+
+    async fn abrir_la_ronda(&self) {
+        let primera = json!({ "convocatoria": "primera" });
+        let (codigo, r) = self.post("sesion/votacion", &primera).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    }
+
+    async fn cerrar_la_ronda(&self) -> Value {
+        let (codigo, r) = self.post("sesion/cierre", &json!({})).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{r}");
+        let exp = self.exportacion().await;
+        exp["entradas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rfind(|e| e["cabecera"]["tipo"] == "cierre")
+            .unwrap()["contenido"]
+            .clone()
+    }
+}
+
+/// Las reglas de [`config_con_votos_fuera`], con estos cambios en el YAML.
+fn con_votos_fuera_y(cambios: &[(&str, &str)]) -> Config {
+    let mut config = config_con_votos_fuera();
+    let org = config.organos.iter_mut().find(|o| o.id == ORGANO).unwrap();
+    for (sin, con) in cambios {
+        assert_eq!(org.yaml.matches(sin).count(), 1, "{sin}");
+        org.yaml = org.yaml.replace(sin, con);
+    }
+    org.reglas = votaciones_reglas::cargar(&org.yaml).unwrap();
+    config
+}
+
+/// Los votos en papel, de la apertura al acta visada (D68). M5 no tiene
+/// credencial. M2 registra y M1 confirma su asistencia y su voto, y los de M3,
+/// que después firma el suyo: vale el que firma. El cierre y el acta dicen
+/// cuántos votos son registrados, y el verificador lo da por bueno.
+pub async fn votos_registrados_en_la_sesion<A: Almacen + 'static>(almacen: A) {
+    let con_asistentes = [("    - sistema_seguido\n", "    - sistema_seguido\n    - asistentes\n")];
+    let p = Prueba::con_config(almacen, con_votos_fuera_y(&con_asistentes));
+    p.sesion_con_miembro_sin_credencial("presencial").await;
+
+    // Quien registra y quien confirma firman antes su propia asistencia.
+    let asistencia = json!({ "que": "asistencia", "miembros": ["M3", "M5"] });
+    let sin_asistir = StatusCode::UNPROCESSABLE_ENTITY;
+    p.no_se_registra(asistencia.clone(), sin_asistir, "no ha firmado su asistencia")
+        .await;
+    p.asisten(&["M1", "M2"]).await;
+    p.registrar(asistencia).await;
+
+    p.a_las(4 * DIA + 10 * 60);
+    p.abrir_la_ronda().await;
+    p.a_las(4 * DIA + 15 * 60);
+    let (codigo, r) = p.votar("M1", "a_favor").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    let votos = p.votos_en("papel", &[("M3", "a_favor"), ("M5", "a_favor")]).await;
+    p.registrar(votos).await;
+    p.a_las(4 * DIA + 18 * 60);
+    for (m, opcion) in [("M3", "en_contra"), ("M2", "a_favor")] {
+        let (codigo, r) = p.votar(m, opcion).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{m}: {r}");
+    }
+    p.a_las(4 * DIA + 30 * 60);
+    let cierre = p.cerrar_la_ronda().await;
+    assert_eq!(cierre["votos"].as_array().unwrap().len(), 4);
+    assert_eq!(cierre["registrados"], 1);
+    assert_eq!(
+        cierre["recuento"],
+        json!({ "a_favor": 3, "en_contra": 1, "abstencion": 0 })
+    );
+    assert_eq!(cierre["quorum"], json!({ "base": 4, "asistentes": 4, "cumple": true }));
+    let tarde = p.votos_en("papel", &[("M5", "en_contra")]).await;
+    p.no_se_registra(tarde, StatusCode::UNPROCESSABLE_ENTITY, "la ronda 1 ya está cerrada")
+        .await;
+
+    let acta = p.firmar_acta(4 * DIA + 3 * HORA).await;
+    let texto = String::from_utf8(acta.clone()).unwrap();
+    for linea in [
+        "Asistentes: M1, presidencia; M2, secretaria; M3, tesoreria; M5, vocalia.\n",
+        "  M3, tesoreria: en contra\n",
+        "  M5, vocalia: a favor (en papel, registrado)\n\
+         Votos registrados: 1. En papel, 1 (registra M2, secretaria; confirma M1, presidencia).\n",
+        "Exclusiones por conflicto de intereses: ninguna.\n",
+    ] {
+        assert!(texto.contains(linea), "falta «{linea}»:\n{texto}");
+    }
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    assert!(informe.fallos.is_empty(), "{:#?}", informe.fallos);
+    tiene(&informe, "las reglas admiten lo que registra");
+    tiene(&informe, "(registrado_en_sesion), firmado con la clave de la instancia");
+    tiene(&informe, "acta: coincide con el registro y con el sello del cierre");
+    for aviso in [
+        "1 de los votos que cuentan no los firmó su titular",
+        "el voto registrado de M3 en la ronda 1 no es el que firmó",
+    ] {
+        assert!(
+            informe.avisos.iter().any(|a| a.contains(aviso)),
+            "{aviso}: {:#?}",
+            informe.avisos
+        );
+    }
+    p.volcar("votos_registrados_en_la_sesion", &exp, &acta).await;
+}
+
+/// Lo registrado que no entra (D68), sin dejar nada escrito, y lo que registran
+/// otros y sí cuenta: un conflicto de intereses y un voto a mano alzada, con los
+/// cargos del registro del órgano (D50).
+pub async fn lo_registrado_que_no_entra<A: Almacen + 'static>(almacen: A) {
+    const NO_VALE: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
+    let p = Prueba::con_config(almacen, config_con_votos_fuera());
+    p.sesion_con_miembro_sin_credencial("mixta").await;
+    p.asisten(&["M1", "M2"]).await;
+
+    // La forma del envío, y quién firma.
+    let de_m5 = json!({ "que": "asistencia", "miembros": ["M5"] });
+    let bueno = p.registrado(&["M2", "M1"], de_m5.clone()).await;
+    let con_una = json!({ "acto": bueno["acto"], "firma": bueno["firmas"][0]["firma"] });
+    p.no_entra(&con_una, StatusCode::BAD_REQUEST, "«acto» y «firmas»").await;
+    for (firman, texto) in [
+        (vec!["M2"], "lleva dos firmas"),
+        (vec!["M2", "M2"], "tienen que ser dos miembros"),
+        (vec!["M1", "M2"], "registra sin el cargo que piden las reglas"),
+    ] {
+        let contenido = p.registrado(&firman, de_m5.clone()).await;
+        p.no_entra(&contenido, NO_VALE, texto).await;
+    }
+    let suya = json!({ "que": "asistencia", "miembros": ["M5", "M2"] });
+    p.no_se_registra(suya, NO_VALE, "nadie registra lo suyo").await;
+    let mut cambiado = bueno.clone();
+    cambiado["acto"]["miembros"] = json!(["M3"]);
+    p.no_entra(&cambiado, NO_VALE, "firma de M2").await;
+
+    // Si cita el registro del órgano, cita su última posición.
+    let (_, info) = p.al_organo("GET", "", None).await;
+    let registro = p.registro_del_organo().await.unwrap();
+    let primera = hash_entrada(&registro["entradas"][0]["cabecera"]).unwrap();
+    let mut citando = de_m5.clone();
+    citando["registro_organo"] = json!({ "n": 0, "cabeza": primera });
+    let vieja =
+        "lo registrado en la sesión cita una posición del registro del órgano junta_de_prueba que no es la última";
+    p.no_se_registra(citando.clone(), StatusCode::CONFLICT, vieja).await;
+    let ultima = &info["registro_organo"];
+    citando["registro_organo"] = json!({ "n": ultima["n"], "cabeza": ultima["cabeza"] });
+    p.registrar(citando).await;
+
+    p.a_las(4 * DIA + 10 * 60);
+    p.abrir_la_ronda().await;
+    p.a_las(4 * DIA + 15 * 60);
+
+    // Un voto que no vale rechaza la lista entera.
+    let con_m5 = |m: &'static str, opcion: &'static str| [("M5", "a_favor"), (m, opcion)];
+    let bloqueo = p.votos_en("papel", &[("M5", "bloqueo")]).await;
+    p.no_se_registra(bloqueo, NO_VALE, "no es una de las que acepta").await;
+    let sin_asistir = p.votos_en("papel", &con_m5("M3", "a_favor")).await;
+    let texto = "no se podría cerrar la ronda 1: vota M3, que no asiste";
+    p.no_se_registra(sin_asistir, NO_VALE, texto).await;
+    let por_carta = p.votos_en("carta", &[("M5", "a_favor")]).await;
+    p.no_se_registra(por_carta, NO_VALE, "no admiten votos por el medio «carta»")
+        .await;
+    let mut otra_ronda = p.votos_en("papel", &[("M5", "a_favor")]).await;
+    otra_ronda["ronda"] = json!(2);
+    p.no_se_registra(otra_ronda, NO_VALE, "no vio la apertura de su ronda")
+        .await;
+
+    // Se registra una vez, si las reglas no permiten cambiar el voto.
+    let alzada = p.votos_en("mano_alzada", &[("M5", "a_favor")]).await;
+    p.registrar(alzada.clone()).await;
+    p.no_se_registra(alzada, StatusCode::CONFLICT, "el voto de M5 ya está registrado")
+        .await;
+
+    // Con un conflicto registrado o firmado no se registra su voto.
+    p.registrar(json!({ "que": "conflicto", "miembros": ["M5"] })).await;
+    let otra_vez = p.votos_en("papel", &[("M5", "en_contra")]).await;
+    p.no_se_registra(
+        otra_vez,
+        StatusCode::CONFLICT,
+        "tiene un conflicto de intereses registrado",
+    )
+    .await;
+    let (codigo, r) = p.acto("conflicto", "M3", json!({})).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    let de_m3 = p.votos_en("papel", &[("M3", "a_favor")]).await;
+    p.no_se_registra(de_m3, StatusCode::CONFLICT, "M3 declaró un conflicto de intereses")
+        .await;
+
+    for m in ["M1", "M2"] {
+        let (codigo, r) = p.votar(m, "a_favor").await;
+        assert_eq!(codigo, StatusCode::CREATED, "{m}: {r}");
+    }
+    p.a_las(4 * DIA + 30 * 60);
+    let cierre = p.cerrar_la_ronda().await;
+    assert!(cierre.get("registrados").is_none(), "{cierre}");
+    assert_eq!(cierre["recuento"]["a_favor"], 2);
+    let acta = p.firmar_acta(4 * DIA + 3 * HORA).await;
+    let texto = String::from_utf8(acta.clone()).unwrap();
+    for linea in [
+        "  M5, vocalia: no vota\nVotos registrados: ninguno.\n",
+        "Exclusiones por conflicto de intereses: M3, tesoreria; M5, vocalia.\n",
+    ] {
+        assert!(texto.contains(linea), "falta «{linea}»:\n{texto}");
+    }
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    assert!(informe.fallos.is_empty(), "{:#?}", informe.fallos);
+    p.volcar("lo_registrado_que_no_entra", &exp, &acta).await;
+}
+
+/// Si las reglas permiten cambiar el voto (D67, D68), el registrado se corrige
+/// con otro registrado y cuenta el último, pero no se registra ninguno de quien
+/// ya firmó el suyo.
+pub async fn voto_registrado_que_cambia<A: Almacen + 'static>(almacen: A) {
+    let cambios = [(
+        "se_puede_cambiar_hasta_el_cierre: false",
+        "se_puede_cambiar_hasta_el_cierre: true",
+    )];
+    let p = Prueba::con_config(almacen, con_votos_fuera_y(&cambios));
+    p.sesion_con_miembro_sin_credencial("presencial").await;
+    p.asisten(&["M1", "M2", "M3"]).await;
+    p.registrar(json!({ "que": "asistencia", "miembros": ["M5"] })).await;
+    p.a_las(4 * DIA + 10 * 60);
+    p.abrir_la_ronda().await;
+    for (medio, opcion) in [("mano_alzada", "a_favor"), ("papel", "en_contra")] {
+        let voto = p.votos_en(medio, &[("M5", opcion)]).await;
+        p.registrar(voto).await;
+    }
+    for m in ["M1", "M2", "M3"] {
+        let (codigo, r) = p.votar(m, "a_favor").await;
+        assert_eq!(codigo, StatusCode::CREATED, "{m}: {r}");
+    }
+    let de_m3 = p.votos_en("papel", &[("M3", "en_contra")]).await;
+    p.no_se_registra(de_m3, StatusCode::CONFLICT, "M3 ya ha firmado su voto en la ronda 1")
+        .await;
+    p.a_las(4 * DIA + 30 * 60);
+    let cierre = p.cerrar_la_ronda().await;
+    assert_eq!(cierre["registrados"], 1);
+    assert_eq!(cierre["recuento"]["en_contra"], 1);
+    let acta = p.firmar_acta(4 * DIA + 3 * HORA).await;
+    let texto = String::from_utf8(acta.clone()).unwrap();
+    assert!(
+        texto.contains("  M5, vocalia: en contra (en papel, registrado)\n"),
+        "{texto}"
+    );
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    assert!(informe.fallos.is_empty(), "{:#?}", informe.fallos);
+    p.volcar("voto_registrado_que_cambia", &exp, &acta).await;
+}
+
+/// En una sesión telemática no se registra nada por otros (D68).
+pub async fn nada_registrado_en_sesion_telematica<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::con_config(almacen, config_con_votos_fuera());
+    p.sesion_con_miembro_sin_credencial("telematica").await;
+    p.asisten(&["M1", "M2"]).await;
+    let asistencia = json!({ "que": "asistencia", "miembros": ["M5"] });
+    let texto = "la sesión no es presencial ni mixta";
+    p.no_se_registra(asistencia, StatusCode::UNPROCESSABLE_ENTITY, texto)
+        .await;
+}
+
+/// Sin la opción en las reglas tampoco (D68).
+pub async fn nada_registrado_sin_la_opcion<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    p.constituir_antes_de_t0().await;
+    let (codigo, r) = p.abrir_en_sesion().await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    let (codigo, r) = p.convocar(4 * DIA).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    p.a_las(4 * DIA);
+    p.asisten(&["M1", "M2"]).await;
+    let asistencia = json!({ "que": "asistencia", "miembros": ["M3"] });
+    let texto = "las reglas no admiten votos fuera de la plataforma";
+    p.no_se_registra(asistencia, StatusCode::UNPROCESSABLE_ENTITY, texto)
+        .await;
+}

@@ -119,7 +119,7 @@ Cada entrada tiene una **cabecera** y un **contenido**:
 
 ### Lo registrado en la sesión (D68)
 
-Lo comprueban los dos verificadores. **La instancia todavía no lo admite:** rechaza este tipo de acto.
+Lo comprueban los dos verificadores, y la instancia lo admite por su API. La página que firma todavía no lo ofrece.
 
 En una sesión presencial o mixta puede haber miembros que no firman: votan en papel o a mano alzada. Si las reglas lo admiten (`voto.fuera_de_la_plataforma`, [modelo de reglas](../modelo-de-reglas/README.md#votos-fuera-de-la-plataforma)), dos cargos firman por ellos una entrada `registrado_en_sesion`:
 
@@ -145,9 +145,9 @@ En una sesión presencial o mixta puede haber miembros que no firman: votan en p
 - **Lo que firma el titular prevalece.** Si en la ronda hay un voto firmado por el miembro, cuenta ese, esté antes o después del registrado. Entre varios de la misma clase se aplica la regla de siempre (D67): el primero, o el último si las reglas permiten cambiarlo.
 - **Un voto firmado deja sin efecto** para ese miembro, en esa ronda, la retirada y el conflicto que registraron otros. Si no, bastaría con registrarlos en falso para quitarle el voto. La retirada y el conflicto que firmó él mismo valen siempre: una asistencia registrada después no lo devuelve a la sesión, que solo cambia si firma otra. Si el conflicto excluye de la votación y lo firma después de que se registrara su voto, el voto registrado no cuenta.
 - **El cierre** cita en `votos` también las entradas con votos registrados, y lleva `registrados`: cuántos de los votos que cuentan son registrados. Solo va si hay alguno; un `registrados: 0` es un fallo, como con el bloqueo (D57).
-- **El acta** marca cada voto registrado, si lleva el voto de cada miembro, y dice siempre cuántos hay, por qué medio, y quién los registró y quién los confirmó.
+- **El acta** marca cada voto registrado, si lleva el voto de cada miembro, y dice siempre cuántos de los que cuentan son registrados, por qué medio, y quién los registró y quién los confirmó. Si no hay ninguno, también lo dice. Entre los asistentes y las exclusiones por conflicto van los registrados, salvo los que deja sin efecto lo que firmó el titular.
 - **La papeleta no entra** en el registro, ni su copia ni su hash. La custodia la organización.
-- **En la instancia**, el acto llega con sus dos firmas en un solo envío, como un alta de credencial (D38). Responde un recibo, que guardan los dos. Rechaza un voto registrado de quien ya firmó el suyo en la ronda; el firmado entra aunque haya uno registrado.
+- **En la instancia**, el acto llega con sus dos firmas en un solo envío, como un alta de credencial (D38). Lo puede enviar cualquier miembro del asunto. Responde un recibo, que guardan los dos. Rechaza la lista entera, sin escribir nada, si uno de sus votos no vale: el de quien ya firmó el suyo en la ronda, el de quien tiene un conflicto que lo excluye, firmado o registrado, el que ya está registrado, si las reglas no permiten cambiarlo, o el de quien no asiste. El firmado entra aunque haya uno registrado. Si el acto cita el registro del órgano, cita su última posición, como la firma del acta (D50).
 
 Una lista equivocada no se rehace si las reglas no permiten cambiar el voto. Antes del cierre, lo arregla el titular firmando su voto, si tiene credencial. Por eso confirma otra persona.
 
@@ -209,6 +209,7 @@ Lo que firma quien actúa es un **acto**: un objeto JSON con todo lo que hace fa
   Si dos miembros firman a la vez y ven la misma cabeza, no pasa nada: basta con que sea la de una entrada anterior.
 - La **huella** del acto es `H("votaciones/v1/acto", JCS(acto))`.
 - **Cambio de voto** (R7, D67): si las reglas lo permiten (`voto.se_puede_cambiar_hasta_el_cierre`), cada cambio es una entrada `voto` nueva. Se guardan todas y cuenta la última de cada miembro en la ronda. Si no lo permiten, la instancia rechaza el segundo voto; si en el registro hay más de uno, cuenta el primero y el verificador avisa de los demás. El orden es el de la cadena, no el de la lista `votos` del cierre.
+- **Un voto con el que la ronda no se podría cerrar** no entra: la instancia calcula antes el cierre con él. Es el caso, en una sesión, del voto de quien no firmó su asistencia antes de abrir la votación, ni la tiene registrada, ni está representado. El motor de reglas lo rechaza en el cierre, y la cadena no se puede deshacer.
 - **Conflicto de intereses** (R5, D69): si las reglas excluyen de la votación a quien lo declara (`conflicto_de_intereses.excluye_de` con `votacion`), no cuenta ningún voto suyo en una ronda que se cierra después de su acto `conflicto`, aunque votara antes. El cierre lo cita y no lo cuenta, y el verificador avisa. La instancia rechaza el voto de quien ya lo ha declarado. Un conflicto posterior al cierre de la ronda no la cambia.
 
 ### Métodos de firma

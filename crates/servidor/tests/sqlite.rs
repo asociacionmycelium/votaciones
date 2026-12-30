@@ -485,3 +485,47 @@ async fn conflicto_de_todos() {
     let dir = Directorio::nuevo();
     comun::extremo::conflicto_de_todos(dir.sqlite()).await;
 }
+
+#[tokio::test]
+async fn voto_de_quien_no_asiste() {
+    let dir = Directorio::nuevo();
+    comun::extremo::voto_de_quien_no_asiste(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn aceptar_lo_registrado() {
+    let dir = Directorio::nuevo();
+    comun::aceptar_lo_registrado(&dir.sqlite()).await;
+    let dir = Directorio::nuevo();
+    comun::importar_y_exportar(&dir.sqlite(), "v16-a1").await;
+}
+
+#[tokio::test]
+async fn votos_registrados_en_la_sesion() {
+    let dir = Directorio::nuevo();
+    comun::extremo::votos_registrados_en_la_sesion(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn lo_registrado_que_no_entra() {
+    let dir = Directorio::nuevo();
+    comun::extremo::lo_registrado_que_no_entra(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn voto_registrado_que_cambia() {
+    let dir = Directorio::nuevo();
+    comun::extremo::voto_registrado_que_cambia(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn nada_registrado_en_sesion_telematica() {
+    let dir = Directorio::nuevo();
+    comun::extremo::nada_registrado_en_sesion_telematica(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn nada_registrado_sin_la_opcion() {
+    let dir = Directorio::nuevo();
+    comun::extremo::nada_registrado_sin_la_opcion(dir.sqlite()).await;
+}

@@ -106,7 +106,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 
 **Falta:**
 - que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
-- los votos en papel o a mano alzada: las reglas los describen y la verificación los comprueba, pero la instancia todavía no los admite ([#9](https://github.com/asociacionmycelium/votaciones/issues/9));
+- los votos en papel o a mano alzada: las reglas los describen, la verificación los comprueba y la instancia los admite, pero la página todavía no deja registrarlos ([#110](https://github.com/asociacionmycelium/votaciones/issues/110));
 - comprobar un asunto desde la propia instancia, sin descargar la página de verificación ([#119](https://github.com/asociacionmycelium/votaciones/issues/119));
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
 - las passkeys poscuánticas (ML-DSA), cuando los dispositivos las den ([#14](https://github.com/asociacionmycelium/votaciones/issues/14)).

@@ -281,9 +281,23 @@ impl Categoria {
     pub fn de_tipo(tipo: &str) -> Option<Categoria> {
         match tipo {
             "version_propuesta" | "lectura_deliberacion" => Some(Categoria::Deliberacion),
-            "apertura" | "conflicto" | "oposicion" | "convocatoria" | "asistencia" | "retirada" | "delegacion"
-            | "voto" | "enterado" | "firma_acta" | "credencial" | "constitucion" | "alta_credencial"
-            | "baja_credencial" | "composicion" | "clave_instancia" => Some(Categoria::Actos),
+            "apertura"
+            | "conflicto"
+            | "oposicion"
+            | "convocatoria"
+            | "asistencia"
+            | "retirada"
+            | "delegacion"
+            | "voto"
+            | "registrado_en_sesion"
+            | "enterado"
+            | "firma_acta"
+            | "credencial"
+            | "constitucion"
+            | "alta_credencial"
+            | "baja_credencial"
+            | "composicion"
+            | "clave_instancia" => Some(Categoria::Actos),
             "fin_procedimiento_escrito"
             | "apertura_votacion"
             | "cierre"
@@ -608,14 +622,6 @@ impl Config {
             if !errores.is_empty() {
                 let lista: Vec<String> = errores.iter().map(ToString::to_string).collect();
                 return Err(Error(format!("organo {}: {}", o.id, lista.join("; "))));
-            }
-            // Las reglas valen, pero la instancia todavía no aplica esta opción
-            // (D68). Un campo que se admite y nada aplica es un fallo (D67).
-            if reglas.voto.fuera_de_la_plataforma.is_some() {
-                return Err(Error(format!(
-                    "organo {}: voto.fuera_de_la_plataforma: esta versión todavía no admite votos fuera de la plataforma; quita el campo de sus reglas",
-                    o.id
-                )));
             }
             let fichero_reglas = o
                 .reglas
