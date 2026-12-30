@@ -538,7 +538,8 @@ fn forma(contenido: &Value) -> Result<&str, Rechazo> {
 
 /// Lo que el verificador no puede saber de la apertura y la instancia sí: que
 /// es para esta instancia y que sus credenciales usan algoritmos que acepta
-/// (D21).
+/// (D21). Y lo que el verificador no mira hasta que hay algo más: que no se abre
+/// por escrito con miembros sin credencial (D68).
 fn comprobar_apertura(config: &Config, organo: &Organo, contenido: &Value) -> Result<(), Rechazo> {
     let acto = contenido.get("acto").unwrap_or(&Value::Null);
     let instancia = acto.get("instancia");
@@ -572,6 +573,25 @@ fn comprobar_apertura(config: &Config, organo: &Organo, contenido: &Value) -> Re
         )]));
     }
     let censo = acto.get("censo").and_then(Value::as_array).cloned().unwrap_or_default();
+    // D68: por escrito, quien no tiene credencial no podría oponerse ni votar.
+    // El nivel 2 lo dice, pero no con la apertura sola: el asunto se abriría y
+    // se quedaría parado en su siguiente entrada.
+    if organo.reglas.voto.fuera_de_la_plataforma.is_some()
+        && acto.get("modalidad").and_then(Value::as_str) == Some("procedimiento_escrito")
+    {
+        let sin: Vec<&str> = censo
+            .iter()
+            .filter(|m| !registro_organo::con_credencial(m))
+            .filter_map(|m| m.get("miembro").and_then(Value::as_str))
+            .collect();
+        if !sin.is_empty() {
+            return Err(Rechazo::Acto(vec![format!(
+                "el asunto no se puede abrir por escrito: en su censo hay miembros sin credencial ({}), que no podrían \
+                 oponerse ni votar",
+                sin.join(", ")
+            )]));
+        }
+    }
     for miembro in &censo {
         let credenciales = miembro.get("credenciales").and_then(Value::as_array);
         for c in credenciales.into_iter().flatten() {

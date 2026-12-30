@@ -361,7 +361,12 @@ Cada asunto se verifica solo, así que el servidor podría ocultar uno entero. T
 - cuando tiene una, la da de alta como cualquiera, con sus dos firmas (D37), y desde entonces firma sus actos;
 - quien se queda sin ninguna por una baja está en el mismo caso hasta que da de alta otra. Con unas reglas sin esta opción, todo sigue como ahora.
 
-Lo comprueban los dos verificadores. La instancia todavía no admite a nadie sin credencial, ni en la constitución ni en un cambio de composición.
+Lo comprueban los dos verificadores. La instancia lo admite en la constitución y en los cambios de composición, solo si las reglas del órgano llevan la opción, y rechaza además:
+- un borrador de la constitución en el que nadie con credencial tiene el cargo que da fe, antes de pedir ninguna firma;
+- un cambio de composición después del cual nadie con credencial tenga ese cargo, aunque lo tenga alguien que entró antes sin ella. El verificador no lo da por fallo. Sin esto, nadie podría dar fe de nada más en el órgano;
+- la apertura por escrito de un asunto con alguno de estos miembros en su censo. El verificador lo dice cuando el asunto tiene algo más que su apertura.
+
+Hoy ningún órgano llega ahí: la instancia no arranca con unas reglas que lleven la opción hasta que admita también lo registrado en la sesión.
 
 **La copia en un asunto** (D25). Si hay asuntos abiertos, la capa añade a cada uno una entrada `credencial` con el acto, sus firmas y la posición del registro del órgano en la que está:
 

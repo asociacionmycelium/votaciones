@@ -300,6 +300,18 @@ async fn cambios_de_composicion() {
 }
 
 #[tokio::test]
+async fn constitucion_con_miembro_sin_credencial() {
+    let dir = Directorio::nuevo();
+    comun::extremo::constitucion_con_miembro_sin_credencial(std::sync::Arc::new(dir.sqlite())).await;
+}
+
+#[tokio::test]
+async fn miembro_que_entra_sin_credencial() {
+    let dir = Directorio::nuevo();
+    comun::extremo::miembro_que_entra_sin_credencial(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn lista_de_asuntos() {
     let dir = Directorio::nuevo();
     comun::extremo::lista_de_asuntos(dir.sqlite()).await;
