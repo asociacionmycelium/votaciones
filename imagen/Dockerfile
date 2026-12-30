@@ -26,12 +26,14 @@ ARG BASE=gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c77
 # La página que firma, siempre en x86_64: su hash publicado es el de una
 # construcción en x86_64-unknown-linux-gnu (interfaz/README.md). En otra
 # arquitectura de construcción, esta etapa va por emulación.
+# Su caché de cargo es solo suya: esta etapa y la del servidor corren a la vez, y
+# dos cargo que descomprimen en la misma chocan («File exists»).
 FROM --platform=linux/amd64 ${RUST} AS pagina
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /votaciones
 COPY . .
-RUN --mount=type=cache,target=/usr/local/cargo/registry,id=registro-amd64 \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,id=registro-pagina \
     rustup toolchain install \
     && cargo install --locked "wasm-bindgen-cli@$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' Cargo.toml)" \
     && interfaz/construir.sh --comprobar
