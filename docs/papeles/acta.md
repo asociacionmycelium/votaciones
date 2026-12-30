@@ -23,6 +23,7 @@ Da igual quién firme primero. Si las reglas no piden visto bueno, basta con la 
 - la propuesta votada, citada por su versión y su SHA-256, no copiada;
 - en una reunión, quién asistió a la convocatoria en la que se votó;
 - el voto de cada miembro, si el voto es nominal, y la fecha del último;
+- si hubo votos en papel o a mano alzada, cuáles son y quién los registró y los confirmó;
 - las exclusiones por conflicto de intereses y las oposiciones al procedimiento escrito;
 - el quórum, el recuento y el resultado. En un asunto que no se vota, «se da cuenta» y «no aplica» en lo que no se vota;
 - si las reglas piden el acuse de lectura, quién lo firmó de la última versión, quién solo de una anterior y quién no lo firmó (D59);
@@ -31,7 +32,13 @@ Da igual quién firme primero. Si las reglas no piden visto bueno, basta con la 
 
 **Que las cuentas salen.** Lo más seguro es comprobarlo antes de firmar: en «Guardar una copia», descarga el asunto, el acta y quién forma el órgano, y ábrelos en la página de verificación (`verificar.html`, [de dónde sacarla](../guia-de-miembros.md#de-dónde-sacar-la-página-de-verificación)), sin conexión. Comprueba el recuento con las reglas y que el acta es la del registro. Si dice que algo no cuadra, no firmes.
 
+**Los votos en papel, con las papeletas.** Si los hay, compáralas con lo que dice el acta antes de firmar. Después las guarda la organización, fuera de la plataforma: no se suben, ni una copia ni su huella. La plataforma no dice quién las guarda ni cuánto tiempo: lo decide la organización.
+
 **Tu papel.** La página solo ofrece el papel que las reglas dan a tu cargo. Si ofrece otro, o si no ofrece ninguno y tu cargo es el que levanta o visa el acta, no firmes y avisa a quien opera la instancia. La instancia rechaza una firma con un papel que no es el de tu cargo, y la verificación da esa firma como fallo.
+
+## Si tu cargo registra o confirma los votos en papel
+
+Las reglas pueden dar esos dos papeles a cualquier cargo, también al que levanta o visa el acta. En la reunión, uno prepara la lista de quien no firma con un dispositivo y otro la confirma ([paso a paso](../guia-de-miembros.md#si-en-la-reunión-hay-quien-no-firma-con-un-dispositivo)). Los dos respondéis de lo que dice: si registras, copia lo que dice cada papeleta; si confirmas, léelas tú también, no te fíes de la lista. No firmes una lista de algo que no has visto.
 
 ## Si sustituyes a quien levanta o visa
 

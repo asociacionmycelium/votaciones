@@ -39,6 +39,8 @@
 // plataforma (D68, #110): M2 registra la asistencia y el voto en papel de M3,
 // M1 abre el enlace, los confirma y los envía, y M3 ve lo que registraron de
 // él. La página de verificación lo da por bueno, con su aviso.
+// Al final entra en el órgano M5, sin passkey, con la firma de M4, que da fe, y
+// M1 abre un quinto asunto en sesión: por escrito, la página ya no lo ofrece.
 //
 // Los avisos por correo (D65, #24), solo en local: la instancia los manda a un
 // servidor SMTP de esta prueba, en 127.0.0.1. M1 pone su dirección en la vista
@@ -116,6 +118,8 @@ const TEXTO_SESION = "Se acuerda abrir la sala de reuniones los sábados de 10 a
 const PAPEL = "A-10";
 const TITULO_PAPEL = "Renovar el seguro de la sala de reuniones (prueba)";
 const TEXTO_PAPEL = "Se acuerda renovar un año el seguro de la sala de reuniones.";
+const REUNION = "A-11";
+const TITULO_REUNION = "Pintar la sala de reuniones (prueba)";
 /** La dirección inventada de M1 para los avisos (D65): solo en local. */
 const CORREO_M1 = "m1@correo.example";
 const SECRETO_OIDC = "secreto-inventado";
@@ -1063,6 +1067,7 @@ async function principal() {
   const urlCuenta = `${urlOrgano}&asunto=${CUENTA}`;
   const urlSesion = `${urlOrgano}&asunto=${SESION}`;
   const urlPapel = `${urlOrgano}&asunto=${PAPEL}`;
+  const urlReunion = `${urlOrgano}&asunto=${REUNION}`;
   const salida = process.env.VOTACIONES_NAVEGADOR_SALIDA;
   const dirFicheros = salida ? resolve(salida) : join(temporal, "salida");
   mkdirSync(dirFicheros, { recursive: true });
@@ -1220,6 +1225,25 @@ async function principal() {
       );
       await pestana.abrirEnlace(enlaces.M1);
       await pestana.esperarEstado("la passkey de M1 desde su enlace", (e) => e.startsWith("La passkey de M1 está en una fila"));
+      if (!remoto) {
+        // Una fila de un miembro sin passkey (D68): pide su seudónimo y no su enlace.
+        await pestana.clic("#boton-anadir-miembro");
+        assert.deepEqual(
+          await pestana.evaluar(`(() => {
+            const fila = [...document.querySelectorAll("#constituir-composicion .censo-fila")].at(-1);
+            const sin = fila.querySelector(".sin-passkey");
+            const antes = fila.querySelector(".envio").closest("label").hidden;
+            sin.checked = true;
+            sin.dispatchEvent(new Event("change"));
+            const despues = fila.querySelector(".envio").closest("label").hidden;
+            const nota = fila.querySelector(".dato");
+            const aviso = nota.hidden ? "" : nota.textContent;
+            [...fila.querySelectorAll("button")].find((b) => b.textContent === "Quitar").click();
+            return { antes, despues, aviso };
+          })()`),
+          { antes: false, despues: true, aviso: "Escribe su seudónimo. No firma la constitución: con su firma, los demás dicen que es miembro." },
+        );
+      }
       await pestana.evaluar(`(() => {
         const envios = ${JSON.stringify([null, JSON.stringify(credenciales.M2, null, 2), enlaces.M3])};
         const cargos = ${JSON.stringify(Object.values(cargos))};
@@ -2119,6 +2143,59 @@ async function principal() {
       assert.equal(despues.clave_vigente, despues.clave_instancia.id);
       assert.equal(await pestana.evaluar(`document.getElementById("rotacion").hidden`), true);
       paso("la instancia rota su clave y M4 firma la rotación");
+
+      // 7. Entra M5, sin passkey (D68): lo firma solo M4, que da fe.
+      await pestana.evaluar(`document.getElementById("passkeys-gestion").open = document.getElementById("composicion").open = true`);
+      await pestana.clic('input[name="cambio"][value="entra"]');
+      await pestana.clic("#cambio-sin-passkey");
+      assert.deepEqual(
+        await pestana.evaluar(`["cambio-campo-sin-passkey", "cambio-campo-envio", "cambio-campo-seudonimo"].map((id) => document.getElementById(id).hidden)`),
+        [false, true, false],
+      );
+      await pestana.evaluar(`(() => {
+        document.getElementById("cambio-seudonimo").value = "M5";
+        document.getElementById("cambio-cargo").value = "tesoreria";
+      })()`);
+      await pestana.clic("#boton-cambio-anadir");
+      await pestana.esperarEstado("el cambio de M5", (e) => e.startsWith("Cambio añadido: entra M5 (tesoreria), sin passkey."));
+      const { acto: cambioM5, resumen: resumenM5 } = await prepararYFirmar(pestana, "entrada de M5, sin passkey (M4 da fe)", { boton: "#boton-cambio-preparar", esperado: "Firmado" });
+      assert.deepEqual(cambioM5.cambios, [{ entra: "M5", cargo: "tesoreria", voto: true }]);
+      assert.ok(resumenM5.some((l) => l.startsWith("M5 entra sin passkey y no firma este cambio")), resumenM5.join("\n"));
+      await enviarPaquete(pestana, "la entrada de M5");
+      const conM5 = (await leerRegistro()).entradas.at(-1);
+      assert.deepEqual([conM5.cabecera.tipo, conM5.contenido.firmas.map((f) => f.miembro)], ["composicion", ["M4"]]);
+      assert.match(await pestana.texto("composicion-actual"), /M5 \(tesoreria, sin passkey\)/);
+      paso("entra M5, sin passkey, con la firma de quien da fe");
+
+      // Desde entonces los asuntos se abren en sesión: la página lo dice y no
+      // ofrece hacerlo por escrito, ni a M5 como quien abre.
+      await entrarComo(pestana, urlReunion, "M1", idDe("M1"), (e) => e.startsWith("Listo. El asunto no está abierto"));
+      const formularioReunion = await pestana.evaluar(`({
+        escrito: document.getElementById("abrir-escrito").disabled,
+        sesion: document.getElementById("abrir-sesion").checked,
+        plazos: document.getElementById("abrir-plazos").hidden,
+        motivo: document.getElementById("abrir-motivo").textContent,
+        modo: document.getElementById("abrir-modo").textContent,
+        censo: [...document.querySelectorAll("#abrir-censo li")].map((li) => li.textContent),
+        abren: [...document.getElementById("abrir-quien").options].map((o) => o.value),
+      })`);
+      assert.deepEqual(formularioReunion, {
+        escrito: true,
+        sesion: true,
+        plazos: true,
+        motivo: "No se puede abrir por escrito: en el órgano hay miembros sin passkey (M5), que por escrito no podrían oponerse ni votar.",
+        modo: "Se vota en una reunión. No lleva fechas: las pone la convocatoria, que se hace después, en «La sesión». La firma quien tiene el cargo «presidencia».",
+        censo: ["M1 (presidencia)", "M3 (tesoreria)", "M4 (secretaria)", "M5 (tesoreria), sin passkey"],
+        abren: ["M1", "M3", "M4"],
+      });
+      await pestana.evaluar(`document.getElementById("abrir-titulo").value = ${JSON.stringify(TITULO_REUNION)}`);
+      const { acto: aperturaReunion, resumen: resumenReunion } = await prepararYFirmar(pestana, `apertura de ${REUNION}, en sesión (M1)`, { boton: "#boton-abrir" });
+      assert.equal(aperturaReunion.modalidad, "sesion");
+      assert.equal(aperturaReunion.calendario, undefined);
+      assert.deepEqual(aperturaReunion.censo.at(-1), { miembro: "M5", cargo: "tesoreria", voto: true, credenciales: [] });
+      assert.match(resumenReunion[0], /\(acuerdo\) en sesión\.$/);
+      assert.equal(await pestana.evaluar(`document.getElementById("sesion-convocar").hidden`), false);
+      paso(`${REUNION}: M1 lo abre en sesión, con M5 en el censo, y ya lo puede convocar`);
     }
     for (const [miembro, papel] of [
       ["M2", "levanta"],
@@ -2233,7 +2310,7 @@ async function principal() {
       );
       assert.deepEqual([...new Set(correos.map((c) => c.para))], [CORREO_M1]);
       for (const c of correos) {
-        for (const ajeno of [TITULO, TITULO_CUENTA, TITULO_SESION, TITULO_PAPEL, TEXTO, "M1", "M2", "M3"]) {
+        for (const ajeno of [TITULO, TITULO_CUENTA, TITULO_SESION, TITULO_PAPEL, TITULO_REUNION, TEXTO, "M1", "M2", "M3"]) {
           assert.ok(!c.titulo.includes(ajeno) && !c.texto.includes(ajeno), `un aviso lleva «${ajeno}»: ${c.titulo}`);
         }
       }

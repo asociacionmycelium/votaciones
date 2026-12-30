@@ -59,6 +59,7 @@ pre.acto { font-family: var(--mono); font-size: .8rem; background: var(--fondo);
 .censo-fila .fila { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
 .censo-fila .aviso-fila { color: var(--contra); font-size: .92rem; margin: 0; }
 .plazos { display: grid; gap: .35rem; }
+.opciones label:has(input:disabled) { color: var(--tinta-suave); border-style: dashed; font-weight: 400; cursor: default; }
 .plazos > span { display: contents; }
 #resultado .resumen { font-size: 1.05rem; }
 #descargas button { display: block; width: 100%; text-align: left; margin: 0 0 .4rem; }
@@ -370,9 +371,17 @@ details.guia > summary { font-size: 1.05rem; }
   <li>
     <label for="abrir-tipo">Tipo de asunto</label>
     <select id="abrir-tipo"></select>
+  </li>
+  <li>
+    <span class="etiqueta"><strong>Cómo se trata</strong></span>
+    <div class="opciones" role="radiogroup" aria-label="Cómo se trata">
+      <label><input type="radio" name="abrir-modalidad" id="abrir-escrito" value="procedimiento_escrito" checked> Por escrito, sin reunión</label>
+      <label><input type="radio" name="abrir-modalidad" id="abrir-sesion" value="sesion"> En una reunión</label>
+    </div>
+    <p class="dato" id="abrir-motivo" hidden></p>
     <p class="dato" id="abrir-modo">Se decide por procedimiento escrito, sin reunión. Las reglas del órgano dicen qué pasa si alguien se opone.</p>
   </li>
-  <li class="plazos">
+  <li class="plazos" id="abrir-plazos">
     <label for="abrir-deliberacion">La deliberación acaba el</label>
     <input type="datetime-local" step="1" id="abrir-deliberacion">
     <span id="abrir-campo-votacion">
@@ -395,7 +404,7 @@ details.guia > summary { font-size: 1.05rem; }
 <p><button type="button" id="boton-abrir">Preparar la apertura</button></p>
 <details class="plegado">
 <summary>Otra apertura: pegar el JSON</summary>
-<p class="dato">Para una apertura que este formulario no arma, por ejemplo en sesión.</p>
+<p class="dato">Para una apertura que este formulario no arma, por ejemplo con otra herramienta de deliberación.</p>
 <label for="abrir-pegado">La apertura, en JSON</label>
 <textarea id="abrir-pegado" spellcheck="false"></textarea>
 <p><button type="button" id="boton-abrir-pegado">Preparar la apertura pegada</button></p>
@@ -488,7 +497,11 @@ details.guia > summary { font-size: 1.05rem; }
     <label id="cambio-da-fe-opcion" hidden><input type="radio" name="cambio" value="da_fe"> <span id="cambio-da-fe-texto">Cambia el cargo que da fe</span></label>
   </div>
 </fieldset>
-<p id="cambio-entra"><label for="cambio-envio">El enlace que te ha mandado quien entra (o el texto)</label><br><textarea id="cambio-envio" spellcheck="false" placeholder="https://…/firmar?organo=…#envio=…"></textarea></p>
+<div id="cambio-entra">
+<p id="cambio-campo-sin-passkey" hidden><label><input type="checkbox" id="cambio-sin-passkey"> No tiene passkey</label></p>
+<p id="cambio-campo-envio"><label for="cambio-envio">El enlace que te ha mandado quien entra (o el texto)</label><br><textarea id="cambio-envio" spellcheck="false" placeholder="https://…/firmar?organo=…#envio=…"></textarea></p>
+<p id="cambio-campo-seudonimo" hidden><label for="cambio-seudonimo">Seudónimo, sin su nombre ni su cargo</label><br><input type="text" id="cambio-seudonimo" autocomplete="off"></p>
+</div>
 <p id="cambio-quien" hidden><label for="cambio-miembro">Quién</label><br><select id="cambio-miembro"></select></p>
 <div id="cambio-cargo-voto">
 <p><label for="cambio-cargo">Cargo</label><br><select id="cambio-cargo"></select></p>

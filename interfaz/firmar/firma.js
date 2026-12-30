@@ -514,7 +514,7 @@ export function novedadesDelRegistro(registro, vista) {
     const cuando = fechaLegible(fecha);
     switch (tipo) {
       case "constitucion": {
-        const miembros = Array.isArray(c?.acto?.composicion) ? c.acto.composicion.map((/** @type {Json} */ m) => m.miembro).join(", ") : "";
+        const miembros = Array.isArray(c?.acto?.composicion) ? c.acto.composicion.map((/** @type {Json} */ m) => `${m.miembro}${miembrosSinPasskey([m]).length ? " (sin passkey)" : ""}`).join(", ") : "";
         return `Entrada ${n}, ${cuando}: el órgano quedó constituido${miembros ? `, con ${miembros}` : ""}.`;
       }
       case "asunto_abierto":
@@ -846,8 +846,40 @@ export function plazosMinimosDe(info) {
 }
 
 /**
- * Una fila del formulario de la constitución: un miembro con su passkey.
- * @typedef {{ miembro: string, cargo: string | null, voto: boolean, credencial: Record<string, string> }} FilaDeMiembro
+ * Si las reglas del órgano dejan tener miembros sin passkey: solo las que
+ * admiten votos fuera de la plataforma (D68).
+ * @param {InfoOrgano | null | undefined} info
+ */
+export function admiteSinPasskey(info) {
+  return Boolean(info?.reglas.voto?.fuera_de_la_plataforma);
+}
+
+/**
+ * Los seudónimos de quienes no tienen ninguna credencial en una composición o
+ * un censo: ni entran ni firman (D68).
+ * @param {Json} composicion
+ * @returns {string[]}
+ */
+export function miembrosSinPasskey(composicion) {
+  return (Array.isArray(composicion) ? composicion : [])
+    .filter((/** @type {Json} */ m) => Array.isArray(m?.credenciales) && m.credenciales.length === 0)
+    .map((/** @type {Json} */ m) => String(m.miembro));
+}
+
+/**
+ * Un miembro de una composición o de un censo, en palabras: «M4 (vocalia),
+ * sin voto, sin passkey».
+ * @param {Json} m
+ */
+export function miembroLegible(m) {
+  const sinPasskey = miembrosSinPasskey([m]).length > 0;
+  return `${m?.miembro}${m?.cargo ? ` (${m.cargo})` : ""}${m?.voto === false ? ", sin voto" : ""}${sinPasskey ? ", sin passkey" : ""}`;
+}
+
+/**
+ * Una fila del formulario de la constitución: un miembro con su passkey, o
+ * sin ella (`credencial: null`) si las reglas lo admiten (D68).
+ * @typedef {{ miembro: string, cargo: string | null, voto: boolean, credencial: Record<string, string> | null }} FilaDeMiembro
  */
 
 /**
@@ -856,11 +888,11 @@ export function plazosMinimosDe(info) {
  * una fila por cargo de las reglas, y la de un cargo que no está ocupado se
  * queda así: no cuenta (#45). Una fila a medias sí cuenta, y da su error.
  *
- * @param {{ envio: string, miembro: string, cargo: string | null }} fila
+ * @param {{ envio: string, miembro: string, cargo: string | null, sinPasskey?: boolean }} fila
  * @returns {boolean}
  */
 export function filaVacia(fila) {
-  return !fila.envio.trim() && !fila.miembro.trim() && !fila.cargo;
+  return !fila.envio.trim() && !fila.miembro.trim() && !fila.cargo && !fila.sinPasskey;
 }
 
 /**
@@ -881,11 +913,19 @@ function composicionDeFilas(filas, info) {
     if (m.cargo !== null && !info.reglas.cargos.includes(m.cargo)) {
       throw new Error(`el cargo «${m.cargo}» de ${m.miembro} no está en las reglas`);
     }
-    if (!info.algoritmos.includes(m.credencial.alg)) {
+    if (!m.credencial) {
+      if (!admiteSinPasskey(info)) throw new Error(`falta la passkey de ${m.miembro}: las reglas del órgano no admiten miembros sin ella`);
+    } else if (!info.algoritmos.includes(m.credencial.alg)) {
       throw new Error(`la passkey de ${m.miembro} usa ${m.credencial.alg}, que esta instancia no acepta`);
     }
   }
-  return filas.map((m) => ({ miembro: m.miembro, cargo: m.cargo, voto: m.voto, credenciales: [m.credencial] }));
+  if (filas.some((m) => !m.credencial)) {
+    const daFe = info.reglas.credenciales.da_fe;
+    if (!filas.some((m) => m.credencial && m.cargo === daFe)) {
+      throw new Error(`alguien con passkey tiene que tener el cargo «${daFe}», que da fe de las passkeys`);
+    }
+  }
+  return filas.map((m) => ({ miembro: m.miembro, cargo: m.cargo, voto: m.voto, credenciales: m.credencial ? [m.credencial] : [] }));
 }
 
 /**
@@ -918,19 +958,80 @@ export function constitucionDesdeFormulario(filas, info, ahora) {
 }
 
 /**
+ * El calendario de una apertura por escrito, con los plazos mínimos de las
+ * reglas ya comprobados.
+ *
+ * @param {FormularioApertura} f
+ * @param {InfoOrgano} info
+ * @param {boolean} seVota
+ * @param {string} fecha la de la apertura
+ * @returns {Record<string, Json>}
+ */
+function calendarioDesdeFormulario(f, info, seVota, fecha) {
+  const desde = Date.parse(fecha);
+  const delib = f.deliberacionHasta ? f.deliberacionHasta.getTime() : Number.NaN;
+  if (Number.isNaN(delib)) throw new Error("falta la fecha en que acaba la deliberación");
+  const minimos = plazosMinimosDe(info);
+  if (minimos && delib - desde < minimos.deliberacion * 1000) {
+    throw new Error(`la deliberación dura menos que el mínimo de las reglas (${duracionLegible(minimos.deliberacion)})`);
+  }
+  /** @type {Record<string, Json>} */
+  const calendario = { deliberacion_hasta: fechaDeActo(/** @type {Date} */ (f.deliberacionHasta)) };
+  if (seVota) {
+    const vot = f.votacionHasta ? f.votacionHasta.getTime() : Number.NaN;
+    if (Number.isNaN(vot)) throw new Error("falta la fecha en que acaba la votación");
+    if (vot <= delib) throw new Error("la votación tiene que acabar después de la deliberación");
+    if (minimos && vot - delib < minimos.votacion * 1000) {
+      throw new Error(`la votación dura menos que el mínimo de las reglas (${duracionLegible(minimos.votacion)})`);
+    }
+    calendario["votacion_hasta"] = fechaDeActo(/** @type {Date} */ (f.votacionHasta));
+  }
+  return calendario;
+}
+
+/** @typedef {"procedimiento_escrito" | "sesion"} ModalidadDeApertura */
+
+/**
+ * Por qué no se puede abrir un asunto de este tipo de cada una de las dos
+ * formas; null si se puede. Son las comprobaciones de la instancia: por
+ * escrito, un miembro sin passkey no podría oponerse ni votar (D68).
+ *
+ * @param {InfoOrgano} info
+ * @param {string} tipoDeAsunto
+ * @returns {Record<ModalidadDeApertura, string | null>}
+ */
+export function motivosParaNoAbrir(info, tipoDeAsunto) {
+  const { reglas } = info;
+  const sin = admiteSinPasskey(info) ? miembrosSinPasskey(info.registro_organo?.composicion) : [];
+  /** @type {string | null} */
+  let escrito = null;
+  if (!reglas.procedimiento_escrito.permitido) escrito = "las reglas del órgano no permiten el procedimiento escrito";
+  else if (reglas.tipos_de_asunto[tipoDeAsunto]?.admite_procedimiento_escrito === false) {
+    escrito = `las reglas no dejan decidir un asunto de tipo «${tipoDeAsunto}» por escrito`;
+  } else if (sin.length) {
+    escrito = `en el órgano hay miembros sin passkey (${sin.join(", ")}), que por escrito no podrían oponerse ni votar`;
+  }
+  return {
+    procedimiento_escrito: escrito,
+    sesion: reglas.convocatoria?.formas.length ? null : "las reglas del órgano no tienen sesiones",
+  };
+}
+
+/**
  * Lo que se rellena en el formulario de apertura. El censo no: es la
  * composición del registro del órgano.
  * @typedef {object} FormularioApertura
  * @property {string} asunto
  * @property {string} titulo
  * @property {string} tipoDeAsunto
- * @property {Date} deliberacionHasta
- * @property {Date | null} votacionHasta null si el tipo de asunto no se vota (D46)
+ * @property {ModalidadDeApertura} [modalidad] por escrito si no se dice
+ * @property {Date | null} deliberacionHasta null en sesión: las fechas las pone la convocatoria (D23)
+ * @property {Date | null} votacionHasta null si el tipo de asunto no se vota (D46) o en sesión
  * @property {string} abre el seudónimo de quien abre
  */
 
 /**
- * La apertura de un asunto por procedimiento escrito, desde el formulario
+ * La apertura de un asunto, por escrito o en sesión, desde el formulario
  * (`docs/registro/README.md`, «Tipos de entrada»). Cita la posición del
  * registro del órgano, y su censo es la composición de ese registro, tal cual
  * (paso 9). Comprueba antes lo que se puede comprobar sin el servidor: el tipo
@@ -938,7 +1039,8 @@ export function constitucionDesdeFormulario(filas, info, ahora) {
  * reglas lo calcula la página del YAML que le da la instancia.
  *
  * Un tipo de asunto que no se vota (D46) solo lleva `deliberacion_hasta`: en
- * esa fecha, la instancia da cuenta de la última versión del texto.
+ * esa fecha, la instancia da cuenta de la última versión del texto. En sesión
+ * no hay calendario: las fechas las pone la convocatoria (D23).
  *
  * @param {FormularioApertura} f
  * @param {InfoOrgano} info
@@ -950,14 +1052,11 @@ export function aperturaDesdeFormulario(f, info, sha256Reglas, ahora) {
   const titulo = f.titulo.trim();
   if (!titulo) throw new Error("falta el título del asunto");
   if (!f.asunto.trim()) throw new Error("falta el identificador del asunto en la dirección");
-  if (!info.reglas.procedimiento_escrito.permitido) {
-    throw new Error("las reglas del órgano no permiten el procedimiento escrito: pega la apertura en «Otro acto»");
-  }
   const tipo = info.reglas.tipos_de_asunto[f.tipoDeAsunto];
   if (!tipo) throw new Error("elige el tipo de asunto");
-  if (!tipo.admite_procedimiento_escrito) {
-    throw new Error(`las reglas no dejan decidir un asunto de tipo «${f.tipoDeAsunto}» por escrito`);
-  }
+  const modalidad = f.modalidad ?? "procedimiento_escrito";
+  const motivo = motivosParaNoAbrir(info, f.tipoDeAsunto)[modalidad];
+  if (motivo) throw new Error(motivo);
   const registro = info.registro_organo;
   if (!registro) throw new Error("el órgano no está constituido: antes de abrir un asunto, sus miembros firman la constitución");
   if (!registro.composicion.some((m) => m.miembro === f.abre)) {
@@ -965,24 +1064,7 @@ export function aperturaDesdeFormulario(f, info, sha256Reglas, ahora) {
   }
 
   const fecha = fechaDeActo(ahora);
-  const desde = Date.parse(fecha);
-  const delib = f.deliberacionHasta.getTime();
-  if (Number.isNaN(delib)) throw new Error("falta la fecha en que acaba la deliberación");
-  const minimos = plazosMinimosDe(info);
-  if (minimos && delib - desde < minimos.deliberacion * 1000) {
-    throw new Error(`la deliberación dura menos que el mínimo de las reglas (${duracionLegible(minimos.deliberacion)})`);
-  }
-  /** @type {Record<string, Json>} */
-  const calendario = { deliberacion_hasta: fechaDeActo(f.deliberacionHasta) };
-  if (tipo.se_vota) {
-    const vot = f.votacionHasta ? f.votacionHasta.getTime() : Number.NaN;
-    if (Number.isNaN(vot)) throw new Error("falta la fecha en que acaba la votación");
-    if (vot <= delib) throw new Error("la votación tiene que acabar después de la deliberación");
-    if (minimos && vot - delib < minimos.votacion * 1000) {
-      throw new Error(`la votación dura menos que el mínimo de las reglas (${duracionLegible(minimos.votacion)})`);
-    }
-    calendario["votacion_hasta"] = fechaDeActo(/** @type {Date} */ (f.votacionHasta));
-  }
+  const calendario = modalidad === "sesion" ? null : calendarioDesdeFormulario(f, info, tipo.se_vota, fecha);
 
   return {
     formato: "votaciones/v1/acto",
@@ -992,8 +1074,8 @@ export function aperturaDesdeFormulario(f, info, sha256Reglas, ahora) {
     miembro: f.abre,
     fecha,
     asunto_detalle: { tipo_de_asunto: f.tipoDeAsunto, titulo },
-    modalidad: "procedimiento_escrito",
-    calendario,
+    modalidad,
+    ...(calendario ? { calendario } : {}),
     reglas: { fichero: info.reglas.fichero, sha256: sha256Reglas, version_esquema: info.reglas.version_esquema },
     instancia: { origen: info.instancia.origen, rp_id: info.instancia.rp_id },
     deliberacion: { herramienta: "manual", hilo: null },
@@ -1075,13 +1157,14 @@ export function nombreDePapel(papel) {
  */
 
 /**
- * Los seudónimos que entran en un cambio de composición, en su orden.
+ * Los seudónimos que entran con su passkey en un cambio de composición, en su
+ * orden: son los que lo firman. Quien entra sin ella no firma (D68).
  * @param {Json} acto
  * @returns {string[]}
  */
 export function quienesEntran(acto) {
   if (acto?.tipo !== "composicion" || !Array.isArray(acto.cambios)) return [];
-  return acto.cambios.filter((/** @type {Json} */ c) => typeof c?.entra === "string").map((/** @type {Json} */ c) => String(c.entra));
+  return acto.cambios.filter((/** @type {Json} */ c) => typeof c?.entra === "string" && "credencial" in c).map((/** @type {Json} */ c) => String(c.entra));
 }
 
 /**
@@ -1095,7 +1178,7 @@ export function cambiosLegibles(cambios) {
       if (typeof c?.sale === "string") return `sale ${c.sale}`;
       if (typeof c?.da_fe === "string") return `el cargo que da fe pasa de «${c.antes}» a «${c.da_fe}»`;
       const voto = c?.voto === false ? ", sin voto" : "";
-      if (typeof c?.entra === "string") return `entra ${c.entra} (${c.cargo}${voto})`;
+      if (typeof c?.entra === "string") return `entra ${c.entra} (${c.cargo}${voto})${"credencial" in c ? "" : ", sin passkey"}`;
       if (typeof c?.cambia === "string") return `${c.cambia} pasa a ${c.cargo}${c?.voto === false ? ", sin voto" : ", con voto"}`;
       return "un cambio que no se puede leer";
     })
@@ -1207,8 +1290,9 @@ export function actoDeBaja(info, miembro, id, motivo, ahora) {
 
 /**
  * Un cambio de composición, como lo prepara quien da fe. `{da_fe, antes}`
- * cambia qué cargo da fe de las passkeys (D51).
- * @typedef {{ entra: string, cargo: string, voto: boolean, credencial: Record<string, string> }
+ * cambia qué cargo da fe de las passkeys (D51). Quien entra sin passkey no
+ * lleva `credencial`, y las reglas tienen que admitirlo (D68).
+ * @typedef {{ entra: string, cargo: string, voto: boolean, credencial?: Record<string, string> }
  *   | { sale: string } | { cambia: string, cargo: string, voto: boolean } | { da_fe: string, antes: string }} Cambio
  */
 
@@ -1245,8 +1329,10 @@ export function actoDeComposicion(info, cambios, ahora) {
   const daFe = cargoQueDaFe(info);
   /** El cargo que da fe después del cambio (D51). */
   let daFeDespues = daFe;
-  /** @type {Map<string, { cargo: string, voto: boolean }>} */
-  const estado = new Map(pos.composicion.map((m) => [m.miembro, { cargo: String(m.cargo), voto: m.voto !== false }]));
+  /** @type {Map<string, { cargo: string, voto: boolean, firma: boolean }>} */
+  const estado = new Map(
+    pos.composicion.map((m) => [m.miembro, { cargo: String(m.cargo), voto: m.voto !== false, firma: m.credenciales.length > 0 }]),
+  );
   const activas = new Set(pos.composicion.flatMap((m) => m.credenciales.map(canonico)));
   /** @type {Set<string>} */
   const vistos = new Set();
@@ -1272,12 +1358,16 @@ export function actoDeComposicion(info, cambios, ahora) {
     if ("entra" in c) {
       if (estado.has(m)) throw new Error(`${m} ya está en el órgano`);
       cargoValido(c.cargo, m);
+      if (!c.credencial && admiteSinPasskey(info)) {
+        estado.set(m, { cargo: c.cargo, voto: Boolean(c.voto), firma: false });
+        return { entra: m, cargo: c.cargo, voto: Boolean(c.voto) };
+      }
       if (!c.credencial || typeof c.credencial.id !== "string") throw new Error(`falta la passkey de ${m}`);
       if (!info.algoritmos.includes(c.credencial.alg)) throw new Error(`la passkey de ${m} usa ${c.credencial.alg}, que esta instancia no acepta`);
       const nueva = canonico(c.credencial);
       if (activas.has(nueva)) throw new Error(`la passkey de ${m} ya está activa en el órgano`);
       activas.add(nueva);
-      estado.set(m, { cargo: c.cargo, voto: Boolean(c.voto) });
+      estado.set(m, { cargo: c.cargo, voto: Boolean(c.voto), firma: true });
       return { entra: m, cargo: c.cargo, voto: Boolean(c.voto), credencial: structuredClone(c.credencial) };
     }
     if ("sale" in c) {
@@ -1289,11 +1379,14 @@ export function actoDeComposicion(info, cambios, ahora) {
     if (!actual) throw new Error(`${m} no está en la composición del órgano`);
     cargoValido(c.cargo, m);
     if (actual.cargo === c.cargo && actual.voto === Boolean(c.voto)) throw new Error(`el cambio de ${m} no cambia ni su cargo ni su voto`);
-    estado.set(m, { cargo: c.cargo, voto: Boolean(c.voto) });
+    estado.set(m, { cargo: c.cargo, voto: Boolean(c.voto), firma: actual.firma });
     return { cambia: m, cargo: c.cargo, voto: Boolean(c.voto) };
   });
   if (![...estado.values()].some((x) => x.cargo === daFeDespues)) {
     throw new Error(`después del cambio no quedaría nadie con el cargo «${daFeDespues}», que da fe de las passkeys: en el mismo cambio, alguien tiene que entrar en él o pasar a él`);
+  }
+  if (![...estado.values()].some((x) => x.cargo === daFeDespues && x.firma)) {
+    throw new Error(`después del cambio nadie con passkey tendría el cargo «${daFeDespues}», que da fe de las passkeys: en el mismo cambio, alguien con passkey tiene que entrar en él o pasar a él`);
   }
   return {
     formato: "votaciones/v1/acto",
@@ -1383,7 +1476,8 @@ export function leerPaquete(texto, organo, asunto = "") {
     const bien = (/** @type {Json} */ c) =>
       typeof c?.sale === "string" ||
       typeof c?.cambia === "string" ||
-      (typeof c?.entra === "string" && typeof c?.credencial?.id === "string") ||
+      // Sin el campo, entra sin passkey (D68); con él, tiene que ser una.
+      (typeof c?.entra === "string" && ("credencial" in c ? typeof c.credencial?.id === "string" : typeof c.cargo === "string")) ||
       (typeof c?.da_fe === "string" && typeof c?.antes === "string");
     if (!Array.isArray(acto.cambios) || acto.cambios.length === 0 || !acto.cambios.every(bien)) {
       throw new Error("los cambios de la composición no se pueden leer");
@@ -3368,27 +3462,35 @@ export function resumenDeActo(acto, reglas) {
   const quien = String(acto?.miembro ?? "?");
   switch (acto?.tipo) {
     case "constitucion": {
-      const composicion = (Array.isArray(acto.composicion) ? acto.composicion : []).map(
-        (/** @type {Json} */ m) => `${m.miembro}${m.cargo ? ` (${m.cargo})` : ""}${m.voto === false ? ", sin voto" : ""}`,
-      );
+      const composicion = (Array.isArray(acto.composicion) ? acto.composicion : []).map(miembroLegible);
+      const sin = miembrosSinPasskey(acto.composicion);
       return [
         `Los ${composicion.length} miembros constituyen el órgano «${acto.organo}» en la instancia ${acto.instancia?.origen ?? "?"}.`,
         `Composición: ${composicion.join("; ")}.`,
         `La instancia firma los recibos con la clave ${acto.clave_instancia?.alg ?? "?"} ${acto.clave_instancia?.id ?? "?"}.`,
-        "Firman todos el mismo acto, cada uno cuando quiere: el órgano queda constituido con la última firma.",
+        ...(sin.length
+          ? [
+              `${sin.join(", ")} no ${sin.length === 1 ? "tiene passkey y no firma" : "tienen passkey y no firman"}: con tu firma dices que ${sin.length === 1 ? "es miembro" : "son miembros"} del órgano.`,
+              "Los demás firman todos el mismo acto, cada uno cuando quiere: el órgano queda constituido con la última firma.",
+            ]
+          : ["Firman todos el mismo acto, cada uno cuando quiere: el órgano queda constituido con la última firma."]),
       ];
     }
     case "apertura": {
-      const censo = (Array.isArray(acto.censo) ? acto.censo : []).map(
-        (/** @type {Json} */ m) => `${m.miembro}${m.cargo ? ` (${m.cargo})` : ""}${m.voto === false ? ", sin voto" : ""}`,
-      );
-      const modalidad = acto.modalidad === "procedimiento_escrito" ? "por procedimiento escrito" : `en modalidad «${acto.modalidad}»`;
+      const censo = (Array.isArray(acto.censo) ? acto.censo : []).map(miembroLegible);
+      const modalidad =
+        acto.modalidad === "procedimiento_escrito"
+          ? "por procedimiento escrito"
+          : acto.modalidad === "sesion"
+            ? "en sesión"
+            : `en modalidad «${acto.modalidad}»`;
       const lineas = [`${quien} abre el asunto «${acto.asunto_detalle?.titulo ?? acto.asunto}» (${acto.asunto_detalle?.tipo_de_asunto ?? "?"}) ${modalidad}.`];
       if (acto.calendario?.deliberacion_hasta) lineas.push(`Se delibera hasta el ${fechaLegible(acto.calendario.deliberacion_hasta)}.`);
       if (acto.calendario?.votacion_hasta) lineas.push(`Se vota hasta el ${fechaLegible(acto.calendario.votacion_hasta)}.`);
       else if (acto.modalidad === "procedimiento_escrito" && acto.calendario?.deliberacion_hasta) {
         lineas.push("No se vota: cuando acaba la deliberación, se da cuenta de la última versión del texto.");
       }
+      if (acto.modalidad === "sesion" && !acto.calendario) lineas.push("Se trata en una reunión: su fecha la pone la convocatoria.");
       lineas.push(`Censo: ${censo.join("; ")}.`);
       if (acto.registro_organo) {
         lineas.push(`Cita el registro del órgano en su entrada ${acto.registro_organo.n}: el censo es la composición que hay en ella.`);
@@ -3441,11 +3543,19 @@ export function resumenDeActo(acto, reglas) {
       ];
     case "composicion": {
       const entran = quienesEntran(acto);
+      const sin = (Array.isArray(acto.cambios) ? acto.cambios : [])
+        .filter((/** @type {Json} */ c) => typeof c?.entra === "string" && !("credencial" in c))
+        .map((/** @type {Json} */ c) => String(c.entra));
       return [
         `Cambia la composición del órgano «${acto.organo}»: ${cambiosLegibles(acto.cambios)}.`,
         entran.length
           ? `Lo firman ${entran.join(", ")}, que ${entran.length === 1 ? "entra" : "entran"}, con su passkey nueva, y al final quien da fe.`
           : "Lo firma quien da fe.",
+        ...(sin.length
+          ? [
+              `${sin.join(", ")} ${sin.length === 1 ? "entra" : "entran"} sin passkey y no ${sin.length === 1 ? "firma" : "firman"} este cambio: solo la firma de quien da fe dice que ${sin.length === 1 ? "es miembro" : "son miembros"}.`,
+            ]
+          : []),
         "Los asuntos que ya están abiertos siguen con su censo: el cambio vale desde el siguiente asunto que se abra.",
       ];
     }
@@ -3552,6 +3662,16 @@ export function mensajeDeRechazo(estado, cuerpo) {
     if (nueva) return `La passkey nueva usa ${nueva[1]}, que esta instancia no acepta: hay que crear otra.`;
     const vuelve = /(\S+) ya está o estuvo en el órgano/.exec(primero);
     if (vuelve) return `${vuelve[1]} ya está o estuvo en el órgano: quien vuelve entra con otro seudónimo.`;
+    if (/no queda ningún miembro con credencial y con el cargo que da fe/.test(primero)) {
+      return "Después del cambio, nadie con passkey tendría el cargo que da fe de las passkeys: en el mismo cambio, alguien con passkey tiene que entrar en él o pasar a él.";
+    }
+    if (/ningún miembro con credencial tiene el cargo que da fe/.test(primero)) {
+      return "En el borrador, nadie con passkey tiene el cargo que da fe de las passkeys: alguien con passkey tiene que tenerlo.";
+    }
+    const sinPasskey = /(\S+) entra sin credencial, y las reglas del órgano no admiten/.exec(primero);
+    if (sinPasskey) return `Falta la passkey de ${sinPasskey[1]}: las reglas del órgano no admiten miembros sin ella.`;
+    const porEscrito = /no se puede abrir por escrito: en su censo hay miembros sin credencial \(([^)]+)\)/.exec(primero);
+    if (porEscrito) return `El asunto no se puede abrir por escrito: hay miembros sin passkey (${porEscrito[1]}), que no podrían oponerse ni votar. Ábrelo en sesión.`;
     if (/no queda ningún miembro con el cargo que da fe/.test(primero)) {
       return "Después del cambio no quedaría nadie con el cargo que da fe de las passkeys: en el mismo cambio, alguien tiene que entrar en él o pasar a él.";
     }
