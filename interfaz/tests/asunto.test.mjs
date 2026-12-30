@@ -14,6 +14,7 @@ import {
   comoVaElAsunto,
   firmasDelActa,
   historiaDelAsunto,
+  faltaALaVotacion,
   notaDelVoto,
   notaDeLaOposicion,
   actosQueTocan,
@@ -212,6 +213,73 @@ test("el voto de quien declara después un conflicto que lo excluye no cuenta (D
   assert.ok(actosQueTocan(votando, "tesoreria", deja, "M3").principales.includes("voto"));
   assert.equal(comoVaElAsunto(votando, deja).length, 1);
   assert.equal(historiaDelAsunto(votando, deja)[0].frase, "M3 declaró un conflicto de intereses.");
+});
+
+test("en la sesión solo se ofrece votar a quien asistía al abrirse la votación (#110, V2)", () => {
+  const ahora = new Date("2026-03-06T18:05:00Z");
+  // V2: 4 convocatoria, 5 asiste M1, 6 asiste M2, 7 se abre la votación, 8 M1, 9 M2.
+  const convocada = hasta("v2-a1.json", 7);
+  assert.match(notaDelVoto(convocada, REGLAS, "M3") ?? "", /firma tu asistencia antes de que se abra la votación/);
+  assert.equal(notaDelVoto(convocada, REGLAS, "M1"), null);
+  assert.equal(notaDelVoto(hasta("v2-a1.json", 4), REGLAS, "M3"), null, "sin convocatoria no hay nada que firmar");
+  // Quien no tiene voto, y un asunto que no se vota: nada que decir del voto.
+  const sinVoto = structuredClone(convocada);
+  sinVoto.entradas[0].contenido.acto.censo.find((/** @type {any} */ m) => m.miembro === "M3").voto = false;
+  assert.equal(notaDelVoto(sinVoto, REGLAS, "M3"), null);
+  const cuenta = structuredClone(convocada);
+  cuenta.entradas[0].contenido.acto.asunto_detalle.tipo_de_asunto = "dar_cuenta";
+  assert.equal(notaDelVoto(cuenta, REGLAS, "M3"), null);
+
+  // Abierta la votación, M3 no vota ni tiene nada pendiente.
+  const votando = hasta("v2-a1.json", 8);
+  assert.equal(faltaALaVotacion(votando, "M1"), null);
+  assert.equal(faltaALaVotacion(votando, "M3"), "nunca");
+  const deM3 = actosQueTocan(votando, "tesoreria", REGLAS, "M3");
+  assert.deepEqual(deM3.cerrados, ["voto"]);
+  assert.ok(deM3.otros.includes("asistencia"));
+  assert.match(notaDelVoto(votando, REGLAS, "M3") ?? "", /^No puedes votar en esta votación: se abrió sin que/);
+  const fila = pendienteDelAsunto({ exportacion: votando, reglas: REGLAS, miembro: "M3", ahora });
+  assert.deepEqual(fila.deberes, []);
+  assert.equal(fila.hecho, "No votas: no asistías a la sesión cuando se abrió la votación.");
+
+  const acto = (/** @type {string} */ tipo, /** @type {any} */ campos) => ({ cabecera: { tipo }, contenido: { acto: { tipo, ...campos } } });
+  /** El asunto con más entradas antes de abrir la votación, o después. */
+  const con = (/** @type {any[]} */ antes, /** @type {any[]} */ despues = []) => {
+    const exp = hasta("v2-a1.json", 8);
+    exp.entradas.splice(7, 0, ...antes);
+    exp.entradas.push(...despues);
+    return exp;
+  };
+  const asiste = acto("asistencia", { miembro: "M3" });
+  const seVa = acto("retirada", { miembro: "M3" });
+  // La firma con la votación abierta, o se fue antes.
+  assert.equal(faltaALaVotacion(con([], [asiste]), "M3"), "tarde");
+  assert.match(notaDelVoto(con([], [asiste]), REGLAS, "M3") ?? "", /cuando ya estaba abierta/);
+  assert.equal(faltaALaVotacion(con([asiste, seVa]), "M3"), "salida");
+  assert.match(notaDelVoto(con([asiste, seVa]), REGLAS, "M3") ?? "", /firmaste que te ibas/);
+  // Asiste, vuelve, o se va con la votación ya abierta: vota.
+  for (const exp of [con([asiste]), con([seVa, asiste]), con([asiste], [seVa])]) {
+    assert.equal(faltaALaVotacion(exp, "M3"), null);
+    assert.ok(actosQueTocan(exp, "tesoreria", REGLAS, "M3").principales.includes("voto"));
+  }
+  // Lo que la página no puede saber no lo esconde: decide la instancia.
+  for (const e of [
+    acto("delegacion", { miembro: "M3", en: "M1" }),
+    acto("registrado_en_sesion", { que: "asistencia", miembros: ["M3"] }),
+    { cabecera: { tipo: "asistencia" }, contenido: null },
+  ]) {
+    assert.equal(faltaALaVotacion(con([e]), "M3"), null, e.cabecera.tipo);
+  }
+  assert.equal(faltaALaVotacion(con([acto("registrado_en_sesion", { que: "asistencia", miembros: ["M4"] })]), "M3"), "nunca");
+  // Si la votación se repite, vota quien firmó tarde en la anterior.
+  const otraRonda = con([], [asiste]);
+  const cierre = { cabecera: { tipo: "cierre" }, contenido: { ronda: 1, resultado: "repetir" } };
+  const apertura = structuredClone(otraRonda.entradas[7]);
+  apertura.contenido.ronda = 2;
+  otraRonda.entradas.push(cierre, apertura);
+  assert.equal(faltaALaVotacion(otraRonda, "M3"), null);
+  // Por escrito no hay asistencia.
+  assert.equal(faltaALaVotacion(hasta("v1-a1.json", 6), "M3"), null);
 });
 
 test("la oposición, en «Otros actos» para quien ya ha votado, con lo que pasa con su voto (#100)", () => {

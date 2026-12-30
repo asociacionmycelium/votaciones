@@ -993,9 +993,9 @@ test("en sesión, la asistencia y la retirada están a la vista solo con la sesi
   assert.deepEqual(aLaVista(5), ["asistencia", "retirada"]);
   assert.deepEqual(aLaVista(5, "M1"), ["asistencia", "retirada"]);
   assert.deepEqual(aLaVista(6, "M1"), ["retirada"]);
-  // Votando: el voto; la asistencia, a quien no la firmó.
+  // Votando: el voto a quien asiste. A quien no, ni el voto ni la asistencia (#110).
   assert.deepEqual(aLaVista(8, "M1"), ["voto", "retirada"]);
-  assert.deepEqual(aLaVista(8, "M3"), ["voto", "asistencia", "retirada"]);
+  assert.deepEqual(aLaVista(8, "M3"), ["retirada"]);
   // Con la votación cerrada, ninguno; con el acta visada, tampoco.
   assert.deepEqual(aLaVista(11, "M3"), []);
   const { principales, otros, cerrados } = actosQueTocan(exportacion("v2-a1.json"), "presidencia", REGLAS_CON_ACTA, "M1");
