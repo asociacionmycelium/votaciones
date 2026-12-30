@@ -289,6 +289,7 @@ impl Categoria {
             | "retirada"
             | "delegacion"
             | "voto"
+            | "voto_delegado"
             | "registrado_en_sesion"
             | "enterado"
             | "firma_acta"

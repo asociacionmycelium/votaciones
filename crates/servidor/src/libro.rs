@@ -20,7 +20,7 @@ use votaciones_reglas::fecha_unix;
 
 use crate::aceptar::Rechazo;
 use crate::almacen::{Almacen, Error};
-use crate::capa::acta_del_registro;
+use crate::capa::acta_escrita;
 use crate::config::{Categoria, Config, Plazo};
 
 /// El formato del libro de actas en JSON.
@@ -30,7 +30,7 @@ pub const FORMATO: &str = "votaciones/v1/libro";
 /// `acta_visada`. `None` si el asunto no tiene el acta visada, o si el
 /// contenido de su entrada `acta` ya está borrado y el acta no se puede
 /// cotejar.
-pub fn copia(exportacion: &Value) -> Result<Option<(String, Value)>, Rechazo> {
+pub fn copia(exportacion: &Value, config: &Config) -> Result<Option<(String, Value)>, Rechazo> {
     let Some(visada) = sellos(exportacion)
         .into_iter()
         .rfind(|s| s.get("fase").and_then(Value::as_str) == Some("acta_visada"))
@@ -51,14 +51,12 @@ pub fn copia(exportacion: &Value) -> Result<Option<(String, Value)>, Rechazo> {
     };
     // Si se ha borrado algo que el acta necesita (el cierre, el fin), ya no
     // se puede generar: no se coteja, y no entra.
-    let texto = match acta_del_registro(exportacion) {
-        Ok(t) => t,
+    let texto = match acta_escrita(exportacion, config, sha) {
+        Ok(Some(t)) => t,
+        Ok(None) => return Err(cadena("el acta generada no es la del registro")),
         Err(_) if entradas.iter().any(|e| e.get("contenido").is_none_or(Value::is_null)) => return Ok(None),
         Err(r) => return Err(r),
     };
-    if sha256_hex(texto.as_bytes()) != sha {
-        return Err(cadena("el acta generada no es la del registro"));
-    }
     // La entrada `acta` y las firmas de esa acta que conservan su contenido.
     let mut pruebas = vec![(*acta_e).clone()];
     pruebas.extend(
@@ -101,7 +99,7 @@ pub async fn al_libro<A: Almacen>(
     if almacen.en_el_libro(organo, asunto).await?.is_some() {
         return Ok(false);
     }
-    let Some((fecha, acta)) = copia(exportacion)? else {
+    let Some((fecha, acta)) = copia(exportacion, config)? else {
         return Ok(false);
     };
     if let Plazo::Segundos(plazo) = config.conservacion.plazo(Categoria::LibroDeActas)

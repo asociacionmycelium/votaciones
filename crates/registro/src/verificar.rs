@@ -138,6 +138,36 @@ pub fn delegacion_sin_efecto(exportacion: &[u8], confianza: &Confianza) -> Resul
     respuesta.unwrap_or_else(|| Err(SIN_LEER.into()))
 }
 
+/// Por qué no cuenta el voto delegado con el que termina la exportación de un
+/// asunto (D71): su delegación no vale en la ronda, o a quien representa lo
+/// excluye de la votación un conflicto de intereses. `None` si cuenta. Como en
+/// [`delegacion_sin_efecto`], un verificador solo avisa: sirve a quien escribe.
+pub fn voto_delegado_sin_efecto(exportacion: &[u8], confianza: &Confianza) -> Result<Option<String>, String> {
+    let mut respuesta = None;
+    preguntar(exportacion, confianza, Pregunta::VotoDelegado(&mut respuesta))?;
+    respuesta.unwrap_or_else(|| Err(SIN_LEER.into()))
+}
+
+/// Un miembro representado en una ronda (R8, D70).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Representado {
+    /// La entrada `delegacion` que cuenta.
+    pub entrada: usize,
+    /// Quien delega.
+    pub miembro: String,
+    /// Quien lo representa.
+    pub por: String,
+}
+
+/// Los miembros representados en `ronda`, con las delegaciones que cuentan en su
+/// cierre, o en el que tocaría escribir ahora si no lo tiene. En el orden de la
+/// cadena, y ninguno si la ronda no es de una sesión.
+pub fn representados(exportacion: &[u8], confianza: &Confianza, ronda: i64) -> Result<Vec<Representado>, String> {
+    let mut respuesta = None;
+    preguntar(exportacion, confianza, Pregunta::Representados(ronda, &mut respuesta))?;
+    respuesta.unwrap_or_else(|| Err(SIN_LEER.into()))
+}
+
 const SIN_LEER: &str = "no se ha podido leer el registro";
 
 /// Lee el registro como el verificador y contesta a la pregunta.
@@ -160,6 +190,10 @@ enum Pregunta<'p> {
     Cierre(i64, &'p mut Option<Result<Value, String>>),
     /// [`delegacion_sin_efecto`].
     Delegacion(&'p mut Option<Result<Option<DelegacionSinEfecto>, String>>),
+    /// [`voto_delegado_sin_efecto`].
+    VotoDelegado(&'p mut Option<Result<Option<String>, String>>),
+    /// [`representados`], con su ronda.
+    Representados(i64, &'p mut Option<Result<Vec<Representado>, String>>),
 }
 
 /// El acto con el que un representante vota en nombre de quien delegó en él (D71).
@@ -1443,6 +1477,11 @@ fn verificar_en(
 
     // Nivel 2: los plazos y el resultado de cada cierre
     hechos.cierres = cierres;
+    let hechos_y_base = |inf: &mut Informe| match (&reglas_validas, nivel2::base(inf, &hechos)) {
+        (Some(reglas), Some(b)) => Ok((reglas, b)),
+        (None, _) => Err("las reglas de la apertura no valen".to_string()),
+        (_, None) => Err("la apertura no se puede leer".to_string()),
+    };
     match pregunta {
         Some(Pregunta::Cierre(ronda, cierre)) => {
             *cierre = Some(proponer(
@@ -1456,11 +1495,38 @@ fn verificar_en(
             return Ok(());
         }
         Some(Pregunta::Delegacion(respuesta)) => {
-            *respuesta = Some(match (&reglas_validas, nivel2::base(inf, &hechos)) {
-                (Some(reglas), Some(b)) => Ok(nivel2::delegacion_que_llega(reglas, &hechos, &b, entradas.len() - 1)),
-                (None, _) => Err("las reglas de la apertura no valen".into()),
-                (_, None) => Err("la apertura no se puede leer".into()),
-            });
+            *respuesta = Some(
+                hechos_y_base(inf)
+                    .map(|(reglas, b)| nivel2::delegacion_que_llega(reglas, &hechos, &b, entradas.len() - 1)),
+            );
+            return Ok(());
+        }
+        Some(Pregunta::VotoDelegado(respuesta)) => {
+            *respuesta = Some(hechos_y_base(inf).and_then(|_| {
+                let n = entradas.len();
+                let ultimo = en_orden(&votos_validos)
+                    .into_iter()
+                    .find(|v| v.j + 1 == n && matches!(v.clase, Clase::Representante { .. }))
+                    .ok_or("la última entrada no es un voto delegado válido")?;
+                let excluidos = Exclusiones::leer(reglas_validas.as_ref(), &hechos, &votos_validos);
+                let representacion = Representacion::leer(reglas_validas.as_ref(), &hechos, &excluidos, &votos_validos);
+                Ok(representacion.sin_efecto(&ultimo, n))
+            }));
+            return Ok(());
+        }
+        Some(Pregunta::Representados(ronda, respuesta)) => {
+            *respuesta = Some(hechos_y_base(inf).map(|(reglas, b)| {
+                let i = cerrada(ronda).min(entradas.len());
+                let firmaron = firmaron(&votos_validos, ronda, i);
+                nivel2::delegaciones_que_cuentan(reglas, &hechos, &b, (i, ronda), &firmaron)
+                    .into_iter()
+                    .map(|d| Representado {
+                        entrada: d.i,
+                        miembro: d.miembro.clone(),
+                        por: d.en.clone().unwrap_or_default(),
+                    })
+                    .collect()
+            }));
             return Ok(());
         }
         None => {}

@@ -19,6 +19,7 @@ use votaciones_registro::formato::{de_hex, hash_entrada, sha256_hex};
 use votaciones_reglas::{fecha_rfc3339, fecha_unix};
 use votaciones_servidor::api::{Estado, avanzar_todos, borrar_vencidos, rutas};
 use votaciones_servidor::avisos::Cartero;
+use votaciones_servidor::capa::acta_escrita;
 use votaciones_servidor::config::Conservacion;
 use votaciones_servidor::oidc::Proveedor;
 use votaciones_servidor::{
@@ -3850,6 +3851,336 @@ pub async fn delegar_y_asistir<A: Almacen + 'static>(almacen: A) {
     assert_eq!(cierre["quorum"], json!({ "base": 3, "asistentes": 2, "cumple": true }));
     assert_eq!(avisos.len(), 1, "{avisos:#?}");
     assert!(avisos[0].contains("la delegación de M3 en M1 no cuenta en la ronda 1: M3 asiste"));
+}
+
+impl<A: Almacen + 'static> Prueba<A> {
+    /// Los campos del voto de un representante en nombre de `de`, en la última
+    /// ronda abierta y con la última delegación que firmó `firmada_por` (D71).
+    async fn por_otro(&self, de: &str, firmada_por: &str, opcion: &str) -> Value {
+        let exp = self.exportacion().await;
+        let entradas = exp["entradas"].as_array().unwrap();
+        let ultima = |tipo: &str| entradas.iter().rfind(|e| e["cabecera"]["tipo"] == tipo).unwrap();
+        let votacion = &ultima("apertura_votacion")["contenido"];
+        let delegacion = entradas
+            .iter()
+            .rfind(|e| e["cabecera"]["tipo"] == "delegacion" && e["contenido"]["acto"]["miembro"] == firmada_por)
+            .unwrap();
+        json!({
+            "ronda": votacion["ronda"], "sha256_texto": votacion["sha256_texto"], "opcion": opcion,
+            "en_nombre_de": de, "delegacion": hash_entrada(&delegacion["cabecera"]).unwrap(),
+        })
+    }
+
+    /// `por` vota en nombre de `de`, que delegó en él.
+    async fn votar_por(&self, por: &str, de: &str, opcion: &str) -> (StatusCode, Value) {
+        let campos = self.por_otro(de, de, opcion).await;
+        self.acto("voto_delegado", por, campos).await
+    }
+
+    /// Un acto que se rechaza con este código y este texto, sin escribir nada.
+    async fn se_rechaza(&self, tipo: &str, miembro: &str, campos: Value, esperado: StatusCode, texto: &str) {
+        let antes = self.exportacion().await;
+        let (codigo, r) = self.acto(tipo, miembro, campos).await;
+        assert_eq!(codigo, esperado, "{texto}: {r}");
+        assert!(r.to_string().contains(texto), "falta «{texto}»: {r}");
+        assert_eq!(self.exportacion().await, antes, "{texto}");
+    }
+}
+
+/// Las líneas del acta que tienen que estar.
+fn lleva(acta: &[u8], lineas: &[&str]) {
+    let texto = String::from_utf8(acta.to_vec()).unwrap();
+    for linea in lineas {
+        assert!(texto.contains(linea), "falta «{linea}»:\n{texto}");
+    }
+}
+
+/// Un representante vota por quien delegó en él, y su voto decide (D71). El
+/// acta dice quién lo representa y qué voto firmó, y todo verifica. Un acta de
+/// antes de D71, que no lo decía, se sigue generando igual.
+pub async fn voto_en_nombre_de_quien_delega<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::con_config(almacen, config_con_delegacion(1));
+    p.sesion_convocada().await;
+    assert_eq!(p.delegar("M3", "M1").await.0, StatusCode::CREATED);
+    p.en_la_sala("asistencia", "M1").await;
+    p.en_la_sala("asistencia", "M2").await;
+    p.a_las(4 * DIA + 600);
+    p.abrir_la_ronda().await;
+    p.a_las(4 * DIA + 900);
+    for (m, opcion) in [("M1", "a_favor"), ("M2", "en_contra")] {
+        let (codigo, r) = p.votar(m, opcion).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{m}: {r}");
+    }
+    let (codigo, r) = p.votar_por("M1", "M3", "a_favor").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    // Las reglas no permiten cambiar el voto, tampoco el de otro (D67).
+    let otra_vez = p.por_otro("M3", "M3", "en_contra").await;
+    p.se_rechaza(
+        "voto_delegado",
+        "M1",
+        otra_vez,
+        StatusCode::CONFLICT,
+        "M1 ya ha votado en nombre de M3",
+    )
+    .await;
+    p.a_las(4 * DIA + 1800);
+    let cierre = p.cerrar_la_ronda().await;
+    assert_eq!(
+        cierre["recuento"],
+        json!({ "a_favor": 2, "en_contra": 1, "abstencion": 0 })
+    );
+    assert_eq!(cierre["quorum"], json!({ "base": 3, "asistentes": 3, "cumple": true }));
+    assert_eq!(cierre["resultado"], "adoptado");
+    let tarde = p.por_otro("M3", "M3", "a_favor").await;
+    let cerrada = "la ronda 1 ya está cerrada";
+    p.se_rechaza("voto_delegado", "M1", tarde, StatusCode::UNPROCESSABLE_ENTITY, cerrada)
+        .await;
+
+    p.avanzar().await;
+    let acta = p.firmar_acta(4 * DIA + 2 * HORA).await;
+    let exp = p.exportacion().await;
+    let n = exp["entradas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|e| e["cabecera"]["tipo"] == "delegacion")
+        .unwrap();
+    let representados =
+        format!("Representados: M3, tesoreria, por M1, presidencia (delegación en la entrada {n} del registro).\n");
+    let firmados = "Votos firmados por un representante: 1 (M1, presidencia, en nombre de M3, tesoreria).\n";
+    lleva(
+        &acta,
+        &[
+            "  M3, tesoreria: a favor (lo firma M1, presidencia, en su nombre)\n",
+            &representados,
+            firmados,
+        ],
+    );
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    tiene(&informe, "firma de M1 en nombre de M3");
+    tiene(&informe, "acta: coincide con el registro y con el sello del cierre");
+    p.volcar("voto_en_nombre_de_quien_delega", &exp, &acta).await;
+}
+
+/// Un acta escrita antes de D71 no decía quién estaba representado: se sigue
+/// pudiendo leer, y ninguna otra pasa por ella.
+pub async fn acta_de_antes_de_los_representados<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::con_config(almacen, config_con_delegacion(1));
+    p.sesion_convocada().await;
+    assert_eq!(p.delegar("M3", "M1").await.0, StatusCode::CREATED);
+    p.en_la_sala("asistencia", "M1").await;
+    p.en_la_sala("asistencia", "M2").await;
+    p.votar_y_cerrar_la_sesion("acta_de_antes_de_los_representados", &["M1", "M2"])
+        .await;
+    let acta = String::from_utf8(p.acta().await.1).unwrap();
+    let nuevas = |l: &&str| l.starts_with("Representados: ") || l.starts_with("Votos firmados por un representante: ");
+    assert_eq!(acta.lines().filter(nuevas).count(), 2, "{acta}");
+    assert!(
+        acta.contains("Votos firmados por un representante: ninguno.\n"),
+        "{acta}"
+    );
+    let de_antes: String = acta.lines().filter(|l| !nuevas(l)).map(|l| format!("{l}\n")).collect();
+    let exp = p.exportacion().await;
+    for (texto, esperada) in [(&acta, true), (&de_antes, true), (&format!("{acta}\n"), false)] {
+        let leida = acta_escrita(&exp, &p.config, &sha256_hex(texto.as_bytes())).unwrap();
+        assert_eq!(leida.as_ref(), esperada.then_some(texto));
+    }
+}
+
+/// Los votos delegados que la instancia ya sabe que no valen no entran (D71).
+pub async fn votos_delegados_que_no_entran<A: Almacen + 'static>(almacen: A) {
+    const NO_VALE: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
+    let p = Prueba::con_config(almacen, config_con_delegacion(1));
+    p.sesion_convocada().await;
+    assert_eq!(p.delegar("M3", "M1").await.0, StatusCode::CREATED);
+    assert_eq!(p.delegar("M2", "M3").await.0, StatusCode::CREATED);
+    for m in ["M1", "M2"] {
+        p.en_la_sala("asistencia", m).await;
+    }
+    p.a_las(4 * DIA + 600);
+    p.abrir_la_ronda().await;
+    p.a_las(4 * DIA + 900);
+    let con = |mut campos: Value, clave: &str, valor: Value| {
+        campos[clave] = valor;
+        campos
+    };
+    let bueno = p.por_otro("M3", "M3", "a_favor").await;
+    for (quien, campos, esperado, texto) in [
+        // Una delegación que no es de quien dice, o no es en quien firma.
+        ("M2", bueno.clone(), NO_VALE, "la delegación que cita no es de M3 en M2"),
+        (
+            "M1",
+            p.por_otro("M3", "M2", "a_favor").await,
+            NO_VALE,
+            "no es de M3 en M1",
+        ),
+        (
+            "M1",
+            con(bueno.clone(), "delegacion", json!("0".repeat(64))),
+            NO_VALE,
+            "no cita una delegación anterior del registro",
+        ),
+        (
+            "M1",
+            con(bueno.clone(), "opcion", json!("quizas")),
+            NO_VALE,
+            "la opción de voto",
+        ),
+        // Quien delegó asiste: vota él.
+        (
+            "M3",
+            p.por_otro("M2", "M2", "a_favor").await,
+            StatusCode::CONFLICT,
+            "M2 asiste",
+        ),
+    ] {
+        p.se_rechaza("voto_delegado", quien, campos, esperado, texto).await;
+    }
+    // Quien delegó firma su voto, y prevalece el suyo.
+    let (codigo, r) = p.votar("M3", "en_contra").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    let ya = "M3 ya ha firmado su voto en la ronda 1: vale ese";
+    p.se_rechaza("voto_delegado", "M1", bueno, StatusCode::CONFLICT, ya)
+        .await;
+}
+
+/// Si quien delegó firma su voto después de su representante, cuenta el suyo
+/// (D71), y el acta lo dice así.
+pub async fn el_titular_prevalece<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::con_config(almacen, config_con_delegacion(1));
+    p.sesion_convocada().await;
+    assert_eq!(p.delegar("M3", "M1").await.0, StatusCode::CREATED);
+    p.en_la_sala("asistencia", "M1").await;
+    p.en_la_sala("asistencia", "M2").await;
+    p.a_las(4 * DIA + 600);
+    p.abrir_la_ronda().await;
+    p.a_las(4 * DIA + 900);
+    assert_eq!(p.votar_por("M1", "M3", "a_favor").await.0, StatusCode::CREATED);
+    for (m, opcion) in [("M3", "en_contra"), ("M1", "a_favor"), ("M2", "en_contra")] {
+        let (codigo, r) = p.votar(m, opcion).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{m}: {r}");
+    }
+    p.a_las(4 * DIA + 1800);
+    let cierre = p.cerrar_la_ronda().await;
+    assert_eq!(cierre["votos"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        cierre["recuento"],
+        json!({ "a_favor": 1, "en_contra": 2, "abstencion": 0 })
+    );
+    p.avanzar().await;
+    let acta = p.firmar_acta(4 * DIA + 2 * HORA).await;
+    lleva(
+        &acta,
+        &[
+            "  M3, tesoreria: en contra\n",
+            "Representados: M3, tesoreria, por M1, presidencia",
+            "Votos firmados por un representante: ninguno.\n",
+        ],
+    );
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    p.volcar("el_titular_prevalece", &exp, &acta).await;
+}
+
+/// A quien representa lo excluye de la votación un conflicto (D69): no vota por
+/// nadie (D71). El voto que ya había firmado se queda y no cuenta, ni en el
+/// cierre ni en el acta.
+pub async fn representante_con_conflicto<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::con_config(almacen, config_con_delegacion(2));
+    p.sesion_convocada().await;
+    assert_eq!(p.delegar("M3", "M1").await.0, StatusCode::CREATED);
+    p.en_la_sala("asistencia", "M1").await;
+    p.en_la_sala("asistencia", "M2").await;
+    p.a_las(4 * DIA + 600);
+    p.abrir_la_ronda().await;
+    p.a_las(4 * DIA + 900);
+    assert_eq!(p.votar_por("M1", "M3", "en_contra").await.0, StatusCode::CREATED);
+    assert_eq!(p.acto("conflicto", "M1", json!({})).await.0, StatusCode::CREATED);
+    assert_eq!(p.votar("M2", "a_favor").await.0, StatusCode::CREATED);
+    p.a_las(4 * DIA + 1800);
+    let cierre = p.cerrar_la_ronda().await;
+    assert_eq!(
+        cierre["recuento"],
+        json!({ "a_favor": 1, "en_contra": 0, "abstencion": 0 })
+    );
+    p.avanzar().await;
+    let acta = p.firmar_acta(4 * DIA + 2 * HORA).await;
+    lleva(
+        &acta,
+        &[
+            "  M3, tesoreria: no vota\n",
+            "Votos firmados por un representante: ninguno.\n",
+        ],
+    );
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    p.volcar("representante_con_conflicto", &exp, &acta).await;
+}
+
+/// El conflicto declarado antes de votar por otro: el voto no entra (D71).
+pub async fn no_vota_por_otros_con_conflicto<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::con_config(almacen, config_con_delegacion(1));
+    p.sesion_convocada().await;
+    assert_eq!(p.delegar("M3", "M1").await.0, StatusCode::CREATED);
+    p.en_la_sala("asistencia", "M1").await;
+    p.en_la_sala("asistencia", "M2").await;
+    p.a_las(4 * DIA + 600);
+    p.abrir_la_ronda().await;
+    p.a_las(4 * DIA + 900);
+    assert_eq!(p.acto("conflicto", "M1", json!({})).await.0, StatusCode::CREATED);
+    let campos = p.por_otro("M3", "M3", "a_favor").await;
+    let excluido = "a M1 lo excluye de la votación el conflicto de intereses";
+    p.se_rechaza("voto_delegado", "M1", campos, StatusCode::CONFLICT, excluido)
+        .await;
+}
+
+/// Con votos en papel (D68) y delegación: el voto del representante prevalece
+/// sobre el registrado, y después no se registra otro (D71).
+pub async fn el_representante_prevalece_sobre_lo_registrado<A: Almacen + 'static>(almacen: A) {
+    let con_delegacion = [(
+        "delegacion:\n  permitida: false\n",
+        "delegacion:\n  permitida: true\n  en: miembros_con_voto\n  maximo_por_persona: 1\n  \
+         constancia: firma_electronica\n  alcance: por_reunion\n",
+    )];
+    let p = Prueba::con_config(almacen, con_votos_fuera_y(&con_delegacion));
+    p.sesion_con_miembro_sin_credencial("mixta").await;
+    assert_eq!(p.delegar("M3", "M1").await.0, StatusCode::CREATED);
+    p.asisten(&["M1", "M2"]).await;
+    p.a_las(4 * DIA + 10 * 60);
+    p.abrir_la_ronda().await;
+    p.a_las(4 * DIA + 15 * 60);
+    p.registrar(p.votos_en("papel", &[("M3", "en_contra")]).await).await;
+    let (codigo, r) = p.votar_por("M1", "M3", "a_favor").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    let otro = p.votos_en("papel", &[("M3", "en_contra")]).await;
+    let ya = "M1 ya ha votado en nombre de M3 en la ronda 1: vale ese";
+    p.no_se_registra(otro, StatusCode::CONFLICT, ya).await;
+    for m in ["M1", "M2"] {
+        assert_eq!(p.votar(m, "a_favor").await.0, StatusCode::CREATED);
+    }
+    p.a_las(4 * DIA + 30 * 60);
+    let cierre = p.cerrar_la_ronda().await;
+    assert_eq!(
+        cierre["recuento"],
+        json!({ "a_favor": 3, "en_contra": 0, "abstencion": 0 })
+    );
+    assert_eq!(cierre.get("registrados"), None);
+    let acta = p.firmar_acta(4 * DIA + 3 * HORA).await;
+    lleva(
+        &acta,
+        &[
+            "  M3, tesoreria: a favor (lo firma M1, presidencia, en su nombre)\n",
+            "Votos registrados: ninguno.\n",
+        ],
+    );
+    let exp = p.exportacion().await;
+    let informe = p.verificar(&exp, Some(&acta)).await;
+    assert!(informe.fallos.is_empty(), "{:#?}", informe.fallos);
+    p.volcar("el_representante_prevalece_sobre_lo_registrado", &exp, &acta)
+        .await;
 }
 
 impl<A: Almacen + 'static> Prueba<A> {

@@ -24,8 +24,8 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use votaciones_registro::cierre_propuesto;
 use votaciones_registro::formato::{hash_entrada, sha256_hex};
+use votaciones_registro::{cierre_propuesto, representados};
 use votaciones_reglas::{EfectoOposicion, PlazosMinimos, Reglas, duracion_segundos, fecha_unix};
 
 use crate::aceptar::{Rechazo, anadir_de_la_capa, organo_de, reglas_del_asunto, se_vota};
@@ -575,7 +575,7 @@ async fn paso_del_acta<A: Almacen, S: Sellador>(
 
     // 5. El acta
     let Some(acta_e) = leidas.del_tipo("acta").last() else {
-        let texto = acta_del_registro(exportacion)?;
+        let texto = acta_del_registro(exportacion, config)?;
         let cierre_cabeza = leidas.hashes.get(fin.n).cloned().unwrap_or_default();
         let contenido = json!({
             "sha256_acta": sha256_hex(texto.as_bytes()),
@@ -897,7 +897,23 @@ async fn abrir_votacion<A: Almacen, S: Sellador>(
 /// (D46): la genera con el registro hasta esa entrada y con su sello. La misma
 /// exportación da siempre la misma acta.
 /// Con las reglas del asunto (D48).
-pub fn acta_del_registro(exportacion: &Value) -> Result<String, Rechazo> {
+pub fn acta_del_registro(exportacion: &Value, config: &Config) -> Result<String, Rechazo> {
+    acta_con(exportacion, config, true)
+}
+
+/// El acta que ya está en el registro, la que tiene este SHA-256, o `None` si
+/// la que se genera es otra. Hasta D71 un acta no decía quién estaba
+/// representado: la de entonces se genera sin decirlo.
+pub fn acta_escrita(exportacion: &Value, config: &Config, sha: &str) -> Result<Option<String>, Rechazo> {
+    let es_esa = |t: &String| sha256_hex(t.as_bytes()) == sha;
+    let texto = Some(acta_con(exportacion, config, true)?).filter(es_esa);
+    if texto.is_some() {
+        return Ok(texto);
+    }
+    Ok(Some(acta_con(exportacion, config, false)?).filter(es_esa))
+}
+
+fn acta_con(exportacion: &Value, config: &Config, con_representados: bool) -> Result<String, Rechazo> {
     let reglas = reglas_del_asunto(exportacion)?;
     let leidas = Leidas::de(exportacion)?;
     let fin = leidas
@@ -920,7 +936,17 @@ pub fn acta_del_registro(exportacion: &Value) -> Result<String, Rechazo> {
     if let Some(e) = hasta_el_cierre.get_mut("entradas").and_then(Value::as_array_mut) {
         e.truncate(n + 1);
     }
-    acta::generar(&hasta_el_cierre, &reglas, sello).map_err(|m| Rechazo::Acto(vec![m]))
+    // Los representados en la ronda del cierre (D70, D71), si las reglas admiten
+    // delegar: salen de la misma cuenta que el quórum.
+    let ronda = fin.contenido.and_then(|c| c.get("ronda")).and_then(Value::as_i64);
+    let de_la_ronda = match ronda.filter(|_| con_representados && reglas.delegacion.permitida) {
+        Some(ronda) => {
+            let bytes = serde_json::to_vec(&hasta_el_cierre).map_err(|e| Rechazo::Almacen(almacen::base(e)))?;
+            Some(representados(&bytes, &config.confianza, ronda).map_err(|m| Rechazo::Acto(vec![m]))?)
+        }
+        None => None,
+    };
+    acta::generar(&hasta_el_cierre, &reglas, sello, de_la_ronda.as_deref()).map_err(|m| Rechazo::Acto(vec![m]))
 }
 
 #[allow(clippy::too_many_arguments)]
