@@ -565,3 +565,54 @@ async fn nada_registrado_sin_la_opcion() {
     let dir = Directorio::nuevo();
     comun::extremo::nada_registrado_sin_la_opcion(dir.sqlite()).await;
 }
+
+// El voto en nombre de quien delega (D71).
+#[tokio::test]
+async fn aceptar_lo_delegado() {
+    let dir = Directorio::nuevo();
+    comun::aceptar_lo_delegado(&dir.sqlite()).await;
+    let dir = Directorio::nuevo();
+    comun::importar_y_exportar(&dir.sqlite(), "v17-a1").await;
+}
+
+#[tokio::test]
+async fn voto_en_nombre_de_quien_delega() {
+    let dir = Directorio::nuevo();
+    comun::extremo::voto_en_nombre_de_quien_delega(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn acta_de_antes_de_los_representados() {
+    let dir = Directorio::nuevo();
+    comun::extremo::acta_de_antes_de_los_representados(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn votos_delegados_que_no_entran() {
+    let dir = Directorio::nuevo();
+    comun::extremo::votos_delegados_que_no_entran(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn el_titular_prevalece() {
+    let dir = Directorio::nuevo();
+    comun::extremo::el_titular_prevalece(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn representante_con_conflicto() {
+    let dir = Directorio::nuevo();
+    comun::extremo::representante_con_conflicto(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn no_vota_por_otros_con_conflicto() {
+    let dir = Directorio::nuevo();
+    comun::extremo::no_vota_por_otros_con_conflicto(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn el_representante_prevalece_sobre_lo_registrado() {
+    let dir = Directorio::nuevo();
+    comun::extremo::el_representante_prevalece_sobre_lo_registrado(dir.sqlite()).await;
+}

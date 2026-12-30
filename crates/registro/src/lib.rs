@@ -21,5 +21,6 @@ pub use libro::FORMATO_LIBRO;
 pub use nivel2::DelegacionSinEfecto;
 pub use organo::verificar_organo;
 pub use verificar::{
-    AVISO_ACTA_BORRADA, Aportado, Informe, cierre_propuesto, delegacion_sin_efecto, verificar, verificar_con,
+    AVISO_ACTA_BORRADA, Aportado, Informe, Representado, cierre_propuesto, delegacion_sin_efecto, representados,
+    verificar, verificar_con, voto_delegado_sin_efecto,
 };

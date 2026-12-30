@@ -178,6 +178,28 @@ con_postgres!(vueltas_que_no_valen, |a| comun::oidc::vueltas_que_no_valen(a));
 // Los votos fuera de la plataforma (D68).
 con_postgres!(importar_y_exportar_v16, |a| comun::importar_y_exportar(&*a, "v16-a1"));
 con_postgres!(aceptar_lo_registrado, |a| comun::aceptar_lo_registrado(&*a));
+// El voto en nombre de quien delega (D71).
+con_postgres!(importar_y_exportar_v17, |a| comun::importar_y_exportar(&*a, "v17-a1"));
+con_postgres!(aceptar_lo_delegado, |a| comun::aceptar_lo_delegado(&*a));
+con_postgres!(voto_en_nombre_de_quien_delega, |a| {
+    comun::extremo::voto_en_nombre_de_quien_delega(a)
+});
+con_postgres!(acta_de_antes_de_los_representados, |a| {
+    comun::extremo::acta_de_antes_de_los_representados(a)
+});
+con_postgres!(votos_delegados_que_no_entran, |a| {
+    comun::extremo::votos_delegados_que_no_entran(a)
+});
+con_postgres!(el_titular_prevalece, |a| comun::extremo::el_titular_prevalece(a));
+con_postgres!(representante_con_conflicto, |a| {
+    comun::extremo::representante_con_conflicto(a)
+});
+con_postgres!(no_vota_por_otros_con_conflicto, |a| {
+    comun::extremo::no_vota_por_otros_con_conflicto(a)
+});
+con_postgres!(el_representante_prevalece_sobre_lo_registrado, |a| {
+    comun::extremo::el_representante_prevalece_sobre_lo_registrado(a)
+});
 con_postgres!(voto_de_quien_no_asiste, |a| comun::extremo::voto_de_quien_no_asiste(a));
 con_postgres!(delegacion_que_las_reglas_no_admiten, |a| {
     comun::extremo::delegacion_que_las_reglas_no_admiten(a)

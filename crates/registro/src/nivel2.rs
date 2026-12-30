@@ -444,6 +444,29 @@ pub(crate) fn delegacion_que_no_autoriza(
         .map(|motivo| motivo.to_string())
 }
 
+/// Las delegaciones que cuentan en la ronda del cierre `i` (D70), en el orden
+/// de la cadena. Ninguna si la ronda no es de una sesión.
+pub(crate) fn delegaciones_que_cuentan<'h>(
+    reglas: &Reglas,
+    h: &'h Hechos<'_>,
+    b: &Base<'_>,
+    (i, ronda): (usize, i64),
+    firmaron: &BTreeSet<String>,
+) -> Vec<&'h ActoDeSesion> {
+    let Some(v) = apertura_de(h, i, ronda).filter(|v| b.en_sesion(v)) else {
+        return Vec::new();
+    };
+    let Some(conv) = h.convocatorias.iter().rev().find(|x| x.i < v.i) else {
+        return Vec::new();
+    };
+    let presentes = presentes_en(h, &conv.hash, v.i, firmaron);
+    delegaciones_en(reglas, &b.censo, h, &conv.hash, v.i, &presentes, false)
+        .into_iter()
+        .filter(|(_, sin_efecto)| sin_efecto.is_none())
+        .map(|(d, _)| d)
+        .collect()
+}
+
 /// Avisa de las delegaciones que no cuentan en la ronda de un cierre (D70).
 fn avisar_de_las_delegaciones(inf: &mut Informe, reglas: &Reglas, h: &Hechos<'_>, b: &Base<'_>, c: &CierreLeido<'_>) {
     let Some(v) = apertura_de(h, c.i, c.ronda).filter(|v| b.en_sesion(v)) else {
@@ -513,10 +536,9 @@ pub(crate) fn calcular_cierre(
                 return Err(NoCalculado::YaAnotado);
             };
             let presentes = presentes_en(h, &conv.hash, v.i, &c.firmaron);
-            let delegaciones = delegaciones_en(reglas, &b.censo, h, &conv.hash, v.i, &presentes, false)
+            let delegaciones = delegaciones_que_cuentan(reglas, h, b, (c.i, c.ronda), &c.firmaron)
                 .into_iter()
-                .filter(|(_, sin_efecto)| sin_efecto.is_none())
-                .map(|(d, _)| DelegacionDeVoto {
+                .map(|d| DelegacionDeVoto {
                     de: d.miembro.clone(),
                     en: d.en.clone().unwrap_or_default(),
                 })

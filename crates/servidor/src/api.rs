@@ -83,7 +83,7 @@ use tokio::sync::Mutex;
 use crate::aceptar::{Rechazo, aceptar_acto, comprobar_sello};
 use crate::almacen::{self, Almacen, Error, ReglasExportadas, fecha_de, nonce_nuevo};
 use crate::avisos::{self, Cartero};
-use crate::capa::{abrir_votacion_en_sesion, acta_del_registro, avanzar, cerrar_votacion_en_sesion, proponer_version};
+use crate::capa::{abrir_votacion_en_sesion, acta_escrita, avanzar, cerrar_votacion_en_sesion, proponer_version};
 use crate::clave::{ClaveInstancia, Claves};
 use crate::config::Config;
 use crate::libro;
@@ -905,9 +905,9 @@ async fn acta<A: Almacen + 'static, S: Sellador + 'static>(
             Err(r) => rechazo(&r),
         };
     };
-    match acta_del_registro(&exportacion) {
-        Ok(texto) if sha256_hex(texto.as_bytes()) == sha => texto_plano(texto),
-        Ok(_) => interno("el acta generada no es la del registro"),
+    match acta_escrita(&exportacion, &estado.config, &sha) {
+        Ok(Some(texto)) => texto_plano(texto),
+        Ok(None) => interno("el acta generada no es la del registro"),
         Err(r) => rechazo(&r),
     }
 }

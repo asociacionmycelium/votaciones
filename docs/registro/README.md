@@ -174,6 +174,8 @@ En una sesión, quien recibió una delegación firma un `voto_delegado` por cada
 - **Qué voto vale:** el que firma el titular; si no hay, el que firma su representante; y si tampoco, el que registraron otros en la sesión (D68). Entre varios de la misma clase, la regla de siempre (D67). Si uno que no vale tiene otra opción que el que vale, se avisa.
 - **El conflicto de intereses de quien delegó** deja sin contar cualquier voto suyo, lo firme quien lo firme (D69).
 - **El cierre** cita en `votos` también las entradas `voto_delegado`, cuenten o no. No lleva ningún campo nuevo.
+- **La instancia** no escribe el que ya se sabe que no vale. Responde 422 si la delegación que cita no existe o no es de `en_nombre_de` en `miembro`. Responde 409 si la delegación no cuenta en la ronda, si un conflicto excluye al representante o a quien delegó, si el titular ya firmó su voto, o si el representante ya votó por él y las reglas no permiten cambiar el voto. Tampoco deja registrar (D68) el voto de alguien por quien ya votó su representante, salvo que a este lo excluya un conflicto.
+- **El acta** de una sesión, si las reglas admiten delegar, dice siempre quién representó a quién, con la entrada de su delegación, y qué votos de los que cuentan firmó un representante. Si no hay ninguno, también lo dice. Si lleva el voto de cada miembro, marca los que firmó un representante. Un acta escrita antes de D71 no lo decía: la instancia la sigue generando como se escribió, y la compara con su SHA-256.
 
 ### Borrado (R17)
 

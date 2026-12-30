@@ -36,6 +36,7 @@ use serde_json::Value;
 use votaciones_registro::formato::hash_entrada;
 use votaciones_registro::{
     Aportado, DelegacionSinEfecto, Informe, cierre_propuesto, delegacion_sin_efecto, verificar_con, verificar_organo,
+    voto_delegado_sin_efecto,
 };
 use votaciones_reglas::{OpcionDeVoto, Reglas, fecha_unix};
 
@@ -56,6 +57,7 @@ pub const TIPOS_FIRMADOS: &[&str] = &[
     "retirada",
     "delegacion",
     "voto",
+    VOTO_DELEGADO,
     "enterado",
     "firma_acta",
     REGISTRADO,
@@ -64,6 +66,9 @@ pub const TIPOS_FIRMADOS: &[&str] = &[
 /// Lo que dos cargos registran en una sesión por quien no firma (D68). Es el
 /// único acto de un asunto que llega con dos firmas: `{acto, firmas}`.
 pub const REGISTRADO: &str = "registrado_en_sesion";
+
+/// El voto que firma un representante en nombre de quien delegó en él (D71).
+pub const VOTO_DELEGADO: &str = "voto_delegado";
 
 /// Por qué no se acepta un acto.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -526,6 +531,15 @@ async fn escribir_comprobado<A: Almacen>(
         }
     }
 
+    // Igual con un voto delegado que no cuenta (D71): quien lo firma creería que
+    // ha votado por otro.
+    if tipo == VOTO_DELEGADO {
+        let bytes = serde_json::to_vec(&candidata).map_err(|e| Rechazo::Almacen(almacen::base(e)))?;
+        if let Some(m) = voto_delegado_sin_efecto(&bytes, &config.confianza).map_err(|m| Rechazo::Acto(vec![m]))? {
+            return Err(Rechazo::Conflicto(format!("el voto en nombre de otro no cuenta: {m}")));
+        }
+    }
+
     if actual.is_none() {
         almacen.crear_cadena(organo, Some(asunto), Some(reglas)).await?;
     }
@@ -602,33 +616,45 @@ fn forma(contenido: &Value) -> Result<&str, Rechazo> {
     Ok(tipo)
 }
 
-/// Los votos que lleva un acto: el de quien lo firma, o los que registran dos
-/// cargos por quienes no firman (D68). Lo que no se pueda leer lo rechaza el
-/// verificador.
+/// Quién responde de los votos de un acto. Lo que firma el titular prevalece
+/// sobre lo que firma su representante, y eso, sobre lo registrado (D68, D71).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Responde {
+    Titular,
+    Representante,
+    Cargos,
+}
+
+/// Los votos que lleva un acto: el de quien lo firma, el de quien delegó en él
+/// (D71), o los que registran dos cargos por quienes no firman (D68). Lo que no
+/// se pueda leer lo rechaza el verificador.
 struct VotosDelActo<'a> {
     ronda: Option<i64>,
-    /// Cada miembro y su opción.
+    /// Cada titular y su opción.
     votos: Vec<(&'a str, &'a Value)>,
-    registrados: bool,
+    responde: Responde,
 }
 
 impl<'a> VotosDelActo<'a> {
     /// `None` si el acto no lleva votos.
     fn leer(tipo: &str, contenido: &'a Value) -> Option<Self> {
         let acto = contenido.get("acto")?;
-        let voto = |v: &'a Value| Some((v.get("miembro")?.as_str()?, v.get("opcion")?));
-        let (registrados, votos) = match tipo {
-            "voto" => (false, voto(acto).into_iter().collect()),
+        let de = |v: &'a Value, titular: &str| Some((v.get(titular)?.as_str()?, v.get("opcion")?));
+        let voto = |v: &'a Value| de(v, "miembro");
+        let (responde, votos) = match tipo {
+            "voto" => (Responde::Titular, voto(acto).into_iter().collect()),
+            VOTO_DELEGADO => (Responde::Representante, de(acto, "en_nombre_de").into_iter().collect()),
             REGISTRADO if acto.get("que").and_then(Value::as_str) == Some("voto") => {
                 let lista = acto.get("votos").and_then(Value::as_array);
-                (true, lista.into_iter().flatten().filter_map(voto).collect())
+                let votos = lista.into_iter().flatten().filter_map(voto).collect();
+                (Responde::Cargos, votos)
             }
             _ => return None,
         };
         Some(VotosDelActo {
             ronda: acto.get("ronda").and_then(Value::as_i64),
             votos,
-            registrados,
+            responde,
         })
     }
 }
@@ -765,7 +791,8 @@ fn ronda_abierta(entradas: &[Value], contenido: &Value, fecha: &str) -> Result<(
 /// excluyen de la votación (R5, D69). El voto que ya había emitido se queda en
 /// el registro y no cuenta: lo descarta el cierre. El conflicto que registraron
 /// otros (D68) no impide que firme su voto, que prevalece, pero sí que otros se
-/// lo registren.
+/// lo registren o voten en su nombre. El del representante lo mira
+/// [`voto_delegado_sin_efecto`] (D71).
 fn voto_sin_conflicto(reglas: &Reglas, entradas: &[Value], acto: &VotosDelActo<'_>) -> Result<(), Rechazo> {
     if !reglas.conflicto_de_intereses.excluye_de.iter().any(|x| x == "votacion") {
         return Ok(());
@@ -780,7 +807,7 @@ fn voto_sin_conflicto(reglas: &Reglas, entradas: &[Value], acto: &VotosDelActo<'
                 "{miembro} declaró un conflicto de intereses, y las reglas lo excluyen de la votación"
             )));
         }
-        if acto.registrados && entradas.iter().any(|e| registra(e, "conflicto", miembro)) {
+        if acto.responde != Responde::Titular && entradas.iter().any(|e| registra(e, "conflicto", miembro)) {
             return Err(Rechazo::Conflicto(format!(
                 "{miembro} tiene un conflicto de intereses registrado, y las reglas lo excluyen de la votación"
             )));
@@ -789,11 +816,28 @@ fn voto_sin_conflicto(reglas: &Reglas, entradas: &[Value], acto: &VotosDelActo<'
     Ok(())
 }
 
+/// Si a un miembro lo excluye de la ronda un conflicto de intereses (D69): el
+/// que declaró, o el que registraron otros, si no ha firmado su voto (D68).
+fn excluido(reglas: &Reglas, entradas: &[Value], miembro: &str, ronda: i64) -> bool {
+    let firma = |tipo: &str, de_la_ronda: bool| {
+        entradas.iter().any(|e| {
+            e.pointer("/cabecera/tipo").and_then(Value::as_str) == Some(tipo)
+                && e.pointer("/contenido/acto/miembro").and_then(Value::as_str) == Some(miembro)
+                && (!de_la_ronda || e.pointer("/contenido/acto/ronda").and_then(Value::as_i64) == Some(ronda))
+        })
+    };
+    reglas.conflicto_de_intereses.excluye_de.iter().any(|x| x == "votacion")
+        && (firma("conflicto", false)
+            || (entradas.iter().any(|e| registra(e, "conflicto", miembro)) && !firma("voto", true)))
+}
+
 /// Un miembro vota una vez en cada ronda, salvo que las reglas permitan
 /// cambiar el voto hasta el cierre (R7, D67). El que firma él entra aunque otros
 /// le hayan registrado uno; al revés, no: a quien ya firmó el suyo no se le
-/// registra otro, tampoco si las reglas permiten cambiarlo (D68). Si el acto no
-/// dice su ronda, lo rechaza el verificador.
+/// registra otro, tampoco si las reglas permiten cambiarlo (D68). Con el que
+/// firma un representante es igual: entra aunque haya uno registrado, y no si el
+/// titular ya firmó el suyo (D71). Si el acto no dice su ronda, lo rechaza el
+/// verificador.
 fn voto_sin_repetir(reglas: &Reglas, entradas: &[Value], acto: &VotosDelActo<'_>) -> Result<(), Rechazo> {
     let Some(ronda) = acto.ronda else {
         return Ok(());
@@ -805,7 +849,12 @@ fn voto_sin_repetir(reglas: &Reglas, entradas: &[Value], acto: &VotosDelActo<'_>
             e.pointer("/cabecera/tipo").and_then(Value::as_str) == Some("voto")
                 && e.pointer("/contenido/acto/miembro").and_then(Value::as_str) == Some(miembro)
         });
-        if firmo && acto.registrados {
+        if firmo && acto.responde == Responde::Representante {
+            return Err(Rechazo::Conflicto(format!(
+                "{miembro} ya ha firmado su voto en la ronda {ronda}: vale ese, y no se vota en su nombre"
+            )));
+        }
+        if firmo && acto.responde == Responde::Cargos {
             return Err(Rechazo::Conflicto(format!(
                 "{miembro} ya ha firmado su voto en la ronda {ronda}: vale ese, y no se registra otro"
             )));
@@ -815,13 +864,33 @@ fn voto_sin_repetir(reglas: &Reglas, entradas: &[Value], acto: &VotosDelActo<'_>
                 "{miembro} ya ha votado en la ronda {ronda}, y las reglas no permiten cambiar el voto"
             )));
         }
+        let representante = entradas.iter().filter(de_la_ronda).find_map(|e| {
+            (e.pointer("/cabecera/tipo").and_then(Value::as_str) == Some(VOTO_DELEGADO)
+                && e.pointer("/contenido/acto/en_nombre_de").and_then(Value::as_str) == Some(miembro))
+            .then(|| e.pointer("/contenido/acto/miembro")?.as_str())?
+        });
+        if let Some(por) = representante {
+            if acto.responde == Responde::Representante && !se_puede_cambiar {
+                return Err(Rechazo::Conflicto(format!(
+                    "{por} ya ha votado en nombre de {miembro} en la ronda {ronda}, y las reglas no permiten cambiar \
+                     el voto"
+                )));
+            }
+            // Si a quien lo representa lo excluye un conflicto, lo que votó por
+            // otros no cuenta, y se puede registrar el voto.
+            if acto.responde == Responde::Cargos && !excluido(reglas, entradas, por, ronda) {
+                return Err(Rechazo::Conflicto(format!(
+                    "{por} ya ha votado en nombre de {miembro} en la ronda {ronda}: vale ese, y no se registra otro"
+                )));
+            }
+        }
         let registrado = || {
             entradas
                 .iter()
                 .filter(de_la_ronda)
                 .any(|e| registra(e, "voto", miembro))
         };
-        if acto.registrados && !se_puede_cambiar && registrado() {
+        if acto.responde == Responde::Cargos && !se_puede_cambiar && registrado() {
             return Err(Rechazo::Conflicto(format!(
                 "el voto de {miembro} ya está registrado en la ronda {ronda}, y las reglas no permiten cambiarlo"
             )));

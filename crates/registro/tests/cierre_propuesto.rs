@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use votaciones_registro::{Confianza, cierre_propuesto};
+use votaciones_registro::{Confianza, Representado, cierre_propuesto, representados, voto_delegado_sin_efecto};
 
 fn ejemplos() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/registro/ejemplos")
@@ -64,4 +64,27 @@ fn una_ronda_sin_apertura_no_se_cierra() {
     let (exp, _) = antes_del_cierre("v1-a1");
     let error = cierre_propuesto(&serde_json::to_vec(&exp).unwrap(), &confianza(), 2).unwrap_err();
     assert!(error.contains("ronda 2"), "{error}");
+}
+
+/// Lo que se pregunta de un voto delegado (D71): si el último de la cadena vale,
+/// y a quién representan en la ronda, con cierre o sin él.
+#[test]
+fn dice_quien_representa_y_si_su_voto_vale() {
+    let entero: Value = serde_json::from_slice(&leer("v17-a1.json")).unwrap();
+    let (exp, _) = antes_del_cierre("v17-a1");
+    let m3_por_m1 = Representado {
+        entrada: 3,
+        miembro: "M3".into(),
+        por: "M1".into(),
+    };
+    for e in [&entero, &exp] {
+        let quienes = representados(&serde_json::to_vec(e).unwrap(), &confianza(), 1).unwrap();
+        assert_eq!(quienes, std::slice::from_ref(&m3_por_m1));
+    }
+    let por_escrito = representados(&leer("v1-a1.json"), &confianza(), 1).unwrap();
+    assert_eq!(por_escrito, []);
+    let vale = voto_delegado_sin_efecto(&serde_json::to_vec(&exp).unwrap(), &confianza());
+    assert_eq!(vale, Ok(None));
+    let otra = voto_delegado_sin_efecto(&leer("v17-a1.json"), &confianza());
+    assert!(otra.unwrap_err().contains("no es un voto delegado"));
 }
