@@ -116,9 +116,9 @@ Agrupa los avisos por tipo. Los normales son el algoritmo en cuestión (D21) y e
 
    Lo de stdout de `dev.py` se copia tal cual. Lo de stderr no se copia: puede llevar la dirección o rutas locales. De `navegador.mjs`, solo las líneas de paso.
 3. **Publícalo** como cualquier otro cambio:
+   - un commit firmado en una rama;
    - el subagente `revisor-publicacion` sobre el rango;
-   - un commit firmado en `main`;
-   - el push, con el hook `pre-push`.
+   - el push de la rama, con el hook `pre-push`, y un PR que se fusiona como dice «Antes de cada push» de `CLAUDE.md`. `release-prod` lo lee cuando está en `main`.
 
    El informe es la autoridad: es lo que lee `release-prod`.
 4. **Si es APTO**, quita la marca de prerelease: `gh release edit vX.Y.Z -R asociacionmycelium/votaciones --prerelease=false --latest=false`. Es una señal, no la autoridad. «Latest» puede no moverse al quitar la marca (pasó con la v0.15.0): se pone aparte, con `--latest`.

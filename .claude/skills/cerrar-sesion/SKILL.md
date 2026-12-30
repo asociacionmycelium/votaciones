@@ -36,7 +36,7 @@ Haz esto antes de consolidar, porque estos ficheros también son trabajo de la s
 - **Decisiones** → `docs/decisiones.md`. Cada decisión de hoy, con su número correlativo (D9, D10…), la fecha y el porqué en términos genéricos. Las fuentes que cite tienen que ser públicas. Las anteriores no se reescriben: si una queda superada, la nueva lo dice.
 - **Requisitos** → `docs/requisitos.md`. Si una necesidad nueva sale de un caso concreto, se escribe como requisito genérico o como opción de uno que ya existe.
 - **Marco legal** → `docs/marco-legal/`. Lo de la UE va en `ue.md`. Lo de una jurisdicción y un tipo de entidad va en `<país>/<tipo>.md`, con su ámbito arriba. Solo entra lo cotejado (paso 2).
-- **Estado** → la sección «Estado a DD/MM/AAAA» de `CLAUDE.md`, con la fecha de hoy, lo que hay y el siguiente paso.
+- **Estado** → la sección «Estado a DD/MM/AAAA» de `CLAUDE.md`, con la fecha de hoy, las épicas abiertas y el siguiente paso. Lo hecho en el código va en `.claude/estado.md`, con su D-N. Si deja una regla para lo que venga, la regla va a «Código» de `CLAUDE.md`, sin contar cómo se descubrió.
 - **La guía para todos** → si hoy cambia lo que funciona o lo que falta, actualiza «Qué funciona hoy y qué falta» de `docs/como-funciona.md`, con la fecha. En palabras sencillas y genéricas: nada de la instancia de una organización (versiones desplegadas, sus órganos). Si cambia el recorrido de un acuerdo o una pieza, actualiza también esa sección.
 - **Asuntos para la Junta de la primera organización usuaria** → `$DOCS/junta/pendientes.md`. Lo que tenga que conocer o acordar, con id `P-NNN`, tipo, origen y artículo de sus Estatutos (ver `$DOCS/junta/README.md` y la skill `instancia-mycelium`). Allí solo se escriben cargos, nunca nombres. Ese repositorio es público y tiene su propia guardia y su propio revisor.
 - **Lo que la primera organización usuaria tiene que saber de una versión en prod.** Si hoy llegó una versión a prod (`release-prod`), mira si cambia lo que puede hacer o tiene que saber un órgano de la organización: sus reglas y su README en `$DOCS/votaciones/` y las notas «Para conocer» del P-NNN que espera una prueba. Si cambia, ajústalo desde aquí. Lee antes el `CLAUDE.md` de `documentos`: solo cargos, nunca nombres, y artículos de los Estatutos solo tras leerlos. Haz un commit firmado allí, con su guardia, el `revisor-publicacion` con su rango y su CI. Si la sesión de `documentos` está abierta (`ListAgents`), pídeselo a ella con `SendMessage`. Lo que tenga que acordar un órgano (un P-NNN nuevo) se pregunta antes. Si no cambia nada, dilo en el resumen del cierre y no toques `documentos`.
@@ -68,7 +68,7 @@ Haz esto antes de consolidar, porque estos ficheros también son trabajo de la s
 
 - Cada **norma** citada hoy (ley, reglamento, directrices del EDPB, consulta DGT, sentencia) se ha cotejado en fuente primaria vigente con el subagente `verificador-legal` (BOE consolidado, Cellar/EUR-Lex): cita literal, identificador y fecha. Lo que no se pudo verificar dice **NO VERIFICADO**.
 - Cada artículo de los **Estatutos** de una organización que se haya citado (en una issue o en `documentos`) se ha leído en la fuente. Los números se confunden con facilidad.
-- **Regla 1:** `git diff origin/main..HEAD -- docs/ src/` no tiene ninguna regla concreta de una organización (sus mayorías, su número de miembros, sus plazos) escrita como regla del producto. Si la hay, pásala a configuración o a un ejemplo con datos inventados.
+- **Regla 1:** `git diff origin/main..HEAD -- docs/ crates/ interfaz/` no tiene ninguna regla concreta de una organización (sus mayorías, su número de miembros, sus plazos) escrita como regla del producto. Si la hay, pásala a configuración o a un ejemplo con datos inventados.
 - Si algo no cumple, corrígelo antes del paso 3.
 
 ## 3. Publicación segura (antes de cada push)
@@ -92,13 +92,13 @@ git -C "$REPO" status -sb; git -C "$REPO" push -u origin "$(git -C "$REPO" branc
 gh pr create -R asociacionmycelium/votaciones --base main --fill   # y, con el CI en verde:
 gh pr merge <N> -R asociacionmycelium/votaciones --squash --admin
 git -C "$REPO" switch main && git -C "$REPO" pull --ff-only
-gh run list -R asociacionmycelium/votaciones --limit 1 --json headSha,conclusion,status \
-  --jq '.[] | "\(.headSha[0:7]) \(.status) \(.conclusion)"'
+gh run list -R asociacionmycelium/votaciones --commit "$(git -C "$REPO" rev-parse HEAD)" --json name,conclusion,status \
+  --jq '.[] | "\(.name) \(.status) \(.conclusion)"'   # el SHA, completo: con uno corto la lista sale vacía
 ```
 
 - `main` solo admite PR (ruleset `main-por-pr`): se trabaja en una rama, con commits pequeños y firmados, mensajes en español y la atribución de la sesión, y se fusiona con squash (lo firma GitHub; el merge commit y el rebase no pasan las reglas). Ver «Antes de cada push» en `CLAUDE.md`.
 - El repositorio termina **limpio, en `main`, igual que `origin/main` y sin ramas de la sesión por fusionar**.
-- El CI `guardia` del último commit está en `success`. Si está en marcha, espera con `gh run watch <id> --exit-status`.
+- Todos los workflows que lanzó el último commit de `main` están en `success`. `guardia` corre siempre; `nucleo`, `interfaz`, `imagen`, `registro` y `modelo-de-reglas`, según las rutas que cambian. Si alguno está en marcha, espera con `gh run watch <id> --exit-status`.
 - Si hay PRs de Dependabot abiertas (`gh pr list -R asociacionmycelium/votaciones`), díselo a la persona. Actualizan acciones fijadas por SHA y se pueden mezclar desde la web, porque GitHub firma esos commits. Cualquier otro PR externo no se acepta (D3).
 
 ## 5. Salud de la organización en GitHub
@@ -116,9 +116,9 @@ Lo esperado:
 
 Si algo ha cambiado sin que se haya decidido, avisa. Lo que este token no puede leer (Actions, tokens personales, apps OAuth) solo se comprueba en la web.
 
-## 6. Grafo de código (cuando haya código)
+## 6. Grafo de código
 
-Si la sesión tocó código, reindexa con `index_repository` de codebase-memory sobre `$REPO` y mira que `nodes` y `edges` no salgan a cero. Mientras el proyecto sea solo documentación, este paso no aplica.
+Si la sesión tocó código, reindexa con `index_repository` de codebase-memory sobre `$REPO` y mira que `nodes` y `edges` no salgan a cero.
 
 ## 7. Memoria y wiki
 
