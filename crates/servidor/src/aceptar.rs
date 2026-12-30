@@ -8,13 +8,17 @@
 //! aparece ningún fallo que no estuviera ya. No hay una segunda implementación
 //! de las comprobaciones que se pueda separar de la del verificador.
 //!
-//! Hay dos comprobaciones más de un voto, porque el verificador las hace en el
+//! Hay tres comprobaciones más de un voto, porque el verificador las hace en el
 //! cierre, y un voto que no las pasa dejaría el asunto sin un cierre válido:
 //! - entra si su ronda está abierta. El nivel 2 mira la fecha de los votos que
 //!   cuenta el cierre, y el cierre tiene que contar todos los votos válidos de
 //!   la ronda que lo preceden;
 //! - su opción es una de las que la instancia sabe contar en el cierre
-//!   ([`opciones_admitidas`]).
+//!   ([`opciones_admitidas`]);
+//! - la ronda se puede cerrar con él. El motor de reglas rechaza en el cierre,
+//!   por ejemplo, el voto de quien no asiste a la sesión.
+//!
+//! Valen igual para los votos que registran dos cargos por quien no firma (D68).
 //!
 //! Y una de la apertura: su tipo de asunto se vota (D45). La capa todavía no
 //! sabe terminar un asunto sin votación (#33), y abrirlo lo dejaría sin cierre.
@@ -26,7 +30,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 use votaciones_registro::formato::hash_entrada;
-use votaciones_registro::{Aportado, Informe, verificar_con, verificar_organo};
+use votaciones_registro::{Aportado, Informe, cierre_propuesto, verificar_con, verificar_organo};
 use votaciones_reglas::{OpcionDeVoto, Reglas, fecha_unix};
 
 use crate::almacen::{self, Almacen, Error, ReglasExportadas, montar_exportacion, nonce_hex, nueva_cabecera};
@@ -48,7 +52,12 @@ pub const TIPOS_FIRMADOS: &[&str] = &[
     "voto",
     "enterado",
     "firma_acta",
+    REGISTRADO,
 ];
+
+/// Lo que dos cargos registran en una sesión por quien no firma (D68). Es el
+/// único acto de un asunto que llega con dos firmas: `{acto, firmas}`.
+pub const REGISTRADO: &str = "registrado_en_sesion";
 
 /// Por qué no se acepta un acto.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,7 +146,8 @@ pub async fn aceptar_acto<A: Almacen>(
     } else if entradas_actuales.is_empty() {
         return Err(Rechazo::NoExiste(format!("el asunto {organo}/{asunto}")));
     }
-    if tipo == "voto" {
+    let votos = VotosDelActo::leer(tipo, contenido);
+    if let Some(votos) = &votos {
         // D46: un asunto que no se vota no tiene votación ni votos.
         let apertura = entradas_actuales
             .first()
@@ -149,10 +159,10 @@ pub async fn aceptar_acto<A: Almacen>(
                 "el asunto {organo}/{asunto} no se vota: no admite votos"
             )]));
         }
-        opcion_admitida(&del_asunto, contenido)?;
+        opciones_del_acto(&del_asunto, votos)?;
         ronda_abierta(&entradas_actuales, contenido, fecha)?;
-        voto_sin_conflicto(&del_asunto, &entradas_actuales, contenido)?;
-        voto_sin_repetir(&del_asunto, &entradas_actuales, contenido)?;
+        voto_sin_conflicto(&del_asunto, &entradas_actuales, votos)?;
+        voto_sin_repetir(&del_asunto, &entradas_actuales, votos)?;
     }
 
     // D59: un acuse de lectura cita la última versión del texto, y cada
@@ -169,17 +179,23 @@ pub async fn aceptar_acto<A: Almacen>(
     }
 
     // D50: una firma del acta que cita el registro del órgano cita su última
-    // posición, en un asunto que lo cita. El verificador comprueba después que
-    // en ella quien firma tiene el cargo de su papel (paso 9).
-    if tipo == "firma_acta"
+    // posición, en un asunto que lo cita, y lo registrado en la sesión, también
+    // (D68). El verificador comprueba después que en ella quien firma tiene el
+    // cargo que hace falta (paso 9).
+    if matches!(tipo, "firma_acta" | REGISTRADO)
         && let Some(cita) = contenido.pointer("/acto/registro_organo").filter(|c| !c.is_null())
     {
+        let que = if tipo == "firma_acta" {
+            "una firma del acta"
+        } else {
+            "lo registrado en la sesión"
+        };
         let registro = registro_organo::registro(almacen, organo).await?;
         let ultima = match &registro {
             Some(r) if actual.as_ref().is_some_and(registro_organo::cita_el_registro) => registro_organo::posicion(r),
             _ => {
                 return Err(Rechazo::Acto(vec![format!(
-                    "el asunto {organo}/{asunto} no cita el registro del órgano: una firma del acta no puede citarlo"
+                    "el asunto {organo}/{asunto} no cita el registro del órgano: {que} no puede citarlo"
                 )]));
             }
         };
@@ -188,7 +204,7 @@ pub async fn aceptar_acto<A: Almacen>(
             .is_some_and(|u| cita.get("n") == u.get("n") && cita.get("cabeza") == u.get("cabeza"));
         if !es_la_ultima {
             return Err(Rechazo::Conflicto(format!(
-                "la firma del acta cita una posición del registro del órgano {organo} que no es la última: \
+                "{que} cita una posición del registro del órgano {organo} que no es la última: \
                  vuelve a leerlo y firma otra vez"
             )));
         }
@@ -225,7 +241,13 @@ pub async fn aceptar_acto<A: Almacen>(
         con_registro(actual.as_ref(), registro.as_ref())
     };
 
-    let exigido = format!("entrada {} ({tipo}): firma de ", entradas_actuales.len());
+    let n = entradas_actuales.len();
+    let exigido = if tipo == REGISTRADO {
+        let que = contenido.pointer("/acto/que").and_then(Value::as_str).unwrap_or("?");
+        format!("entrada {n} ({tipo}): {que} de ")
+    } else {
+        format!("entrada {n} ({tipo}): firma de ")
+    };
     let cabecera = escribir_comprobado(
         almacen,
         config,
@@ -244,6 +266,7 @@ pub async fn aceptar_acto<A: Almacen>(
             acta: None,
             linea: Some(&exigido),
             si_falta: "el verificador no da su firma por válida",
+            ronda: votos.as_ref().and_then(|v| v.ronda),
         },
     )
     .await?;
@@ -347,6 +370,7 @@ pub async fn anadir_de_la_capa<A: Almacen>(
             acta,
             linea: acta.map(|_| "acta: coincide con el registro y con el sello del cierre"),
             si_falta: "el acta no coincide con el registro o con el sello del cierre",
+            ronda: None,
         },
     )
     .await
@@ -394,6 +418,9 @@ struct Exigencia<'a> {
     linea: Option<&'a str>,
     /// El fallo que se da si falta esa línea.
     si_falta: &'a str,
+    /// La ronda que se tiene que poder cerrar con la entrada, si es un voto y
+    /// sin él se podía.
+    ronda: Option<i64>,
 }
 
 /// Monta la exportación que quedaría con la entrada, la pasa por el
@@ -465,6 +492,21 @@ async fn escribir_comprobado<A: Almacen>(
         return Err(Rechazo::Acto(fallos));
     }
 
+    // Lo que el verificador solo dice al llegar el cierre: un voto que el motor
+    // de reglas no admite, como el de quien no asiste, no dejaría cerrar la
+    // ronda, y la cadena no se puede deshacer.
+    if let Some(ronda) = exigencia.ronda
+        && let Err(m) = cierre_de(&candidata, config, ronda)?
+        && actual
+            .map(|e| cierre_de(e, config, ronda))
+            .transpose()?
+            .is_some_and(|c| c.is_ok())
+    {
+        return Err(Rechazo::Acto(vec![format!(
+            "con este voto no se podría cerrar la ronda {ronda}: {m}"
+        )]));
+    }
+
     if actual.is_none() {
         almacen.crear_cadena(organo, Some(asunto), Some(reglas)).await?;
     }
@@ -484,6 +526,12 @@ async fn escribir_comprobado<A: Almacen>(
         ))));
     }
     Ok(guardada)
+}
+
+/// El cierre que propondría el núcleo para la ronda, o por qué no hay ninguno.
+fn cierre_de(exportacion: &Value, config: &Config, ronda: i64) -> Result<Result<Value, String>, Rechazo> {
+    let bytes = serde_json::to_vec(exportacion).map_err(|e| Rechazo::Almacen(almacen::base(e)))?;
+    Ok(cierre_propuesto(&bytes, &config.confianza, ronda))
 }
 
 /// El órgano de la configuración.
@@ -510,23 +558,22 @@ pub(crate) fn reglas_del_asunto(exportacion: &Value) -> Result<Reglas, Rechazo> 
     })
 }
 
-/// Comprueba la forma `{acto, firma}` y devuelve el tipo del acto.
+/// Comprueba la forma `{acto, firma}`, o `{acto, firmas}` si el acto lo firman
+/// dos cargos (D68), y devuelve el tipo del acto.
 fn forma(contenido: &Value) -> Result<&str, Rechazo> {
     let campos = contenido
         .as_object()
         .ok_or_else(|| Rechazo::Peticion("el cuerpo no es un objeto JSON".into()))?;
+    let tipo = contenido.pointer("/acto/tipo").and_then(Value::as_str);
+    let firma = if tipo == Some(REGISTRADO) { "firmas" } else { "firma" };
     let mut claves: Vec<&str> = campos.keys().map(String::as_str).collect();
     claves.sort_unstable();
-    if claves != ["acto", "firma"] {
+    if claves != ["acto", firma] {
         return Err(Rechazo::Peticion(format!(
-            "el cuerpo lleva «acto» y «firma», y nada más; lleva {claves:?}"
+            "el cuerpo lleva «acto» y «{firma}», y nada más; lleva {claves:?}"
         )));
     }
-    let tipo = contenido
-        .get("acto")
-        .and_then(|a| a.get("tipo"))
-        .and_then(Value::as_str)
-        .ok_or_else(|| Rechazo::Peticion("el acto no dice su tipo".into()))?;
+    let tipo = tipo.ok_or_else(|| Rechazo::Peticion("el acto no dice su tipo".into()))?;
     if !TIPOS_FIRMADOS.contains(&tipo) {
         return Err(Rechazo::Peticion(format!(
             "«{tipo}» no es un acto que firme un miembro ({})",
@@ -534,6 +581,51 @@ fn forma(contenido: &Value) -> Result<&str, Rechazo> {
         )));
     }
     Ok(tipo)
+}
+
+/// Los votos que lleva un acto: el de quien lo firma, o los que registran dos
+/// cargos por quienes no firman (D68). Lo que no se pueda leer lo rechaza el
+/// verificador.
+struct VotosDelActo<'a> {
+    ronda: Option<i64>,
+    /// Cada miembro y su opción.
+    votos: Vec<(&'a str, &'a Value)>,
+    registrados: bool,
+}
+
+impl<'a> VotosDelActo<'a> {
+    /// `None` si el acto no lleva votos.
+    fn leer(tipo: &str, contenido: &'a Value) -> Option<Self> {
+        let acto = contenido.get("acto")?;
+        let voto = |v: &'a Value| Some((v.get("miembro")?.as_str()?, v.get("opcion")?));
+        let (registrados, votos) = match tipo {
+            "voto" => (false, voto(acto).into_iter().collect()),
+            REGISTRADO if acto.get("que").and_then(Value::as_str) == Some("voto") => {
+                let lista = acto.get("votos").and_then(Value::as_array);
+                (true, lista.into_iter().flatten().filter_map(voto).collect())
+            }
+            _ => return None,
+        };
+        Some(VotosDelActo {
+            ronda: acto.get("ronda").and_then(Value::as_i64),
+            votos,
+            registrados,
+        })
+    }
+}
+
+/// Si una entrada registra `que` (un voto, un conflicto…) de este miembro (D68).
+fn registra(entrada: &Value, que: &str, miembro: &str) -> bool {
+    let Some(acto) = entrada
+        .pointer("/contenido/acto")
+        .filter(|_| entrada.pointer("/cabecera/tipo").and_then(Value::as_str) == Some(REGISTRADO))
+        .filter(|a| a.get("que").and_then(Value::as_str) == Some(que))
+    else {
+        return false;
+    };
+    let lista = |clave: &str| acto.get(clave).and_then(Value::as_array).into_iter().flatten();
+    lista("miembros").any(|m| m.as_str() == Some(miembro))
+        || lista("votos").any(|v| v.get("miembro").and_then(Value::as_str) == Some(miembro))
 }
 
 /// Lo que el verificador no puede saber de la apertura y la instancia sí: que
@@ -652,46 +744,69 @@ fn ronda_abierta(entradas: &[Value], contenido: &Value, fecha: &str) -> Result<(
 
 /// Quien ha declarado un conflicto de intereses no vota si las reglas lo
 /// excluyen de la votación (R5, D69). El voto que ya había emitido se queda en
-/// el registro y no cuenta: lo descarta el cierre.
-fn voto_sin_conflicto(reglas: &Reglas, entradas: &[Value], contenido: &Value) -> Result<(), Rechazo> {
-    let Some(miembro) = contenido.pointer("/acto/miembro").and_then(Value::as_str) else {
+/// el registro y no cuenta: lo descarta el cierre. El conflicto que registraron
+/// otros (D68) no impide que firme su voto, que prevalece, pero sí que otros se
+/// lo registren.
+fn voto_sin_conflicto(reglas: &Reglas, entradas: &[Value], acto: &VotosDelActo<'_>) -> Result<(), Rechazo> {
+    if !reglas.conflicto_de_intereses.excluye_de.iter().any(|x| x == "votacion") {
         return Ok(());
-    };
-    let excluye = reglas.conflicto_de_intereses.excluye_de.iter().any(|x| x == "votacion");
-    let declarado = entradas.iter().any(|e| {
-        e.pointer("/cabecera/tipo").and_then(Value::as_str) == Some("conflicto")
-            && e.pointer("/contenido/acto/miembro").and_then(Value::as_str) == Some(miembro)
-    });
-    if excluye && declarado {
-        return Err(Rechazo::Conflicto(format!(
-            "{miembro} declaró un conflicto de intereses, y las reglas lo excluyen de la votación"
-        )));
+    }
+    for (miembro, _) in &acto.votos {
+        let declarado = entradas.iter().any(|e| {
+            e.pointer("/cabecera/tipo").and_then(Value::as_str) == Some("conflicto")
+                && e.pointer("/contenido/acto/miembro").and_then(Value::as_str) == Some(miembro)
+        });
+        if declarado {
+            return Err(Rechazo::Conflicto(format!(
+                "{miembro} declaró un conflicto de intereses, y las reglas lo excluyen de la votación"
+            )));
+        }
+        if acto.registrados && entradas.iter().any(|e| registra(e, "conflicto", miembro)) {
+            return Err(Rechazo::Conflicto(format!(
+                "{miembro} tiene un conflicto de intereses registrado, y las reglas lo excluyen de la votación"
+            )));
+        }
     }
     Ok(())
 }
 
 /// Un miembro vota una vez en cada ronda, salvo que las reglas permitan
-/// cambiar el voto hasta el cierre (R7, D67). Si el acto no dice su miembro o
-/// su ronda, lo rechaza el verificador.
-fn voto_sin_repetir(reglas: &Reglas, entradas: &[Value], contenido: &Value) -> Result<(), Rechazo> {
-    if reglas.voto.se_puede_cambiar_hasta_el_cierre {
-        return Ok(());
-    }
-    let (Some(miembro), Some(ronda)) = (
-        contenido.pointer("/acto/miembro").and_then(Value::as_str),
-        contenido.pointer("/acto/ronda").and_then(Value::as_i64),
-    ) else {
+/// cambiar el voto hasta el cierre (R7, D67). El que firma él entra aunque otros
+/// le hayan registrado uno; al revés, no: a quien ya firmó el suyo no se le
+/// registra otro, tampoco si las reglas permiten cambiarlo (D68). Si el acto no
+/// dice su ronda, lo rechaza el verificador.
+fn voto_sin_repetir(reglas: &Reglas, entradas: &[Value], acto: &VotosDelActo<'_>) -> Result<(), Rechazo> {
+    let Some(ronda) = acto.ronda else {
         return Ok(());
     };
-    let ya_voto = entradas.iter().any(|e| {
-        e.pointer("/cabecera/tipo").and_then(Value::as_str) == Some("voto")
-            && e.pointer("/contenido/acto/miembro").and_then(Value::as_str) == Some(miembro)
-            && e.pointer("/contenido/acto/ronda").and_then(Value::as_i64) == Some(ronda)
-    });
-    if ya_voto {
-        return Err(Rechazo::Conflicto(format!(
-            "{miembro} ya ha votado en la ronda {ronda}, y las reglas no permiten cambiar el voto"
-        )));
+    let se_puede_cambiar = reglas.voto.se_puede_cambiar_hasta_el_cierre;
+    let de_la_ronda = |e: &&Value| e.pointer("/contenido/acto/ronda").and_then(Value::as_i64) == Some(ronda);
+    for (miembro, _) in &acto.votos {
+        let firmo = entradas.iter().filter(de_la_ronda).any(|e| {
+            e.pointer("/cabecera/tipo").and_then(Value::as_str) == Some("voto")
+                && e.pointer("/contenido/acto/miembro").and_then(Value::as_str) == Some(miembro)
+        });
+        if firmo && acto.registrados {
+            return Err(Rechazo::Conflicto(format!(
+                "{miembro} ya ha firmado su voto en la ronda {ronda}: vale ese, y no se registra otro"
+            )));
+        }
+        if firmo && !se_puede_cambiar {
+            return Err(Rechazo::Conflicto(format!(
+                "{miembro} ya ha votado en la ronda {ronda}, y las reglas no permiten cambiar el voto"
+            )));
+        }
+        let registrado = || {
+            entradas
+                .iter()
+                .filter(de_la_ronda)
+                .any(|e| registra(e, "voto", miembro))
+        };
+        if acto.registrados && !se_puede_cambiar && registrado() {
+            return Err(Rechazo::Conflicto(format!(
+                "el voto de {miembro} ya está registrado en la ronda {ronda}, y las reglas no permiten cambiarlo"
+            )));
+        }
     }
     Ok(())
 }
@@ -737,11 +852,14 @@ pub fn opciones_admitidas(reglas: &Reglas) -> Vec<OpcionDeVoto> {
     reglas.voto.opciones.clone()
 }
 
-/// Un voto entra si su opción es una de [`opciones_admitidas`].
-fn opcion_admitida(reglas: &Reglas, contenido: &Value) -> Result<(), Rechazo> {
-    let Some(opcion) = contenido.get("acto").and_then(|a| a.get("opcion")) else {
-        return Ok(());
-    };
+/// Un acto con votos entra si la opción de cada uno es de [`opciones_admitidas`].
+fn opciones_del_acto(reglas: &Reglas, acto: &VotosDelActo<'_>) -> Result<(), Rechazo> {
+    acto.votos
+        .iter()
+        .try_for_each(|(_, opcion)| opcion_admitida(reglas, opcion))
+}
+
+fn opcion_admitida(reglas: &Reglas, opcion: &Value) -> Result<(), Rechazo> {
     let admitidas = opciones_admitidas(reglas);
     if serde_json::from_value::<OpcionDeVoto>(opcion.clone()).is_ok_and(|o| admitidas.contains(&o)) {
         return Ok(());
@@ -866,7 +984,7 @@ mod tests {
     /// El bloqueo entra si las reglas lo tienen (D57), y no si no lo tienen.
     #[test]
     fn el_bloqueo_se_admite_si_las_reglas_lo_tienen() {
-        let voto = |o: &str| serde_json::json!({ "acto": { "tipo": "voto", "opcion": o }, "firma": {} });
+        let voto = |o: &str| serde_json::json!(o);
         let asamblea = reglas("asamblea-de-prueba.yaml");
         assert_eq!(
             opciones_admitidas(&asamblea),

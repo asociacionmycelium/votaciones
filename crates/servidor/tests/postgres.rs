@@ -174,3 +174,23 @@ con_postgres!(passkeys_con_el_mismo_id, |a| comun::sesiones::passkeys_con_el_mis
 // Entrar con la cuenta de la organización (D66).
 con_postgres!(entrar_con_la_cuenta, |a| comun::oidc::entrar_con_la_cuenta(a));
 con_postgres!(vueltas_que_no_valen, |a| comun::oidc::vueltas_que_no_valen(a));
+
+// Los votos fuera de la plataforma (D68).
+con_postgres!(importar_y_exportar_v16, |a| comun::importar_y_exportar(&*a, "v16-a1"));
+con_postgres!(aceptar_lo_registrado, |a| comun::aceptar_lo_registrado(&*a));
+con_postgres!(voto_de_quien_no_asiste, |a| comun::extremo::voto_de_quien_no_asiste(a));
+con_postgres!(votos_registrados_en_la_sesion, |a| {
+    comun::extremo::votos_registrados_en_la_sesion(a)
+});
+con_postgres!(lo_registrado_que_no_entra, |a| {
+    comun::extremo::lo_registrado_que_no_entra(a)
+});
+con_postgres!(voto_registrado_que_cambia, |a| {
+    comun::extremo::voto_registrado_que_cambia(a)
+});
+con_postgres!(nada_registrado_en_sesion_telematica, |a| {
+    comun::extremo::nada_registrado_en_sesion_telematica(a)
+});
+con_postgres!(nada_registrado_sin_la_opcion, |a| {
+    comun::extremo::nada_registrado_sin_la_opcion(a)
+});

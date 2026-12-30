@@ -2,7 +2,7 @@
 # la plataforma (R19, D68). Datos inventados.
 # Son las de asamblea-de-prueba.yaml, con otra sección R7: en una sesión
 # presencial o mixta se vota también en papel o a mano alzada.
-# La instancia todavía no aplica esta opción, y no arranca con estas reglas.
+# La página que firma todavía no ofrece registrar estos votos (#110).
 # Los valores no son los de ninguna organización real.
 version: 1
 

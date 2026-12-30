@@ -133,29 +133,21 @@ fn unas_reglas_rotas_fallan() {
 }
 
 #[test]
-fn unas_reglas_con_votos_fuera_de_la_plataforma_no_arrancan_todavia() {
-    // Las reglas valen, pero la instancia no aplica la opción (D67, D68).
+fn unas_reglas_con_votos_fuera_de_la_plataforma_valen() {
+    // La instancia aplica la opción (D68): se puede arrancar con ella.
     let dir = Directorio::nuevo();
     let en_papel = docs().join("modelo-de-reglas/ejemplos/asamblea-de-prueba-en-papel.yaml");
     let junta = docs().join("modelo-de-reglas/ejemplos/junta-de-prueba-a.yaml");
-    let ruta = config(
+    let salida = comprobar(&config(
         &dir.0,
         &[("junta_de_prueba", &junta), ("asamblea_de_prueba", &en_papel)],
+    ));
+    assert!(salida.status.success(), "{salida:?}");
+    let texto = String::from_utf8(salida.stdout).unwrap();
+    assert!(
+        texto.contains(&sha256_hex(&std::fs::read(en_papel).unwrap())),
+        "{texto}"
     );
-    let arranque = Command::new(env!("CARGO_BIN_EXE_votaciones-servidor"))
-        .arg(&ruta)
-        .output()
-        .unwrap();
-    for salida in [comprobar(&ruta), arranque] {
-        assert_eq!(salida.status.code(), Some(1));
-        let errores = String::from_utf8(salida.stderr).unwrap();
-        assert!(
-            errores.contains("organo asamblea_de_prueba: voto.fuera_de_la_plataforma: esta versión todavía no admite"),
-            "{errores}"
-        );
-    }
-    // Ni siquiera crea las bases de datos.
-    assert!(!dir.0.join("datos").exists());
 }
 
 #[test]

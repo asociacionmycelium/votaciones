@@ -8,7 +8,7 @@ Las reglas de procedimiento de un órgano (requisitos R1–R9), y el cargo que d
 | [`ejemplos/junta-de-prueba-a.yaml`](ejemplos/junta-de-prueba-a.yaml) | La Junta del [escenario de referencia](../escenarios/acuerdo-de-referencia.md), con el empate en su configuración A |
 | [`ejemplos/junta-de-prueba-b.yaml`](ejemplos/junta-de-prueba-b.yaml) | La misma Junta, con el empate en su configuración B |
 | [`ejemplos/asamblea-de-prueba.yaml`](ejemplos/asamblea-de-prueba.yaml) | Una asamblea inventada que usa las opciones que la Junta no usa |
-| [`ejemplos/asamblea-de-prueba-en-papel.yaml`](ejemplos/asamblea-de-prueba-en-papel.yaml) | La misma asamblea, con votos en papel y a mano alzada. La instancia todavía no arranca con ellas |
+| [`ejemplos/asamblea-de-prueba-en-papel.yaml`](ejemplos/asamblea-de-prueba-en-papel.yaml) | La misma asamblea, con votos en papel y a mano alzada |
 | [`casos/resultado.json`](casos/resultado.json) | Casos del cálculo del resultado: entrada, resultado esperado o error. Sirven para cualquier implementación del motor |
 | [`casos/plazos.json`](casos/plazos.json) | Casos de la comprobación de plazos: entrada y errores o avisos esperados |
 
@@ -36,7 +36,7 @@ Todos los ejemplos son inventados.
 | `mayoria` | R4 | Umbral de votos a favor y sobre qué base se calcula |
 | `conflicto_de_intereses` | R5 | De qué queda fuera quien lo declara, si cuenta para el quórum y la mayoría, y qué pasa si todos están afectados |
 | `empate` | R6 | Cadena de reglas para resolver un empate |
-| `voto` | R7 | Nominal o secreto, opciones, bloqueo, cambio de voto y votos fuera de la plataforma (R19, D68; la instancia todavía no los aplica, ver [abajo](#votos-fuera-de-la-plataforma)) |
+| `voto` | R7 | Nominal o secreto, opciones, bloqueo, cambio de voto y votos fuera de la plataforma (R19, D68; ver [abajo](#votos-fuera-de-la-plataforma)) |
 | `delegacion` | R8 | Si se permite, en quién, cuántas por persona, con qué constancia y para qué |
 | `acta` | R9, R15 | Quién la levanta, quién la visa, con qué firma y qué contiene como mínimo. Opcional, `lectores`: otros órganos de la instancia cuyos miembros leen el libro de actas del órgano (D47) |
 | `credenciales` | R10 | Qué cargo da fe del alta y la baja de las credenciales de los miembros, de los cambios de composición y de la rotación de la clave de la instancia ([registro del órgano](../registro/README.md#el-registro-del-órgano)) |
@@ -141,7 +141,7 @@ Quien declara un conflicto en un asunto queda fuera de lo que dice `excluye_de`,
 
 ### Votos fuera de la plataforma
 
-**Implementado por partes (D68):** el esquema tiene este campo, el motor lo comprueba y los verificadores lo aplican. La instancia ya sabe tratar a los miembros sin credencial, pero todavía no admite lo registrado en la sesión. Por eso no arranca con unas reglas que lo lleven, y `votaciones-servidor --comprobar` lo dice.
+**Implementado por partes (D68):** el esquema tiene este campo, el motor lo comprueba, y los verificadores y la instancia lo aplican. Falta la página que firma: todavía no ofrece registrar nada por otros ni lo enseña ([#110](https://github.com/asociacionmycelium/votaciones/issues/110)). Hasta entonces, lo registrado solo se puede enviar por la API.
 
 ```yaml
 voto:

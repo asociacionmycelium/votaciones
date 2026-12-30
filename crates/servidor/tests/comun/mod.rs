@@ -438,8 +438,7 @@ pub fn config() -> Config {
 }
 
 /// La configuración de prueba con la Junta que admite votos fuera de la
-/// plataforma (D68), con el cambio de reglas del ejemplo V15. Ningún fichero
-/// las carga todavía: la instancia no arranca con ellas.
+/// plataforma (D68), con el cambio de reglas del ejemplo V15.
 pub fn config_con_votos_fuera() -> Config {
     let mut config = config();
     let org = config.organos.iter_mut().find(|o| o.id == "junta_de_prueba").unwrap();
@@ -474,8 +473,8 @@ fn tiene_acto(e: &Value) -> bool {
 /// y sus nonces: los actos firmados por `aceptar_acto`, y las entradas de la
 /// capa directamente. Comprueba que cada cabecera es la del ejemplo.
 /// Importa la constitución del registro del órgano del ejemplo cuya
-/// apertura cita `original` (la entrada 0 de `v1-organo.json` o de
-/// `v2-organo.json`, con su sello), si el órgano no está constituido. La capa
+/// apertura cita `original` (la entrada 0 de `v1-organo.json`, de
+/// `v2-organo.json` o de `v16-organo.json`, con su sello), si el órgano no está constituido. La capa
 /// no corre aquí: el `asunto_abierto` no se escribe.
 pub async fn constituir_como_el_ejemplo<A: Almacen>(almacen: &A, original: &Value) {
     let (organo, _) = organo_y_asunto(original);
@@ -483,7 +482,7 @@ pub async fn constituir_como_el_ejemplo<A: Almacen>(almacen: &A, original: &Valu
         return;
     }
     let citada = &entradas(original)[0]["contenido"]["acto"]["registro_organo"]["cabeza"];
-    for fichero in ["v1-organo.json", "v2-organo.json"] {
+    for fichero in ["v1-organo.json", "v2-organo.json", "v16-organo.json"] {
         let mut registro: Value = serde_json::from_slice(&std::fs::read(ejemplos().join(fichero)).unwrap()).unwrap();
         if &json!(hash_entrada(&registro["entradas"][0]["cabecera"]).unwrap()) != citada {
             continue;
@@ -530,9 +529,25 @@ pub async fn reproducir<A: Almacen>(almacen: &A, config: &Config, original: &Val
 ///
 /// La exportación final es el ejemplo y da el mismo informe.
 pub async fn aceptar_el_ejemplo<A: Almacen>(almacen: &A, ejemplo: &str) {
+    aceptar_con(almacen, ejemplo, &config()).await;
+}
+
+/// Lo mismo con V16 (D68), que tiene sus propias reglas: un asunto con lo que
+/// registran dos cargos en la sesión. Y se importa y se exporta igual.
+pub async fn aceptar_lo_registrado<A: Almacen>(almacen: &A) {
+    let original = exportacion("v16-a1");
+    let mut config = config();
+    let org = config.organos.iter_mut().find(|o| o.id == "junta_de_prueba").unwrap();
+    org.fichero_reglas = original["reglas"]["fichero"].as_str().unwrap().into();
+    org.yaml = original["reglas"]["yaml"].as_str().unwrap().into();
+    org.reglas = votaciones_reglas::cargar(&org.yaml).unwrap();
+    aceptar_con(almacen, "v16-a1", &config).await;
+}
+
+async fn aceptar_con<A: Almacen>(almacen: &A, ejemplo: &str, config: &Config) {
     let original = exportacion(ejemplo);
     let (organo, asunto) = organo_y_asunto(&original);
-    reproducir(almacen, &config(), &original, 0, entradas(&original).len()).await;
+    reproducir(almacen, config, &original, 0, entradas(&original).len()).await;
     for s in original["sellos"].as_array().unwrap() {
         almacen.guardar_sello(&organo, Some(&asunto), s).await.unwrap();
     }

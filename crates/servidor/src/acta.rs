@@ -16,6 +16,16 @@ use serde_json::Value;
 use votaciones_registro::formato::hash_entrada;
 use votaciones_reglas::{OpcionDeVoto, Reglas, TipoDeVoto};
 
+use crate::aceptar::REGISTRADO;
+
+/// Un voto que cuenta: la opción, la fecha de su entrada y, si lo registraron
+/// otros (D68), el acto con sus dos firmas.
+struct Voto<'a> {
+    opcion: &'a str,
+    fecha: &'a str,
+    registrado: Option<&'a Value>,
+}
+
 /// Una entrada leída de la exportación.
 struct Leida<'a> {
     n: usize,
@@ -76,17 +86,29 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
             .filter_map(|e| e.contenido?.get("acto"))
             .collect()
     };
-    let miembros_de = |tipo: &str| -> String {
-        let quienes: BTreeSet<String> = actos_de(tipo)
+    let quienes_de = |tipo: &str| -> BTreeSet<&str> {
+        actos_de(tipo)
             .iter()
             .filter_map(|a| a.get("miembro").and_then(Value::as_str))
-            .map(cargo_de)
-            .collect();
+            .collect()
+    };
+    let nombrar = |quienes: BTreeSet<&str>| -> String {
+        let quienes: BTreeSet<String> = quienes.into_iter().map(cargo_de).collect();
         if quienes.is_empty() {
             "ninguna".into()
         } else {
             quienes.into_iter().collect::<Vec<_>>().join("; ")
         }
+    };
+    // Lo que registraron otros en la sesión por quien no firma (D68): de una
+    // asistencia, una retirada o un conflicto, la entrada y su acto.
+    let registran = |que: &str| -> Vec<(usize, &Value)> {
+        entradas
+            .iter()
+            .filter(|e| e.tipo == REGISTRADO)
+            .filter_map(|e| Some((e.n, e.contenido?.get("acto")?)))
+            .filter(|(_, a)| a.get("que").and_then(Value::as_str) == Some(que))
+            .collect()
     };
 
     // Sin votación (D46), los puntos de la votación no aplican, y el texto del
@@ -109,22 +131,29 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
         .rfind(|e| e.tipo == "convocatoria" && e.n < n_votacion)
         .map(|e| (hashes[e.n].as_str(), e.contenido.and_then(|c| c.get("acto"))));
     // Quienes firmaron su asistencia a esa convocatoria: la de una anterior
-    // no vale para la siguiente (#34).
+    // no vale para la siguiente (#34). Y aquellos de quienes la registraron
+    // otros, salvo que hubieran firmado antes su retirada (D68).
     let asistentes_de_la_sesion = || -> String {
         let Some((hash, _)) = convocatoria else {
             return "ninguna".into();
         };
-        let quienes: BTreeSet<String> = actos_de("asistencia")
-            .iter()
-            .filter(|a| a.get("convocatoria").and_then(Value::as_str) == Some(hash))
+        let de_esta = |a: &Value| a.get("convocatoria").and_then(Value::as_str) == Some(hash);
+        let mut quienes: BTreeSet<&str> = actos_de("asistencia")
+            .into_iter()
+            .filter(|a| de_esta(a))
             .filter_map(|a| a.get("miembro").and_then(Value::as_str))
-            .map(cargo_de)
             .collect();
-        if quienes.is_empty() {
-            "ninguna".into()
-        } else {
-            quienes.into_iter().collect::<Vec<_>>().join("; ")
+        let se_retiro = |m: &str, n: usize| {
+            entradas[..n]
+                .iter()
+                .filter(|e| e.tipo == "retirada")
+                .filter_map(|e| e.contenido?.get("acto"))
+                .any(|a| de_esta(a) && a.get("miembro").and_then(Value::as_str) == Some(m))
+        };
+        for (n, acto) in registran("asistencia").into_iter().filter(|(_, a)| de_esta(a)) {
+            quienes.extend(miembros_en(acto).filter(|m| !se_retiro(m, n)));
         }
+        nombrar(quienes)
     };
     let (cierre, ronda, votacion) = match sin_votacion {
         Some(fin) => (&Value::Null, 0, fin),
@@ -153,12 +182,8 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
     // lo excluye de la votación (D69).
     let n_cierre = entradas.iter().rfind(|e| e.tipo == "cierre").map(|e| e.n);
     let excluye = reglas.conflicto_de_intereses.excluye_de.iter().any(|x| x == "votacion");
-    let excluidos: BTreeSet<&str> = entradas
-        .iter()
-        .filter(|e| excluye && e.tipo == "conflicto" && n_cierre.is_some_and(|n| e.n < n))
-        .filter_map(|e| e.contenido?.pointer("/acto/miembro")?.as_str())
-        .collect();
-    let mut votos: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+    let antes_del_cierre = |n: usize| n_cierre.is_some_and(|c| n < c);
+    let mut citados: Vec<(&str, Voto<'_>)> = Vec::new();
     for hv in cierre.get("votos").and_then(Value::as_array).into_iter().flatten() {
         let Some(e) = hv.as_str().and_then(|h| por_hash.get(h)) else {
             continue;
@@ -166,13 +191,59 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
         let Some(acto) = e.contenido.and_then(|c| c.get("acto")) else {
             continue;
         };
-        if let (Some(m), Some(o)) = (
-            acto.get("miembro").and_then(Value::as_str),
-            acto.get("opcion").and_then(Value::as_str),
-        ) && !excluidos.contains(m)
-            && (reglas.voto.se_puede_cambiar_hasta_el_cierre || !votos.contains_key(m))
-        {
-            votos.insert(m, (o, e.fecha));
+        let registrado = e.contenido.filter(|_| e.tipo == REGISTRADO);
+        let suyos: Vec<&Value> = match registrado {
+            Some(_) => acto
+                .get("votos")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .collect(),
+            None => vec![acto],
+        };
+        for v in suyos {
+            if let (Some(m), Some(opcion)) = (
+                v.get("miembro").and_then(Value::as_str),
+                v.get("opcion").and_then(Value::as_str),
+            ) {
+                let fecha = e.fecha;
+                citados.push((
+                    m,
+                    Voto {
+                        opcion,
+                        fecha,
+                        registrado,
+                    },
+                ));
+            }
+        }
+    }
+    // Lo que firma el titular prevalece (D68): su voto, sobre el registrado y
+    // sobre el conflicto que registraron otros.
+    let firmaron: BTreeSet<&str> = citados
+        .iter()
+        .filter(|(_, v)| v.registrado.is_none())
+        .map(|(m, _)| *m)
+        .collect();
+    let conflictos_registrados: BTreeSet<&str> = registran("conflicto")
+        .into_iter()
+        .filter(|(n, _)| sin_votacion.is_some() || antes_del_cierre(*n))
+        .flat_map(|(_, a)| miembros_en(a))
+        .filter(|m| !firmaron.contains(m))
+        .collect();
+    let mut excluidos: BTreeSet<&str> = entradas
+        .iter()
+        .filter(|e| e.tipo == "conflicto" && antes_del_cierre(e.n))
+        .filter_map(|e| e.contenido?.pointer("/acto/miembro")?.as_str())
+        .collect();
+    excluidos.extend(&conflictos_registrados);
+    let mut votos: BTreeMap<&str, Voto<'_>> = BTreeMap::new();
+    for (m, v) in citados {
+        if (excluye && excluidos.contains(m)) || (v.registrado.is_some() && firmaron.contains(m)) {
+            continue;
+        }
+        if reglas.voto.se_puede_cambiar_hasta_el_cierre || !votos.contains_key(m) {
+            votos.insert(m, v);
         }
     }
 
@@ -247,6 +318,40 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
         Some(l)
     };
     let mut acuses_escritos = false;
+
+    // Los votos registrados que cuentan (D68): si las reglas los admiten, el
+    // acta de una sesión dice siempre cuántos hay, por qué medio, y quién los
+    // registró y los confirmó, con los cargos que piden las reglas.
+    let linea_de_registrados = || -> Option<String> {
+        let fuera = reglas.voto.fuera_de_la_plataforma.as_ref()?;
+        if sin_votacion.is_some() || (escrito && fin.is_none()) {
+            return None;
+        }
+        let mut grupos: BTreeMap<(&str, &str, &str), usize> = BTreeMap::new();
+        for c in votos.values().filter_map(|v| v.registrado) {
+            let firma = |i: usize| c.pointer(&format!("/firmas/{i}/miembro")).and_then(Value::as_str);
+            let grupo = (medio_de(c), firma(0).unwrap_or("?"), firma(1).unwrap_or("?"));
+            *grupos.entry(grupo).or_default() += 1;
+        }
+        let total: usize = grupos.values().sum();
+        if total == 0 {
+            return Some("Votos registrados: ninguno.".into());
+        }
+        let mut l = format!("Votos registrados: {total}.");
+        for ((medio, registra, confirma), n) in &grupos {
+            let mut resto = medio.chars();
+            let inicial: String = resto.next().into_iter().flat_map(char::to_uppercase).collect();
+            let _ = write!(
+                l,
+                " {inicial}{}, {n} (registra {registra}, {}; confirma {confirma}, {}).",
+                resto.as_str(),
+                fuera.registra.cargo,
+                fuera.confirma.cargo
+            );
+        }
+        Some(l)
+    };
+    let mut registrados_escritos = false;
 
     let mut t = String::new();
     let _ = writeln!(t, "Acta del asunto {asunto} · {nombre}");
@@ -337,9 +442,18 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
                         .filter(|m| m.get("voto").and_then(Value::as_bool) == Some(true))
                         .filter_map(|m| m.get("miembro").and_then(Value::as_str))
                     {
-                        let opcion = votos.get(m).map_or("no vota", |(o, _)| nombre_opcion(o));
-                        let _ = writeln!(t, "  {}: {opcion}", cargo_de(m));
+                        let opcion = votos.get(m).map_or("no vota", |v| nombre_opcion(v.opcion));
+                        let marca = votos
+                            .get(m)
+                            .and_then(|v| v.registrado)
+                            .map(|c| format!(" ({}, registrado)", medio_de(c)))
+                            .unwrap_or_default();
+                        let _ = writeln!(t, "  {}: {opcion}{marca}", cargo_de(m));
                     }
+                }
+                if let Some(l) = linea_de_registrados() {
+                    let _ = writeln!(t, "{l}");
+                    registrados_escritos = true;
                 }
             }
             "recuento" if bloqueos > 0 => {
@@ -373,12 +487,16 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
                 let _ = writeln!(
                     t,
                     "Exclusiones por conflicto de intereses: {}.",
-                    miembros_de("conflicto")
+                    nombrar(&quienes_de("conflicto") | &conflictos_registrados)
                 );
             }
             "oposiciones_al_procedimiento_escrito" => {
                 if escrito {
-                    let _ = writeln!(t, "Oposiciones al procedimiento escrito: {}.", miembros_de("oposicion"));
+                    let _ = writeln!(
+                        t,
+                        "Oposiciones al procedimiento escrito: {}.",
+                        nombrar(quienes_de("oposicion"))
+                    );
                 }
             }
             "quorum" => {
@@ -404,7 +522,7 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
                 );
             }
             "fecha_del_ultimo_voto" => {
-                let ultima = votos.values().map(|(_, f)| *f).max().unwrap_or("sin votos");
+                let ultima = votos.values().map(|v| v.fecha).max().unwrap_or("sin votos");
                 let _ = writeln!(t, "Fecha del último voto: {ultima}.");
             }
             // La línea «Integridad» va siempre al final.
@@ -413,6 +531,9 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
         }
     }
     if !acuses_escritos && let Some(l) = linea_de_acuses() {
+        let _ = writeln!(t, "{l}");
+    }
+    if !registrados_escritos && let Some(l) = linea_de_registrados() {
         let _ = writeln!(t, "{l}");
     }
     let visa = reglas
@@ -437,6 +558,24 @@ pub fn generar(exportacion: &Value, reglas: &Reglas, sello: &Value) -> Result<St
 fn lista_de(quienes: impl Iterator<Item = String>) -> String {
     let v: Vec<String> = quienes.collect();
     if v.is_empty() { "nadie".into() } else { v.join("; ") }
+}
+
+/// De quiénes es lo que registra un acto que no lleva votos (D68).
+fn miembros_en(acto: &Value) -> impl Iterator<Item = &str> {
+    acto.get("miembros")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+}
+
+/// Por qué medio se dieron los votos que registra una entrada (D68).
+fn medio_de(contenido: &Value) -> &str {
+    match contenido.pointer("/acto/medio").and_then(Value::as_str) {
+        Some("papel") => "en papel",
+        Some("mano_alzada") => "a mano alzada",
+        otro => otro.unwrap_or("?"),
+    }
 }
 
 /// El nombre de una opción como va en el registro (`en_contra`).

@@ -610,6 +610,50 @@ impl Cliente {
         json!({ "acto": acto, "firma": firma })
     }
 
+    /// Lo que registran estos miembros por otros en la última sesión convocada
+    /// (D68), con una firma de cada uno y sin enviarlo.
+    pub async fn registrado(&self, firman: &[&str], campos: Value) -> Value {
+        let exp = self.exportacion().await;
+        let entradas = exp["entradas"].as_array().unwrap();
+        let hash = |e: &Value| hash_entrada(&e["cabecera"]).unwrap();
+        let convocatoria = entradas.iter().rfind(|e| e["cabecera"]["tipo"] == "convocatoria");
+        let mut acto = json!({
+            "formato": "votaciones/v1/acto",
+            "organo": ORGANO, "asunto": ASUNTO, "tipo": "registrado_en_sesion",
+            "apertura": hash(&entradas[0]), "cabeza": hash(entradas.last().unwrap()),
+            "convocatoria": convocatoria.map(hash),
+            "fecha": self.fecha(),
+        });
+        for (k, v) in campos.as_object().unwrap() {
+            acto[k] = v.clone();
+        }
+        let firmas: Vec<Value> = firman
+            .iter()
+            .map(|m| self.firma_con(m, &self.passkey(m), &acto))
+            .collect();
+        json!({ "acto": acto, "firmas": firmas })
+    }
+
+    /// Los campos de unos votos registrados en la última ronda abierta (D68).
+    pub async fn votos_en(&self, medio: &str, votos: &[(&str, &str)]) -> Value {
+        let exp = self.exportacion().await;
+        let votacion = exp["entradas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rfind(|e| e["cabecera"]["tipo"] == "apertura_votacion")
+            .unwrap()["contenido"]
+            .clone();
+        let votos: Vec<Value> = votos
+            .iter()
+            .map(|(m, o)| json!({ "miembro": m, "opcion": o }))
+            .collect();
+        json!({
+            "que": "voto", "medio": medio, "votos": votos,
+            "ronda": votacion["ronda"], "sha256_texto": votacion["sha256_texto"],
+        })
+    }
+
     /// El voto de un miembro en la última ronda abierta.
     pub async fn votar(&self, miembro: &str, opcion: &str) -> (StatusCode, Value) {
         let passkey = self.passkey(miembro);
