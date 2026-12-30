@@ -28,9 +28,9 @@
 //
 // Y un tercero que pasa a sesión (D23, D27, #31), solo en local: M3 se opone
 // al procedimiento escrito, M1, que preside, convoca la sesión desde la
-// página y la vuelve a convocar (#34), y a la hora convocada los tres firman
-// su asistencia, M1 abre la votación, votan, M1 la cierra, y M2 y M1 firman
-// el acta. Las reglas rápidas
+// página y la vuelve a convocar (#34), y a la hora convocada M1 y M2
+// firman su asistencia, M1 abre la votación, votan, M3 llega tarde y la página
+// no le ofrece votar (#110), M1 la cierra, y M2 y M1 firman el acta. Las reglas rápidas
 // piden 72 horas de antelación para convocar, como las del modelo, y dev las
 // usa así: la instancia local lleva una copia con un minuto
 // (`junta-de-prueba-sesion.yaml`, en el directorio temporal).
@@ -1637,8 +1637,11 @@ async function principal() {
       1000);
       assert.ok(Date.now() >= primera.getTime(), "la página ofrece abrir la votación antes de la hora");
       assert.match(await pestana.texto("sesion-estado"), /^Es la hora de la sesión\./);
-      // A la hora, cada miembro firma su asistencia.
-      for (const m of ["M1", "M2", "M3"]) {
+      // A la hora, M1 y M2 firman su asistencia. A M3, que no la ha firmado, la
+      // página le dice que la firme antes de que se abra la votación (#110).
+      await entrarComo(pestana, urlSesion, "M3", idDe("M3"), (e) => e.startsWith("Listo. Elige qué firmas"));
+      assert.match(await pestana.texto("nota-del-voto"), /^Si quieres votar en la sesión, firma tu asistencia antes/);
+      for (const m of ["M1", "M2"]) {
         await entrarComo(pestana, urlSesion, m, idDe(m), (e) => e.startsWith("Listo. Elige qué firmas"));
         await elegir(pestana, urlSesion, m, "asistencia");
         await prepararYFirmar(pestana, `asistencia de ${m} en ${SESION}`);
@@ -1657,7 +1660,6 @@ async function principal() {
       for (const [miembro, opcion] of [
         ["M1", "a_favor"],
         ["M2", "a_favor"],
-        ["M3", "abstencion"],
       ]) {
         await entrarComo(pestana, urlSesion, miembro, idDe(miembro), (e) => e.startsWith("Listo. Elige qué firmas"));
         await elegir(pestana, urlSesion, miembro, "voto");
@@ -1665,6 +1667,18 @@ async function principal() {
         await pestana.clic(`input[name="opcion"][value="${opcion}"]`);
         await prepararYFirmar(pestana, `voto de ${miembro} en la sesión de ${SESION}`);
       }
+      // M3 llega con la votación abierta: la página no le ofrece votar y le dice
+      // por qué. Su asistencia, en «Otros actos», queda en el registro (#110).
+      const ofrecidos = () => pestana.evaluar(`[...document.querySelectorAll('input[name="tipo"]')].map((i) => i.value)`);
+      await entrarComo(pestana, urlSesion, "M3", idDe("M3"), (e) => e.startsWith("Listo. Elige qué firmas"));
+      assert.match(await pestana.texto("nota-del-voto"), /^No puedes votar en esta votación: se abrió sin que/);
+      assert.ok(!(await ofrecidos()).includes("voto"));
+      await elegir(pestana, urlSesion, "M3", "asistencia");
+      await prepararYFirmar(pestana, `asistencia de M3 en ${SESION}, con la votación abierta`);
+      await pestana.navegar(urlSesion);
+      await pestana.esperarEstado("la página lista", (e) => e.startsWith("Listo"));
+      assert.match(await pestana.texto("nota-del-voto"), /cuando ya estaba abierta/);
+      assert.ok(!(await ofrecidos()).includes("voto"));
       // M1 la cierra: la instancia hace el recuento y escribe el acta.
       await entrarComo(pestana, urlSesion, "M1", idDe("M1"), (e) => e.startsWith("Listo. Elige qué firmas"));
       assert.equal(await pestana.evaluar(`document.getElementById("boton-sesion-cerrar").hidden`), false);
@@ -1675,9 +1689,10 @@ async function principal() {
       });
       await esperar(`el acta de ${SESION}`, ESPERA_CAPA, async () => tipos(await sesion.exportacion()).includes("acta"), 1000);
       const cierreSesion = (await sesion.exportacion()).entradas.find((e) => e.cabecera.tipo === "cierre").contenido;
-      assert.deepEqual(cierreSesion.recuento, { a_favor: 2, en_contra: 0, abstencion: 1 });
+      assert.deepEqual(cierreSesion.recuento, { a_favor: 2, en_contra: 0, abstencion: 0 });
+      assert.equal(cierreSesion.quorum.asistentes, 2);
       assert.equal(cierreSesion.resultado, "adoptado");
-      paso(`${SESION}: asisten los tres, M1 abre y cierra la votación de la sesión y la instancia escribe el acta`);
+      paso(`${SESION}: M3 llega tarde y no vota, M1 abre y cierra la votación de la sesión y la instancia escribe el acta`);
       for (const [miembro, papel] of [
         ["M2", "levanta"],
         ["M1", "visa"],
@@ -1702,20 +1717,19 @@ async function principal() {
         "convocatoria",
         "asistencia",
         "asistencia",
-        "asistencia",
         "apertura_votacion",
         "voto",
         "voto",
-        "voto",
+        "asistencia",
         "cierre",
         "acta",
         "firma_acta",
         "firma_acta",
       ]);
       // Un recibo por acto firmado: la apertura, la oposición, las dos convocatorias,
-      // tres asistencias, tres votos y dos firmas del acta.
+      // tres asistencias, dos votos y dos firmas del acta.
       const recibosSesion = await descargarAsunto(SESION, "sesion", sesion);
-      assert.equal(recibosSesion.recibos.length, 12);
+      assert.equal(recibosSesion.recibos.length, 11);
       paso(`${SESION}: el acta firmada, el asunto cerrado y sus ficheros descargados`);
     }
 

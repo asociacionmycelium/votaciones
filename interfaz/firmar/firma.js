@@ -1674,7 +1674,8 @@ export function citaParaElActa(papel, miembro, censo, posicion, reglas) {
  *   no se vota (D46), nunca. Cuando `miembro` ya ha votado en la última ronda
  *   y las reglas no permiten cambiar el voto (D67), no está en ninguna de las
  *   dos listas, sino en `cerrados`: la instancia no aceptaría otro. Tampoco
- *   cuando ha declarado un conflicto que lo excluye de la votación (D69).
+ *   cuando ha declarado un conflicto que lo excluye de la votación (D69), ni
+ *   en una votación de la sesión que se abrió sin que asistiera (#110).
  * - La oposición, a la vista mientras el asunto va por escrito y está en su
  *   plazo: hasta que se abre la votación o hasta que se cierra, según las
  *   reglas (hasta el cierre si no lo dicen). En un asunto que no se vota,
@@ -1685,7 +1686,8 @@ export function citaParaElActa(papel, miembro, censo, posicion, reglas) {
  *   abierta: hay convocatoria, y ni la votación se ha cerrado con un
  *   resultado, ni el punto ha terminado sin votación, ni hay acta (#71). La
  *   asistencia, además, hasta que `miembro` la firma para la última
- *   convocatoria.
+ *   convocatoria. Con la votación abierta sin él, plegada: ya no le deja votar
+ *   en ella.
  * - La firma del acta, a la vista cuando hay acta, para el cargo que la
  *   levanta o la visa (para todos si las reglas no lo dicen). Cuando
  *   `miembro` ya la ha firmado con cada uno de sus papeles, o el acta ya tiene
@@ -1712,13 +1714,14 @@ export function actosQueTocan(exportacion, cargo, reglas, miembro = null, papele
     !ultimaDeTipo(exportacion, "acta");
   const acta = Boolean(ultimaDeTipo(exportacion, "acta")) && (!reglas?.acta || papelEnElActa(cargo, reglas) !== null);
   const seVota = seVotaElAsunto(exportacion, reglas);
+  const sinAsistir = faltaALaVotacion(exportacion, miembro) !== null;
   /** @type {Record<ActoDeMiembro, boolean>} */
   const aLaVista = {
     voto: seVota && votacionAbierta(exportacion),
     oposicion: enPlazoDeOposicion(exportacion, reglas) && !haVotadoEnLaRondaAbierta(exportacion, miembro),
     conflicto: false,
     // La asistencia, hasta que quien ha entrado la firma para la última convocatoria.
-    asistencia: sesionAbierta && !(miembro && actosPendientes(exportacion, ["asistencia"], miembro).length === 0),
+    asistencia: sesionAbierta && !sinAsistir && !(miembro && actosPendientes(exportacion, ["asistencia"], miembro).length === 0),
     retirada: sesionAbierta,
     firma_acta: acta,
     enterado:
@@ -1732,6 +1735,7 @@ export function actosQueTocan(exportacion, cargo, reglas, miembro = null, papele
     (t === "firma_acta" && actaCerrada) ||
     (t === "voto" &&
       (excluidoDeVotar(exportacion, reglas, miembro) ||
+        sinAsistir ||
         (reglas?.voto?.se_puede_cambiar_hasta_el_cierre === false && yaHaVotado(exportacion, miembro))));
   return {
     principales: ACTOS_DE_MIEMBRO.filter((t) => aLaVista[t] && !cerrado(t)),
@@ -1821,11 +1825,61 @@ export function excluidoDeVotar(exportacion, reglas, miembro) {
 }
 
 /**
+ * Por qué `miembro` no puede votar en la votación abierta de una sesión: solo
+ * vota quien asiste cuando se abre (D23). `nunca`, si no ha firmado su
+ * asistencia a la última convocatoria; `tarde`, si la firmó con la votación ya
+ * abierta; `salida`, si antes de abrirse firmó que se iba. `null` si puede, si
+ * no hay una votación así o si no se sabe: quien delegó su voto puede estar
+ * representado (R8), otros pueden haber registrado su asistencia (D68), y el
+ * contenido de un acto puede estar borrado. La página no esconde nada que la
+ * instancia pueda aceptar.
+ *
+ * @param {Json} exportacion
+ * @param {string | null | undefined} miembro
+ * @returns {"nunca" | "tarde" | "salida" | null}
+ */
+export function faltaALaVotacion(exportacion, miembro) {
+  if (!miembro || !votacionAbierta(exportacion) || !enSesion(exportacion) || yaHaVotado(exportacion, miembro)) return null;
+  const entradas = entradasDe(exportacion);
+  const ultima = (/** @type {string} */ tipo, /** @type {number} */ antes) => {
+    let i = antes - 1;
+    while (i >= 0 && entradas[i]?.cabecera?.tipo !== tipo) i--;
+    return i;
+  };
+  const apertura = ultima("apertura_votacion", entradas.length);
+  const convocatoria = ultima("convocatoria", apertura);
+  if (convocatoria < 0) return null;
+  /** @type {"nunca" | "tarde" | "salida" | null} */
+  let falta = "nunca";
+  for (let i = convocatoria + 1; i < entradas.length; i++) {
+    const tipo = entradas[i]?.cabecera?.tipo;
+    if (!["asistencia", "retirada", "delegacion", "registrado_en_sesion"].includes(tipo)) continue;
+    const acto = entradas[i]?.contenido?.acto;
+    if (!acto) return null;
+    if (tipo === "registrado_en_sesion") {
+      if (acto.que === "asistencia" && Array.isArray(acto.miembros) && acto.miembros.includes(miembro)) return null;
+      continue;
+    }
+    if (acto.miembro !== miembro) continue;
+    if (i > apertura) {
+      if (tipo === "asistencia" && falta === "nunca") falta = "tarde";
+    } else if (tipo === "delegacion") {
+      return null;
+    } else {
+      falta = tipo === "asistencia" ? null : "salida";
+    }
+  }
+  return falta;
+}
+
+/**
  * Lo que la página dice a quien ya ha votado, con la votación abierta: si
  * puede cambiar su voto o no, según las reglas (R7, D67). A quien está
  * excluido por un conflicto, que no vota y, si había votado, que su voto no
- * cuenta (D69). `null` si no ha votado, si no hay una votación abierta o si
- * las reglas no lo dicen.
+ * cuenta (D69). A quien no asistía cuando se abrió la votación de la sesión,
+ * por qué no vota en ella; y antes de que se abra, a quien no ha firmado su
+ * asistencia, que la firme si quiere votar (#110). `null` si no ha votado, si
+ * no hay una votación abierta o si las reglas no lo dicen.
  *
  * @param {Json} exportacion
  * @param {InfoOrgano["reglas"] | undefined} reglas
@@ -1838,11 +1892,41 @@ export function notaDelVoto(exportacion, reglas, miembro) {
       ? "Has declarado un conflicto de intereses, y las reglas del órgano te excluyen de esta votación: el voto que habías emitido no cuenta."
       : "Has declarado un conflicto de intereses, y las reglas del órgano te excluyen de esta votación.";
   }
+  const falta = faltaALaVotacion(exportacion, miembro);
+  if (falta) return NOTAS_DE_QUIEN_FALTA[falta];
+  if (leFaltaAsistirParaVotar(exportacion, reglas, miembro)) {
+    return "Si quieres votar en la sesión, firma tu asistencia antes de que se abra la votación. Si la firmas después, no podrás votar en ella.";
+  }
   const cambia = reglas?.voto?.se_puede_cambiar_hasta_el_cierre;
   if (cambia === undefined || !votacionAbierta(exportacion) || !yaHaVotado(exportacion, miembro)) return null;
   return cambia
     ? "Tu voto está registrado. Puedes cambiarlo hasta que se cierre la votación: si votas otra vez, cuenta el último."
     : "Tu voto está registrado. Las reglas del órgano no permiten cambiarlo.";
+}
+
+const NOTAS_DE_QUIEN_FALTA = {
+  nunca:
+    "No puedes votar en esta votación: se abrió sin que hubieras firmado tu asistencia. Todavía puedes firmarla, en «Otros actos»: queda en el registro y te deja votar si la votación se repite.",
+  tarde:
+    "No puedes votar en esta votación: firmaste tu asistencia cuando ya estaba abierta. Si la votación se repite, podrás votar en ella.",
+  salida:
+    "No puedes votar en esta votación: antes de que se abriera, firmaste que te ibas de la sesión. Si la votación se repite y quieres votar, firma antes otra vez tu asistencia, en «Otros actos».",
+};
+
+/**
+ * Si `miembro` tiene voto, la sesión está convocada para un asunto que se vota
+ * y todavía no ha firmado su asistencia, con la votación sin abrir (#110).
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {string | null | undefined} miembro
+ * @returns {boolean}
+ */
+function leFaltaAsistirParaVotar(exportacion, reglas, miembro) {
+  if (!miembro || votacionAbierta(exportacion) || !seVotaElAsunto(exportacion, reglas)) return false;
+  if (excluidoDeVotar(exportacion, reglas, miembro)) return false;
+  const yo = aperturaDe(exportacion)?.censo?.find((/** @type {Json} */ m) => m?.miembro === miembro);
+  return yo?.voto === true && actosQueTocan(exportacion, yo.cargo, reglas, miembro).principales.includes("asistencia");
 }
 
 /**
@@ -3189,9 +3273,11 @@ export function pendienteDelAsunto({ exportacion, reglas, miembro, posicion = nu
     hecho =
       ya[0] === "voto" && excluidoDeVotar(exportacion, reglas, miembro)
         ? "No votas: has declarado un conflicto de intereses."
-        : ya.length
-          ? YA_HECHO[ya[0]]
-          : "";
+        : ya[0] === "voto" && faltaALaVotacion(exportacion, miembro)
+          ? "No votas: no asistías a la sesión cuando se abrió la votación."
+          : ya.length
+            ? YA_HECHO[ya[0]]
+            : "";
   }
   if (operador && tramo?.clave === "deliberacion" && !ultimaDeTipo(exportacion, "version_propuesta")) {
     deberes.push({ clave: "propuesta", titulo: "Te toca enviar la propuesta", boton: "Enviar la propuesta" });
