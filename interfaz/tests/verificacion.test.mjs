@@ -121,6 +121,8 @@ const AVISOS_DEL_NUCLEO = {
     "entrada 8 (voto): M2 ya había votado en la ronda 1 y las reglas no permiten cambiar el voto: vale el de la entrada 6",
   voto_de_un_excluido:
     "entrada 7 (voto): M3 declaró un conflicto de intereses en la entrada 8 y las reglas lo excluyen de la votación: su voto no cuenta en la ronda 1",
+  delegacion_que_no_cuenta:
+    "entrada 6 (delegacion): la delegación de M3 en M1 no cuenta en la ronda 1: las reglas no admiten la delegación de voto",
   miembros_sin_credencial:
     "registro del órgano, entrada 0 (constitucion): 1 miembro(s) sin credencial (M4): los respaldan las firmas de los demás",
   votos_registrados:
@@ -149,11 +151,12 @@ test("cada tipo de aviso del núcleo tiene su clase, y lo que no se conoce pide 
   assert.deepEqual(desconocido.avisos, ["un aviso que el núcleo todavía no daba"]);
 });
 
-test("los normales son el algoritmo en cuestión, el sello pendiente, el contenido borrado, la falta del registro del órgano, los miembros sin credencial, los votos registrados y el voto de un excluido", () => {
+test("los normales son el algoritmo en cuestión, el sello pendiente, el contenido borrado, la falta del registro del órgano, los miembros sin credencial, los votos registrados, el voto de un excluido y la delegación que no cuenta", () => {
   const normales = CLASES_DE_AVISO.filter((c) => c.grupo === "normal").map((c) => c.clave);
   assert.deepEqual(normales.sort(), [
     "algoritmo_en_cuestion",
     "contenido_borrado",
+    "delegacion_que_no_cuenta",
     "miembros_sin_credencial",
     "recibo_de_contenido_borrado",
     "sello_pendiente",

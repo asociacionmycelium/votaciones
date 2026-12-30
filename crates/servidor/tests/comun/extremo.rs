@@ -3642,6 +3642,216 @@ pub async fn voto_de_quien_no_asiste<A: Almacen + 'static>(almacen: A) {
     assert_eq!(codigo, StatusCode::CREATED, "{r}");
 }
 
+/// La configuración de prueba con una Junta que admite delegar el voto (R8).
+fn config_con_delegacion(maximo: u32) -> Config {
+    let mut config = config();
+    let org = config.organos.iter_mut().find(|o| o.id == ORGANO).unwrap();
+    let sin = "delegacion:\n  permitida: false\n";
+    assert_eq!(org.yaml.matches(sin).count(), 1);
+    org.yaml = org.yaml.replace(
+        sin,
+        &format!(
+            "delegacion:\n  permitida: true\n  en: miembros_con_voto\n  maximo_por_persona: {maximo}\n  \
+             constancia: firma_electronica\n  alcance: por_reunion\n"
+        ),
+    );
+    org.reglas = votaciones_reglas::cargar(&org.yaml).unwrap();
+    config
+}
+
+impl<A: Almacen + 'static> Prueba<A> {
+    /// Un asunto en sesión, con su propuesta y convocado para cuatro días
+    /// después de `t0`. El reloj se queda en esa hora.
+    async fn sesion_convocada(&self) {
+        self.constituir_antes_de_t0().await;
+        let (codigo, r) = self.abrir_en_sesion().await;
+        assert_eq!(codigo, StatusCode::CREATED, "{r}");
+        self.a_las(HORA);
+        let (codigo, r) = self
+            .post("propuesta", &json!({ "texto": "Se acuerda comprar seis sillas." }))
+            .await;
+        assert_eq!(codigo, StatusCode::CREATED, "{r}");
+        let (codigo, r) = self.convocar(4 * DIA).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{r}");
+        self.a_las(4 * DIA);
+    }
+
+    /// `de` firma la delegación de su voto en `en` para la última convocatoria.
+    async fn delegar(&self, de: &str, en: &str) -> (StatusCode, Value) {
+        let convocatoria = self.hash_de_la_ultima("convocatoria").await;
+        self.acto("delegacion", de, json!({ "convocatoria": convocatoria, "en": en }))
+            .await
+    }
+
+    /// La delegación que aceptó una versión anterior: directa al almacén.
+    async fn delegar_sin_comprobar(&self, de: &str, en: &str) {
+        let convocatoria = self.hash_de_la_ultima("convocatoria").await;
+        let campos = json!({ "convocatoria": convocatoria, "en": en });
+        let acto = self.acto_firmado("delegacion", de, campos, &self.passkey(de)).await;
+        self.estado
+            .almacen
+            .anadir(ORGANO, Some(ASUNTO), "delegacion", &self.fecha(), &acto, &[7; 32])
+            .await
+            .unwrap();
+    }
+
+    /// `quien` firma su asistencia (`asistencia`) o que se va (`retirada`).
+    async fn en_la_sala(&self, tipo: &str, quien: &str) {
+        let convocatoria = self.hash_de_la_ultima("convocatoria").await;
+        let (codigo, r) = self.acto(tipo, quien, json!({ "convocatoria": convocatoria })).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{tipo} de {quien}: {r}");
+    }
+
+    /// Abre la votación de la sesión, votan `votan` a favor, y la cierra: el
+    /// asunto llega al acta y verifica. Devuelve el cierre y los avisos de las
+    /// delegaciones.
+    async fn votar_y_cerrar_la_sesion(&self, nombre: &str, votan: &[&str]) -> (Value, Vec<String>) {
+        self.a_las(4 * DIA + 600);
+        let (codigo, r) = self
+            .post("sesion/votacion", &json!({ "convocatoria": "primera" }))
+            .await;
+        assert_eq!(codigo, StatusCode::CREATED, "{r}");
+        self.a_las(4 * DIA + 900);
+        for m in votan {
+            let (codigo, r) = self.votar(m, "a_favor").await;
+            assert_eq!(codigo, StatusCode::CREATED, "{m}: {r}");
+        }
+        self.a_las(4 * DIA + 1800);
+        let (codigo, r) = self.post("sesion/cierre", &json!({})).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{r}");
+        self.avanzar().await;
+        let acta = self.firmar_acta(4 * DIA + 2 * HORA).await;
+        let exp = self.exportacion().await;
+        let informe = self.verificar(&exp, Some(&acta)).await;
+        assert!(informe.verifica(), "{:#?}", informe.fallos);
+        self.volcar(nombre, &exp, &acta).await;
+        let avisos = informe
+            .avisos
+            .into_iter()
+            .filter(|a| a.contains("(delegacion)"))
+            .collect();
+        (cierre_de(&exp).clone(), avisos)
+    }
+}
+
+/// Sin delegación en las reglas (R8), la instancia la rechaza sin escribir
+/// nada (D70, #132).
+pub async fn delegacion_que_las_reglas_no_admiten<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    p.sesion_convocada().await;
+    let antes = p.exportacion().await;
+    let (codigo, r) = p.delegar("M3", "M1").await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    assert!(
+        r.to_string().contains("las reglas no admiten la delegación de voto"),
+        "{r}"
+    );
+    assert_eq!(p.exportacion().await, antes, "una delegación rechazada no deja rastro");
+}
+
+/// Un registro que ya lleva una delegación que las reglas no admiten, porque la
+/// aceptó una versión anterior, se cierra sin contarla y con un aviso (D70).
+pub async fn delegacion_que_ya_estaba<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::nueva(almacen);
+    p.sesion_convocada().await;
+    p.en_la_sala("asistencia", "M1").await;
+    p.en_la_sala("asistencia", "M2").await;
+    p.delegar_sin_comprobar("M3", "M1").await;
+    let (cierre, avisos) = p
+        .votar_y_cerrar_la_sesion("delegacion_que_ya_estaba", &["M1", "M2"])
+        .await;
+    assert_eq!(cierre["quorum"], json!({ "base": 3, "asistentes": 2, "cumple": true }));
+    assert_eq!(cierre["resultado"], "adoptado");
+    assert_eq!(avisos.len(), 1, "{avisos:#?}");
+    assert!(
+        avisos[0]
+            .contains("la delegación de M3 en M1 no cuenta en la ronda 1: las reglas no admiten la delegación de voto"),
+        "{avisos:#?}"
+    );
+}
+
+/// Con delegación en las reglas, la que vale cuenta para el quórum, sin aviso.
+/// Se puede delegar en quien todavía no ha firmado su asistencia.
+pub async fn delegacion_que_cuenta<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::con_config(almacen, config_con_delegacion(1));
+    p.sesion_convocada().await;
+    let (codigo, r) = p.delegar("M3", "M1").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    p.en_la_sala("asistencia", "M1").await;
+    p.en_la_sala("asistencia", "M2").await;
+    let (cierre, avisos) = p.votar_y_cerrar_la_sesion("delegacion_que_cuenta", &["M1", "M2"]).await;
+    assert_eq!(cierre["quorum"], json!({ "base": 3, "asistentes": 3, "cumple": true }));
+    assert!(avisos.is_empty(), "{avisos:#?}");
+}
+
+/// Lo que la instancia rechaza al llegar, con unas reglas que admiten delegar
+/// (D70): en uno mismo, la de quien asiste y la que pasa del máximo.
+pub async fn delegaciones_que_no_entran<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::con_config(almacen, config_con_delegacion(1));
+    p.sesion_convocada().await;
+    p.en_la_sala("asistencia", "M1").await;
+    let antes = p.exportacion().await;
+    for (de, en, esperado, texto) in [
+        ("M3", "M3", StatusCode::UNPROCESSABLE_ENTITY, "nadie delega en sí mismo"),
+        ("M1", "M2", StatusCode::CONFLICT, "M1 asiste"),
+    ] {
+        let (codigo, r) = p.delegar(de, en).await;
+        assert_eq!(codigo, esperado, "{de} en {en}: {r}");
+        assert!(r.to_string().contains(texto), "{r}");
+    }
+    assert_eq!(p.exportacion().await, antes);
+    assert_eq!(p.delegar("M2", "M1").await.0, StatusCode::CREATED);
+    let (codigo, r) = p.delegar("M3", "M1").await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "{r}");
+    assert!(r.to_string().contains("M1 ya recibe el máximo de delegaciones"), "{r}");
+    // Repetir la misma no suma otra: la última sustituye a la anterior.
+    let (codigo, r) = p.delegar("M2", "M1").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    // Quien se va puede delegar.
+    p.en_la_sala("asistencia", "M3").await;
+    p.en_la_sala("retirada", "M1").await;
+    let (codigo, r) = p.delegar("M1", "M3").await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+}
+
+/// Las que dejan de valer después de entrar no cuentan, y la ronda se cierra
+/// (D70): quien delega asiste, o su representante no viene o se va.
+pub async fn delegaciones_que_dejan_de_valer<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::con_config(almacen, config_con_delegacion(2));
+    p.sesion_convocada().await;
+    // M3 delega en M2, que no vendrá, y cambia a M1; al final, asiste.
+    for en in ["M2", "M1"] {
+        let (codigo, r) = p.delegar("M3", en).await;
+        assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    }
+    // M2 delega en M3, que se va antes de abrir la votación.
+    assert_eq!(p.delegar("M2", "M3").await.0, StatusCode::CREATED);
+    p.en_la_sala("asistencia", "M1").await;
+    p.en_la_sala("asistencia", "M3").await;
+    p.en_la_sala("retirada", "M3").await;
+    let (cierre, avisos) = p
+        .votar_y_cerrar_la_sesion("delegaciones_que_dejan_de_valer", &["M1"])
+        .await;
+    // M3 ya no asiste, y su última delegación, en M1, vuelve a contar.
+    assert_eq!(cierre["quorum"], json!({ "base": 3, "asistentes": 2, "cumple": true }));
+    assert_eq!(avisos.len(), 2, "{avisos:#?}");
+    assert!(avisos[0].contains("la delegación de M3 en M2 no cuenta en la ronda 1: M3 delegó después otra vez"));
+    assert!(avisos[1].contains("la delegación de M2 en M3 no cuenta en la ronda 1: M3 no asiste"));
+}
+
+/// Quien delega y después asiste, vota él: su asistencia prevalece (D70).
+pub async fn delegar_y_asistir<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::con_config(almacen, config_con_delegacion(1));
+    p.sesion_convocada().await;
+    assert_eq!(p.delegar("M3", "M1").await.0, StatusCode::CREATED);
+    p.en_la_sala("asistencia", "M1").await;
+    p.en_la_sala("asistencia", "M3").await;
+    let (cierre, avisos) = p.votar_y_cerrar_la_sesion("delegar_y_asistir", &["M1", "M3"]).await;
+    assert_eq!(cierre["quorum"], json!({ "base": 3, "asistentes": 2, "cumple": true }));
+    assert_eq!(avisos.len(), 1, "{avisos:#?}");
+    assert!(avisos[0].contains("la delegación de M3 en M1 no cuenta en la ronda 1: M3 asiste"));
+}
+
 impl<A: Almacen + 'static> Prueba<A> {
     /// Una sesión en un órgano que admite votos fuera de la plataforma (D68),
     /// con M5 en el censo y sin credencial. M1 la convoca para cuatro días

@@ -179,6 +179,20 @@ con_postgres!(vueltas_que_no_valen, |a| comun::oidc::vueltas_que_no_valen(a));
 con_postgres!(importar_y_exportar_v16, |a| comun::importar_y_exportar(&*a, "v16-a1"));
 con_postgres!(aceptar_lo_registrado, |a| comun::aceptar_lo_registrado(&*a));
 con_postgres!(voto_de_quien_no_asiste, |a| comun::extremo::voto_de_quien_no_asiste(a));
+con_postgres!(delegacion_que_las_reglas_no_admiten, |a| {
+    comun::extremo::delegacion_que_las_reglas_no_admiten(a)
+});
+con_postgres!(delegacion_que_ya_estaba, |a| comun::extremo::delegacion_que_ya_estaba(
+    a
+));
+con_postgres!(delegacion_que_cuenta, |a| comun::extremo::delegacion_que_cuenta(a));
+con_postgres!(delegaciones_que_no_entran, |a| {
+    comun::extremo::delegaciones_que_no_entran(a)
+});
+con_postgres!(delegaciones_que_dejan_de_valer, |a| {
+    comun::extremo::delegaciones_que_dejan_de_valer(a)
+});
+con_postgres!(delegar_y_asistir, |a| comun::extremo::delegar_y_asistir(a));
 con_postgres!(votos_registrados_en_la_sesion, |a| {
     comun::extremo::votos_registrados_en_la_sesion(a)
 });

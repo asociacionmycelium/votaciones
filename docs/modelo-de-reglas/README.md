@@ -67,6 +67,8 @@ Si la delegación está permitida (R8), cada delegación cumple todo esto:
 - quien la recibe asiste y es de quien dice `delegacion.en`;
 - nadie recibe más de `maximo_por_persona`.
 
+El motor rechaza una entrada con una delegación que no lo cumple. Quien lee el registro aparta antes las que no valen: no cuentan, y se avisa (D70, [registro](../registro/README.md#el-acto)).
+
 El voto de quien delega se registra a su nombre.
 
 ### Mayoría

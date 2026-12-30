@@ -20,6 +20,10 @@
 //!
 //! Valen igual para los votos que registran dos cargos por quien no firma (D68).
 //!
+//! Otra de una delegación (R8, D70): el verificador no da por fallo la que no
+//! vale, solo avisa de que no cuenta. La instancia no la escribe si ya se sabe
+//! al llegar.
+//!
 //! Y una de la apertura: su tipo de asunto se vota (D45). La capa todavía no
 //! sabe terminar un asunto sin votación (#33), y abrirlo lo dejaría sin cierre.
 //!
@@ -30,7 +34,9 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 use votaciones_registro::formato::hash_entrada;
-use votaciones_registro::{Aportado, Informe, cierre_propuesto, verificar_con, verificar_organo};
+use votaciones_registro::{
+    Aportado, DelegacionSinEfecto, Informe, cierre_propuesto, delegacion_sin_efecto, verificar_con, verificar_organo,
+};
 use votaciones_reglas::{OpcionDeVoto, Reglas, fecha_unix};
 
 use crate::almacen::{self, Almacen, Error, ReglasExportadas, montar_exportacion, nonce_hex, nueva_cabecera};
@@ -505,6 +511,19 @@ async fn escribir_comprobado<A: Almacen>(
         return Err(Rechazo::Acto(vec![format!(
             "con este voto no se podría cerrar la ronda {ronda}: {m}"
         )]));
+    }
+
+    // Una delegación que no vale no se cuenta en el cierre (D70). Si ya se sabe,
+    // no entra: quien delega creería que está representado.
+    if tipo == "delegacion" {
+        let bytes = serde_json::to_vec(&candidata).map_err(|e| Rechazo::Almacen(almacen::base(e)))?;
+        match delegacion_sin_efecto(&bytes, &config.confianza).map_err(|m| Rechazo::Acto(vec![m]))? {
+            None => {}
+            Some(DelegacionSinEfecto::PorLasReglas(m)) => return Err(Rechazo::Acto(vec![m])),
+            Some(DelegacionSinEfecto::PorLaSesion(m)) => {
+                return Err(Rechazo::Conflicto(format!("la delegación no vale: {m}")));
+            }
+        }
     }
 
     if actual.is_none() {

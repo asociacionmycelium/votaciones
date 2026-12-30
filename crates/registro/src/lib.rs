@@ -18,5 +18,8 @@ mod verificar;
 
 pub use firmas::{ALGORITMOS_EN_CUESTION, Confianza};
 pub use libro::FORMATO_LIBRO;
+pub use nivel2::DelegacionSinEfecto;
 pub use organo::verificar_organo;
-pub use verificar::{AVISO_ACTA_BORRADA, Aportado, Informe, cierre_propuesto, verificar, verificar_con};
+pub use verificar::{
+    AVISO_ACTA_BORRADA, Aportado, Informe, cierre_propuesto, delegacion_sin_efecto, verificar, verificar_con,
+};
