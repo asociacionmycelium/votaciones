@@ -78,6 +78,23 @@ Lo que conviene saber:
 - **Si las reglas piden el acuse de lectura**, «Lo que te toca» lo dice, y en «Qué quieres firmar» aparece «Firmar el acuse de lectura del texto». Elígelo, lee el texto que enseña la página y sigue los pasos de arriba. Si llega una versión nueva antes de que acabe la deliberación, vuelve a aparecer: firma también la nueva. Lo firma cada miembro, vote o no. El acta dice quién lo firmó.
 - Lo demás está en «Otros actos», plegado.
 
+## Si en la reunión hay quien no firma con un dispositivo
+
+Las reglas de tu órgano pueden admitir votos en papel o a mano alzada en una reunión presencial o mixta. Entonces, dos miembros con los cargos que dicen las reglas registran lo de quien no firma: uno prepara la lista y otro la confirma. Sirve para la asistencia, la salida, el conflicto de intereses y el voto.
+
+1. **Los dos firman antes su propia asistencia.** Nadie registra nada sobre sí mismo, ni sobre quien confirma.
+2. **Quien registra** entra en el asunto y, en «La sesión», va a «Registrar lo de quien no firma». Elige qué registra, quién lo confirma y de qué miembros; en un voto, también cómo se ha votado y qué ha votado cada uno. Pulsa «Preparar la lista», la lee, la firma y manda el enlace a quien confirma. Todavía no hay nada registrado.
+3. **Quien confirma** abre el enlace, entra y lee la lista entera. La compara con lo que ha visto en la reunión: quién está, o qué dice cada papeleta. Si es así, pulsa «Preparar mi firma», firma y pulsa «Enviar a la instancia». Si algo no es así, no la firma y lo dice.
+
+La asistencia se registra **antes de que se abra la votación**, como la que firma cada uno. Los votos, mientras está abierta.
+
+Lo que conviene saber:
+
+- **Lo que firmas tú prevalece.** Si otros registran tu voto y tú firmas el tuyo en esa ronda, cuenta el tuyo, lo firmes antes o después. La página te dice si han registrado algo de ti. Si no es verdad, firma lo tuyo y avisa a los demás miembros.
+- **Las papeletas las guarda tu organización, fuera de la plataforma.** No se suben, ni una foto ni su huella. Si alguien discute un voto en papel, se compara la papeleta con lo registrado: pregunta a tu organización quién las guarda y cuánto tiempo.
+- El acta dice qué votos se registraron así, y quién los registró y los confirmó. La página de verificación lo avisa: esos votos no los prueba la firma de quien votó, sino la de esas dos personas.
+- **Un miembro sin passkey** cuenta para el quórum y la mayoría como los demás. Mientras haya uno en el órgano, los asuntos se abren en una reunión y no por escrito: por escrito, no podría oponerse ni votar.
+
 ## Levantar o visar el acta
 
 Cuando termina la votación, o la deliberación de un asunto que no se vota, la instancia escribe el acta. Si tu cargo la levanta o la visa, elige «Firmar el acta» y lee el texto. La página marca tu papel, «quien la levanta» o «quien la visa», según tu cargo y las reglas. No ofrece el otro: la instancia no lo acepta. Se firma una vez: después, la página te dice que tu firma está registrada y deja de ofrecértela. Si sustituyes a quien lo tenía y quien da fe ya te ha dado ese cargo en el órgano, la página te ofrece el papel en los asuntos en los que estabas al abrirse (ver la [guía del acta](papeles/acta.md#si-sustituyes-a-quien-levanta-o-visa)).
@@ -98,7 +115,8 @@ Las reglas del órgano dicen qué cargo da fe de las altas y bajas de passkeys.
 3. **Una baja:** en «Dar de baja una passkey», elige de quién, qué passkey y por qué, y firma. Desde que se registra, esa passkey ya no entra ni firma.
 4. **Un cambio de composición** (entra o sale un miembro, o cambia su cargo o si vota): en «Cambiar la composición del órgano», añade los cambios uno a uno con «Añadir el cambio» y pulsa «Preparar el cambio».
    - **Quien entra** crea su passkey en «¿Es tu primera vez? Crea tu passkey» y te manda el enlace. Al abrirlo, la página lo pone en «Cambiar la composición del órgano». **Comprueba con esa persona, por otra vía, que la passkey es suya.** Elige su cargo y si vota.
-   - Firma tú con «Preparar mi firma». Si alguien entra, mándale el enlace: lo firma con su passkey nueva, sin entrar, y te lo devuelve. Ábrelo y pulsa «Enviar a la instancia».
+   - **Si quien entra no tiene passkey** y las reglas admiten votos fuera de la plataforma, marca «No tiene passkey» y escribe su seudónimo. No firma nada: solo tu firma dice que es miembro. Si más adelante crea una, se da de alta como cualquier otra (paso 1).
+   - Firma tú con «Preparar mi firma». Si alguien entra con su passkey, mándale el enlace: lo firma con su passkey nueva, sin entrar, y te lo devuelve. Ábrelo y pulsa «Enviar a la instancia».
    - Si sale quien da fe, en el mismo cambio alguien tiene que entrar en ese cargo o pasar a él. Quien sale puede firmar el cambio: así entrega el puesto.
    - Los asuntos que ya están abiertos siguen con quien estaba al abrirlos. El cambio vale desde el siguiente asunto.
 5. **Si cambia qué cargo da fe** (por ejemplo, tras una reforma de los estatutos): cuando quien opera pone las reglas nuevas en la instancia, «Lo que te toca» te lo dice, y el órgano no abre asuntos hasta que lo registras. En «Cambiar la composición del órgano», elige «El cargo que da fe pasa de … a …» y pulsa «Añadir el cambio». Si nadie tiene el cargo nuevo, añade también quién entra en él o pasa a él. Pulsa «Preparar el cambio», firma y pulsa «Enviar a la instancia». Desde entonces da fe quien tiene el cargo nuevo.
@@ -127,11 +145,16 @@ Abre y cierra solo quien firmó la convocatoria.
 
 ## Abrir un asunto
 
-Cualquier miembro puede abrir un asunto. Entra en la página de tu órgano (desde el inicio, pulsa su nombre), escribe un identificador nuevo en «Abrir un asunto» y pulsa «Ir al asunto». En «Abrir el asunto» pon el título, el tipo y las fechas (la página propone los plazos mínimos de las reglas) y pulsa «Preparar la apertura». Si el tipo de asunto no se vota, solo hay una fecha: cuándo acaba la deliberación. La lista de quien vota es la composición del órgano en ese momento.
+Cualquier miembro puede abrir un asunto. Entra en la página de tu órgano (desde el inicio, pulsa su nombre), escribe un identificador nuevo en «Abrir un asunto» y pulsa «Ir al asunto». En «Abrir el asunto» pon el título, el tipo y cómo se trata, y pulsa «Preparar la apertura»:
+
+- **Por escrito, sin reunión:** pon las fechas. La página propone los plazos mínimos de las reglas. Si el tipo de asunto no se vota, solo hay una: cuándo acaba la deliberación.
+- **En una reunión:** no lleva fechas. Las pone después quien convoca, en «La sesión».
+
+Si una de las dos no se puede, la página dice por qué: lo dicen las reglas, o hay en el órgano un miembro sin passkey. La lista de quien vota es la composición del órgano en ese momento.
 
 ## Quien opera la instancia
 
-- **El borrador de la constitución:** cada miembro te manda un enlace. Al abrirlo con tu sesión, la página lo pone en una fila de «Preparar el borrador». Elige su cargo y si vota, y pulsa «Preparar la constitución». La página propone una fila por cada cargo de las reglas: si un cargo no está ocupado, deja su fila vacía o pulsa «Quitar». No lo firmas tú: lo firma cada miembro.
+- **El borrador de la constitución:** cada miembro te manda un enlace. Al abrirlo con tu sesión, la página lo pone en una fila de «Preparar el borrador». Elige su cargo y si vota, y pulsa «Preparar la constitución». La página propone una fila por cada cargo de las reglas: si un cargo no está ocupado, deja su fila vacía o pulsa «Quitar». Si las reglas admiten votos fuera de la plataforma y un miembro no tiene passkey, marca «No tiene passkey» en su fila y escribe su seudónimo: no firma la constitución, y los demás dicen con su firma que es miembro. No lo firmas tú: lo firma cada miembro.
 - **La propuesta de cada asunto:** en «Enviar la propuesta», pega el texto y envíalo.
 - **El libro de actas:** lees el de cada órgano de la instancia, en «El libro de actas».
 

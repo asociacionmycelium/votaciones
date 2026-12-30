@@ -368,8 +368,6 @@ Lo comprueban los dos verificadores. La instancia lo admite en la constitución 
 - un cambio de composición después del cual nadie con credencial tenga ese cargo, aunque lo tenga alguien que entró antes sin ella. El verificador no lo da por fallo. Sin esto, nadie podría dar fe de nada más en el órgano;
 - la apertura por escrito de un asunto con alguno de estos miembros en su censo. El verificador lo dice cuando el asunto tiene algo más que su apertura.
 
-Hoy ningún órgano llega ahí: la instancia no arranca con unas reglas que lleven la opción hasta que admita también lo registrado en la sesión.
-
 **La copia en un asunto** (D25). Si hay asuntos abiertos, la capa añade a cada uno una entrada `credencial` con el acto, sus firmas y la posición del registro del órgano en la que está:
 
 ```json

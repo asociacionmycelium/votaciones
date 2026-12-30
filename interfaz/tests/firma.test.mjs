@@ -40,8 +40,11 @@ import {
   ponerFirma,
   anadirRecibo,
   aperturaDe,
+  admiteSinPasskey,
   aperturaDesdeFormulario,
   constitucionDesdeFormulario,
+  miembrosSinPasskey,
+  motivosParaNoAbrir,
   convocaElCargo,
   convocatoriaDesdeFormulario,
   enSesion,
@@ -355,6 +358,7 @@ function infoDeV1(constituido = true) {
           estatutos: { se_vota: true, admite_procedimiento_escrito: false },
         },
         procedimiento_escrito: { permitido: true, plazos_minimos: { deliberacion: "PT72H", votacion: "PT48H" } },
+        credenciales: { da_fe: "secretaria" },
       },
     },
   };
@@ -451,6 +455,91 @@ test("el formulario no prepara una constitución que las reglas o la instancia n
   assert.throws(con((f) => (f[0].cargo = "tesorería general")), /no está en las reglas/);
   assert.throws(con((f) => (f[0].credencial = { ...f[0].credencial, alg: "RS256" })), /no acepta/);
   assert.throws(() => constitucionDesdeFormulario(filasDeV1(), infoDeV1(true).info, new Date()), /ya está constituido/);
+});
+
+/** La información de v1 con unas reglas que admiten votos fuera de la plataforma (D68). */
+function infoConPapel(constituido = true) {
+  const { apertura, info } = infoDeV1(constituido);
+  const conPapel = structuredClone(info);
+  conPapel.reglas.voto = { opciones: [], fuera_de_la_plataforma: { medios: ["papel"], registra: "secretaria", confirma: "presidencia" } };
+  conPapel.reglas.convocatoria = { quien_convoca: ["presidencia"], antelacion_minima: "PT72H", segunda: null, canales: ["plataforma"], formas: ["presencial"] };
+  return { apertura, info: conPapel };
+}
+
+test("un miembro sin passkey está en la constitución solo si las reglas lo admiten, y no firma", () => {
+  const filas = filasDeV1();
+  filas[2].credencial = null;
+  assert.equal(admiteSinPasskey(infoDeV1(false).info), false);
+  assert.throws(() => constitucionDesdeFormulario(filas, infoDeV1(false).info, new Date()), /falta la passkey de M3: las reglas del órgano no admiten/);
+  const { info } = infoConPapel(false);
+  assert.equal(admiteSinPasskey(info), true);
+  const acto = constitucionDesdeFormulario(filas, info, new Date());
+  assert.deepEqual(acto.composicion[2].credenciales, []);
+  assert.deepEqual(miembrosSinPasskey(acto.composicion), ["M3"]);
+  const resumen = resumenDeActo(acto).join("\n");
+  assert.match(resumen, /M3 \([^)]+\), sin passkey\./);
+  assert.match(resumen, /M3 no tiene passkey y no firma: con tu firma dices que es miembro/);
+  // Alguien con passkey tiene que poder dar fe, como pide la instancia.
+  const sinFe = filasDeV1();
+  sinFe.find((f) => f.cargo === "secretaria").credencial = null;
+  assert.throws(() => constitucionDesdeFormulario(sinFe, info, new Date()), /alguien con passkey tiene que tener el cargo «secretaria»/);
+  // Una fila con solo la marca está a medias: cuenta, y da su error.
+  assert.equal(filaVacia({ envio: "", miembro: "", cargo: null, sinPasskey: true }), false);
+});
+
+test("un asunto se abre en sesión sin calendario, y con un miembro sin passkey, solo así", () => {
+  const { apertura, info } = infoConPapel();
+  const fecha = new Date(apertura.fecha);
+  const f = { ...formularioDeV1(apertura), modalidad: "sesion", deliberacionHasta: null, votacionHasta: null };
+  assert.deepEqual(motivosParaNoAbrir(info, "acuerdo"), { procedimiento_escrito: null, sesion: null });
+  const acto = aperturaDesdeFormulario(f, info, apertura.reglas.sha256, fecha);
+  assert.equal(acto.modalidad, "sesion");
+  assert.equal("calendario" in acto, false);
+  assert.match(resumenDeActo(acto).join("\n"), /en sesión\.\nSe trata en una reunión: su fecha la pone la convocatoria\./);
+  // Lo que por escrito no se admite, en sesión sí.
+  assert.match(motivosParaNoAbrir(info, "estatutos").procedimiento_escrito, /«estatutos» por escrito/);
+  assert.equal(aperturaDesdeFormulario({ ...f, tipoDeAsunto: "estatutos" }, info, "x", fecha).modalidad, "sesion");
+  // Unas reglas sin sesiones.
+  const sinSesion = structuredClone(info);
+  sinSesion.reglas.convocatoria.formas = [];
+  assert.throws(() => aperturaDesdeFormulario(f, sinSesion, "x", fecha), /no tienen sesiones/);
+  // Con un miembro sin passkey, por escrito no.
+  const conM4 = structuredClone(info);
+  conM4.registro_organo.composicion.push({ miembro: "M4", cargo: "tesoreria", voto: true, credenciales: [] });
+  assert.match(motivosParaNoAbrir(conM4, "acuerdo").procedimiento_escrito, /sin passkey \(M4\)/);
+  assert.throws(() => aperturaDesdeFormulario(formularioDeV1(apertura), conM4, "x", fecha), /no podrían oponerse ni votar/);
+  assert.deepEqual(aperturaDesdeFormulario(f, conM4, "x", fecha).censo.at(-1).credenciales, []);
+  // Sin la opción en las reglas, la instancia no lo mira: la página tampoco lo impide.
+  conM4.reglas.voto.fuera_de_la_plataforma = null;
+  assert.equal(motivosParaNoAbrir(conM4, "acuerdo").procedimiento_escrito, null);
+});
+
+test("quien entra sin passkey no firma el cambio: solo quien da fe", () => {
+  const ahora = new Date();
+  const cambio = { entra: "M4", cargo: "tesoreria", voto: true };
+  assert.throws(() => actoDeComposicion(infoDeV1().info, [cambio], ahora), /falta la passkey de M4/);
+  const { info } = infoConPapel();
+  const acto = actoDeComposicion(info, [cambio], ahora);
+  assert.deepEqual(acto.cambios, [cambio]);
+  assert.equal("credencial" in acto.cambios[0], false);
+  assert.deepEqual(papelesQueFaltan({ acto, firmas: [] }), ["da_fe"]);
+  assert.deepEqual(leerPaquete(JSON.stringify({ acto, firmas: [] }), info.organo).acto, acto);
+  const resumen = resumenDeActo(acto).join("\n");
+  assert.match(resumen, /entra M4 \(tesoreria\), sin passkey\./);
+  assert.match(resumen, /M4 entra sin passkey y no firma este cambio: solo la firma de quien da fe dice que es miembro\./);
+  // Con el campo, tiene que ser una passkey: no se lee como «sin passkey».
+  const rota = structuredClone(acto);
+  rota.cambios[0].credencial = null;
+  assert.throws(() => leerPaquete(JSON.stringify({ acto: rota, firmas: [] }), info.organo), /no se pueden leer/);
+  // El cargo que da fe no puede quedar solo en quien no tiene passkey.
+  assert.throws(
+    () => actoDeComposicion(info, [{ sale: "M2" }, { ...cambio, cargo: "secretaria" }], ahora),
+    /nadie con passkey tendría el cargo «secretaria»/,
+  );
+  assert.match(
+    mensajeDeRechazo(422, { error: "x", fallos: ["el asunto no se puede abrir por escrito: en su censo hay miembros sin credencial (M4), que no podrían oponerse ni votar"] }),
+    /hay miembros sin passkey \(M4\).*Ábrelo en sesión/,
+  );
 });
 
 test("los recibos se guardan sin repetir y van en el fichero del verificador", () => {

@@ -9,7 +9,7 @@ Tu passkey de quien opera está en `operadores`, en la configuración. Con ella 
 | Cuándo | Qué haces |
 |---|---|
 | Antes de nada | Despliegas la instancia con la configuración, las reglas de cada órgano y la clave de la instancia. `votaciones-servidor --comprobar` comprueba la configuración sin arrancar y da el SHA-256 de cada fichero de reglas. Da ese SHA-256 a los miembros: es el que cita cada asunto |
-| La constitución del órgano | Cada miembro te manda el enlace de su passkey. Lo pones en «Preparar el borrador» con su cargo y si vota, y pulsas «Preparar la constitución». No la firmas: la firma cada miembro |
+| La constitución del órgano | Cada miembro te manda el enlace de su passkey. Lo pones en «Preparar el borrador» con su cargo y si vota, y pulsas «Preparar la constitución». Si las reglas admiten votos fuera de la plataforma, un miembro puede no tener passkey: marcas «No tiene passkey» y escribes su seudónimo. No la firmas: la firma cada miembro |
 | Cada asunto, en la deliberación | En «Enviar la propuesta», envías el texto. Si cambia, envía la versión nueva antes de que se abra la votación: se abre sobre la última |
 | Siempre | Lees los asuntos y el libro de actas de cada órgano. Si la instancia sella, vigilas que los sellos lleguen a sus calendarios. Haces las copias de seguridad |
 | Si la instancia envía avisos por correo | Pones el servidor de correo en la configuración, con su clave en un secreto ([la guía de despliegue](../despliegue.md#los-avisos-por-correo)), y vigilas en el registro del proceso los envíos que fallan. La dirección la pone cada miembro en la página: no se la pidas |
@@ -26,6 +26,7 @@ Tu passkey de quien opera está en `operadores`, en la configuración. Con ella 
 ## Lo que no te toca, y lo que ves
 
 - **No puedes votar ni firmar por nadie.** Cada acto lo firma la passkey de quien lo hace. Si cambias o quitas algo del registro, la verificación lo detecta, y los justificantes y los sellos lo prueban.
+- **Las papeletas**, si el órgano vota también en papel, no se suben a la instancia. Las guarda la organización, fuera de la plataforma: acuerda con ella quién y cuánto tiempo antes de poner `voto.fuera_de_la_plataforma` en las reglas.
 - **Ves lo que guarda la instancia:** la base de datos, con lo que firma cada seudónimo. Quien termina el cifrado (TLS) delante de la instancia ve también el tráfico. La comprobación de los acuerdos no depende de ti, pero la confidencialidad del voto frente a ti sí. Trata lo que ves como confidencial, y que los miembros sepan quién lo ve.
 - **Las direcciones de los avisos** están en la base de los contenidos, y las ve también tu servidor de correo. Úsalas solo para eso. Se borran cuando el miembro quiere, o cuando sale del órgano y no le queda ningún asunto abierto.
 - **La cuenta de la organización**, si la usáis, no te dice quién es cada seudónimo: la instancia guarda solo un resumen del identificador de la cuenta. Pero quien administra el proveedor de identidad puede entrar como un miembro que la ha enlazado y leer lo que lee. Que los miembros lo sepan antes de enlazarla.

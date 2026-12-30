@@ -130,6 +130,11 @@ import {
   vistaDeLosAvisos,
   vistaDeLaCuenta,
   finDeLaCuenta,
+  admiteSinPasskey,
+  miembroLegible,
+  miembrosSinPasskey,
+  motivosParaNoAbrir,
+  quienesEntran,
 } from "./firma.js";
 
 /**
@@ -1830,11 +1835,13 @@ function pintarCensoDeApertura() {
   elementoFirma("abrir-cita", HTMLElement).textContent =
     `La apertura cita la entrada ${registro.n} del registro del órgano. El censo es su composición:`;
   elementoFirma("abrir-censo", HTMLElement).replaceChildren(
-    ...registro.composicion.map((m) => crear("li", `${m.miembro}${m.cargo ? ` (${m.cargo})` : ""}${m.voto === false ? ", sin voto" : ""}`)),
+    ...registro.composicion.map((m) => crear("li", miembroLegible(m))),
   );
   const quien = elementoFirma("abrir-quien", HTMLSelectElement);
   const elegido = quien.value;
-  const seudonimos = registro.composicion.map((m) => m.miembro);
+  // Quien no tiene passkey no firma: no puede abrirlo (D68).
+  const sinPasskey = miembrosSinPasskey(registro.composicion);
+  const seudonimos = registro.composicion.map((m) => m.miembro).filter((m) => !sinPasskey.includes(m));
   quien.replaceChildren(
     ...seudonimos.map((s) => {
       const o = /** @type {HTMLOptionElement} */ (crear("option", s));
@@ -1891,8 +1898,24 @@ function filaDeMiembro(info) {
 
   const aviso = crear("p", "", "aviso-fila");
   const linea = crear("div", undefined, "fila");
-  linea.append(etiquetaSeudonimo, etiquetaCargo, etiquetaVota, quitar);
-  fila.append(etiquetaEnvio, linea, aviso);
+  linea.append(etiquetaSeudonimo, etiquetaCargo, etiquetaVota);
+  if (admiteSinPasskey(info)) {
+    // Un miembro sin passkey no manda nada: se escribe su seudónimo (D68).
+    const sin = /** @type {HTMLInputElement} */ (crear("input", undefined, "sin-passkey"));
+    sin.type = "checkbox";
+    const etiquetaSin = crear("label");
+    etiquetaSin.append(sin, " No tiene passkey");
+    sin.addEventListener("change", () => {
+      etiquetaEnvio.hidden = sin.checked;
+      aviso.textContent = "";
+      nota.hidden = !sin.checked;
+    });
+    linea.append(etiquetaSin);
+  }
+  linea.append(quitar);
+  const nota = crear("p", "Escribe su seudónimo. No firma la constitución: con su firma, los demás dicen que es miembro.", "dato");
+  nota.hidden = true;
+  fila.append(etiquetaEnvio, linea, nota, aviso);
 
   envio.addEventListener("input", () => {
     aviso.textContent = "";
@@ -1913,22 +1936,29 @@ function filaDeMiembro(info) {
   return fila;
 }
 
+/**
+ * Cómo ha elegido abrir el asunto quien lo abre; null si no ha elegido.
+ * @type {import("./firma.js").ModalidadDeApertura | null}
+ */
+let modalidadElegida = null;
+
 /** El formulario de apertura, con lo que dicen las reglas del órgano. */
 function prepararFormulario() {
   if (!organoActual) return;
   const { info } = organoActual;
   const tipo = elementoFirma("abrir-tipo", HTMLSelectElement);
+  const sePuede = (/** @type {string} */ id) => Object.values(motivosParaNoAbrir(info, id)).includes(null);
+  const tipos = Object.entries(info.reglas.tipos_de_asunto).filter(([id]) => sePuede(id));
   tipo.replaceChildren(
-    ...Object.entries(info.reglas.tipos_de_asunto)
-      .filter(([, t]) => t.admite_procedimiento_escrito)
-      .map(([id]) => {
-        const o = /** @type {HTMLOptionElement} */ (crear("option", id));
-        o.value = id;
-        return o;
-      }),
+    ...tipos.map(([id]) => {
+      const o = /** @type {HTMLOptionElement} */ (crear("option", id));
+      o.value = id;
+      return o;
+    }),
   );
-  const votable = Object.entries(info.reglas.tipos_de_asunto).find(([, t]) => t.se_vota && t.admite_procedimiento_escrito);
+  const votable = tipos.find(([id, t]) => t.se_vota && motivosParaNoAbrir(info, id).procedimiento_escrito === null) ?? tipos.find(([, t]) => t.se_vota);
   if (votable) tipo.value = votable[0];
+  modalidadElegida = null;
 
   // Propone los mínimos de las reglas, desde el minuto siguiente. Si las reglas
   // no los ponen, no propone nada: las fechas las elige quien abre.
@@ -1958,12 +1988,33 @@ function aperturaSeVota() {
  */
 function pintarTipoDeApertura() {
   if (!organoActual) return;
+  const { info } = organoActual;
   const seVota = aperturaSeVota();
-  const minimos = plazosMinimosDe(organoActual.info);
+  const minimos = plazosMinimosDe(info);
+  const motivos = motivosParaNoAbrir(info, elementoFirma("abrir-tipo", HTMLSelectElement).value);
+  // La que ha elegido quien abre, si vale para este tipo; si no, la primera que vale.
+  const enSesion = modalidadElegida && motivos[modalidadElegida] === null ? modalidadElegida === "sesion" : motivos.procedimiento_escrito !== null;
+  for (const [id, suya] of /** @type {const} */ ([
+    ["abrir-escrito", "procedimiento_escrito"],
+    ["abrir-sesion", "sesion"],
+  ])) {
+    const radio = elementoFirma(id, HTMLInputElement);
+    radio.checked = (suya === "sesion") === enSesion;
+    radio.disabled = motivos[suya] !== null;
+  }
+  const motivo = motivos.procedimiento_escrito ?? motivos.sesion;
+  elementoFirma("abrir-motivo", HTMLElement).textContent = motivo
+    ? `${motivos.procedimiento_escrito ? "No se puede abrir por escrito" : "No se puede abrir en sesión"}: ${motivo}.`
+    : "";
+  elementoFirma("abrir-motivo", HTMLElement).hidden = !motivo;
+  elementoFirma("abrir-plazos", HTMLElement).hidden = enSesion;
   elementoFirma("abrir-campo-votacion", HTMLElement).hidden = !seVota;
-  elementoFirma("abrir-modo", HTMLElement).textContent = seVota
-    ? "Se decide por procedimiento escrito, sin reunión. Las reglas del órgano dicen qué pasa si alguien se opone."
-    : "No se vota: se da cuenta por escrito, sin reunión. Cuando acaba la deliberación, la instancia da cuenta de la última versión del texto. Las reglas del órgano dicen qué pasa si alguien se opone.";
+  const convocan = (info.reglas.convocatoria?.quien_convoca ?? []).map((c) => `«${c}»`).join(" o ");
+  elementoFirma("abrir-modo", HTMLElement).textContent = enSesion
+    ? `${seVota ? "Se vota en una reunión" : "No se vota: se da cuenta del texto en una reunión"}. No lleva fechas: las pone la convocatoria, que se hace después, en «La sesión»${convocan ? `. La firma quien tiene el cargo ${convocan}` : ""}.`
+    : seVota
+      ? "Se decide por procedimiento escrito, sin reunión. Las reglas del órgano dicen qué pasa si alguien se opone."
+      : "No se vota: se da cuenta por escrito, sin reunión. Cuando acaba la deliberación, la instancia da cuenta de la última versión del texto. Las reglas del órgano dicen qué pasa si alguien se opone.";
   elementoFirma("abrir-minimos", HTMLElement).textContent = minimos
     ? seVota
       ? `Las reglas del órgano piden al menos ${duracionLegible(minimos.deliberacion)} de deliberación y ${duracionLegible(minimos.votacion)} de votación. Las fechas van en la hora de este ordenador.`
@@ -1971,6 +2022,15 @@ function pintarTipoDeApertura() {
     : seVota
       ? "Las reglas del órgano no ponen plazos mínimos: elige las dos fechas. Van en la hora de este ordenador."
       : "Las reglas del órgano no ponen plazos mínimos: elige la fecha. Va en la hora de este ordenador.";
+}
+
+/**
+ * Si en la fila se ha marcado que el miembro no tiene passkey (D68).
+ * @param {Element} fila
+ */
+function filaSinPasskey(fila) {
+  const sin = fila.querySelector(".sin-passkey");
+  return sin instanceof HTMLInputElement && sin.checked;
 }
 
 /**
@@ -1992,23 +2052,26 @@ function filasDeLaComposicion() {
           envio: valor(fila, ".envio")?.value ?? "",
           miembro: valor(fila, ".seudonimo")?.value ?? "",
           cargo: valor(fila, ".cargo")?.value || null,
+          sinPasskey: filaSinPasskey(fila),
         }),
     );
   return rellenas.map(({ fila, i }) => {
     const envio = valor(fila, ".envio")?.value ?? "";
-    if (!envio.trim()) throw new Error(`falta lo que ha mandado el miembro de la fila ${i + 1}`);
-    let leido;
-    try {
-      leido = leerEnvioDeAlta(deEstaInstancia(envio));
-    } catch (e) {
-      throw new Error(`fila ${i + 1}: ${mensajeDe(e)}`);
+    let credencial = null;
+    if (!filaSinPasskey(fila)) {
+      if (!envio.trim()) throw new Error(`falta lo que ha mandado el miembro de la fila ${i + 1}`);
+      try {
+        credencial = leerEnvioDeAlta(deEstaInstancia(envio)).credencial;
+      } catch (e) {
+        throw new Error(`fila ${i + 1}: ${mensajeDe(e)}`);
+      }
     }
     const vota = valor(fila, ".vota");
     return {
       miembro: (valor(fila, ".seudonimo")?.value ?? "").trim(),
       cargo: valor(fila, ".cargo")?.value || null,
       voto: vota instanceof HTMLInputElement ? vota.checked : true,
-      credencial: leido.credencial,
+      credencial,
     };
   });
 }
@@ -2032,13 +2095,15 @@ function prepararFirmaDeConstitucion() {
 /** La apertura que da el formulario, lista para revisar y firmar. */
 function prepararApertura() {
   if (!organoActual) throw new Error("no se han podido leer las reglas del órgano");
+  const enSesion = elementoFirma("abrir-sesion", HTMLInputElement).checked;
   const acto = aperturaDesdeFormulario(
     {
       asunto,
       titulo: elementoFirma("abrir-titulo", HTMLInputElement).value,
       tipoDeAsunto: elementoFirma("abrir-tipo", HTMLSelectElement).value,
-      deliberacionHasta: new Date(elementoFirma("abrir-deliberacion", HTMLInputElement).value),
-      votacionHasta: aperturaSeVota() ? new Date(elementoFirma("abrir-votacion", HTMLInputElement).value) : null,
+      modalidad: enSesion ? "sesion" : "procedimiento_escrito",
+      deliberacionHasta: enSesion ? null : new Date(elementoFirma("abrir-deliberacion", HTMLInputElement).value),
+      votacionHasta: aperturaSeVota() && !enSesion ? new Date(elementoFirma("abrir-votacion", HTMLInputElement).value) : null,
       abre: elementoFirma("abrir-quien", HTMLSelectElement).value,
     },
     organoActual.info,
@@ -2321,7 +2386,7 @@ function pintarComposicion(info) {
   const pos = info.registro_organo;
   if (!pos) return;
   elementoFirma("composicion-actual", HTMLElement).textContent = `Hoy: ${pos.composicion
-    .map((m) => `${m.miembro} (${m.cargo}${m.voto === false ? ", sin voto" : ""})`)
+    .map((m) => `${m.miembro} (${m.cargo}${m.voto === false ? ", sin voto" : ""}${miembrosSinPasskey([m]).length ? ", sin passkey" : ""})`)
     .join("; ")}.`;
   const opciones = (/** @type {string[]} */ valores, /** @type {string} */ id) => {
     const select = elementoFirma(id, HTMLSelectElement);
@@ -2379,7 +2444,12 @@ function pintarComposicion(info) {
 /** Enseña los campos del tipo de cambio elegido. */
 function pintarTipoDeCambio() {
   const tipo = radioElegido("cambio") || "entra";
+  const admite = admiteSinPasskey(organoActual?.info);
+  const sin = admite && elementoFirma("cambio-sin-passkey", HTMLInputElement).checked;
   elementoFirma("cambio-entra", HTMLElement).hidden = tipo !== "entra";
+  elementoFirma("cambio-campo-sin-passkey", HTMLElement).hidden = !admite;
+  elementoFirma("cambio-campo-envio", HTMLElement).hidden = sin;
+  elementoFirma("cambio-campo-seudonimo", HTMLElement).hidden = !sin;
   elementoFirma("cambio-quien", HTMLElement).hidden = tipo === "entra" || tipo === "da_fe";
   elementoFirma("cambio-cargo-voto", HTMLElement).hidden = tipo === "sale" || tipo === "da_fe";
 }
@@ -2403,6 +2473,11 @@ function anadirCambio() {
     const nuevo = cargoQueDaFePorRegistrar(info);
     if (!info || !nuevo) throw new Error("las reglas de la instancia no cambian el cargo que da fe: no hay nada que registrar");
     cambio = { da_fe: nuevo, antes: cargoQueDaFe(info) };
+  } else if (tipo === "entra" && admiteSinPasskey(organoActual?.info) && elementoFirma("cambio-sin-passkey", HTMLInputElement).checked) {
+    const seudonimo = elementoFirma("cambio-seudonimo", HTMLInputElement).value.trim();
+    if (!seudonimo) throw new Error("falta el seudónimo de quien entra");
+    cambio = { entra: seudonimo, cargo, voto };
+    elementoFirma("cambio-seudonimo", HTMLInputElement).value = "";
   } else if (tipo === "entra") {
     const envio = leerEnvioDeAlta(deEstaInstancia(elementoFirma("cambio-envio", HTMLTextAreaElement).value));
     if (!envio.miembro) throw new Error("falta el seudónimo: pega entero el enlace o el texto de «Crear mi passkey» de quien entra");
@@ -2429,7 +2504,7 @@ function prepararCambio() {
   const paquete = { acto: actoDeComposicion(info, cambiosActuales, new Date()), firmas: [] };
   cambiosActuales = [];
   pintarCambios();
-  const entran = paquete.acto.cambios.filter((/** @type {Json} */ c) => c.entra).map((/** @type {Json} */ c) => c.entra);
+  const entran = quienesEntran(paquete.acto);
   if (entran.length === 0) {
     empezarPaquete(paquete, "da_fe");
     return;
@@ -3008,7 +3083,9 @@ function usarLoLlegado() {
     if (!organoActual.info.registro_organo && sesionActual.operador) {
       const composicion = elementoFirma("constituir-composicion", HTMLElement);
       const filas = [...composicion.querySelectorAll(".censo-fila .envio")].filter((e) => e instanceof HTMLTextAreaElement);
-      const libre = /** @type {HTMLTextAreaElement | undefined} */ (filas.find((e) => !(/** @type {HTMLTextAreaElement} */ (e).value.trim())));
+      const libre = /** @type {HTMLTextAreaElement | undefined} */ (
+        filas.find((e) => !(/** @type {HTMLTextAreaElement} */ (e).value.trim()) && !filaSinPasskey(/** @type {Element} */ (e.closest(".censo-fila"))))
+      );
       const destino = libre ?? (() => {
         const fila = filaDeMiembro(organoActual.info);
         composicion.append(fila);
@@ -3026,6 +3103,8 @@ function usarLoLlegado() {
     const composicion = elementoFirma("composicion", HTMLDetailsElement);
     const pos = organoActual.info.registro_organo;
     if (pos && !composicion.hidden && envio.miembro && !pos.composicion.some((m) => m.miembro === envio.miembro)) {
+      elementoFirma("cambio-sin-passkey", HTMLInputElement).checked = false;
+      pintarTipoDeCambio();
       elementoFirma("cambio-envio", HTMLTextAreaElement).value = llegado.texto;
       elementoFirma("cambio-entra", HTMLElement).querySelector("textarea")?.focus();
       const radio = /** @type {HTMLInputElement | null} */ (document.querySelector('input[name="cambio"][value="entra"]'));
@@ -3418,6 +3497,16 @@ async function empezar() {
   for (const radio of document.querySelectorAll('input[name="cambio"]')) radio.addEventListener("change", pintarTipoDeCambio);
   elementoFirma("baja-miembro", HTMLSelectElement).addEventListener("change", pintarPasskeysDeBaja);
   elementoFirma("abrir-tipo", HTMLSelectElement).addEventListener("change", pintarTipoDeApertura);
+  for (const [id, suya] of /** @type {const} */ ([
+    ["abrir-escrito", "procedimiento_escrito"],
+    ["abrir-sesion", "sesion"],
+  ])) {
+    elementoFirma(id, HTMLInputElement).addEventListener("change", () => {
+      modalidadElegida = suya;
+      pintarTipoDeApertura();
+    });
+  }
+  elementoFirma("cambio-sin-passkey", HTMLInputElement).addEventListener("change", pintarTipoDeCambio);
   alPulsar("boton-anadir-miembro", () => {
     if (!organoActual) return;
     elementoFirma("constituir-composicion", HTMLElement).append(filaDeMiembro(organoActual.info));
