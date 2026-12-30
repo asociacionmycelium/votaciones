@@ -339,7 +339,7 @@ export function camposDe(exportacion, nucleo, tipo, eleccion) {
  *
  * @param {Json} exportacion
  * @param {Nucleo} nucleo
- * @param {ActoDeMiembro | "convocatoria"} tipo
+ * @param {ActoDeMiembro | "convocatoria" | "registrado_en_sesion"} tipo
  * @param {string} miembro
  * @param {Record<string, Json>} campos
  * @param {string} fecha
@@ -648,7 +648,8 @@ export function entradaConHuella(exportacion, nucleo, huellaHex) {
  *     oposicion_hasta?: "hasta_abrir_votacion" | "hasta_cerrar_votacion" | null,
  *     oposicion_minimo?: number | null, oposicion_efecto?: "pasa_a_sesion" | "decae" | null },
  *   voto?: { opciones: OpcionDeVoto[], bloqueo_cuenta_como?: "en_contra" | "abstencion" | null,
- *     se_puede_cambiar_hasta_el_cierre?: boolean },
+ *     se_puede_cambiar_hasta_el_cierre?: boolean,
+ *     fuera_de_la_plataforma?: { medios: string[], registra: string, confirma: string } | null },
  *   conflicto_de_intereses?: { excluye_de: string[] },
  *   credenciales: { da_fe: string },
  *   acta?: { levanta: string, visa: string | null },
@@ -697,13 +698,14 @@ const CLAVES_DE_ENLACE = ["envio", "paquete"];
  * @param {string} organo el órgano, o "" para lo que da «Crear mi passkey» en el inicio
  * @param {ClaveDeEnlace} clave
  * @param {Json} valor
+ * @param {string} [asunto] el asunto, si lo que lleva es de uno (D68)
  * @returns {string}
  */
-export function enlaceDe(origen, organo, clave, valor) {
+export function enlaceDe(origen, organo, clave, valor, asunto = "") {
   const datos = base64url(new TextEncoder().encode(JSON.stringify(valor)));
   // Sin órgano, lo que da «Crear mi passkey» en el inicio: la passkey es de
   // la instancia, no de un órgano, y vale en cualquiera de ellos (D64).
-  const consulta = organo ? `?${new URLSearchParams({ organo })}` : "";
+  const consulta = organo ? `?${new URLSearchParams(asunto ? { organo, asunto } : { organo })}` : "";
   return `${origen}/firmar${consulta}#${clave}=${datos}`;
 }
 
@@ -712,7 +714,7 @@ export function enlaceDe(origen, organo, clave, valor) {
  * `#paquete=`, devuelve `null`: entonces se lee como JSON.
  *
  * @param {string} texto
- * @returns {{ origen: string, organo: string | null, clave: ClaveDeEnlace, json: string } | null}
+ * @returns {{ origen: string, organo: string | null, asunto: string | null, clave: ClaveDeEnlace, json: string } | null}
  */
 export function leerEnlace(texto) {
   const limpio = texto.trim();
@@ -735,7 +737,7 @@ export function leerEnlace(texto) {
   } catch {
     throw new Error("el enlace está cortado o cambiado: pide que te lo manden otra vez, o pega el texto que va con él");
   }
-  return { origen: url.origin, organo: url.searchParams.get("organo"), clave: tipo, json };
+  return { origen: url.origin, organo: url.searchParams.get("organo"), asunto: url.searchParams.get("asunto"), clave: tipo, json };
 }
 
 /**
@@ -1011,7 +1013,13 @@ export function aperturaDesdeFormulario(f, info, sha256Reglas, ahora) {
 export const TIPOS_DE_CREDENCIAL = /** @type {const} */ (["alta_credencial", "baja_credencial"]);
 
 /** Los tipos de acto que viajan en un paquete. */
-export const TIPOS_DE_PAQUETE = /** @type {const} */ (["alta_credencial", "baja_credencial", "composicion", "clave_instancia"]);
+export const TIPOS_DE_PAQUETE = /** @type {const} */ ([
+  "alta_credencial",
+  "baja_credencial",
+  "composicion",
+  "clave_instancia",
+  "registrado_en_sesion",
+]);
 
 /** Los motivos de una rotación de la clave de la instancia (D43). */
 export const MOTIVOS_DE_ROTACION = /** @type {const} */ (["rotacion", "compromiso"]);
@@ -1038,8 +1046,10 @@ export const NOMBRES_DE_MOTIVO = /** @type {Record<string, string>} */ ({
  * - `da_fe`: quien tiene el cargo que da fe (`cargoQueDaFe`, D51);
  * - `titular`: el miembro de la baja, con otra passkey suya activa;
  * - `entra:<seudónimo>`: quien entra en un cambio de composición, con su
- *   passkey nueva.
- * @typedef {"titular_nueva" | "da_fe" | "titular" | `entra:${string}`} Papel
+ *   passkey nueva;
+ * - `registra` y `confirma`: los dos cargos que firman lo de quien no firma en
+ *   una sesión (D68). Es un acto de un asunto, no del registro del órgano.
+ * @typedef {"titular_nueva" | "da_fe" | "titular" | "registra" | "confirma" | `entra:${string}`} Papel
  */
 
 /** Los papeles fijos, para quien firma. */
@@ -1047,6 +1057,8 @@ export const NOMBRES_DE_PAPEL = /** @type {Record<string, string>} */ ({
   titular_nueva: "como titular, con la passkey nueva",
   da_fe: "como quien da fe",
   titular: "como titular, con otra passkey tuya",
+  registra: "como quien registra",
+  confirma: "como quien confirma",
 });
 
 /**
@@ -1332,13 +1344,15 @@ export function actoDeRotacion(info, motivo, ahora) {
 /**
  * Lee un paquete pegado: `{acto, firmas}`, o solo el acto, sin firmas. Tiene
  * que ser un alta, una baja, un cambio de composición o una rotación de la
- * clave del registro de este órgano.
+ * clave del registro de este órgano, o lo registrado en la sesión del asunto
+ * que enseña la página (D68).
  *
  * @param {string} texto
  * @param {string} organo
+ * @param {string} [asunto]
  * @returns {Paquete}
  */
-export function leerPaquete(texto, organo) {
+export function leerPaquete(texto, organo, asunto = "") {
   const json = jsonDeEnlaceOTexto(texto, "paquete");
   let valor;
   try {
@@ -1349,10 +1363,16 @@ export function leerPaquete(texto, organo) {
   const acto = valor?.acto ?? valor;
   const firmas = valor?.acto ? (valor.firmas ?? []) : [];
   if (!acto || typeof acto !== "object" || !(/** @type {readonly string[]} */ (TIPOS_DE_PAQUETE).includes(acto.tipo))) {
-    throw new Error("lo pegado no es un alta ni una baja de una passkey, ni un cambio de composición, ni una rotación de la clave");
+    throw new Error(
+      "lo pegado no es un alta ni una baja de una passkey, ni un cambio de composición, ni una rotación de la clave, ni una lista de la sesión",
+    );
   }
-  if (acto.formato !== "votaciones/v1/acto" || acto.organo !== organo || acto.asunto !== null) {
+  const deUnAsunto = acto.tipo === "registrado_en_sesion";
+  if (acto.formato !== "votaciones/v1/acto" || acto.organo !== organo || (!deUnAsunto && acto.asunto !== null)) {
     throw new Error(`el acto no es del órgano ${organo}`);
+  }
+  if (deUnAsunto && acto.asunto !== asunto) {
+    throw new Error(`la lista es del asunto ${acto.asunto}: abre ese asunto y pégala allí`);
   }
   if (typeof acto.cabeza !== "string") throw new Error("al acto le falta la cabeza del registro del órgano");
   if (acto.tipo === "alta_credencial" || acto.tipo === "baja_credencial") {
@@ -1368,6 +1388,8 @@ export function leerPaquete(texto, organo) {
     if (!Array.isArray(acto.cambios) || acto.cambios.length === 0 || !acto.cambios.every(bien)) {
       throw new Error("los cambios de la composición no se pueden leer");
     }
+  } else if (deUnAsunto) {
+    if (!listaLegible(acto)) throw new Error("la lista de la sesión no se puede leer");
   } else if (typeof acto.clave_instancia?.id !== "string" || typeof acto.motivo !== "string") {
     throw new Error("a la rotación le falta la clave nueva o el motivo");
   }
@@ -1396,6 +1418,8 @@ function ordenDePapeles(acto) {
       return ["da_fe"];
     case "composicion":
       return [...quienesEntran(acto).map((m) => /** @type {Papel} */ (`entra:${m}`)), "da_fe"];
+    case "registrado_en_sesion":
+      return ["registra", "confirma"];
     default:
       return ["da_fe"];
   }
@@ -1436,7 +1460,8 @@ function papelDe(acto, f) {
  * con la passkey nueva y la de quien da fe. Una baja, una de las dos que
  * valen: la de quien da fe o la del titular con otra passkey suya. Un cambio
  * de composición, la de cada uno que entra y la de quien da fe. Una rotación,
- * la de quien da fe.
+ * la de quien da fe. Lo registrado en una sesión, la de quien registra y
+ * después la de quien confirma: el orden dice quién es quién (D68).
  *
  * @param {Paquete} paquete
  * @returns {Papel[]}
@@ -1444,6 +1469,7 @@ function papelDe(acto, f) {
 export function papelesQueFaltan(paquete) {
   const { acto, firmas } = paquete;
   if (acto.tipo === "baja_credencial") return firmas.length ? [] : ["da_fe", "titular"];
+  if (acto.tipo === "registrado_en_sesion") return ordenDePapeles(acto).slice(firmas.length);
   const hay = firmas.map((f) => papelDe(acto, f));
   return ordenDePapeles(acto).filter((p) => !hay.includes(p));
 }
@@ -1457,10 +1483,13 @@ export function papelesQueFaltan(paquete) {
  * @param {Papel} papel
  * @param {InfoOrgano | null} info
  * @param {string} yo el seudónimo de quien ha entrado, o ""
+ * @param {Json | null} [exportacion] la del asunto, para lo registrado en su sesión
+ * @param {InfoOrgano["reglas"]} [reglas] las del asunto
  * @returns {{ miembro: string, passkeys: string[] }}
  */
-export function firmanteDe(paquete, papel, info, yo) {
+export function firmanteDe(paquete, papel, info, yo, exportacion = null, reglas = undefined) {
   const { acto } = paquete;
+  if (papel === "registra" || papel === "confirma") return firmanteDeLaLista(paquete, papel, info, yo, exportacion, reglas);
   if (papel === "titular_nueva") {
     if (acto.tipo !== "alta_credencial") throw new Error("solo un alta se firma con la passkey nueva");
     return { miembro: acto.miembro, passkeys: [acto.credencial.id] };
@@ -1493,12 +1522,17 @@ export function firmanteDe(paquete, papel, info, yo) {
  * @param {Paquete} paquete
  * @param {InfoOrgano | null} info
  * @param {string} yo
+ * @param {Json | null} [exportacion]
+ * @param {InfoOrgano["reglas"]} [reglas]
  * @returns {Papel[]}
  */
-export function papelesPosibles(paquete, info, yo) {
-  return papelesQueFaltan(paquete).filter((p) => {
+export function papelesPosibles(paquete, info, yo, exportacion = null, reglas = undefined) {
+  const faltan = papelesQueFaltan(paquete);
+  // Quien confirma firma después de quien registra (D68).
+  const ahora = paquete.acto.tipo === "registrado_en_sesion" ? faltan.slice(0, 1) : faltan;
+  return ahora.filter((p) => {
     try {
-      firmanteDe(paquete, p, info, yo);
+      firmanteDe(paquete, p, info, yo, exportacion, reglas);
       return true;
     } catch {
       return false;
@@ -1522,6 +1556,10 @@ export function ponerFirma(paquete, papel, miembro, firma) {
   if (!papelesQueFaltan(paquete).includes(papel)) throw new Error("esa firma ya está en el paquete");
   const firmas = [...paquete.firmas, { miembro, firma }];
   const orden = ordenDePapeles(paquete.acto);
+  if (paquete.acto.tipo === "registrado_en_sesion") {
+    if (papel !== orden[paquete.firmas.length]) throw new Error("antes de confirmar, firma quien registra");
+    return { acto: paquete.acto, firmas };
+  }
   if (orden.length > 1) firmas.sort((a, b) => orden.indexOf(papelDe(paquete.acto, a)) - orden.indexOf(papelDe(paquete.acto, b)));
   return { acto: paquete.acto, firmas };
 }
@@ -2257,6 +2295,17 @@ export function loQueTeToca({
           : "Convocar la sesión cuando un asunto pasa a sesión, en «La sesión». Llegada la hora, terminas el punto: se da cuenta del texto. Antes, puedes volver a convocar.",
       );
     }
+    const fuera = reglas?.voto?.fuera_de_la_plataforma;
+    if (cargo && fuera?.registra === cargo) {
+      siempre(
+        `Registrar en una sesión lo de quien no firma (su asistencia, su salida, su conflicto de intereses o su voto), en «La sesión». Lo confirma y lo firma también el cargo «${fuera.confirma}».`,
+      );
+    }
+    if (cargo && fuera?.confirma === cargo) {
+      siempre(
+        `Confirmar lo que registra en una sesión el cargo «${fuera.registra}» por quien no firma: abres el enlace que te manda, compruebas la lista entera, la firmas y la envías.`,
+      );
+    }
     if (cargo && (daFe ?? reglas?.credenciales.da_fe) === cargo) {
       siempre(
         "Dar fe de las passkeys de los miembros: firmas el alta de una passkey nueva después de comprobar con su titular que es suya, y la baja de una perdida o robada. También preparas los cambios de composición: quién entra, quién sale y quién cambia de cargo. Está abajo, en «Otras cosas».",
@@ -2575,6 +2624,238 @@ export function registradoDe(exportacion, reglas, miembro) {
 /** Si las reglas excluyen de la votación a quien tiene un conflicto (R5). @param {InfoOrgano["reglas"] | undefined} reglas */
 function elConflictoExcluye(reglas) {
   return Boolean(reglas?.conflicto_de_intereses?.excluye_de?.includes("votacion"));
+}
+
+/** Lo que se puede registrar por quien no firma, uno por acto (D68). */
+export const QUE_SE_REGISTRA = /** @type {const} */ (["asistencia", "retirada", "conflicto", "voto"]);
+/** @typedef {(typeof QUE_SE_REGISTRA)[number]} QueSeRegistra */
+
+/** Si la lista de un acto `registrado_en_sesion` se puede leer entera: lo que no se lee no se firma. @param {Json} acto */
+function listaLegible(acto) {
+  const texto = (/** @type {Json} */ x) => typeof x === "string" && x !== "";
+  if (acto?.que === "voto") {
+    return (
+      texto(acto.medio) &&
+      Array.isArray(acto.votos) &&
+      acto.votos.length > 0 &&
+      acto.votos.every((/** @type {Json} */ v) => texto(v?.miembro) && texto(v?.opcion))
+    );
+  }
+  return QUE_SE_REGISTRA.includes(acto?.que) && Array.isArray(acto.miembros) && acto.miembros.length > 0 && acto.miembros.every(texto);
+}
+
+/**
+ * Lo que firman los dos cargos, entero y en palabras: una línea por voto (D68).
+ * @param {Json} acto
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @returns {string[]}
+ */
+function resumenDeLoRegistrado(acto, reglas) {
+  if (!listaLegible(acto)) return ["Una lista de la sesión que no se puede leer: no la firmes."];
+  const fin = "Lo firman dos miembros: quien lo registra y quien lo confirma. Compruébalo todo antes de firmar.";
+  if (acto.que === "voto") {
+    const votos = /** @type {{ miembro: string, opcion: string }[]} */ (acto.votos);
+    return [
+      `Se ${votos.length === 1 ? "registra 1 voto" : `registran ${votos.length} votos`} ${nombreDelMedio(acto.medio)}, en la ronda ${acto.ronda}, sobre el texto que se vota:`,
+      ...votos.map((v) => `${v.miembro}: ${nombreDeOpcion(v.opcion, reglas).toLowerCase()}.`),
+      fin,
+    ];
+  }
+  const de = enumerar(acto.miembros);
+  const varios = acto.miembros.length > 1;
+  const que = /** @type {Record<string, string>} */ ({
+    asistencia: `que ${de} ${varios ? "asisten" : "asiste"} a la sesión`,
+    retirada: `que ${de} ${varios ? "se han ido" : "se ha ido"} de la sesión`,
+    conflicto: `que ${de} ${varios ? "tienen" : "tiene"} un conflicto de intereses en este asunto`,
+  })[acto.que];
+  // Lo que firma el titular prevalece sobre el conflicto que registran otros.
+  const efecto = acto.que === "conflicto" && elConflictoExcluye(reglas) ? ". Según las reglas, no cuenta su voto, salvo que lo firme su titular." : ".";
+  return [`Se registra ${que}${efecto}`, fin];
+}
+
+/**
+ * Si `miembro` firmó su asistencia a la última convocatoria y no su salida
+ * después. Lo piden las dos firmas de lo registrado (D68).
+ * @param {Json} exportacion
+ * @param {string} miembro
+ */
+function asisteConSuFirma(exportacion, miembro) {
+  return ultimaFirmaDeLaSesion(exportacion, miembro) === "asistencia";
+}
+
+/**
+ * Quiénes tienen un cargo en el asunto: en el censo de la apertura y, si el
+ * asunto cita el registro del órgano, en su última posición (D50). De los
+ * segundos, solo quienes están en el censo.
+ * @param {Json} exportacion
+ * @param {PosicionDelOrgano | null | undefined} posicion
+ * @param {string} cargo
+ */
+function quienesTienenElCargo(exportacion, posicion, cargo) {
+  const apertura = aperturaDe(exportacion);
+  const censo = /** @type {Json[]} */ (Array.isArray(apertura?.censo) ? apertura.censo : []);
+  const del = (/** @type {Json} */ lista) => censo.map((m) => String(m?.miembro)).filter((m) => cargoEn(lista, m) === cargo);
+  return { delCenso: del(censo), delRegistro: apertura?.registro_organo && posicion ? del(posicion.composicion) : [] };
+}
+
+/**
+ * Lo que puede registrar quien ha entrado en la sesión del asunto (D68), o
+ * null si no le toca: las reglas no lo admiten, su cargo no registra, la
+ * sesión no es presencial ni mixta, o no hay sesión abierta.
+ *
+ * `motivo` dice por qué no puede todavía. Con cada cosa, de quiénes se puede:
+ * quien ya la firmó o la tiene registrada no sale. `confirman`, quienes pueden
+ * confirmar, y si con cada uno hay que citar el registro del órgano (D50).
+ *
+ * @param {Json} exportacion
+ * @param {string} yo
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {PosicionDelOrgano | null | undefined} posicion
+ * @returns {{ motivo: string | null, medios: string[], confirman: { miembro: string, cita: boolean }[],
+ *   de: Record<QueSeRegistra, string[]> } | null}
+ */
+export function loQuePuedeRegistrar(exportacion, yo, reglas, posicion) {
+  const fuera = reglas?.voto?.fuera_de_la_plataforma;
+  const convocatoria = ultimaDeTipo(exportacion, "convocatoria");
+  if (!fuera || !yo || !convocatoria || !["presencial", "mixta"].includes(convocatoria.contenido?.acto?.forma)) return null;
+  if (cierreConResultado(exportacion) || ultimaDeTipo(exportacion, "fin_sin_votacion") || ultimaDeTipo(exportacion, "acta")) return null;
+  const registran = quienesTienenElCargo(exportacion, posicion, fuera.registra);
+  const porElCenso = registran.delCenso.includes(yo);
+  const porElRegistro = registran.delRegistro.includes(yo);
+  if (!porElCenso && !porElRegistro) return null;
+
+  // Los dos cargos salen del mismo sitio: del censo o de la posición que se cita.
+  const cargos = quienesTienenElCargo(exportacion, posicion, fuera.confirma);
+  const delCenso = porElCenso ? cargos.delCenso : [];
+  const delRegistro = porElRegistro ? cargos.delRegistro.filter((m) => !delCenso.includes(m)) : [];
+  const confirman = [
+    ...delCenso.map((miembro) => ({ miembro, cita: false })),
+    ...delRegistro.map((miembro) => ({ miembro, cita: true })),
+  ].filter((c) => c.miembro !== yo && asisteConSuFirma(exportacion, c.miembro));
+
+  const cambia = reglas.voto?.se_puede_cambiar_hasta_el_cierre === true;
+  const abierta = votacionAbierta(exportacion);
+  const censo = /** @type {Json[]} */ (aperturaDe(exportacion)?.censo ?? []).filter((m) => m?.miembro !== yo);
+  const quienes = (/** @type {(m: Json, r: ReturnType<typeof registradoDe>) => boolean} */ vale) =>
+    censo.filter((m) => vale(m, registradoDe(exportacion, reglas, m.miembro))).map((m) => String(m.miembro));
+  const firmoSuSalida = (/** @type {string} */ m) => ultimaFirmaDeLaSesion(exportacion, m) === "retirada";
+  const declaro = (/** @type {string} */ m) =>
+    entradasDe(exportacion).some((e) => e?.cabecera?.tipo === "conflicto" && e?.contenido?.acto?.miembro === m);
+  return {
+    motivo: !asisteConSuFirma(exportacion, yo)
+      ? "Antes de registrar nada, firma tu asistencia a la sesión."
+      : confirman.length === 0
+        ? `Antes tiene que firmar su asistencia quien confirma: el cargo «${fuera.confirma}».`
+        : null,
+    medios: fuera.medios,
+    confirman,
+    de: {
+      asistencia: quienes((m, r) => !r.asistencia && !asisteConSuFirma(exportacion, m.miembro) && !firmoSuSalida(m.miembro)),
+      retirada: quienes((m, r) => !r.retirada && (r.asistencia !== null || asisteConSuFirma(exportacion, m.miembro))),
+      conflicto: quienes((m, r) => !r.conflicto && !declaro(m.miembro)),
+      voto: !abierta
+        ? []
+        : quienes(
+            (m, r) =>
+              m.voto === true &&
+              !yaHaVotado(exportacion, m.miembro) &&
+              !r.retirada &&
+              (cambia || !r.voto) &&
+              !excluidoDeVotar(exportacion, reglas, m.miembro) &&
+              !(r.conflicto && elConflictoExcluye(reglas)) &&
+              faltaALaVotacion(exportacion, m.miembro) === null,
+          ),
+    },
+  };
+}
+
+/** Lo último que firmó `miembro` en la última convocatoria: su asistencia, su salida o nada. @param {Json} exportacion @param {string} miembro */
+function ultimaFirmaDeLaSesion(exportacion, miembro) {
+  /** @type {"asistencia" | "retirada" | null} */
+  let ultima = null;
+  for (const e of entradasDe(exportacion)) {
+    const tipo = e?.cabecera?.tipo;
+    if (tipo === "convocatoria") ultima = null;
+    if ((tipo === "asistencia" || tipo === "retirada") && e?.contenido?.acto?.miembro === miembro) ultima = tipo;
+  }
+  return ultima;
+}
+
+/**
+ * El acto que registra lo de quien no firma (D68), sin firmas. Con votos, sobre
+ * el texto de la ronda abierta. Cita el registro del órgano si hace falta para
+ * el cargo de quien confirma (D50).
+ *
+ * @param {Json} exportacion
+ * @param {Nucleo} nucleo
+ * @param {{ que: string | null, confirma: string, medio?: string | null, miembros?: string[], votos?: { miembro: string, opcion: string }[] }} eleccion
+ * @param {string} yo
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {PosicionDelOrgano | null | undefined} posicion
+ * @param {string} fecha
+ * @returns {Json}
+ */
+export function actoRegistrado(exportacion, nucleo, eleccion, yo, reglas, posicion, fecha) {
+  const puede = loQuePuedeRegistrar(exportacion, yo, reglas, posicion);
+  if (!puede) throw new Error("ahora no puedes registrar nada en este asunto");
+  if (puede.motivo) throw new Error(puede.motivo);
+  const que = QUE_SE_REGISTRA.find((q) => q === eleccion.que);
+  if (!que) throw new Error("elige qué vas a registrar");
+  const confirma = puede.confirman.find((c) => c.miembro === eleccion.confirma);
+  if (!confirma) throw new Error("elige quién lo confirma");
+  const votos = eleccion.votos ?? [];
+  const de = que === "voto" ? votos.map((v) => v.miembro) : (eleccion.miembros ?? []);
+  if (de.length === 0) throw new Error(que === "voto" ? "elige el voto de al menos un miembro" : "elige al menos un miembro");
+  if (de.includes(confirma.miembro)) throw new Error(`${confirma.miembro} lo confirma y no puede estar en la lista: nadie registra lo suyo`);
+  const otro = de.find((m) => !puede.de[que].includes(m));
+  if (otro) throw new Error(`eso no se puede registrar de ${otro}`);
+  const convocatoria = nucleo.hashEntrada(JSON.stringify(ultimaDeTipo(exportacion, "convocatoria").cabecera));
+  /** @type {Record<string, Json>} */
+  const campos = { convocatoria, que };
+  if (que === "voto") {
+    if (!eleccion.medio || !puede.medios.includes(eleccion.medio)) throw new Error("elige cómo se ha votado");
+    const raro = votos.find((v) => !(/** @type {string[]} */ (reglas?.voto?.opciones ?? [])).includes(v.opcion));
+    if (raro) throw new Error(`las reglas no admiten la opción «${raro.opcion}»`);
+    const ronda = ultimaDeTipo(exportacion, "apertura_votacion").contenido;
+    Object.assign(campos, {
+      medio: eleccion.medio,
+      ronda: ronda.ronda,
+      sha256_texto: ronda.sha256_texto,
+      votos: votos.map(({ miembro, opcion }) => ({ miembro, opcion })),
+    });
+  } else {
+    campos["miembros"] = [...de];
+  }
+  if (confirma.cita && posicion) campos["registro_organo"] = { n: posicion.n, cabeza: posicion.cabeza };
+  // No es de un miembro: lo firman dos, y cada firma dice de quién es.
+  const { miembro: _, ...acto } = armarActo(exportacion, nucleo, "registrado_en_sesion", yo, campos, fecha);
+  return acto;
+}
+
+/**
+ * Quién firma una lista de la sesión como quien registra o quien confirma, y
+ * con qué passkeys (D68).
+ *
+ * @param {Paquete} paquete
+ * @param {"registra" | "confirma"} papel
+ * @param {InfoOrgano | null} info
+ * @param {string} yo
+ * @param {Json | null} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ */
+function firmanteDeLaLista({ acto, firmas }, papel, info, yo, exportacion, reglas) {
+  if (!yo || !exportacion) throw new Error("para firmar la lista, entra antes con tu passkey");
+  const cargo = reglas?.voto?.fuera_de_la_plataforma?.[papel];
+  if (!cargo) throw new Error("las reglas del asunto no admiten registrar lo de quien no firma");
+  const { delCenso, delRegistro } = quienesTienenElCargo(exportacion, info?.registro_organo, cargo);
+  if (!(acto.registro_organo ? delRegistro : delCenso).includes(yo)) {
+    throw new Error(`firma quien tiene el cargo «${cargo}», y tú (${yo}) no lo tienes`);
+  }
+  if (firmas.some((f) => f.miembro === yo)) throw new Error("la registra y la confirma la misma persona, y tienen que ser dos");
+  const de = acto.que === "voto" ? acto.votos.map((/** @type {Json} */ v) => v.miembro) : acto.miembros;
+  if (de.includes(yo)) throw new Error("estás en la lista: nadie registra lo suyo");
+  if (!asisteConSuFirma(exportacion, yo)) throw new Error("antes, firma tu asistencia a la sesión");
+  return { miembro: yo, passkeys: passkeysEnElAsunto(exportacion, yo) };
 }
 
 /**
@@ -3142,6 +3423,8 @@ export function resumenDeActo(acto, reglas) {
       return [`${quien} firma que asiste a la sesión convocada.`];
     case "retirada":
       return [`${quien} firma que se va de la sesión.`];
+    case "registrado_en_sesion":
+      return resumenDeLoRegistrado(acto, reglas);
     case "firma_acta":
       return [
         `${quien} firma el acta como ${acto.papel === "levanta" ? "quien la levanta" : acto.papel === "visa" ? "quien la visa" : `«${acto.papel}»`} (SHA-256 del acta ${acto.sha256_acta}).`,
@@ -3304,6 +3587,15 @@ export function mensajeDeRechazo(estado, cuerpo) {
     }
     if (/ya ha votado en la ronda \d+, y las reglas no permiten cambiar el voto/.test(error)) {
       return "Ya habías votado en esta ronda, y las reglas del órgano no permiten cambiar el voto: cuenta el que ya está registrado.";
+    }
+    const enLaLista = /^(\S+) ya ha firmado su voto en la ronda \d+: vale ese/.exec(error);
+    if (enLaLista) return `${enLaLista[1]} ya ha firmado su voto, y cuenta ese: prepara otra lista sin ${enLaLista[1]}. No se ha registrado nada.`;
+    const yaRegistrado = /^el voto de (\S+) ya está registrado en la ronda/.exec(error);
+    if (yaRegistrado) return `El voto de ${yaRegistrado[1]} ya estaba registrado, y las reglas no permiten cambiarlo. No se ha registrado nada de esta lista.`;
+    const conConflicto = /^(\S+) tiene un conflicto de intereses registrado/.exec(error);
+    if (conConflicto) return `${conConflicto[1]} tiene un conflicto de intereses registrado y no vota: prepara otra lista sin ${conConflicto[1]}. No se ha registrado nada.`;
+    if (/lo registrado en la sesión cita una posición del registro del órgano .* que no es la última/.test(error)) {
+      return "El registro del órgano ha cambiado desde que se preparó la lista: hay que prepararla y firmarla otra vez.";
     }
     if (/declaró un conflicto de intereses, y las reglas lo excluyen de la votación/.test(error)) {
       return "Has declarado un conflicto de intereses en este asunto, y las reglas del órgano te excluyen de la votación.";

@@ -10,7 +10,17 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import {
+  actoRegistrado,
   actosPendientes,
+  enlaceDe,
+  firmanteDe,
+  leerEnlace,
+  leerPaquete,
+  loQuePuedeRegistrar,
+  papelesPosibles,
+  papelesQueFaltan,
+  ponerFirma,
+  resumenDeActo,
   comoVaElAsunto,
   firmasDelActa,
   historiaDelAsunto,
@@ -362,6 +372,115 @@ test("lo registrado en la sesión se distingue de lo firmado (#110, D68, V16)", 
   assert.equal(faltaALaVotacion(salio, "M3"), "salida");
   // Otra convocatoria deja atrás lo registrado en la anterior.
   assert.deepEqual(notasDeLoRegistrado(con(6, [exportacion("v16-a1.json").entradas[2]]), reglas, "M3"), []);
+});
+
+test("registrar y confirmar lo de quien no firma: a quién se lo ofrece la página y qué arma (#110, D68, V16)", () => {
+  const FUERA = { medios: ["papel", "mano_alzada"], registra: "secretaria", confirma: "presidencia" };
+  const reglas = {
+    ...REGLAS,
+    conflicto_de_intereses: { excluye_de: ["deliberacion", "votacion"] },
+    voto: { opciones: ["a_favor", "en_contra", "abstencion"], se_puede_cambiar_hasta_el_cierre: false, fuera_de_la_plataforma: FUERA },
+  };
+  const nucleo = { hashEntrada: (/** @type {string} */ c) => `h${JSON.parse(c).n}`, huellaActo: () => new Uint8Array(32) };
+  const puede = (/** @type {number} */ n, yo = "M2", r = reglas, posicion = null) => loQuePuedeRegistrar(hasta("v16-a1.json", n), yo, /** @type {any} */ (r), posicion);
+
+  // Solo el cargo que registra, si las reglas lo admiten y la sesión no es telemática.
+  assert.equal(puede(5, "M1"), null);
+  assert.equal(puede(5, "M3"), null);
+  assert.equal(puede(5, "M2", /** @type {any} */ (REGLAS)), null);
+  assert.equal(puede(2), null, "sin convocatoria no hay sesión");
+  assert.equal(puede(12), null, "con el cierre, se acabó");
+  const telematica = hasta("v16-a1.json", 5);
+  telematica.entradas[2].contenido.acto.forma = "telematica";
+  assert.equal(loQuePuedeRegistrar(telematica, "M2", /** @type {any} */ (reglas), null), null);
+  // Antes, los dos cargos firman su asistencia.
+  assert.match(puede(4)?.motivo ?? "", /^Antes de registrar nada, firma tu asistencia/);
+  const sinM1 = hasta("v16-a1.json", 5);
+  sinM1.entradas.splice(3, 1);
+  assert.match(loQuePuedeRegistrar(sinM1, "M2", /** @type {any} */ (reglas), null)?.motivo ?? "", /quien confirma: el cargo «presidencia»/);
+  // En la sesión: quien no ha firmado. Con la votación abierta, los votos.
+  assert.deepEqual(puede(5), {
+    motivo: null,
+    medios: FUERA.medios,
+    confirman: [{ miembro: "M1", cita: false }],
+    de: { asistencia: ["M3", "M4"], retirada: ["M1"], conflicto: ["M1", "M3", "M4"], voto: [] },
+  });
+  assert.deepEqual(puede(6)?.de, { asistencia: [], retirada: ["M1", "M3", "M4"], conflicto: ["M1", "M3", "M4"], voto: [] });
+  assert.deepEqual(puede(9)?.de.voto, ["M3", "M4"]);
+  assert.deepEqual(puede(10)?.de.voto, [], "un voto registrado no se cambia");
+  const cambia = { ...reglas, voto: { ...reglas.voto, se_puede_cambiar_hasta_el_cierre: true } };
+  assert.deepEqual(puede(10, "M2", cambia)?.de.voto, ["M3", "M4"]);
+  assert.deepEqual(puede(11, "M2", cambia)?.de.voto, ["M4"], "M3 ya firmó el suyo");
+  const sinAsistencia = hasta("v16-a1.json", 9);
+  sinAsistencia.entradas.splice(5, 1);
+  assert.deepEqual(loQuePuedeRegistrar(sinAsistencia, "M2", /** @type {any} */ (reglas), null)?.de.voto, [], "quien no asiste no vota");
+
+  // El acto es el del ejemplo, salvo los hashes de este núcleo de prueba.
+  const armar = (/** @type {number} */ n, /** @type {any} */ eleccion, posicion = null) =>
+    actoRegistrado(hasta("v16-a1.json", n), /** @type {any} */ (nucleo), { confirma: "M1", ...eleccion }, "M2", /** @type {any} */ (reglas), posicion, "2026-03-06T18:18:00Z");
+  const deEjemplo = exportacion("v16-a1.json").entradas[9].contenido.acto;
+  const votos = armar(9, { que: "voto", medio: "papel", votos: deEjemplo.votos });
+  assert.deepEqual(Object.keys(votos).sort(), Object.keys(deEjemplo).sort());
+  assert.deepEqual({ ...votos, apertura: 0, cabeza: 0, convocatoria: 0, fecha: 0 }, { ...deEjemplo, apertura: 0, cabeza: 0, convocatoria: 0, fecha: 0 });
+  assert.deepEqual([votos.apertura, votos.convocatoria, votos.cabeza], ["h0", "h2", "h8"]);
+  const asistencia = armar(5, { que: "asistencia", miembros: ["M3", "M4"] });
+  assert.deepEqual(Object.keys(asistencia).sort(), Object.keys(exportacion("v16-a1.json").entradas[5].contenido.acto).sort());
+  assert.throws(() => armar(5, { que: "asistencia", miembros: [] }), /al menos un miembro/);
+  assert.throws(() => armar(5, { que: "conflicto", miembros: ["M1"] }), /nadie registra lo suyo/);
+  assert.throws(() => armar(5, { que: "voto", medio: "papel", votos: deEjemplo.votos }), /no se puede registrar de M3/);
+  assert.throws(() => armar(9, { que: "voto", medio: "correo", votos: deEjemplo.votos }), /cómo se ha votado/);
+  assert.throws(() => armar(9, { que: "voto", medio: "papel", votos: [{ miembro: "M3", opcion: "bloqueo" }] }), /no admiten la opción/);
+
+  // Quien confirma lee la lista entera, voto a voto.
+  assert.deepEqual(resumenDeActo(votos, /** @type {any} */ (reglas)), [
+    "Se registran 2 votos en papel, en la ronda 1, sobre el texto que se vota:",
+    "M3: a favor.",
+    "M4: a favor.",
+    "Lo firman dos miembros: quien lo registra y quien lo confirma. Compruébalo todo antes de firmar.",
+  ]);
+  assert.equal(resumenDeActo(asistencia, /** @type {any} */ (reglas))[0], "Se registra que M3 y M4 asisten a la sesión.");
+  assert.match(resumenDeActo(armar(5, { que: "conflicto", miembros: ["M3"] }), /** @type {any} */ (reglas))[0], /no cuenta su voto, salvo que lo firme su titular\.$/);
+  assert.match(resumenDeActo({ ...votos, votos: [{ miembro: "M3" }] }, /** @type {any} */ (reglas))[0], /no la firmes/);
+
+  // El paquete: primero quien registra y después quien confirma, en su asunto.
+  const { organo, asunto } = votos;
+  const enlace = enlaceDe("https://v.example", organo, "paquete", { acto: votos, firmas: [] }, asunto);
+  assert.equal(leerEnlace(enlace)?.asunto, asunto);
+  let paquete = leerPaquete(enlace, organo, asunto);
+  assert.throws(() => leerPaquete(enlace, organo, "A-99"), /la lista es del asunto/);
+  assert.throws(() => leerPaquete(JSON.stringify({ ...votos, votos: [{ miembro: "M3" }] }), organo, asunto), /no se puede leer/);
+  const exp = hasta("v16-a1.json", 9);
+  const posibles = (/** @type {string} */ yo) => papelesPosibles(paquete, null, yo, exp, /** @type {any} */ (reglas));
+  assert.deepEqual(papelesQueFaltan(paquete), ["registra", "confirma"]);
+  assert.deepEqual([posibles("M2"), posibles("M1"), posibles("M3"), posibles("")], [["registra"], [], [], []]);
+  assert.throws(() => ponerFirma(paquete, "confirma", "M1", {}), /antes de confirmar/);
+  paquete = ponerFirma(paquete, "registra", "M2", { metodo: "webauthn" });
+  assert.deepEqual([posibles("M2"), posibles("M1")], [[], ["confirma"]]);
+  assert.equal(firmanteDe(paquete, "confirma", null, "M1", exp, /** @type {any} */ (reglas)).passkeys.length, 1);
+  assert.throws(() => firmanteDe(paquete, "confirma", null, "M3", exp, /** @type {any} */ (reglas)), /cargo «presidencia», y tú \(M3\)/);
+  const conM1 = { ...paquete, acto: { ...votos, votos: [{ miembro: "M1", opcion: "a_favor" }] } };
+  assert.throws(() => firmanteDe(conM1, "confirma", null, "M1", exp, /** @type {any} */ (reglas)), /nadie registra lo suyo/);
+  paquete = ponerFirma(paquete, "confirma", "M1", { metodo: "webauthn" });
+  assert.deepEqual(paquete.firmas.map((f) => f.miembro), ["M2", "M1"]);
+  assert.deepEqual(papelesQueFaltan(paquete), []);
+
+  // Un cargo que cambió después de abrirse el asunto: el acto cita el registro
+  // del órgano, y los dos cargos salen de esa posición (D50).
+  const sustituida = hasta("v16-a1.json", 5);
+  sustituida.entradas[0].contenido.acto.registro_organo ??= { n: 0, cabeza: "h" };
+  sustituida.entradas[4].contenido.acto.miembro = "M3";
+  const posicion = /** @type {any} */ ({
+    n: 4,
+    cabeza: "c4",
+    composicion: [
+      { miembro: "M1", cargo: "presidencia" },
+      { miembro: "M3", cargo: "secretaria" },
+    ],
+  });
+  assert.equal(loQuePuedeRegistrar(sustituida, "M3", /** @type {any} */ (reglas), null), null);
+  assert.deepEqual(loQuePuedeRegistrar(sustituida, "M3", /** @type {any} */ (reglas), posicion)?.confirman, [{ miembro: "M1", cita: true }]);
+  const citado = actoRegistrado(sustituida, /** @type {any} */ (nucleo), { que: "asistencia", confirma: "M1", miembros: ["M4"] }, "M3", /** @type {any} */ (reglas), posicion, "2026-03-06T18:18:00Z");
+  assert.deepEqual(citado.registro_organo, { n: 4, cabeza: "c4" });
 });
 
 test("la oposición, en «Otros actos» para quien ya ha votado, con lo que pasa con su voto (#100)", () => {

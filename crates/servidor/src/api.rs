@@ -682,6 +682,13 @@ fn reglas_para_la_pagina(fichero: &str, yaml: &str, reglas: &Reglas) -> Value {
             "bloqueo_cuenta_como": reglas.voto.bloqueo_cuenta_como,
             // Sin cambio de voto, la página no ofrece votar otra vez (D67).
             "se_puede_cambiar_hasta_el_cierre": reglas.voto.se_puede_cambiar_hasta_el_cierre,
+            // Qué cargo registra y cuál confirma lo de quien no firma en una
+            // sesión, y por qué medios se vota (D68); null si no se admite.
+            "fuera_de_la_plataforma": reglas.voto.fuera_de_la_plataforma.as_ref().map(|f| json!({
+                "medios": f.medios,
+                "registra": f.registra.cargo,
+                "confirma": f.confirma.cargo,
+            })),
         },
         // Quién levanta y quién visa el acta (R9): la página que firma
         // ofrece la firma del acta a esos cargos.
