@@ -285,3 +285,37 @@ test("el enlace de «Crear mi passkey» en el inicio no lleva órgano", () => {
   // Con órgano, como siempre.
   assert.match(enlaceDe("https://votaciones.example", "junta_de_prueba", "envio", envio), /\/firmar\?organo=junta_de_prueba#envio=/);
 });
+
+test("a quien delegó su voto, el inicio no le pide nada y le dice quién vota por él (#148, D71, V17)", () => {
+  const reglas = { ...REGLAS, delegacion: { permitida: true, en: "miembros_con_voto", maximo_por_persona: 1 } };
+  const ahora = new Date("2026-03-06T18:19:00Z");
+  const sesion = { operador: false, organos: [{ organo: "junta_de_prueba", miembro: "M3", constituido: true }], libros: [] };
+  const inicio = (n, representados) =>
+    inicioDe({
+      sesion,
+      organos: [
+        {
+          organo: "junta_de_prueba",
+          info: { ...JUNTA, reglas },
+          asuntos: [{ asunto: "A-1", titulo: "Alojamiento", terminado: false }],
+          detalle: { "A-1": { exportacion: hasta("v17-a1.json", n), reglas, representados } },
+        },
+      ],
+      ahora,
+    });
+  const deM3 = [{ entrada: 3, miembro: "M3", por: "M1" }];
+  for (const [n, representados, hecho] of [
+    [6, null, "Has delegado tu voto en M1."],
+    [9, deM3, "M1 te representa en esta votación."],
+    [9, null, "Has delegado tu voto en M1."],
+    [9, [], "No votas: tu delegación no cuenta en esta votación."],
+    [10, deM3, "M1 ha votado en tu nombre."],
+  ]) {
+    const i = inicio(n, representados);
+    assert.equal(i.teToca.length, 0, hecho);
+    assert.equal(i.enMarcha[0].hecho, hecho);
+  }
+  // Sin la delegación en las reglas, todo sigue como antes.
+  const sin = pendienteDelAsunto({ exportacion: hasta("v17-a1.json", 9), reglas: REGLAS, miembro: "M3", ahora });
+  assert.deepEqual(claves(sin), ["voto", "asistencia"]);
+});

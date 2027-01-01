@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use serde_json::Value;
 use votaciones_registro::formato::de_b64u;
 use votaciones_wasm::{
-    hash_de_entrada, huella_del_acto, reto_de_sesion_b64u, verificar_exportacion, verificar_registro_organo,
+    hash_de_entrada, huella_del_acto, representados_en, reto_de_sesion_b64u, verificar_exportacion,
+    verificar_registro_organo,
 };
 
 fn ejemplos() -> PathBuf {
@@ -85,6 +86,16 @@ fn verifica_como_el_programa() {
     assert!(!informe.verifica());
     // Un fichero de confianza que no vale es un error, no un informe.
     assert!(verificar_exportacion(&leer("v1-a1.json"), None, Some("{}"), None, None, None).is_err());
+}
+
+#[test]
+fn dice_a_quien_se_representa_en_una_ronda() {
+    let confianza = String::from_utf8(leer("confianza-de-prueba.json")).unwrap();
+    let en = |ejemplo: &str, ronda| representados_en(&leer(ejemplo), ronda, Some(&confianza)).unwrap();
+    assert_eq!(en("v17-a1.json", 1), r#"[{"entrada":3,"miembro":"M3","por":"M1"}]"#);
+    assert_eq!(en("v17-a1.json", 2), "[]");
+    assert_eq!(en("v1-a1.json", 1), "[]");
+    assert!(representados_en(b"{}", 1, None).is_err());
 }
 
 #[test]

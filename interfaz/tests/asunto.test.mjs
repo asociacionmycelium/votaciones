@@ -22,6 +22,9 @@ import {
   ponerFirma,
   resumenDeActo,
   comoVaElAsunto,
+  delegacionDe,
+  notasDeLaDelegacion,
+  rondaConRepresentados,
   firmasDelActa,
   historiaDelAsunto,
   faltaALaVotacion,
@@ -558,4 +561,118 @@ test("lo que queda por firmar: lo que toca menos lo ya firmado", () => {
   assert.deepEqual(actosPendientes(v2, todos, "M3"), ["voto", "oposicion", "asistencia", "firma_acta", "enterado"]);
   // Sin saber quién es, todo lo que toca.
   assert.deepEqual(actosPendientes(v2, todos, null), [...todos]);
+});
+
+test("el voto de quien delegó: cómo va, lo que ha pasado y lo que se le dice (#148, D71, V17)", () => {
+  // V17: 3 M3 delega en M1, 4 asiste M1, 5 M2, 6 se abre la votación, 7 vota M1,
+  // 8 M2, 9 M1 en nombre de M3, 10 cierre, 11 acta.
+  const ahora = new Date("2026-03-06T18:19:00Z");
+  const reglas = /** @type {any} */ ({
+    ...REGLAS,
+    voto: { opciones: ["a_favor", "en_contra", "abstencion"], se_puede_cambiar_hasta_el_cierre: false },
+    conflicto_de_intereses: { excluye_de: ["deliberacion", "votacion"] },
+    delegacion: { permitida: true, en: "miembros_con_voto", maximo_por_persona: 1 },
+  });
+  const deM3 = [{ entrada: 3, miembro: "M3", por: "M1" }];
+  const nota = (/** @type {any} */ exp, r = deM3, quien = "M3") => notasDeLaDelegacion(delegacionDe(exp, reglas, quien, r), reglas).join(" ");
+  const pendiente = (/** @type {any} */ exp, r = deM3, miembro = "M3") =>
+    pendienteDelAsunto({ exportacion: exp, reglas, miembro, representados: r, ahora });
+  const va = (/** @type {any} */ exp, r = deM3) => comoVaElAsunto(exp, reglas, r).join(" ");
+  const con = (/** @type {number} */ n, /** @type {any[]} */ ...mas) => {
+    const exp = hasta("v17-a1.json", n);
+    exp.entradas.push(...mas);
+    return exp;
+  };
+  const acto = (/** @type {string} */ tipo, /** @type {any} */ campos) => ({ cabecera: { tipo }, contenido: { acto: { ronda: 1, ...campos } } });
+
+  // Antes de la votación: ni la asistencia ni una nota que la pida.
+  const antes = hasta("v17-a1.json", 6);
+  assert.match(va(antes), /Han firmado su asistencia 2 de 3 miembros\. Ha delegado su voto: M3 en M1\./);
+  assert.match(nota(antes), /^Has delegado tu voto en M1 para esta sesión\. Si al final asistes/);
+  assert.equal(notaDelVoto(antes, reglas, "M3"), null);
+  assert.deepEqual(pendiente(antes).deberes, []);
+  assert.equal(pendiente(antes).hecho, "Has delegado tu voto en M1.");
+  assert.equal(nota(antes, deM3, "M2"), "");
+
+  // Abierta, sin que su representante haya votado por él.
+  const abierta = hasta("v17-a1.json", 9);
+  assert.match(va(abierta), /Han votado 2 de 3 miembros con voto\./);
+  assert.match(nota(abierta), /^M1 te representa en esta votación y todavía no ha votado en tu nombre\./);
+  assert.deepEqual(pendiente(abierta).deberes, []);
+  assert.equal(pendiente(abierta).hecho, "M1 te representa en esta votación.");
+  // Sin la respuesta del núcleo, no dice que cuente ni que no.
+  assert.equal(nota(abierta, /** @type {any} */ (null)), "Has delegado tu voto en M1 para esta sesión.");
+  // La delegación no cuenta: no se le pide un voto que la instancia rechaza.
+  assert.match(nota(abierta, []), /la delegación no cuenta en esta votación/);
+  assert.equal(pendiente(abierta, []).hecho, "No votas: tu delegación no cuenta en esta votación.");
+
+  // El representante vota por él.
+  const votado = hasta("v17-a1.json", 10);
+  assert.match(va(votado), /Han votado 3 de 3.*De esos votos, 1 lo firmó un representante: M1 por M3\./);
+  assert.doesNotMatch(va(votado), /favor|contra/);
+  assert.match(nota(votado), /^M1 ha votado en tu nombre: a favor\. Si quieres votar otra cosa, firma tu voto/);
+  assert.deepEqual(pendiente(votado).deberes, []);
+  assert.equal(pendiente(votado).hecho, "M1 ha votado en tu nombre.");
+  assert.ok(actosQueTocan(votado, "tesoreria", reglas, "M3").principales.includes("voto"), "puede firmar el suyo");
+  const frases = historiaDelAsunto(votado, reglas).map((h) => h.frase);
+  assert.equal(frases[0], "M1 votó en nombre de M3.");
+  assert.equal(frases[6], "M3 delegó su voto en M1.");
+
+  // M3 firma el suyo: cuenta ese, y una sola vez.
+  const suyo = con(10, acto("voto", { miembro: "M3", opcion: "en_contra" }));
+  assert.match(va(suyo), /Han votado 3 de 3 miembros/);
+  assert.doesNotMatch(va(suyo), /representante/);
+  assert.equal(nota(suyo), "M1 también votó en tu nombre: a favor. Cuenta el voto que firmaste tú.");
+  assert.equal(pendiente(suyo).hecho, "Ya has votado.");
+  assert.equal(historiaDelAsunto(suyo, reglas)[0].frase, "M3 firmó su voto. Cuenta este, y no el que M1 firmó en su nombre.");
+
+  // Un conflicto del representante: no cuentan ni el suyo ni el que firmó por M3.
+  const conflicto = con(10, acto("conflicto", { miembro: "M1" }));
+  assert.match(va(conflicto), /Han votado 1 de 3.*No vota, por un conflicto de intereses: M1\./);
+  assert.match(nota(conflicto), /un conflicto de intereses lo excluye de la votación/);
+  assert.deepEqual(pendiente(conflicto).deberes.map((d) => d.clave), ["voto"]);
+  assert.equal(historiaDelAsunto(conflicto, reglas)[0].frase, "M1 declaró un conflicto de intereses. No cuentan su voto ni el que firmó en nombre de M3.");
+  // Y uno de quien delegó.
+  const deQuienDelego = con(10, acto("conflicto", { miembro: "M3" }));
+  assert.match(va(deQuienDelego), /Han votado 2 de 3/);
+  assert.equal(nota(deQuienDelego), "");
+  assert.equal(historiaDelAsunto(deQuienDelego, reglas)[0].frase, "M3 declaró un conflicto de intereses. Su voto no cuenta.");
+
+  // Votar dos veces por el mismo: según las reglas.
+  const otraVez = con(10, acto("voto_delegado", { miembro: "M1", en_nombre_de: "M3", opcion: "en_contra" }));
+  assert.match(nota(otraVez), /en tu nombre: a favor/);
+  assert.equal(historiaDelAsunto(otraVez, reglas)[0].frase, "M1 votó otra vez en nombre de M3. Cuenta el primero.");
+  const cambia = { ...reglas, voto: { ...reglas.voto, se_puede_cambiar_hasta_el_cierre: true } };
+  assert.match(notasDeLaDelegacion(delegacionDe(otraVez, cambia, "M3", deM3), cambia)[0], /en tu nombre: en contra/);
+  assert.equal(historiaDelAsunto(otraVez, cambia)[0].frase, "M1 cambió el voto que firmó en nombre de M3.");
+
+  // Cerrada. Un conflicto posterior al cierre no la toca (D69).
+  const cerrada = hasta("v17-a1.json", 11);
+  for (const exp of [cerrada, con(11, acto("conflicto", { miembro: "M1" }))]) {
+    assert.match(va(exp), /2 a favor, 1 en contra.*De los votos que cuentan, 1 lo firmó un representante: M1 por M3\./);
+    assert.equal(nota(exp), "En la votación contó el voto que M1 firmó en tu nombre: a favor.");
+  }
+
+  // Asistir prevalece: su delegación ya no está.
+  const asiste = structuredClone(antes);
+  asiste.entradas.push(acto("asistencia", { miembro: "M3" }));
+  assert.equal(delegacionDe(asiste, reglas, "M3", null), null);
+  // Con otra convocatoria, la delegación de la anterior no vale.
+  assert.equal(delegacionDe(con(6, exportacion("v17-a1.json").entradas[2]), reglas, "M3", null), null);
+  // Si las reglas no admiten delegar, no se dice nada.
+  const sin = { ...reglas, delegacion: { permitida: false, en: null, maximo_por_persona: null } };
+  assert.equal(delegacionDe(votado, sin, "M3", deM3), null);
+  assert.equal(delegacionDe(votado, /** @type {any} */ (REGLAS), "M3", deM3), null);
+});
+
+test("cuándo se pregunta al núcleo a quién se representa (#148, D70)", () => {
+  const reglas = /** @type {any} */ ({ ...REGLAS, delegacion: { permitida: true, en: "miembros_con_voto", maximo_por_persona: 1 } });
+  assert.equal(rondaConRepresentados(hasta("v17-a1.json", 6), reglas), null, "sin votación");
+  const passkeys = hasta("v17-a1.json", 7);
+  passkeys.entradas[3].contenido.firma.metodo = "webauthn";
+  assert.equal(rondaConRepresentados(passkeys, reglas), 1);
+  assert.equal(rondaConRepresentados(exportacion("v17-a1.json"), /** @type {any} */ (REGLAS)), null, "sin permiso");
+  assert.equal(rondaConRepresentados(exportacion("v1-a1.json"), reglas), null, "por escrito");
+  // La delegación de V17 va firmada con certificado: sin autoridades de confianza no se sabe.
+  assert.equal(rondaConRepresentados(exportacion("v17-a1.json"), reglas), null);
 });
