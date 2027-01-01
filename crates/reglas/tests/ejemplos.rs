@@ -8,6 +8,7 @@ const JUNTA_A: &str = include_str!("../../../docs/modelo-de-reglas/ejemplos/junt
 const JUNTA_B: &str = include_str!("../../../docs/modelo-de-reglas/ejemplos/junta-de-prueba-b.yaml");
 const ASAMBLEA: &str = include_str!("../../../docs/modelo-de-reglas/ejemplos/asamblea-de-prueba.yaml");
 const EN_PAPEL: &str = include_str!("../../../docs/modelo-de-reglas/ejemplos/asamblea-de-prueba-en-papel.yaml");
+const CON_INVITADOS: &str = include_str!("../../../docs/modelo-de-reglas/ejemplos/junta-de-prueba-con-invitados.yaml");
 
 const ORGANOS: &[&str] = &["junta_de_prueba", "asamblea_de_prueba"];
 
@@ -38,7 +39,7 @@ fn contiene(errores: &[String], trozo: &str) {
 
 #[test]
 fn los_ejemplos_cargan() {
-    for yaml in [JUNTA_A, JUNTA_B, ASAMBLEA, EN_PAPEL] {
+    for yaml in [JUNTA_A, JUNTA_B, ASAMBLEA, EN_PAPEL, CON_INVITADOS] {
         let reglas = cargar(yaml).unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(reglas.version, 1);
         assert!(reglas.comprobar_organos(ORGANOS).is_empty());
@@ -312,6 +313,75 @@ fn el_esquema_de_los_votos_fuera_de_la_plataforma() {
         (medios, "medios: [papel]\n    custodia: { cargo: secretaria }"),
     ] {
         let errores = cargar(&cambiar(EN_PAPEL, de, a)).expect_err(a);
+        assert!(
+            errores.iter().all(|e| matches!(e, Error::Esquema { .. })),
+            "{de} -> {a}: {errores:?}"
+        );
+    }
+}
+
+#[test]
+fn votantes_invitados() {
+    // Es opcional (D72): solo lo lleva su ejemplo.
+    for yaml in [JUNTA_A, JUNTA_B, ASAMBLEA, EN_PAPEL] {
+        assert!(cargar(yaml).unwrap().invitados.is_none());
+    }
+    let invitados = cargar(CON_INVITADOS).unwrap().invitados.unwrap();
+    assert_eq!(invitados.tipos_de_asunto, ["acuerdo"]);
+    assert_eq!(invitados.anade.cargo, "presidencia");
+    assert_eq!(invitados.maximo, 2);
+}
+
+#[test]
+fn votantes_invitados_que_las_reglas_no_admiten() {
+    let anade = "anade: { cargo: presidencia }";
+    let tipos = "tipos_de_asunto: [acuerdo]";
+    // Cada variante rompe una sola regla: da un solo error.
+    for (de, a, esperado) in [
+        (
+            anade,
+            "anade: { cargo: vocalia }",
+            "invitados.anade cita el cargo «vocalia»",
+        ),
+        (
+            anade,
+            "anade: { cargo: secretaria }",
+            "el mismo cargo que da fe de las credenciales, «secretaria»",
+        ),
+        (
+            tipos,
+            "tipos_de_asunto: [acuerdo, inventado]",
+            "cita el tipo «inventado», que no está en «tipos_de_asunto»",
+        ),
+        (
+            tipos,
+            "tipos_de_asunto: [acuerdo, dar_cuenta]",
+            "cita el tipo «dar_cuenta», que no se vota",
+        ),
+    ] {
+        let errores = errores_semanticos(&cambiar(CON_INVITADOS, de, a));
+        assert_eq!(errores.len(), 1, "{a}: {errores:?}");
+        contiene(&errores, esperado);
+    }
+}
+
+#[test]
+fn el_esquema_de_los_votantes_invitados() {
+    let tipos = "  tipos_de_asunto: [acuerdo]\n";
+    let maximo = "  maximo: 2\n";
+    for (de, a) in [
+        (tipos, ""),
+        (tipos, "  tipos_de_asunto: []\n"),
+        (tipos, "  tipos_de_asunto: [acuerdo, acuerdo]\n"),
+        (
+            "  anade: { cargo: presidencia }   # no es quien da fe de las credenciales\n",
+            "",
+        ),
+        (maximo, ""),
+        (maximo, "  maximo: 0\n"),
+        (maximo, "  maximo: 2\n  minimo: 1\n"),
+    ] {
+        let errores = cargar(&cambiar(CON_INVITADOS, de, a)).expect_err(a);
         assert!(
             errores.iter().all(|e| matches!(e, Error::Esquema { .. })),
             "{de} -> {a}: {errores:?}"

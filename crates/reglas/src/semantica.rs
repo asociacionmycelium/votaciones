@@ -27,6 +27,7 @@ pub(crate) fn comprobar(r: &Reglas) -> Vec<Error> {
     cadenas_terminan(r, &mut errores);
     voto_secreto(r, &mut errores);
     fuera_de_la_plataforma(r, &mut errores);
+    invitados(r, &mut errores);
     segunda_convocatoria(r, &mut errores);
     puede_decidir(r, &mut errores);
     duraciones(r, &mut errores);
@@ -49,6 +50,9 @@ fn cargos_citados(r: &Reglas, errores: &mut Vec<Error>) {
     if let Some(fuera) = &r.voto.fuera_de_la_plataforma {
         citados.push(("voto.fuera_de_la_plataforma.registra".into(), &fuera.registra.cargo));
         citados.push(("voto.fuera_de_la_plataforma.confirma".into(), &fuera.confirma.cargo));
+    }
+    if let Some(i) = &r.invitados {
+        citados.push(("invitados.anade".into(), &i.anade.cargo));
     }
     for (donde, cadena) in cadenas_de_empate(r) {
         for regla in cadena {
@@ -180,6 +184,32 @@ fn fuera_de_la_plataforma(r: &Reglas, errores: &mut Vec<Error>) {
             "voto.fuera_de_la_plataforma necesita una sesión «presencial» o «mixta» en «modalidades.sesion»"
                 .to_string(),
         ));
+    }
+}
+
+/// Los votantes invitados (D72): quien los añade no es quien da fe de sus
+/// credenciales, y los tipos de asunto que los admiten existen y se votan.
+fn invitados(r: &Reglas, errores: &mut Vec<Error>) {
+    let Some(i) = &r.invitados else {
+        return;
+    };
+    if i.anade.cargo == r.credenciales.da_fe.cargo {
+        errores.push(error(format!(
+            "invitados.anade: añade a los invitados el mismo cargo que da fe de las credenciales, «{}», y tienen que \
+             ser dos distintos",
+            i.anade.cargo
+        )));
+    }
+    for id in &i.tipos_de_asunto {
+        match r.tipos_de_asunto.get(id) {
+            None => errores.push(error(format!(
+                "invitados.tipos_de_asunto cita el tipo «{id}», que no está en «tipos_de_asunto»"
+            ))),
+            Some(tipo) if !tipo.se_vota => errores.push(error(format!(
+                "invitados.tipos_de_asunto cita el tipo «{id}», que no se vota"
+            ))),
+            Some(_) => {}
+        }
     }
 }
 

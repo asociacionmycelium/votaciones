@@ -9,6 +9,7 @@ Las reglas de procedimiento de un órgano (requisitos R1–R9), y el cargo que d
 | [`ejemplos/junta-de-prueba-b.yaml`](ejemplos/junta-de-prueba-b.yaml) | La misma Junta, con el empate en su configuración B |
 | [`ejemplos/asamblea-de-prueba.yaml`](ejemplos/asamblea-de-prueba.yaml) | Una asamblea inventada que usa las opciones que la Junta no usa |
 | [`ejemplos/asamblea-de-prueba-en-papel.yaml`](ejemplos/asamblea-de-prueba-en-papel.yaml) | La misma asamblea, con votos en papel y a mano alzada |
+| [`ejemplos/junta-de-prueba-con-invitados.yaml`](ejemplos/junta-de-prueba-con-invitados.yaml) | La Junta de la configuración A, con votantes invitados |
 | [`casos/resultado.json`](casos/resultado.json) | Casos del cálculo del resultado: entrada, resultado esperado o error. Sirven para cualquier implementación del motor |
 | [`casos/plazos.json`](casos/plazos.json) | Casos de la comprobación de plazos: entrada y errores o avisos esperados |
 
@@ -40,13 +41,14 @@ Todos los ejemplos son inventados.
 | `delegacion` | R8 | Si se permite, en quién, cuántas por persona, con qué constancia y para qué |
 | `acta` | R9, R15 | Quién la levanta, quién la visa, con qué firma y qué contiene como mínimo. Opcional, `lectores`: otros órganos de la instancia cuyos miembros leen el libro de actas del órgano (D47) |
 | `credenciales` | R10 | Qué cargo da fe del alta y la baja de las credenciales de los miembros, de los cambios de composición y de la rotación de la clave de la instancia ([registro del órgano](../registro/README.md#el-registro-del-órgano)) |
+| `invitados` | R20 | Opcional. Si un asunto puede llevar votantes que no son miembros del órgano: en qué tipos de asunto, qué cargo los añade y cuántos como máximo (D72; ver [abajo](#votantes-invitados)) |
 
 ## Cómo se aplican
 
-El motor de reglas ([`crates/reglas`](../../crates/reglas)) calcula el resultado de cada ronda de votación con estos datos: el censo del asunto (quién es miembro, su cargo y si vota), quién declaró un conflicto, la modalidad (en sesión, quién asiste y las delegaciones) y el voto de cada miembro. No sabe de dónde viene cada dato ni supone un tamaño de órgano (D22). Lo hace en este orden:
+El motor de reglas ([`crates/reglas`](../../crates/reglas)) calcula el resultado de cada ronda de votación con estos datos: el censo del asunto (quién es miembro, su cargo y si vota), los votantes invitados, quién declaró un conflicto, la modalidad (en sesión, quién asiste y las delegaciones) y el voto de cada miembro. No sabe de dónde viene cada dato ni supone un tamaño de órgano (D22). Lo hace en este orden:
 
-1. **Comprueba la entrada.** Si las reglas no la admiten, no hay resultado, sino un error. Por ejemplo: un voto de quien no tiene voto, está excluido o no asiste; una delegación no permitida; una modalidad que el órgano no tiene; o más repeticiones por empate de las que permite la cadena, o por falta de quórum de las que permite `si_no_hay_quorum`. Las dos se cuentan aparte (D61).
-2. **Todos afectados.** Si todos los miembros con voto declararon un conflicto, se aplica `si_todos_afectados` sin votación.
+1. **Comprueba la entrada.** Si las reglas no la admiten, no hay resultado, sino un error. Por ejemplo: un voto de quien no tiene voto, está excluido o no asiste; una delegación no permitida; una modalidad que el órgano no tiene; un invitado que las reglas no admiten; o más repeticiones por empate de las que permite la cadena, o por falta de quórum de las que permite `si_no_hay_quorum`. Las dos se cuentan aparte (D61).
+2. **Todos afectados.** Si todos los miembros del órgano con voto declararon un conflicto, se aplica `si_todos_afectados` sin votación. Los invitados no cuentan aquí (D73).
 3. **Convierte el bloqueo** en lo que dice `voto.bloqueo_cuenta_como`, antes de contar nada.
 4. **Quórum.** Si no se cumple, el resultado es `sin_quorum`: no hay acuerdo. Por escrito, si las reglas tienen `si_no_hay_quorum` y quedan repeticiones, el resultado es `repetir` (D61). Qué más se hace después (otra convocatoria, otro asunto) no lo decide el cálculo.
 5. **Mayoría.** Si se cumple, el acuerdo se adopta.
@@ -142,7 +144,7 @@ El motor comprueba también los plazos de un asunto, con datos abstractos como e
 
 ### Conflicto de intereses
 
-Quien declara un conflicto en un asunto queda fuera de lo que dice `excluye_de`, en ese asunto. Si lleva `votacion`, no cuenta ningún voto suyo en una ronda que se cierra después de la declaración, tampoco el que ya había emitido (D69). Si todos los miembros con voto lo declaran, el procedimiento termina sin votación y se aplica `si_todos_afectados`.
+Quien declara un conflicto en un asunto queda fuera de lo que dice `excluye_de`, en ese asunto. Si lleva `votacion`, no cuenta ningún voto suyo en una ronda que se cierra después de la declaración, tampoco el que ya había emitido (D69). Si todos los miembros del órgano con voto lo declaran, el procedimiento termina sin votación y se aplica `si_todos_afectados`, también si hay un [invitado](#votantes-invitados) sin conflicto (D73).
 
 ### Votos fuera de la plataforma
 
@@ -167,7 +169,9 @@ Conviene que el cargo de `confirma` no sea el de `credenciales.da_fe`: así, dar
 
 ### Votantes invitados
 
-**Diseñado y sin implementar (D72, R20):** el esquema todavía no tiene esta sección, y unas reglas que la lleven se rechazan.
+**Implementado en parte (D72, D73, R20):** el esquema tiene esta sección, y el motor la comprueba y calcula con invitados. Los verificadores, la instancia y la página todavía no los conocen.
+
+**No pongas todavía esta sección en unas reglas reales:** la instancia las carga sin avisar, pero ningún asunto puede llevar invitados.
 
 ```yaml
 invitados:                        # opcional; sin ella, no se admiten
@@ -176,10 +180,12 @@ invitados:                        # opcional; sin ella, no se admiten
   maximo: 2                       # cuántos como máximo en un asunto
 ```
 
-- **Para qué vale.** Quien tiene el cargo de `anade` puede abrir un asunto de esos tipos con votantes que no son miembros del órgano. De su credencial dio fe antes quien tiene el cargo de `credenciales.da_fe`. El acto está en el [registro](../registro/README.md#votantes-invitados-d72).
-- **El cálculo no cambia** (D22). Cada invitado entra en el motor como un miembro con voto y sin cargo, también en las bases del quórum y de la mayoría. Si no participa, dificulta llegar al quórum. Si todos los miembros con voto declaran un conflicto y un invitado no, no se aplica `si_todos_afectados`, y la votación sigue con él.
+- **Para qué vale.** Quien tiene el cargo de `anade` puede abrir un asunto de esos tipos con votantes que no son miembros del órgano. De su credencial dio fe antes quien tiene el cargo de `credenciales.da_fe`. El acto, todavía sin implementar, está en el [registro](../registro/README.md#votantes-invitados-d72).
+- **El cálculo no cambia** (D22). Cada invitado entra en el motor como un miembro con voto y sin cargo, también en las bases del quórum y de la mayoría. Si no participa, dificulta llegar al quórum.
+- **Un invitado decide con el órgano, no en su lugar** (D73). Si todos los miembros con voto declaran un conflicto, se aplica `si_todos_afectados`, aunque un invitado no lo tenga o ya haya votado. Si queda un miembro con voto sin conflicto, la votación sigue.
 - **El procedimiento es del órgano.** Un invitado no cuenta para `oposicion`, tampoco con `miembros_con_voto_en_el_asunto`, ni delega ni recibe delegaciones.
-- **Qué se comprobará al cargar las reglas:** que el cargo de `anade` está en `cargos` y no es el de `credenciales.da_fe`, y que cada tipo de `tipos_de_asunto` existe y se vota.
+- **Qué se comprueba al cargar las reglas:** que el cargo de `anade` está en `cargos` y no es el de `credenciales.da_fe`, y que cada tipo de `tipos_de_asunto` existe y se vota.
+- **Qué se comprueba al calcular:** que las reglas admiten invitados en ese tipo de asunto, que no pasan de `maximo` y que ninguno está también en el censo.
 
 ## Validación
 
@@ -196,13 +202,14 @@ El CI valida los ejemplos en cada cambio (workflow `modelo-de-reglas`).
 
 **2. La comprobación semántica.** El esquema no puede expresar estas reglas. Las comprueba el motor de reglas ([`crates/reglas`](../../crates/reglas)) al cargar la configuración, después del esquema. La última depende de la instancia y se comprueba aparte:
 
-- Cada cargo que se cita (en `quien_convoca`, `acta`, `voto_de_calidad`, `voto.fuera_de_la_plataforma` y `credenciales`) está en `cargos`.
+- Cada cargo que se cita (en `quien_convoca`, `acta`, `voto_de_calidad`, `voto.fuera_de_la_plataforma`, `credenciales` e `invitados`) está en `cargos`.
 - Ninguna fracción pasa de 1.
 - Cada duración se puede leer en segundos: el esquema da la forma, pero no el tamaño.
 - Si un tipo de asunto usa `elevar` en su empate, el órgano tiene `organo_superior`.
 - La última regla de cada cadena de empate es `elevar` o `rechazar`, para que la cadena siempre termine con una decisión.
 - Con voto secreto, el acta no lleva `voto_de_cada_miembro` y el empate no usa `voto_de_calidad`, que revelaría el voto del cargo.
 - Con `voto.fuera_de_la_plataforma`, los cargos de `registra` y `confirma` son distintos, el voto es `nominal`, el asunto no lo puede cambiar y hay una sesión `presencial` o `mixta`.
+- Con `invitados`, el cargo de `anade` no es el de `credenciales.da_fe`, y cada tipo de `tipos_de_asunto` existe y se vota.
 - `quorum.en_segunda_convocatoria` y `convocatoria.segunda_convocatoria` van juntos.
 - El órgano puede decidir de algún modo: hay al menos una forma de sesión o el procedimiento escrito está permitido. Si la oposición hace que el asunto pase a sesión, hay alguna forma de sesión.
 - Los órganos que se citan (`organo_superior`, `quien_convoca.organo`, `acta.lectores`) existen en la instancia, y `acta.lectores` no cita el propio órgano.

@@ -575,6 +575,8 @@ pub(crate) fn calcular_cierre(
     let entrada = Entrada {
         tipo_de_asunto: b.tipo_de_asunto.clone(),
         censo: b.censo.clone(),
+        // Todavía no se leen de la apertura (D72, #158).
+        invitados: BTreeSet::new(),
         excluidos,
         modalidad,
         repeticiones_hechas: por_empate,

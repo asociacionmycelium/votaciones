@@ -104,6 +104,9 @@ pub struct Reglas {
     pub acta: Acta,
     /// R10.
     pub credenciales: Credenciales,
+    /// R20, D72. Votantes que no son miembros del órgano. Sin la sección, no se
+    /// admiten.
+    pub invitados: Option<Invitados>,
 }
 
 /// Identificación del órgano.
@@ -585,6 +588,19 @@ impl Acta {
 pub struct Credenciales {
     /// Cargo que da fe de las credenciales.
     pub da_fe: ReferenciaCargo,
+}
+
+/// Los votantes invitados: no son miembros del órgano y votan solo en un asunto
+/// (R20, D72). En el cálculo cuentan como un miembro con voto y sin cargo.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Invitados {
+    /// En qué tipos de asunto puede haber invitados.
+    pub tipos_de_asunto: Vec<String>,
+    /// Quién los añade al abrir el asunto: no es quien da fe de las credenciales.
+    pub anade: ReferenciaCargo,
+    /// Cuántos como máximo en un asunto.
+    pub maximo: u32,
 }
 
 // ---------------------------------------------------------------------------
