@@ -177,6 +177,57 @@ En una sesión, quien recibió una delegación firma un `voto_delegado` por cada
 - **La instancia** no escribe el que ya se sabe que no vale. Responde 422 si la delegación que cita no existe o no es de `en_nombre_de` en `miembro`. Responde 409 si la delegación no cuenta en la ronda, si un conflicto excluye al representante o a quien delegó, si el titular ya firmó su voto, o si el representante ya votó por él y las reglas no permiten cambiar el voto. Tampoco deja registrar (D68) el voto de alguien por quien ya votó su representante, salvo que a este lo excluya un conflicto.
 - **El acta** de una sesión, si las reglas admiten delegar, dice siempre quién representó a quién, con la entrada de su delegación, y qué votos de los que cuentan firmó un representante. Si no hay ninguno, también lo dice. Si lleva el voto de cada miembro, marca los que firmó un representante. Un acta escrita antes de D71 no lo decía: la instancia la sigue generando como se escribió, y la compara con su SHA-256.
 
+### Votantes invitados (D72)
+
+**Diseñado y sin implementar.** Ningún verificador ni la instancia lo conocen todavía.
+
+Si las reglas lo admiten (`invitados`, [modelo de reglas](../modelo-de-reglas/README.md#votantes-invitados)), un asunto puede llevar votantes que no son miembros del órgano. Son dos pasos, con la firma de dos cargos distintos.
+
+**1. La invitación**, en el [registro del órgano](#el-registro-del-órgano). Es un acto `invitados`, con la forma de un cambio de composición (D42):
+
+```json
+{
+  "acto": {
+    "formato": "votaciones/v1/acto", "organo": "junta_de_prueba", "asunto": null,
+    "tipo": "invitados", "cabeza": "<cabeza del registro del órgano>",
+    "cambios": [
+      { "invita": "I1", "credencial": { "metodo": "webauthn", … } },
+      { "retira": "I2" }
+    ],
+    "fecha": "2026-03-03T09:00:00Z"
+  },
+  "firmas": [ { "miembro": "I1", "firma": { … } }, { "miembro": "M2", "firma": { … } } ]
+}
+```
+
+- **Las firmas, en este orden:** la de cada invitado, con su credencial nueva, en el orden de los cambios; y al final la de un miembro con el cargo que da fe en esa posición, con una credencial activa.
+- **El estado del registro** tiene dos listas: la composición, como hasta ahora, y los invitados, cada uno con su seudónimo y sus credenciales. Un invitado no tiene cargo, y estar en la lista no le da voto en ningún asunto.
+- **Es un fallo:** un seudónimo que está o que estuvo en cualquiera de las dos listas, una credencial que ya está activa en una de ellas, retirar a quien no está, o la misma persona dos veces en un acto. Quien pasa a ser miembro entra con otro seudónimo, después de retirar su invitación.
+- **Las altas y las bajas de credencial** (D37) valen también para los invitados, con las mismas firmas.
+
+**2. La apertura del asunto** lleva los invitados en un campo propio, solo si hay alguno:
+
+```json
+"invitados": [ { "miembro": "I1", "credenciales": [ … ] } ]
+```
+
+- Cada uno va tal como está en el registro del órgano en la posición que cita `registro_organo`. No tienen que estar todos: quien abre elige. El `censo` sigue siendo la composición exacta, sin ellos.
+- La firma un miembro con el cargo de `invitados.anade`, que no dio fe de ninguna de esas credenciales.
+- Quedan fijados, como los miembros (D25). Retirar una invitación vale desde la apertura siguiente. La baja de una credencial sí se copia al asunto abierto.
+
+**Qué puede firmar un invitado:** `voto`, `asistencia`, `retirada` y `conflicto`. Cualquier otro acto suyo es un fallo, igual que una delegación en él o que aparezca en la lista de un `registrado_en_sesion` (D68).
+
+**En la verificación** (los pasos son los de [abajo](#verificación-r14)):
+- **el registro del órgano:** el acto `invitados`, con sus firmas y sus dos listas;
+- **4 y 5:** la firma de un invitado vale con sus credenciales del asunto, y solo en los actos que puede firmar. Tiene voto;
+- **9:** cada invitado de la apertura está en el estado que cita, con las mismas credenciales, y quien abre no dio fe de ninguna de ellas. Las copias `credencial` incluyen las de los invitados del asunto;
+- **nivel 2:** las reglas admiten invitados en ese tipo de asunto, no pasan de `maximo`, y quien abre tiene el cargo de `anade`. El cierre se recalcula con el censo más los invitados;
+- **siempre** se avisa de cuántos votantes invitados tiene el asunto.
+
+**El acta** dice siempre si hubo votantes invitados y cuáles, aparte de los miembros. Un acta de un asunto sin la opción en sus reglas no cambia.
+
+**En la instancia**, un invitado entra y lee solo los asuntos abiertos que lo llevan, como quien salió del órgano (D42), y recibe sus avisos. No lee el registro del órgano ni los demás asuntos. Por eso no puede comprobar por sí mismo los pasos 9 y 10: el verificador lo avisa, y puede pedir esa exportación a un miembro.
+
 ### Borrado (R17)
 
 Para borrar el contenido de una entrada cuando vence su plazo de conservación, se destruyen el contenido y su nonce:

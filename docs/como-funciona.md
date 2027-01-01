@@ -108,7 +108,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 - delegar el voto en una reunión, si las reglas del órgano lo admiten: quien no va a estar elige desde la página a quien lo representa, que firma un voto por cada miembro que delegó en él. Quien delegó ve qué se votó en su nombre y, si firma su voto, cuenta el suyo. El acta dice quién representó a quién. Desde la versión 0.17.0 ([#135](https://github.com/asociacionmycelium/votaciones/issues/135), D71).
 
 **Falta:**
-- que voten personas que no son miembros del órgano, por ejemplo en iniciativas abiertas a cualquiera ([#10](https://github.com/asociacionmycelium/votaciones/issues/10));
+- que voten en un asunto personas invitadas que no son miembros del órgano. Está diseñado y sin implementar ([#10](https://github.com/asociacionmycelium/votaciones/issues/10), D72). Las votaciones abiertas a cualquiera son otra cosa, y están fuera del [alcance inicial](requisitos.md);
 - comprobar un asunto desde la propia instancia, sin descargar la página de verificación ([#119](https://github.com/asociacionmycelium/votaciones/issues/119));
 - leer la deliberación de una herramienta de debate existente ([#17](https://github.com/asociacionmycelium/votaciones/issues/17));
 - las passkeys poscuánticas (ML-DSA), cuando los dispositivos las den ([#14](https://github.com/asociacionmycelium/votaciones/issues/14)).
