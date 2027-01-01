@@ -586,7 +586,7 @@ test("lo que se firma, en una frase, sale del acto", () => {
   const firma = actos.find((a) => a.tipo === "firma_acta" && a.papel === "levanta");
   assert.match(resumenDeActo(firma)[0], /^M2 firma el acta como quien la levanta \(SHA-256 del acta [0-9a-f]{64}\)\.$/);
   assert.ok(resto.some((l) => l.startsWith("Cita el registro del órgano en su entrada 0")), resto.join("\n"));
-  assert.match(resumenDeActo({ tipo: "delegacion", miembro: "M3" })[0], /^Acto «delegacion» de M3: léelo entero/);
+  assert.match(resumenDeActo({ tipo: "desconocido", miembro: "M3" })[0], /^Acto «desconocido» de M3: léelo entero/);
   const [constituyen, composicion, clave] = resumenDeActo(constitucionDeV1());
   assert.equal(constituyen, "Los 3 miembros constituyen el órgano «junta_de_prueba» en la instancia https://votaciones.example.");
   assert.equal(composicion, "Composición: M1 (presidencia); M2 (secretaria); M3 (tesoreria).");
@@ -605,6 +605,28 @@ test("el voto de bloqueo dice cómo cuenta según las reglas (D57)", () => {
     "M2 vota «Bloqueo» en la ronda 1, sobre el texto de arriba. Según las reglas, el bloqueo cuenta como en contra.",
   ]);
   assert.deepEqual(resumenDeActo(voto), ["M2 vota «Bloqueo» en la ronda 1, sobre el texto de arriba."]);
+});
+
+test("los rechazos de una delegación y de un voto delegado, en palabras sencillas (#148)", () => {
+  // Los textos son los de `aceptar.rs` y `nivel2.rs`.
+  const fallo = (/** @type {string} */ f) => mensajeDeRechazo(422, { error: "el verificador rechazaría el registro con este acto", fallos: [f] });
+  const conflicto = (/** @type {string} */ error) => mensajeDeRechazo(409, { error });
+  assert.equal(fallo("las reglas no admiten la delegación de voto"), "Las reglas del órgano no admiten delegar el voto.");
+  assert.match(fallo("nadie delega en sí mismo"), /elige a otro miembro/);
+  assert.match(fallo("M2 no puede recibir la delegación"), /no se puede delegar en M2/);
+  assert.match(conflicto("la delegación no vale: M1 ya recibe el máximo de delegaciones"), /^M1 ya representa al máximo/);
+  assert.match(conflicto("la delegación no vale: M3 asiste"), /^Has firmado tu asistencia/);
+  assert.match(conflicto("la delegación no vale: M3 delegó después otra vez"), /no se ha registrado: M3 delegó después/);
+  assert.match(
+    conflicto("el voto en nombre de otro no cuenta: a M1 lo excluye de la votación el conflicto de intereses de la entrada 9"),
+    /tampoco puedes votar en nombre de otros/,
+  );
+  assert.match(conflicto("el voto en nombre de otro no cuenta: M1 no asiste"), /no se ha registrado: M1 no asiste/);
+  assert.match(conflicto("M3 ya ha firmado su voto en la ronda 1: vale ese, y no se vota en su nombre"), /^M3 ya ha firmado su voto, y cuenta ese/);
+  assert.match(
+    conflicto("M1 ya ha votado en nombre de M3 en la ronda 1, y las reglas no permiten cambiar el voto"),
+    /^Ya se ha votado en nombre de M3 en esta ronda/,
+  );
 });
 
 test("los rechazos de la instancia y los errores de la passkey, en palabras sencillas", () => {
@@ -1099,7 +1121,9 @@ test("ningún acto desaparece: los que no están a la vista están plegados", ()
     for (const cargo of [null, "presidencia", "secretaria", "tesoreria"]) {
       for (const reglas of [REGLAS_CON_ACTA, infoDeV1().info.reglas]) {
         const { principales, otros } = actosQueTocan(exportacion(ejemplo), cargo, reglas);
-        assert.deepEqual([...principales, ...otros].sort(), [...ACTOS_DE_MIEMBRO].sort());
+        // Lo de la delegación solo aparece cuando se puede firmar (#148).
+        const siempre = ACTOS_DE_MIEMBRO.filter((t) => t !== "voto_delegado" && t !== "delegacion");
+        assert.deepEqual([...principales, ...otros].sort(), siempre.sort());
       }
     }
   }

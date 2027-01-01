@@ -21,7 +21,11 @@ import {
   papelesQueFaltan,
   ponerFirma,
   resumenDeActo,
+  camposDe,
   comoVaElAsunto,
+  enQuienDelegar,
+  notasDeQuienRepresenta,
+  porQuienVota,
   delegacionDe,
   notasDeLaDelegacion,
   rondaConRepresentados,
@@ -675,4 +679,101 @@ test("cuándo se pregunta al núcleo a quién se representa (#148, D70)", () => 
   assert.equal(rondaConRepresentados(exportacion("v1-a1.json"), reglas), null, "por escrito");
   // La delegación de V17 va firmada con certificado: sin autoridades de confianza no se sabe.
   assert.equal(rondaConRepresentados(exportacion("v17-a1.json"), reglas), null);
+});
+
+test("delegar y votar por quien delegó: a quién se lo ofrece la página y qué arma (#148, D70, D71, V17)", () => {
+  const reglas = /** @type {any} */ ({
+    ...REGLAS,
+    voto: { opciones: ["a_favor", "en_contra", "abstencion"], se_puede_cambiar_hasta_el_cierre: false },
+    conflicto_de_intereses: { excluye_de: ["deliberacion", "votacion"] },
+    delegacion: { permitida: true, en: "miembros_con_voto", maximo_por_persona: 1 },
+  });
+  const nucleo = /** @type {any} */ ({ hashEntrada: (/** @type {string} */ c) => `h${JSON.parse(c).n}` });
+  const deM3 = [{ entrada: 3, miembro: "M3", por: "M1" }];
+  const acto = (/** @type {string} */ tipo, /** @type {any} */ campos) => ({ cabecera: { tipo }, contenido: { acto: { ronda: 1, ...campos } } });
+  const con = (/** @type {number} */ n, /** @type {any[]} */ ...mas) => {
+    const exp = hasta("v17-a1.json", n);
+    exp.entradas.push(...mas);
+    return exp;
+  };
+  const actos = (/** @type {any} */ exp, yo = "M1", r = deM3, rr = reglas) => actosQueTocan(exp, null, rr, yo, [], r);
+  const ofrece = (/** @type {any} */ a, /** @type {any} */ t) => a.principales.includes(t) || a.otros.includes(t) || a.cerrados.includes(t);
+
+  // Delegar: con la sesión convocada, quien no asiste y antes de la votación.
+  assert.deepEqual(enQuienDelegar(hasta("v17-a1.json", 2), reglas, "M3"), [], "sin convocatoria");
+  const convocada = hasta("v17-a1.json", 3);
+  assert.deepEqual(enQuienDelegar(convocada, reglas, "M3"), ["M1", "M2"]);
+  assert.ok(actos(convocada, "M3").otros.includes("delegacion"));
+  assert.deepEqual(enQuienDelegar(hasta("v17-a1.json", 4), reglas, "M2"), ["M3"], "M1 ya tiene el máximo");
+  assert.deepEqual(enQuienDelegar(hasta("v17-a1.json", 4), reglas, "M3"), ["M1", "M2"], "puede cambiar de representante");
+  assert.deepEqual(enQuienDelegar(hasta("v17-a1.json", 5), reglas, "M1"), [], "quien asiste no delega");
+  assert.deepEqual(enQuienDelegar(hasta("v17-a1.json", 7), reglas, "M3"), [], "con la votación abierta ya no cuenta");
+  assert.deepEqual(enQuienDelegar(exportacion("v17-a1.json"), reglas, "M3"), []);
+  const sinCredencial = structuredClone(convocada);
+  sinCredencial.entradas[0].contenido.acto.censo.find((/** @type {any} */ m) => m.miembro === "M2").credenciales = [];
+  assert.deepEqual(enQuienDelegar(sinCredencial, reglas, "M3"), ["M1"], "quien no firma no puede representar");
+  const sinVoto = structuredClone(convocada);
+  sinVoto.entradas[0].contenido.acto.censo.find((/** @type {any} */ m) => m.miembro === "M2").voto = false;
+  assert.deepEqual(enQuienDelegar(sinVoto, reglas, "M3"), ["M1"]);
+  assert.deepEqual(enQuienDelegar(sinVoto, { ...reglas, delegacion: { ...reglas.delegacion, en: "cualquier_miembro" } }, "M3"), ["M1", "M2"]);
+  assert.deepEqual(camposDe(convocada, nucleo, "delegacion", { en: "M1" }), { convocatoria: "h2", en: "M1" });
+  assert.throws(() => camposDe(convocada, nucleo, "delegacion", { en: "" }), /elige en quién/);
+
+  // A quien representa se le dice antes que asista.
+  assert.deepEqual(notasDeQuienRepresenta(hasta("v17-a1.json", 4), reglas, "M1"), [
+    "M3 ha delegado su voto en ti para esta sesión. Para votar en su nombre, firma tu asistencia antes de que se abra la votación.",
+  ]);
+  assert.match(notasDeQuienRepresenta(hasta("v17-a1.json", 5), reglas, "M1")[0], /Cuando se abra la votación, votas también en su nombre\.$/);
+  assert.deepEqual(notasDeQuienRepresenta(hasta("v17-a1.json", 5), reglas, "M2"), []);
+
+  // Votar por él: pendiente aparte del voto propio, y también en el inicio.
+  const abierta = hasta("v17-a1.json", 9);
+  assert.ok(actos(abierta).principales.includes("voto_delegado"));
+  assert.ok(!ofrece(actos(abierta, "M2"), "voto_delegado"));
+  const ahora = new Date("2026-03-06T18:19:00Z");
+  const p = pendienteDelAsunto({ exportacion: abierta, reglas, miembro: "M1", representados: deM3, ahora });
+  // (M1 convocó la sesión: también le toca cerrar la votación.)
+  assert.deepEqual(p.deberes.map((d) => [d.clave, d.titulo]), [
+    ["voto_delegado", "Te toca votar en nombre de M3"],
+    ["cerrar", "Te toca cerrar la votación de la sesión"],
+  ]);
+  const sinVotar = pendienteDelAsunto({ exportacion: hasta("v17-a1.json", 7), reglas, miembro: "M1", representados: deM3, ahora });
+  assert.deepEqual(sinVotar.deberes.map((d) => d.clave), ["voto", "voto_delegado", "cerrar"]);
+  // Si el núcleo no lo sabe, la página lo ofrece y la instancia decide.
+  assert.ok(actos(abierta, "M1", /** @type {any} */ (null)).principales.includes("voto_delegado"));
+
+  // El acto es el del ejemplo, salvo los hashes de este núcleo de prueba.
+  const [de] = porQuienVota(abierta, reglas, "M1", deM3);
+  const campos = camposDe(abierta, nucleo, "voto_delegado", { opcion: "a_favor", enNombreDe: de.miembro, delegacion: de.entrada });
+  const delEjemplo = exportacion("v17-a1.json").entradas[9].contenido.acto;
+  assert.deepEqual(campos, { ronda: 1, sha256_texto: delEjemplo.sha256_texto, opcion: "a_favor", delegacion: "h3", en_nombre_de: "M3" });
+  assert.throws(() => camposDe(abierta, nucleo, "voto_delegado", { opcion: "a_favor", enNombreDe: "M3" }), /en nombre de quién/);
+  assert.throws(() => camposDe(abierta, nucleo, "voto_delegado", { enNombreDe: "M3", delegacion: 3 }), /falta la opción/);
+  assert.match(resumenDeActo(delEjemplo, reglas).join(" "), /^M1 vota «A favor» en nombre de M3 en la ronda 1.*No es el voto de M1: es el de M3/);
+  assert.match(resumenDeActo({ tipo: "delegacion", miembro: "M3", en: "M1" }, reglas)[0], /^M3 delega su voto en M1 en este asunto/);
+
+  // Por qué no puede: lo dice, y no lo ofrece.
+  for (const [exp, r, motivo] of /** @type {[any, any, RegExp][]} */ ([
+    [hasta("v17-a1.json", 10), deM3, /^Ya has votado en nombre de M3\. Las reglas/],
+    [con(9, acto("voto", { miembro: "M3", opcion: "en_contra" })), deM3, /^M3 ha firmado su voto: cuenta el suyo/],
+    [con(9, acto("conflicto", { miembro: "M1" })), deM3, /un conflicto de intereses te excluye de esta votación, también para votar por otros/],
+    [con(9, acto("conflicto", { miembro: "M3" })), deM3, /^No se vota en nombre de M3: un conflicto de intereses lo excluye/],
+    [abierta, [], /su delegación en ti no cuenta en esta votación/],
+  ])) {
+    assert.match(notasDeQuienRepresenta(exp, reglas, "M1", r)[0], motivo);
+    assert.ok(!ofrece(actos(exp, "M1", r), "voto_delegado"), String(motivo));
+  }
+  // Con cambio de voto en las reglas, se puede otra vez, sin estar pendiente.
+  const cambia = { ...reglas, voto: { ...reglas.voto, se_puede_cambiar_hasta_el_cierre: true } };
+  assert.ok(actos(hasta("v17-a1.json", 10), "M1", deM3, cambia).otros.includes("voto_delegado"));
+  assert.deepEqual(pendienteDelAsunto({ exportacion: hasta("v17-a1.json", 10), reglas: cambia, miembro: "M1", representados: deM3, ahora }).deberes.map((d) => d.clave), ["cerrar"]);
+  // Quien delegó y no está representado no vota: la instancia lo rechazaría.
+  assert.ok(actos(abierta, "M3", []).cerrados.includes("voto"));
+
+  // Sin permiso en las reglas, ninguna de las dos aparece en ningún sitio.
+  for (const n of [3, 5, 9, 10]) {
+    for (const yo of ["M1", "M2", "M3"]) {
+      for (const t of ["voto_delegado", "delegacion"]) assert.ok(!ofrece(actos(hasta("v17-a1.json", n), yo, deM3, REGLAS), t));
+    }
+  }
 });

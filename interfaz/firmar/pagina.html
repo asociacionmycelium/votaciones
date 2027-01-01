@@ -179,11 +179,20 @@ details.guia > summary { font-size: 1.05rem; }
         <div class="opciones" id="tipos-otros"></div>
       </details>
     </fieldset>
+    <div id="detalle-delegacion" hidden>
+      <label for="delegar-en">En quién delegas tu voto</label>
+      <select id="delegar-en"></select>
+      <p class="dato">Vale solo para este asunto y para la sesión convocada. Si al final asistes, la delegación no vale y votas tú.</p>
+    </div>
     <div id="detalle-voto" hidden>
+      <div id="detalle-por-quien" hidden>
+        <label for="votar-por">En nombre de quién votas</label>
+        <select id="votar-por"></select>
+      </div>
       <p class="dato" id="ronda-voto"></p>
       <p class="texto-propuesta" id="texto-voto"></p>
       <fieldset>
-        <legend>Tu voto</legend>
+        <legend id="leyenda-voto">Tu voto</legend>
         <div class="opciones" id="opciones-voto"></div>
       </fieldset>
     </div>
