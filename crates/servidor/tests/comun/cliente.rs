@@ -540,12 +540,23 @@ impl Cliente {
         self.post("actos", &self.firmado(acto)).await
     }
 
-    /// Intenta abrir en sesión un asunto con un votante invitado (D72).
-    pub async fn abrir_con_un_invitado(&self) -> (StatusCode, Value) {
+    /// Intenta abrir un acuerdo en sesión con este identificador. `abre` firma la
+    /// apertura, que lleva además `campos`: por ejemplo, sus votantes invitados
+    /// (D72).
+    pub async fn abrir_en_sesion_con(&self, abre: &str, asunto: &str, campos: Value) -> (StatusCode, Value) {
         let mut acto = self.apertura("acuerdo", None).await;
         acto["modalidad"] = json!("sesion");
-        acto["invitados"] = json!([{ "miembro": "I1", "credenciales": [{ "metodo": "webauthn" }] }]);
-        self.post("actos", &self.firmado(acto)).await
+        acto["miembro"] = json!(abre);
+        acto["asunto"] = json!(asunto);
+        for (k, v) in campos.as_object().unwrap() {
+            acto[k] = v.clone();
+        }
+        let contenido = self.firmado(acto);
+        if asunto == ASUNTO {
+            return self.post("actos", &contenido).await;
+        }
+        let ruta = format!("/v1/organos/{ORGANO}/asuntos/{asunto}/actos");
+        self.enviar(Some(abre), "POST", &ruta, Some(&contenido)).await
     }
 
     /// Lo que lleva cualquier apertura, sin su modalidad.

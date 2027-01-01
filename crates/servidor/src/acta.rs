@@ -88,7 +88,19 @@ pub fn generar(
         .and_then(Value::as_array)
         .map(|c| c.iter().collect())
         .unwrap_or_default();
+    // Los votantes invitados (D72): no son miembros, y el acta los distingue
+    // siempre que los nombra.
+    let invitados: Vec<&str> = apertura
+        .get("invitados")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.get("miembro").and_then(Value::as_str))
+        .collect();
     let cargo_de = |m: &str| -> String {
+        if invitados.contains(&m) {
+            return format!("{m}, votante invitado");
+        }
         censo
             .iter()
             .find(|x| x.get("miembro").and_then(Value::as_str) == Some(m))
@@ -434,11 +446,33 @@ pub fn generar(
     };
     let mut delegados_escritos = false;
 
+    // Los votantes invitados (D72): si las reglas los admiten, el acta dice
+    // siempre quiénes son o que no hay ninguno. Va antes de quién asiste o vota.
+    let linea_de_invitados = || -> Option<String> {
+        reglas.invitados.as_ref()?;
+        let quienes = if invitados.is_empty() {
+            "ninguno".into()
+        } else {
+            invitados.join("; ")
+        };
+        Some(format!(
+            "Votantes invitados, que no son miembros del órgano: {quienes}."
+        ))
+    };
+    let mut invitados_escritos = false;
+
     let mut t = String::new();
     let _ = writeln!(t, "Acta del asunto {asunto} · {nombre}");
     let _ = writeln!(t, "(Borrador generado por la plataforma a partir del registro.)");
     let _ = writeln!(t);
     for punto in &reglas.acta.contenido_minimo {
+        if !invitados_escritos
+            && matches!(punto.as_str(), "asistentes" | "voto_de_cada_miembro")
+            && let Some(l) = linea_de_invitados()
+        {
+            let _ = writeln!(t, "{l}");
+            invitados_escritos = true;
+        }
         match punto.as_str() {
             "sistema_seguido" => {
                 let sistema = match (escrito, fin) {
@@ -526,6 +560,7 @@ pub fn generar(
                         .iter()
                         .filter(|m| m.get("voto").and_then(Value::as_bool) == Some(true))
                         .filter_map(|m| m.get("miembro").and_then(Value::as_str))
+                        .chain(invitados.iter().copied())
                     {
                         let opcion = votos.get(m).map_or("no vota", |v| nombre_opcion(v.opcion));
                         let marca = votos
@@ -597,9 +632,11 @@ pub fn generar(
                 let cumple = q.and_then(|q| q.get("cumple")).and_then(Value::as_bool) == Some(true);
                 let _ = writeln!(
                     t,
-                    "Quórum: {} de {} miembros de la base; {}.",
+                    "Quórum: {} de {} {} de la base; {}.",
                     leer("asistentes"),
                     leer("base"),
+                    // Los invitados cuentan en ella, y no son miembros
+                    if invitados.is_empty() { "miembros" } else { "personas" },
                     if cumple { "se cumple" } else { "no se cumple" }
                 );
             }
@@ -621,6 +658,9 @@ pub fn generar(
             "referencia_de_integridad" => {}
             otro => return Err(format!("contenido mínimo del acta desconocido: {otro}")),
         }
+    }
+    if !invitados_escritos && let Some(l) = linea_de_invitados() {
+        let _ = writeln!(t, "{l}");
     }
     if !acuses_escritos && let Some(l) = linea_de_acuses() {
         let _ = writeln!(t, "{l}");

@@ -65,7 +65,7 @@ impl Buzon {
     }
 }
 
-fn a(quien: &[&str], titulo: &str) -> Vec<(String, String)> {
+pub fn a(quien: &[&str], titulo: &str) -> Vec<(String, String)> {
     quien.iter().map(|q| (q.to_string(), titulo.to_string())).collect()
 }
 
@@ -73,7 +73,7 @@ fn direccion_de(miembro: &str) -> Value {
     json!({ "direccion": format!("{}@correo.example", miembro.to_lowercase()) })
 }
 
-async fn poner<A: Almacen + 'static>(p: &Prueba<A>, miembro: &str) {
+pub async fn poner<A: Almacen + 'static>(p: &Prueba<A>, miembro: &str) {
     let (codigo, r) = p
         .al_organo_como(miembro, "PUT", "avisos", Some(&direccion_de(miembro)))
         .await;
@@ -81,7 +81,7 @@ async fn poner<A: Almacen + 'static>(p: &Prueba<A>, miembro: &str) {
 }
 
 /// Una vuelta de la tarea de los avisos. Devuelve lo que ha llegado.
-async fn vuelta<A: Almacen + 'static>(p: &Prueba<A>, buzon: &Buzon) -> Vec<(String, String)> {
+pub async fn vuelta<A: Almacen + 'static>(p: &Prueba<A>, buzon: &Buzon) -> Vec<(String, String)> {
     encolar_avisos(&p.estado).await;
     enviar_avisos(&p.estado).await;
     buzon.vaciar()

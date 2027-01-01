@@ -14,7 +14,8 @@
 //! **Las direcciones** las pone cada miembro en la página que firma. Van con
 //! los contenidos, nunca en el registro, en una exportación ni en el registro
 //! del proceso. Se borran cuando el miembro quiere, y solas cuando ya no está
-//! en el órgano ni en el censo de un asunto abierto ([`limpiar_direcciones`]).
+//! en el órgano ni en un asunto abierto ([`limpiar_direcciones`]). Un votante
+//! invitado (D72) recibe los avisos de sus asuntos.
 //!
 //! **El envío no para a la capa.** Una tarea aparte mira las entradas nuevas de
 //! cada cadena desde un cursor, encola un aviso por miembro
@@ -247,12 +248,13 @@ fn miembros_de(lista: Option<&Value>) -> BTreeSet<String> {
         .collect()
 }
 
-/// A quién se avisa de la entrada `n`: en un asunto, a su censo; en el registro
-/// del órgano, a quien está en él antes o después de la entrada, para que
-/// también se entere quien sale.
+/// A quién se avisa de la entrada `n`: en un asunto, a su censo y a sus votantes
+/// invitados (D72); en el registro del órgano, a quien está en él antes o
+/// después de la entrada, para que también se entere quien sale. A un invitado,
+/// de ese registro, solo lo de sus propias passkeys: no lo lee.
 fn destinatarios(cadena: Option<&str>, exportacion: &Value, n: usize) -> BTreeSet<String> {
     if cadena.is_some() {
-        return miembros_de(registro_organo::censo_del_asunto(exportacion).as_ref());
+        return del_asunto(exportacion);
     }
     let mut todos = miembros_de(registro_organo::composicion_en(exportacion, n).as_ref());
     if let Some(antes) = n.checked_sub(1) {
@@ -260,6 +262,21 @@ fn destinatarios(cadena: Option<&str>, exportacion: &Value, n: usize) -> BTreeSe
             registro_organo::composicion_en(exportacion, antes).as_ref(),
         ));
     }
+    let entrada = exportacion.get("entradas").and_then(|e| e.get(n));
+    let tipo = entrada
+        .and_then(|e| e.pointer("/cabecera/tipo"))
+        .and_then(Value::as_str);
+    if tipo.is_some_and(|t| registro_organo::TIPOS_DE_CREDENCIAL.contains(&t)) {
+        let suya = entrada.and_then(|e| e.pointer("/contenido/acto/miembro"));
+        todos.extend(suya.and_then(Value::as_str).map(str::to_string));
+    }
+    todos
+}
+
+/// Los seudónimos del censo de un asunto y de sus votantes invitados (D72).
+fn del_asunto(exportacion: &Value) -> BTreeSet<String> {
+    let mut todos = miembros_de(registro_organo::censo_del_asunto(exportacion).as_ref());
+    todos.extend(miembros_de(Some(&registro_organo::invitados_del_asunto(exportacion))));
     todos
 }
 
@@ -418,7 +435,17 @@ async fn encolar_del_organo<A: Almacen>(almacen: &A, organo: &str, ahora: i64) -
                 continue;
             }
             let posicion = usize::try_from(n).unwrap_or(usize::MAX);
-            for miembro in destinatarios(cadena.as_deref(), exportacion, posicion).intersection(&con_direccion) {
+            let mut avisados = destinatarios(cadena.as_deref(), exportacion, posicion);
+            // Un asunto se abre en el registro del órgano, que no dice quién es
+            // su votante invitado (D72).
+            if motivo == "asunto_abierto"
+                && let Some((_, del_que_se_abre)) = cadenas.iter().find(|(c, _)| c.is_some() && *c == asunto)
+            {
+                avisados.extend(miembros_de(Some(&registro_organo::invitados_del_asunto(
+                    del_que_se_abre,
+                ))));
+            }
+            for miembro in avisados.intersection(&con_direccion) {
                 avisos.push(Aviso {
                     organo: organo.to_string(),
                     cadena: cadena.clone(),
@@ -534,8 +561,8 @@ fn nombre_del_organo<'a>(config: &'a Config, organo: &str) -> Option<&'a str> {
         .map(|o| o.reglas.organo.nombre.as_str())
 }
 
-/// Borra la dirección de quien ya no está en el órgano ni en el censo de un
-/// asunto abierto, cuando no le queda ningún aviso por enviar (D65). Lo llama
+/// Borra la dirección de quien ya no está en el órgano ni en un asunto abierto,
+/// en su censo o como votante invitado (D72), cuando no le queda ningún aviso por enviar (D65). Lo llama
 /// la tarea del borrado por plazos, también en una instancia que ha dejado de
 /// enviar avisos. Devuelve cuántas borra.
 pub async fn limpiar_direcciones<A: Almacen, S: Sellador>(estado: &Estado<A, S>) -> usize {
@@ -565,7 +592,7 @@ async fn limpiar_del_organo<A: Almacen, S: Sellador>(estado: &Estado<A, S>, orga
     let mut siguen = miembros_de(Some(&vigente));
     for asunto in registro_organo::asuntos_abiertos(&registro) {
         let exportacion = almacen.exportar(organo, Some(&asunto)).await?;
-        siguen.extend(miembros_de(registro_organo::censo_del_asunto(&exportacion).as_ref()));
+        siguen.extend(del_asunto(&exportacion));
     }
     if estado.cartero.is_some() {
         let cola = almacen.avisos_en_cola().await?;
@@ -586,19 +613,30 @@ async fn limpiar_del_organo<A: Almacen, S: Sellador>(estado: &Estado<A, S>, orga
 
 /// Lo que ve un miembro: si la instancia envía avisos, su dirección y qué
 /// miembros del órgano no tienen, para avisarles por otra vía. La dirección de
-/// los demás no la ve nadie.
+/// los demás no la ve nadie. A un votante invitado, esa lista va vacía: no lee
+/// quién está en el órgano (D72). Quien está con varios seudónimos tiene
+/// dirección si todos tienen la misma: si no, le faltan avisos y la tiene que
+/// poner otra vez.
 async fn estado_de_los_avisos<A: Almacen, S: Sellador>(
     estado: &Estado<A, S>,
     organo: &str,
-    miembro: &str,
+    suyos: &[String],
 ) -> Result<Value, Rechazo> {
     let con: BTreeSet<String> = estado.almacen.con_direccion(organo).await?.into_iter().collect();
     let registro = registro_organo::registro(&estado.almacen, organo).await?;
-    let composicion = registro.as_ref().and_then(registro_organo::composicion_vigente);
+    let composicion = registro
+        .as_ref()
+        .filter(|r| !suyos.iter().all(|m| registro_organo::fue_invitado(r, m)))
+        .and_then(registro_organo::composicion_vigente);
     let sin: Vec<String> = miembros_de(composicion.as_ref()).difference(&con).cloned().collect();
+    let mut direcciones = BTreeSet::new();
+    for m in suyos {
+        direcciones.insert(estado.almacen.direccion(organo, m).await?);
+    }
+    let direccion = direcciones.pop_first().filter(|_| direcciones.is_empty()).flatten();
     Ok(json!({
         "activos": estado.cartero.is_some(),
-        "direccion": estado.almacen.direccion(organo, miembro).await?,
+        "direccion": direccion,
         "sin_direccion": sin,
     }))
 }
@@ -617,7 +655,7 @@ pub async fn ver<A: Almacen + 'static, S: Sellador + 'static>(
     quien: Quien,
 ) -> Response {
     match exigir_participante(&estado, quien, &organo).await {
-        Ok(miembro) => responder(estado_de_los_avisos(&estado, &organo, &miembro).await),
+        Ok(suyos) => responder(estado_de_los_avisos(&estado, &organo, &suyos).await),
         Err(r) => r,
     }
 }
@@ -630,7 +668,7 @@ pub async fn guardar<A: Almacen + 'static, S: Sellador + 'static>(
     quien: Quien,
     Cuerpo(cuerpo): Cuerpo,
 ) -> Response {
-    let miembro = match exigir_participante_con_passkey(&estado, quien, &organo).await {
+    let suyos = match exigir_participante_con_passkey(&estado, quien, &organo).await {
         Ok(m) => m,
         Err(r) => return r,
     };
@@ -650,13 +688,16 @@ pub async fn guardar<A: Almacen + 'static, S: Sellador + 'static>(
             return Err(registro_organo::no_constituido(&organo));
         }
         empezar_desde_ahora(&estado.almacen, &organo).await?;
-        despedir(&estado, &organo, &miembro, Some(&direccion)).await?;
-        estado.almacen.guardar_direccion(&organo, &miembro, &direccion).await?;
+        despedir(&estado, &organo, &suyos, Some(&direccion)).await?;
+        for m in &suyos {
+            estado.almacen.guardar_direccion(&organo, m, &direccion).await?;
+        }
+        // Un solo correo de prueba, también con varios seudónimos
         let prueba = Aviso {
             organo: organo.clone(),
             cadena: None,
             n: -1,
-            miembro: miembro.clone(),
+            miembro: suyos.first().cloned().unwrap_or_default(),
             motivo: PRUEBA.to_string(),
             asunto: None,
             plazo: None,
@@ -668,7 +709,7 @@ pub async fn guardar<A: Almacen + 'static, S: Sellador + 'static>(
             .almacen
             .encolar_avisos(&organo, &BTreeMap::new(), &[prueba])
             .await?;
-        estado_de_los_avisos(&estado, &organo, &miembro).await
+        estado_de_los_avisos(&estado, &organo, &suyos).await
     };
     responder(hecho.await)
 }
@@ -681,15 +722,17 @@ pub async fn borrar<A: Almacen + 'static, S: Sellador + 'static>(
     Path(organo): Path<String>,
     quien: Quien,
 ) -> Response {
-    let miembro = match exigir_participante_con_passkey(&estado, quien, &organo).await {
+    let suyos = match exigir_participante_con_passkey(&estado, quien, &organo).await {
         Ok(m) => m,
         Err(r) => return r,
     };
     let _turno = estado.escritura.lock().await;
     let hecho = async {
-        despedir(&estado, &organo, &miembro, None).await?;
-        estado.almacen.borrar_direccion(&organo, &miembro).await?;
-        estado_de_los_avisos(&estado, &organo, &miembro).await
+        despedir(&estado, &organo, &suyos, None).await?;
+        for m in &suyos {
+            estado.almacen.borrar_direccion(&organo, m).await?;
+        }
+        estado_de_los_avisos(&estado, &organo, &suyos).await
     };
     responder(hecho.await)
 }
@@ -701,22 +744,24 @@ pub async fn borrar<A: Almacen + 'static, S: Sellador + 'static>(
 async fn despedir<A: Almacen, S: Sellador>(
     estado: &Estado<A, S>,
     organo: &str,
-    miembro: &str,
+    suyos: &[String],
     nueva: Option<&str>,
 ) -> Result<(), Rechazo> {
     let Some(cartero) = &estado.cartero else {
         return Ok(());
     };
-    let Some(anterior) = estado.almacen.direccion(organo, miembro).await? else {
-        return Ok(());
-    };
+    let mut anteriores = BTreeSet::new();
+    for m in suyos {
+        anteriores.extend(estado.almacen.direccion(organo, m).await?);
+    }
+    anteriores.retain(|a| nueva != Some(a.as_str()));
     let sin_probar = estado
         .almacen
         .avisos_en_cola()
         .await?
         .iter()
-        .any(|a| a.organo == organo && a.miembro == miembro && a.motivo == PRUEBA);
-    if nueva == Some(anterior.as_str()) || sin_probar {
+        .any(|a| a.organo == organo && suyos.contains(&a.miembro) && a.motivo == PRUEBA);
+    if anteriores.is_empty() || sin_probar {
         return Ok(());
     }
     let Some(nombre) = nombre_del_organo(&estado.config, organo) else {
@@ -726,7 +771,7 @@ async fn despedir<A: Almacen, S: Sellador>(
         organo: organo.to_string(),
         cadena: None,
         n: -1,
-        miembro: miembro.to_string(),
+        miembro: suyos.first().cloned().unwrap_or_default(),
         motivo: DIRECCION_QUITADA.to_string(),
         asunto: None,
         plazo: None,
@@ -737,8 +782,10 @@ async fn despedir<A: Almacen, S: Sellador>(
     let mensaje = redactar(&estado.config.instancia.origen, nombre, &aviso);
     let (cartero, que) = (Arc::clone(cartero), format!("aviso de {organo} ({DIRECCION_QUITADA})"));
     tokio::spawn(async move {
-        if let Err(fallo) = cartero.enviar(&anterior, &mensaje).await {
-            eprintln!("votaciones-servidor: {que}: {fallo}");
+        for anterior in anteriores {
+            if let Err(fallo) = cartero.enviar(&anterior, &mensaje).await {
+                eprintln!("votaciones-servidor: {que}: {fallo}");
+            }
         }
     });
     Ok(())
