@@ -16,7 +16,7 @@ const raiz = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const web = join(raiz, "target/wasm/web");
 const ejemplos = join(raiz, "docs/registro/ejemplos");
 
-const { initSync, verificar, verificarOrgano, huellaActo, hashEntrada, retoDeSesion } = await import(join(web, "votaciones_wasm.js"));
+const { initSync, verificar, verificarOrgano, huellaActo, hashEntrada, representados, retoDeSesion } = await import(join(web, "votaciones_wasm.js"));
 initSync({ module: readFileSync(join(web, "votaciones_wasm_bg.wasm")) });
 
 const leer = (nombre) => readFileSync(join(ejemplos, nombre));
@@ -135,6 +135,16 @@ test("el hash de cada entrada es el anterior de la siguiente (D31)", () => {
     }
   }
   assert.throws(() => hashEntrada("[1]"), /no es un objeto/);
+});
+
+test("a quién se representa en una ronda (D70, D71)", () => {
+  const en = (ejemplo, ronda, c = confianza) => JSON.parse(representados(leer(ejemplo), ronda, c));
+  assert.deepEqual(en("v17-a1.json", 1), [{ entrada: 3, miembro: "M3", por: "M1" }]);
+  assert.deepEqual(en("v17-a1.json", 2), []);
+  assert.deepEqual(en("v1-a1.json", 1), [], "por escrito no se representa a nadie");
+  // La delegación de V17 va firmada con certificado: sin confianza, no cuenta.
+  assert.deepEqual(en("v17-a1.json", 1, null), []);
+  assert.throws(() => representados(new TextEncoder().encode("{}"), 1));
 });
 
 test("el reto de sesión tiene su propia etiqueta (D34)", () => {

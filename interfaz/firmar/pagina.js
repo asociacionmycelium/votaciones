@@ -30,7 +30,7 @@
 // interfaz/ensamblar.py quita las líneas de import y junta este fichero con el
 // pegamento de wasm-bindgen, verificar/verificacion.js y firma.js en un solo
 // módulo.
-import { initSync, verificar, verificarOrgano, huellaActo, hashEntrada, retoDeSesion } from "votaciones-wasm";
+import { initSync, verificar, verificarOrgano, huellaActo, hashEntrada, representados, retoDeSesion } from "votaciones-wasm";
 import { bytesDeBase64, informeDe, sha256Hex } from "../verificar/verificacion.js";
 import {
   MOTIVOS_DE_BAJA,
@@ -111,6 +111,9 @@ import {
   historiaDelAsunto,
   notaDelVoto,
   notasDeLoRegistrado,
+  delegacionDe,
+  notasDeLaDelegacion,
+  rondaConRepresentados,
   notaDeLaOposicion,
   excluidoDeVotar,
   actosPendientes,
@@ -326,6 +329,37 @@ async function leerReglasDelAsunto() {
  */
 function reglasEnUso() {
   return reglasParaElAsunto(organoActual?.info.reglas, reglasDelAsuntoActual);
+}
+
+/** Lo que el núcleo ha dicho de cada exportación leída. @type {WeakMap<object, import("./firma.js").Representado[] | null>} */
+const representadosLeidos = new WeakMap();
+
+/**
+ * A quién se representa en la última ronda, según el núcleo (D70, D71), o
+ * `null` si no hay nada que preguntarle o no lo puede decir.
+ * @param {Json} exp
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ */
+function representadosDe(exp, reglas) {
+  const ronda = exp ? rondaConRepresentados(exp, reglas) : null;
+  if (ronda === null) return null;
+  let lista = representadosLeidos.get(exp);
+  if (lista === undefined) {
+    try {
+      lista = /** @type {import("./firma.js").Representado[]} */ (JSON.parse(representados(new TextEncoder().encode(JSON.stringify(exp)), ronda)));
+    } catch {
+      lista = null;
+    }
+    representadosLeidos.set(exp, lista);
+  }
+  return lista;
+}
+
+/** La delegación de quien ha entrado en el asunto de la página, si delegó. */
+function miDelegacion() {
+  if (!exportacionActual) return null;
+  const reglas = reglasEnUso();
+  return delegacionDe(exportacionActual, reglas, quienSoy().yo, representadosDe(exportacionActual, reglas));
 }
 
 /** El acta del asunto, si la hay, con su SHA-256 calculado aquí. */
@@ -1437,7 +1471,7 @@ function pintarComoVa(exp) {
   comoVa.hidden = !exp;
   historia.hidden = !exp;
   if (!exp) return;
-  elementoFirma("como-va-lista", HTMLElement).replaceChildren(...comoVaElAsunto(exp, reglasEnUso()).map((l) => crear("li", l)));
+  elementoFirma("como-va-lista", HTMLElement).replaceChildren(...comoVaElAsunto(exp, reglasEnUso(), representadosDe(exp, reglasEnUso())).map((l) => crear("li", l)));
   elementoFirma("historia-lista", HTMLElement).replaceChildren(
     ...historiaDelAsunto(exp, reglasEnUso()).map(({ fecha, frase }) => {
       const li = crear("li");
@@ -1586,19 +1620,24 @@ function misPapelesDelActa() {
  */
 function pintarLoQueToca(principales, cerrados) {
   const { yo } = quienSoy();
-  const pendientes = exportacionActual ? loPendiente(exportacionActual, principales, yo) : [];
+  const delegacion = miDelegacion();
+  const pendientes = exportacionActual ? loPendiente(exportacionActual, principales, yo, delegacion) : [];
   const titulo = LO_QUE_TOCA.find(([t]) => pendientes.includes(t))?.[1];
   // Quien está excluido de votar por un conflicto no ha firmado su voto: no lo cuenta (D69).
   const excluido = Boolean(exportacionActual) && excluidoDeVotar(exportacionActual, reglasEnUso(), yo);
   // Un acta con todas las firmas está cerrada también para quien no la ha firmado.
   const firmados = cerrados.filter((t) => !(t === "voto" && excluido) && actosPendientes(exportacionActual, [t], yo).length === 0);
-  const yaFirmado = principales.length + firmados.length > 0 && pendientes.length === 0;
+  // Quien delegó no ha firmado nada de lo que tocaba: vota otro por él (D71).
+  const delega = delegacion !== null && delegacion.estado !== "suyo";
+  const yaFirmado = principales.length + firmados.length > 0 && pendientes.length === 0 && !delega;
   const nota = exportacionActual
     ? (notaDelVoto(exportacionActual, reglasEnUso(), yo) ?? notaDelActa(exportacionActual, reglasEnUso(), yo, misPapelesDelActa()))
     : null;
   elementoFirma("nota-del-voto", HTMLElement).textContent = nota ?? "";
   elementoFirma("nota-del-voto", HTMLElement).hidden = nota === null;
-  const registrado = exportacionActual ? notasDeLoRegistrado(exportacionActual, reglasEnUso(), yo) : [];
+  const registrado = exportacionActual
+    ? [...notasDeLaDelegacion(delegacion, reglasEnUso()), ...notasDeLoRegistrado(exportacionActual, reglasEnUso(), yo)]
+    : [];
   elementoFirma("nota-registrado", HTMLElement).replaceChildren(...registrado.map((n) => crear("p", n)));
   elementoFirma("nota-registrado", HTMLElement).hidden = registrado.length === 0;
   elementoFirma("preparar-titulo", HTMLElement).textContent = titulo ?? (yaFirmado ? "Ya has firmado lo que te tocaba" : "Ahora no te toca nada");
@@ -3160,7 +3199,7 @@ async function leerJson(ruta) {
  * @param {string} id
  * @returns {Promise<Required<Pick<OrganoDelInicio, "asuntos" | "detalle">>>}
  */
-async function leerAsuntosDe(id) {
+async function leerAsuntosDe(id, info = organoActual?.info) {
   const base = `/v1/organos/${encodeURIComponent(id)}/asuntos`;
   const lista = await leerJson(base);
   /** @type {import("./firma.js").AsuntoDeLaLista[]} */
@@ -3175,7 +3214,7 @@ async function leerAsuntosDe(id) {
         const exportacion = await leerJson(`${ruta}/exportacion`);
         // Una instancia anterior no da las reglas del asunto: las del órgano.
         const reglas = await leerJson(`${ruta}/reglas`).then((c) => c?.reglas ?? null, () => null);
-        detalle[a.asunto] = { exportacion, reglas };
+        detalle[a.asunto] = { exportacion, reglas, representados: representadosDe(exportacion, reglasParaElAsunto(info?.reglas, reglas)) };
       }),
   );
   return { asuntos, detalle };
@@ -3194,7 +3233,7 @@ async function leerOrganoDelInicio(id) {
   try {
     const info = /** @type {InfoOrgano} */ (await leerJson(base));
     if (!info.registro_organo) return { organo: id, info, constitucion: await leerJson(`${base}/constitucion`) };
-    return { organo: id, info, ...(await leerAsuntosDe(id)) };
+    return { organo: id, info, ...(await leerAsuntosDe(id, info)) };
   } catch (e) {
     return { organo: id, error: mensajeDe(e) };
   }

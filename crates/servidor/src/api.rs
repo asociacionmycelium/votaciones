@@ -690,6 +690,13 @@ fn reglas_para_la_pagina(fichero: &str, yaml: &str, reglas: &Reglas) -> Value {
                 "confirma": f.confirma.cargo,
             })),
         },
+        // Si se puede delegar el voto, en quién y cuántas puede recibir cada
+        // uno (R8, D70, D71): sin permiso, la página no enseña nada de esto.
+        "delegacion": {
+            "permitida": reglas.delegacion.permitida,
+            "en": reglas.delegacion.en,
+            "maximo_por_persona": reglas.delegacion.maximo_por_persona,
+        },
         // Quién levanta y quién visa el acta (R9): la página que firma
         // ofrece la firma del acta a esos cargos.
         "acta": {

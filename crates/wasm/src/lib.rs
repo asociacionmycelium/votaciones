@@ -10,18 +10,21 @@
 //!   enseña y pasa como `challenge` a la passkey (A7);
 //! - `hashEntrada`: el hash de la cabecera de una entrada, con el que la
 //!   interfaz que firma saca la `apertura` y la `cabeza` del acto (D31);
+//! - `representados`: a quién se representa en una ronda y quién lo hace, con
+//!   la misma cuenta que el quórum y el acta (D70, D71): la página que firma no
+//!   la repite en JavaScript;
 //! - `retoDeSesion`: el `challenge` del inicio de sesión, con su propia
 //!   etiqueta para que nunca sea la huella de un acto (D34).
 //!
 //! Las funciones de Rust (`verificar_exportacion`, `verificar_registro_organo`,
-//! `huella_del_acto`, `hash_de_entrada`, `reto_de_sesion_b64u`) no
-//! dependen de JavaScript y se prueban en nativo. Los envoltorios de
+//! `huella_del_acto`, `hash_de_entrada`, `representados_en`,
+//! `reto_de_sesion_b64u`) no dependen de JavaScript y se prueban en nativo. Los envoltorios de
 //! `#[wasm_bindgen]` solo convierten los tipos. Se construye con
 //! `crates/wasm/construir.sh` y se prueba en Node con `crates/wasm/tests/node.mjs`.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use votaciones_registro::formato::{b64u, de_b64u, hash_entrada, hex, huella_acto, reto_de_sesion};
-use votaciones_registro::{Aportado, Confianza, Informe, verificar_con, verificar_organo};
+use votaciones_registro::{Aportado, Confianza, Informe, representados, verificar_con, verificar_organo};
 use wasm_bindgen::prelude::*;
 
 /// La huella de un acto: en hexadecimal y como `challenge` de WebAuthn (base64url).
@@ -64,6 +67,22 @@ pub fn reto_de_sesion_b64u(nonce_b64u: &str) -> Result<String, String> {
         return Err("el nonce no tiene 32 bytes".into());
     }
     Ok(b64u(&reto_de_sesion(&nonce)))
+}
+
+/// Los miembros representados en `ronda` (D70), en JSON: una lista de
+/// `{"entrada", "miembro", "por"}`, con la posición de la delegación en la
+/// exportación, quien delegó y quien lo representa. Vacía si la ronda no es de
+/// una sesión. Sin fichero de confianza, lo firmado con certificado no cuenta.
+pub fn representados_en(exportacion: &[u8], ronda: i32, confianza_json: Option<&str>) -> Result<String, String> {
+    let confianza = match confianza_json {
+        None => Confianza::vacia(),
+        Some(t) => Confianza::desde_json(t).map_err(|e| format!("confianza: {e}"))?,
+    };
+    let lista: Vec<Value> = representados(exportacion, &confianza, ronda.into())?
+        .into_iter()
+        .map(|r| json!({ "entrada": r.entrada, "miembro": r.miembro, "por": r.por }))
+        .collect();
+    Ok(Value::from(lista).to_string())
 }
 
 /// Verifica una exportación con su acta, el fichero de confianza, la
@@ -216,6 +235,12 @@ pub fn huella_acto_js(acto: &str) -> Result<HuellaJs, JsError> {
 #[wasm_bindgen(js_name = hashEntrada)]
 pub fn hash_entrada_js(cabecera: &str) -> Result<String, JsError> {
     hash_de_entrada(cabecera).map_err(|e| JsError::new(&e))
+}
+
+/// Los miembros representados en una ronda, en JSON (D70, D71).
+#[wasm_bindgen(js_name = representados)]
+pub fn representados_js(exportacion: &[u8], ronda: i32, confianza: Option<String>) -> Result<String, JsError> {
+    representados_en(exportacion, ronda, confianza.as_deref()).map_err(|e| JsError::new(&e))
 }
 
 /// El `challenge` del inicio de sesión, dado el nonce del servidor (D34).
