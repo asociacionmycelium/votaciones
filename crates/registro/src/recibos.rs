@@ -18,7 +18,9 @@ use crate::verificar::{Informe, lista};
 /// constitución del registro del órgano o en una rotación (D43).
 pub(crate) struct ClaveInstancia {
     pub(crate) id: String,
-    clave: VerifyingKey<MlDsa87>,
+    /// En el montón: expandida ocupa unos 56 KB, y cada copia por valor llenaba
+    /// la pila de un hilo del servidor (2 MB) sin optimizar.
+    clave: Box<VerifyingKey<MlDsa87>>,
 }
 
 /// Una clave de la instancia con su vigencia en el registro del órgano (D43):
@@ -54,7 +56,7 @@ pub(crate) fn leer_clave_instancia(acto: &Value) -> Result<ClaveInstancia, Fallo
     }
     Ok(ClaveInstancia {
         id,
-        clave: VerifyingKey::decode(&codificada),
+        clave: Box::new(VerifyingKey::decode(&codificada)),
     })
 }
 
