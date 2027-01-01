@@ -37,7 +37,7 @@ function informe(exportacion, acta, conConfianza = true, organo = null, recibos 
   return r;
 }
 
-test("los dieciocho ejemplos verifican", () => {
+test("los diecinueve ejemplos verifican", () => {
   for (const [ejemplo, esperados] of [
     ["v1", ["entrada 7 (voto): firma de M3 con certificado", "cierre 8: nivel 2: el resultado «adoptado» es el que dan las reglas", "acta: coincide con el registro y con el sello del cierre"]],
     ["v2", ["entrada 6 (asistencia): firma de M2 con webauthn", "nivel 2: plazos de la sesión convocada en la entrada 4", "cierre 10: nivel 2: el resultado «adoptado» es el que dan las reglas"]],
@@ -57,6 +57,7 @@ test("los dieciocho ejemplos verifican", () => {
     ["v16", ["entrada 9 (registrado_en_sesion): voto de M3, M4; registra M2 y confirma M1", "cierre 11: nivel 2: el resultado «adoptado» es el que dan las reglas", "acta firmada: levanta, visa"]],
     ["v17", ["entrada 9 (voto_delegado): firma de M1 en nombre de M3 con webauthn", "cierre 10: 1 de los votos que cuentan los firmó quien representa a su titular", "cierre 10: nivel 2: el resultado «adoptado» es el que dan las reglas", "acta firmada: levanta, visa"]],
     ["v18", ["entrada 0 (apertura): nivel 2: las reglas admiten sus votantes invitados", "entrada 11 (voto): firma de I1 con webauthn", "cierre 12: nivel 2: el resultado «adoptado» es el que dan las reglas", "acta firmada: levanta, visa"]],
+    ["v19", ["entrada 5 (credencial): baja de una credencial de I1 (robo), firmada por I1", "entrada 6 (credencial): baja de una credencial de M3 (perdida), firmada por M2", "cierre 14: nivel 2: el resultado «adoptado» es el que dan las reglas", "acta firmada: levanta, visa"]],
   ]) {
     const i = informe(`${ejemplo}-a1.json`, `${ejemplo}-a1-acta.txt`);
     assert.equal(i.verifica, true, `${ejemplo}: ${i.fallos.join("; ")}`);
@@ -67,8 +68,8 @@ test("los dieciocho ejemplos verifican", () => {
     // Con su registro del órgano, también los pasos 9 y 10.
     const c = informe(`${ejemplo}-a1.json`, `${ejemplo}-a1-acta.txt`, true, `${ejemplo}-organo.json`);
     assert.equal(c.verifica, true, `${ejemplo} con su órgano: ${c.fallos.join("; ")}`);
-    // En V3, el asunto se abre después del alta de la passkey de M3 (D37); en V4, después de que entre M4 (D42); en V15, después de que entre M5 (D68); en V18, después de invitar a I1 (D72).
-    const [posicion, abierto] = ["v3", "v4", "v15", "v18"].includes(ejemplo) ? [1, 2] : [0, 1];
+    // En V3, el asunto se abre después del alta de la passkey de M3 (D37); en V4, después de que entre M4 (D42); en V15, después de que entre M5 (D68); en V18 y V19, después de invitar a I1 (D72).
+    const [posicion, abierto] = ["v3", "v4", "v15", "v18", "v19"].includes(ejemplo) ? [1, 2] : [0, 1];
     assert.ok(c.ok.includes(`paso 9: el censo es la composición del registro del órgano en su entrada ${posicion}`), ejemplo);
     assert.ok(c.ok.includes(`paso 10: asunto número 1 del registro del órgano, en su entrada ${abierto}`), ejemplo);
     // Y con sus recibos, el paso 11 (ML-DSA-87).
@@ -86,7 +87,7 @@ test("sin ancla de confianza la firma con certificado no vale", () => {
 
 test("cada manipulación se detecta con su primer fallo", () => {
   const { casos } = JSON.parse(texto("manipulaciones/indice.json"));
-  assert.equal(casos.length, 172);
+  assert.equal(casos.length, 180);
   for (const caso of casos) {
     const i = informe(
       `manipulaciones/${caso.fichero}`,
@@ -113,7 +114,7 @@ test("con el libro de actas, el acta borrada se coteja (D52)", () => {
 
 test("la huella del acto es el challenge que firmó la passkey (A7)", () => {
   let firmas = 0;
-  for (const ejemplo of ["v1-a1.json", "v2-a1.json", "v3-a1.json", "v4-a1.json", "v5-a1.json", "v6-a1.json", "v7-a1.json", "v8-a1.json", "v9-a1.json", "v10-a1.json", "v11-a1.json", "v12-a1.json", "v13-a1.json", "v14-a1.json", "v15-a1.json", "v16-a1.json", "v17-a1.json", "v18-a1.json"]) {
+  for (const ejemplo of ["v1-a1.json", "v2-a1.json", "v3-a1.json", "v4-a1.json", "v5-a1.json", "v6-a1.json", "v7-a1.json", "v8-a1.json", "v9-a1.json", "v10-a1.json", "v11-a1.json", "v12-a1.json", "v13-a1.json", "v14-a1.json", "v15-a1.json", "v16-a1.json", "v17-a1.json", "v18-a1.json", "v19-a1.json"]) {
     for (const { contenido } of JSON.parse(texto(ejemplo)).entradas) {
       if (contenido?.firma?.metodo !== "webauthn") continue;
       const clientData = JSON.parse(Buffer.from(contenido.firma.client_data_json, "base64url").toString("utf8"));
@@ -129,7 +130,7 @@ test("la huella del acto es el challenge que firmó la passkey (A7)", () => {
 });
 
 test("el hash de cada entrada es el anterior de la siguiente (D31)", () => {
-  for (const ejemplo of ["v1-a1.json", "v2-a1.json", "v3-a1.json", "v4-a1.json", "v5-a1.json", "v6-a1.json", "v7-a1.json", "v8-a1.json", "v9-a1.json", "v10-a1.json", "v11-a1.json", "v12-a1.json", "v13-a1.json", "v14-a1.json", "v15-a1.json", "v16-a1.json", "v17-a1.json", "v18-a1.json"]) {
+  for (const ejemplo of ["v1-a1.json", "v2-a1.json", "v3-a1.json", "v4-a1.json", "v5-a1.json", "v6-a1.json", "v7-a1.json", "v8-a1.json", "v9-a1.json", "v10-a1.json", "v11-a1.json", "v12-a1.json", "v13-a1.json", "v14-a1.json", "v15-a1.json", "v16-a1.json", "v17-a1.json", "v18-a1.json", "v19-a1.json"]) {
     const { entradas } = JSON.parse(texto(ejemplo));
     for (let i = 1; i < entradas.length; i++) {
       assert.equal(hashEntrada(JSON.stringify(entradas[i - 1].cabecera)), entradas[i].cabecera.anterior, ejemplo);
@@ -195,6 +196,7 @@ test("el mismo informe que el programa nativo", { skip: !process.env.VOTACIONES_
     ["v16-a1.json", "v16-a1-acta.txt", "v16-organo.json", "v16-a1-recibos.json"],
     ["v17-a1.json", "v17-a1-acta.txt", "v17-organo.json", "v17-a1-recibos.json"],
     ["v18-a1.json", "v18-a1-acta.txt", "v18-organo.json", "v18-a1-recibos.json"],
+    ["v19-a1.json", "v19-a1-acta.txt", "v19-organo.json", "v19-a1-recibos.json"],
     ["v1-a1.json", null, null, "v1-a1-recibos.json"],
     ["v1-a1-borrado.json", null, "v1-organo.json", "v1-a1-recibos.json", "v1-libro.json"],
     ["v1-a1-borrado.json", "v1-a1-acta.txt", "v1-organo.json", null, null],

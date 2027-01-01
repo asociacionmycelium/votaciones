@@ -41,6 +41,7 @@ import {
   QUE_SE_REGISTRA,
   TIPOS_DE_CREDENCIAL,
   actoDeAlta,
+  aQuienDarDeBaja,
   actoDeBaja,
   actoDeComposicion,
   actoDeRotacion,
@@ -2441,14 +2442,16 @@ function pintarPasskeys() {
   elementoFirma("composicion", HTMLElement).hidden = !daFe;
   elementoFirma("rotacion", HTMLElement).hidden = !daFe || !claveNuevaSinFirmar(info);
   if (daFe) pintarComposicion(info);
-  // Quien da fe da de baja la de cualquiera; los demás, solo las suyas.
+  // Quien da fe da de baja la de cualquiera, también la de quien ya no está
+  // (D75); los demás, solo las suyas.
   const quien = elementoFirma("baja-miembro", HTMLSelectElement);
   const elegido = quien.value || yo;
-  const miembros = daFe ? pos.composicion.map((m) => m.miembro) : [yo];
+  const deQuien = aQuienDarDeBaja(pos).filter((m) => daFe || m.miembro === yo);
+  const miembros = deQuien.map((m) => m.miembro);
   quien.replaceChildren(
-    ...miembros.map((m) => {
-      const o = /** @type {HTMLOptionElement} */ (crear("option", m));
-      o.value = m;
+    ...deQuien.map((m) => {
+      const o = /** @type {HTMLOptionElement} */ (crear("option", m.nota ? `${m.miembro} (${m.nota})` : m.miembro));
+      o.value = m.miembro;
       return o;
     }),
   );
@@ -2474,7 +2477,7 @@ function pintarPasskeys() {
 function pintarPasskeysDeBaja() {
   const pos = organoActual?.info.registro_organo;
   const miembro = elementoFirma("baja-miembro", HTMLSelectElement).value;
-  const suyas = pos?.composicion.find((m) => m.miembro === miembro)?.credenciales ?? [];
+  const suyas = (pos ? aQuienDarDeBaja(pos) : []).find((m) => m.miembro === miembro)?.credenciales ?? [];
   elementoFirma("baja-passkey", HTMLSelectElement).replaceChildren(
     ...suyas.map((c) => {
       const o = /** @type {HTMLOptionElement} */ (

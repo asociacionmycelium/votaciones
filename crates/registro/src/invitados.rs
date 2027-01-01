@@ -144,7 +144,7 @@ pub(crate) fn comprobar(
                 return Err(Fallo::new(format!("{m} no está entre los invitados")));
             }
             nuevo.invitados.retain(|(i, _)| i != m);
-            nuevo.activas.remove(m);
+            nuevo.se_va(m);
             nuevo.fe.remove(m);
             resumen.push(format!("retira la invitación de {m}"));
         }

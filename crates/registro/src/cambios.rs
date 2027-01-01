@@ -210,7 +210,7 @@ pub(crate) fn composicion(
                 return Err(Fallo::new(format!("{m} no está en la composición")));
             }
             nuevo.miembros.retain(|(i, _)| i != m);
-            nuevo.activas.remove(m);
+            nuevo.se_va(m);
             resumen.push(format!("sale {m}"));
         } else {
             if claves != BTreeSet::from(["cambia", "cargo", "voto"]) {

@@ -55,7 +55,8 @@ pub async fn registro<A: Almacen>(almacen: &A, organo: &str) -> Result<Option<Va
 /// La posición actual del registro del órgano (`{n, cabeza}`), la que cita la
 /// apertura de un asunto, con la composición en esa posición: la vigente,
 /// con las altas y bajas de credenciales (D37). Si hay votantes invitados (D72),
-/// también ellos, aparte y como van en la apertura que los lleva.
+/// también ellos, aparte y como van en la apertura que los lleva. Y si alguien se
+/// fue con credenciales sin dar de baja, en `salieron`, para poder hacerlo (D75).
 pub fn posicion(registro: &Value) -> Option<Value> {
     let entradas = registro.get("entradas")?.as_array()?;
     let ultima = entradas.last()?.get("cabecera")?;
@@ -67,6 +68,15 @@ pub fn posicion(registro: &Value) -> Option<Value> {
     });
     if !listas.invitados.is_empty() {
         posicion["invitados"] = Value::Array(listas.invitados);
+    }
+    let mut salieron = listas.salieron;
+    salieron.retain(|x| {
+        x.get("credenciales")
+            .and_then(Value::as_array)
+            .is_some_and(|c| !c.is_empty())
+    });
+    if !salieron.is_empty() {
+        posicion["salieron"] = Value::Array(salieron);
     }
     Some(posicion)
 }
@@ -119,10 +129,13 @@ struct Listas {
     composicion: Vec<Value>,
     /// Los votantes invitados (D72): no son miembros.
     invitados: Vec<Value>,
+    /// Quien ya no está en ninguna de las dos, con las credenciales que tenía al
+    /// irse y que no se le han dado de baja (D75).
+    salieron: Vec<Value>,
 }
 
-/// Las dos listas en la posición `n`, con esa entrada incluida. Un alta o una
-/// baja de credencial es de quien esté en cualquiera de las dos.
+/// Las dos listas en la posición `n`, con esa entrada incluida. Un alta es de
+/// quien esté en cualquiera de las dos, y una baja, también de quien ya no está.
 fn listas_en(registro: &Value, n: usize) -> Option<Listas> {
     let entradas = registro.get("entradas")?.as_array()?;
     if n >= entradas.len() {
@@ -134,16 +147,19 @@ fn listas_en(registro: &Value, n: usize) -> Option<Listas> {
         .as_array()?
         .clone();
     let mut invitados: Vec<Value> = Vec::new();
+    let mut salieron: Vec<Value> = Vec::new();
     for e in entradas.iter().take(n + 1).skip(1) {
         let tipo = e.pointer("/cabecera/tipo").and_then(Value::as_str);
         if tipo == Some("composicion") {
             for cambio in e.pointer("/contenido/acto/cambios")?.as_array()? {
+                salieron.extend(quien_se_va(&composicion, cambio.get("sale")));
                 aplicar_cambio(&mut composicion, cambio)?;
             }
             continue;
         }
         if tipo == Some(INVITADOS) {
             for cambio in e.pointer("/contenido/acto/cambios")?.as_array()? {
+                salieron.extend(quien_se_va(&invitados, cambio.get("retira")));
                 aplicar_invitacion(&mut invitados, cambio)?;
             }
             continue;
@@ -157,6 +173,7 @@ fn listas_en(registro: &Value, n: usize) -> Option<Listas> {
         let suyas = composicion
             .iter_mut()
             .chain(&mut invitados)
+            .chain(&mut salieron)
             .find(|m| m.get("miembro").and_then(Value::as_str) == Some(miembro))?
             .get_mut("credenciales")?
             .as_array_mut()?;
@@ -167,7 +184,18 @@ fn listas_en(registro: &Value, n: usize) -> Option<Listas> {
             suyas.retain(|c| jcs(c).ok().as_ref() != Some(&quitar));
         }
     }
-    Some(Listas { composicion, invitados })
+    Some(Listas {
+        composicion,
+        invitados,
+        salieron,
+    })
+}
+
+/// Quien sale de una lista con un cambio, con su seudónimo y sus credenciales.
+fn quien_se_va(lista: &[Value], id: Option<&Value>) -> Option<Value> {
+    let id = id?;
+    let x = lista.iter().find(|x| x.get("miembro") == Some(id))?;
+    Some(json!({ "miembro": id, "credenciales": x.get("credenciales")? }))
 }
 
 /// Una invitación o su retirada (D72), aplicada a la lista de invitados.

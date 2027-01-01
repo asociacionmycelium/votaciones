@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` a `v18-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json` a `v19-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -447,7 +447,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 172);
+    assert_eq!(casos.len(), 180);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
@@ -832,6 +832,28 @@ fn v18_cuenta_el_voto_del_invitado() {
          credenciales",
         "paso 9: la entrada 3 (credencial) copia la entrada 3 del registro del órgano",
         "acta firmada: levanta, visa",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m == esperado),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+}
+
+#[test]
+fn v19_da_de_baja_a_quien_ya_no_esta() {
+    // Con el asunto abierto, I1 deja de estar invitado y M3 sale del órgano. Se
+    // les da de baja después una passkey a cada uno, y se copia al asunto (D75).
+    let informe = con_sus_recibos("v19", &leer("v19-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        "registro del órgano, entrada 7 (baja_credencial): baja de una credencial de I1, que ya no está en el órgano ni \
+         entre sus invitados (robo), firmada por I1",
+        "registro del órgano, entrada 8 (baja_credencial): baja de una credencial de M3, que ya no está en el órgano ni \
+         entre sus invitados (perdida), firmada por M2",
+        "entrada 5 (credencial): baja de una credencial de I1 (robo), firmada por I1",
+        "paso 9: la entrada 6 (credencial) copia la entrada 8 del registro del órgano",
     ] {
         assert!(
             informe.ok.iter().any(|m| m == esperado),
@@ -1306,6 +1328,7 @@ fn los_ejemplos_verifican_con_sus_recibos() {
         ("v16", 11),
         ("v17", 10),
         ("v18", 10),
+        ("v19", 10),
     ];
     for (variante, cuantos) in variantes {
         let informe = con_sus_recibos(variante, &leer(&format!("{variante}-a1-recibos.json")));

@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::firmas::{Confianza, Fallo, Instancia, verificar_firma_de_miembro};
 use crate::formato::{ETIQUETA_ACTO, jcs};
@@ -35,6 +35,10 @@ pub(crate) struct Estado {
     pub(crate) activas: BTreeMap<String, Vec<Value>>,
     /// Quién dio fe de cada credencial de un invitado, por su JCS.
     pub(crate) fe: BTreeMap<String, BTreeMap<Vec<u8>, String>>,
+    /// Las credenciales que tenía activas quien ya no está en ninguna de las dos
+    /// listas, sin las que se le han dado de baja después (D75). Solo en el
+    /// registro del órgano: de un asunto abierto no se va nadie.
+    pub(crate) salieron: BTreeMap<String, Vec<Value>>,
 }
 
 /// Un votante invitado en una posición del registro del órgano.
@@ -67,6 +71,7 @@ impl Estado {
             invitados: Vec::new(),
             activas,
             fe: BTreeMap::new(),
+            salieron: BTreeMap::new(),
         }
     }
 
@@ -86,6 +91,32 @@ impl Estado {
 
     pub(crate) fn es_invitado(&self, id: &str) -> bool {
         self.invitados.iter().any(|(i, _)| i == id)
+    }
+
+    /// Quita las credenciales de quien sale del órgano o deja de estar invitado, y
+    /// las recuerda para poder darlas de baja (D75).
+    pub(crate) fn se_va(&mut self, id: &str) {
+        if let Some(suyas) = self.activas.remove(id) {
+            self.salieron.insert(id.to_string(), suyas);
+        }
+    }
+
+    /// Las credenciales a las que se puede dar de baja: las activas o, de quien ya
+    /// no está, las que tenía al irse (D75).
+    fn para_la_baja(&self, id: &str) -> Option<&Vec<Value>> {
+        self.activas.get(id).or_else(|| self.salieron.get(id))
+    }
+
+    /// Quita una credencial, por su JCS, de donde la da `para_la_baja`.
+    fn da_de_baja(&mut self, id: &str, cred: &[u8]) -> Result<(), Fallo> {
+        let suyas = match self.activas.get_mut(id) {
+            Some(suyas) => Some(suyas),
+            None => self.salieron.get_mut(id),
+        };
+        if let Some(suyas) = suyas {
+            *suyas = sin(suyas, cred)?;
+        }
+        Ok(())
     }
 
     /// Anota quién dio fe de una credencial de un invitado, por su JCS.
@@ -238,15 +269,22 @@ pub(crate) fn comprobar(
     let m = acto
         .get("miembro")
         .and_then(Value::as_str)
-        .filter(|m| estado.activas.contains_key(*m))
+        .filter(|m| estado.activas.contains_key(*m) || (!alta && estado.salieron.contains_key(*m)))
         .ok_or_else(|| Fallo::new("el miembro no está en la composición"))?;
+    let ya_no_esta = if estado.activas.contains_key(m) {
+        ""
+    } else {
+        ", que ya no está en el órgano ni entre sus invitados"
+    };
     let cred = acto
         .get("credencial")
         .filter(|c| c.is_object())
         .ok_or_else(|| Fallo::new("la credencial no se puede leer"))?;
     let cred_jcs = canonica(cred)?;
-    let activa = estado.activas[m]
-        .iter()
+    let activa = estado
+        .para_la_baja(m)
+        .into_iter()
+        .flatten()
         .map(canonica)
         .collect::<Result<Vec<_>, _>>()?
         .contains(&cred_jcs);
@@ -290,7 +328,10 @@ pub(crate) fn comprobar(
                 .iter()
                 .chain(&estado.invitados)
                 .find(|(i, _)| i == s)
-                .map(|(_, v)| con_credenciales(v, credenciales))
+                .map(|(_, v)| v.clone())
+                // Quien ya no está firma la baja de una credencial suya (D75)
+                .or_else(|| estado.salieron.contains_key(s).then(|| json!({ "miembro": s })))
+                .map(|v| con_credenciales(&v, credenciales))
                 .ok_or_else(|| Fallo::new("no está en la composición"))?;
             verificar_firma_de_miembro(acto, firma, &miembro, ctx.instancia, ctx.confianza)
         })();
@@ -401,10 +442,7 @@ pub(crate) fn comprobar(
     };
     if let Some(s) = fuera(f) {
         let texto = format!("baja de una credencial de {m} ({motivo}), firmada por {s}, que no está en el censo");
-        let quedan = sin(&estado.activas[m], &cred_jcs)?;
-        if let Some(suyas) = estado.activas.get_mut(m) {
-            *suyas = quedan;
-        }
+        estado.da_de_baja(m, &cred_jcs)?;
         return Ok(Comprobada {
             texto,
             algoritmos,
@@ -422,15 +460,12 @@ pub(crate) fn comprobar(
             ctx.da_fe.unwrap_or_default()
         )));
     }
-    let otras = sin(&estado.activas[s.as_str()], &cred_jcs)?;
+    let otras = sin(estado.para_la_baja(&s).map_or(&[], Vec::as_slice), &cred_jcs)?;
     firma_de(&s, f, otras, "")?;
     if con_otro_cargo {
         let texto =
             format!("baja de una credencial de {m} ({motivo}), firmada por {s}, con otro cargo que el de las reglas");
-        let quedan = sin(&estado.activas[m], &cred_jcs)?;
-        if let Some(suyas) = estado.activas.get_mut(m) {
-            *suyas = quedan;
-        }
+        estado.da_de_baja(m, &cred_jcs)?;
         return Ok(Comprobada {
             texto,
             algoritmos,
@@ -445,11 +480,8 @@ pub(crate) fn comprobar(
             "sin las reglas no se comprueba que {s} tenga el cargo que da fe"
         ));
     }
-    let texto = format!("baja de una credencial de {m} ({motivo}), firmada por {s}");
-    let quedan = sin(&estado.activas[m], &cred_jcs)?;
-    if let Some(suyas) = estado.activas.get_mut(m) {
-        *suyas = quedan;
-    }
+    let texto = format!("baja de una credencial de {m}{ya_no_esta} ({motivo}), firmada por {s}");
+    estado.da_de_baja(m, &cred_jcs)?;
     Ok(Comprobada {
         texto,
         algoritmos,
