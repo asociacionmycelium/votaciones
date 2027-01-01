@@ -75,7 +75,7 @@ El detalle está en el [modelo de amenazas](modelo-de-amenazas.md).
 
 ## Qué funciona hoy y qué falta
 
-*Estado a 31/12/2026.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas, la [#62](https://github.com/asociacionmycelium/votaciones/issues/62), la interfaz para el uso diario, y la [#135](https://github.com/asociacionmycelium/votaciones/issues/135), votar en nombre de quien delega. La primera, la prueba de un acuerdo de extremo a extremo ([#1](https://github.com/asociacionmycelium/votaciones/issues/1)), está cerrada: un órgano real ya ha adoptado un acuerdo con la plataforma, y se ha verificado sin ella.
+*Estado a 01/01/2027.* El trabajo pendiente está en las [issues del repositorio](https://github.com/asociacionmycelium/votaciones/issues): la épica [#29](https://github.com/asociacionmycelium/votaciones/issues/29), acuerdos reales con valor de libro de actas, y la [#62](https://github.com/asociacionmycelium/votaciones/issues/62), la interfaz para el uso diario. La primera, la prueba de un acuerdo de extremo a extremo ([#1](https://github.com/asociacionmycelium/votaciones/issues/1)), está cerrada: un órgano real ya ha adoptado un acuerdo con la plataforma, y se ha verificado sin ella.
 
 **Funciona:**
 - crear passkeys y constituir el órgano desde la página;
