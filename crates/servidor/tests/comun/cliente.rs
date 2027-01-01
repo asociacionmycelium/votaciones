@@ -540,6 +540,14 @@ impl Cliente {
         self.post("actos", &self.firmado(acto)).await
     }
 
+    /// Intenta abrir en sesión un asunto con un votante invitado (D72).
+    pub async fn abrir_con_un_invitado(&self) -> (StatusCode, Value) {
+        let mut acto = self.apertura("acuerdo", None).await;
+        acto["modalidad"] = json!("sesion");
+        acto["invitados"] = json!([{ "miembro": "I1", "credenciales": [{ "metodo": "webauthn" }] }]);
+        self.post("actos", &self.firmado(acto)).await
+    }
+
     /// Lo que lleva cualquier apertura, sin su modalidad.
     async fn apertura(&self, tipo_de_asunto: &str, posicion: Option<Value>) -> Value {
         let org = self.config.organos.iter().find(|o| o.id == ORGANO).unwrap();

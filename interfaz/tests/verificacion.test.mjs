@@ -40,7 +40,7 @@ test("los dos ejemplos verifican con su acta y la confianza de prueba", () => {
 
 test("cada manipulación da el primer fallo del índice", () => {
   const { casos } = JSON.parse(readFileSync(join(ejemplos, "manipulaciones/indice.json"), "utf8"));
-  assert.equal(casos.length, 125);
+  assert.equal(casos.length, 172);
   for (const caso of casos) {
     // Los del registro del órgano y los de los recibos se verifican con los
     // suyos: la página todavía no los pide, así que se llama al núcleo directamente.
@@ -128,6 +128,7 @@ const AVISOS_DEL_NUCLEO = {
     "entrada 9 (voto_delegado): el voto de M1 en nombre de M3 en la ronda 1 no es el que firmó en la entrada 10: vale el que firmó",
   miembros_sin_credencial:
     "registro del órgano, entrada 0 (constitucion): 1 miembro(s) sin credencial (M4): los respaldan las firmas de los demás",
+  votantes_invitados: "el asunto tiene 2 votante(s) invitado(s), que no son miembros del órgano (I1, I2)",
   votos_registrados:
     "cierre 11: 1 de los votos que cuentan no los firmó su titular: los registraron y confirmaron otros dos miembros",
   registrado_que_contradice:
@@ -154,7 +155,7 @@ test("cada tipo de aviso del núcleo tiene su clase, y lo que no se conoce pide 
   assert.deepEqual(desconocido.avisos, ["un aviso que el núcleo todavía no daba"]);
 });
 
-test("los normales son el algoritmo en cuestión, el sello pendiente, el contenido borrado, la falta del registro del órgano, los miembros sin credencial, los votos registrados, el voto de un excluido, la delegación que no cuenta y el voto delegado que no cuenta o que el titular cambia", () => {
+test("los normales son el algoritmo en cuestión, el sello pendiente, el contenido borrado, la falta del registro del órgano, los miembros sin credencial, los votantes invitados, los votos registrados, el voto de un excluido, la delegación que no cuenta y el voto delegado que no cuenta o que el titular cambia", () => {
   const normales = CLASES_DE_AVISO.filter((c) => c.grupo === "normal").map((c) => c.clave);
   assert.deepEqual(normales.sort(), [
     "algoritmo_en_cuestion",
@@ -164,6 +165,7 @@ test("los normales son el algoritmo en cuestión, el sello pendiente, el conteni
     "recibo_de_contenido_borrado",
     "sello_pendiente",
     "sin_registro_del_organo",
+    "votantes_invitados",
     "voto_de_un_excluido",
     "voto_delegado_que_contradice",
     "voto_delegado_que_no_cuenta",
@@ -201,6 +203,23 @@ test("los avisos del registro del órgano son de los mismos tipos que los del as
   i.free();
   assert.ok(avisos.some((a) => a.startsWith("registro del órgano, ")));
   for (const g of gruposDeAvisos(avisos)) assert.ok(!g.clave.startsWith("otro:"), g.avisos[0]);
+});
+
+test("con un votante invitado (V18), el registro verifica y lo dice como un aviso normal (D72)", () => {
+  const r = informeDe(
+    verificar,
+    leer("v18-a1.json"),
+    leer("v18-a1-acta.txt"),
+    confianza,
+    leer("v18-organo.json"),
+    leer("v18-a1-recibos.json"),
+  );
+  assert.equal(r.verifica, true, r.fallos.join("\n"));
+  const grupos = gruposDeAvisos(r.avisos);
+  const g = grupos.find((x) => x.clave === "votantes_invitados");
+  assert.equal(g?.grupo, "normal");
+  assert.equal(g?.avisos.length, 1);
+  for (const x of grupos) assert.ok(!x.clave.startsWith("otro:"), x.avisos[0]);
 });
 
 test("con altas y bajas de credenciales (V3), el registro verifica y sus avisos son conocidos", () => {

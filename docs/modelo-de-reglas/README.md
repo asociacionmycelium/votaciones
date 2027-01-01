@@ -169,9 +169,9 @@ Conviene que el cargo de `confirma` no sea el de `credenciales.da_fe`: así, dar
 
 ### Votantes invitados
 
-**Implementado en parte (D72, D73, R20):** el esquema tiene esta sección, y el motor la comprueba y calcula con invitados. Los verificadores, la instancia y la página todavía no los conocen.
+**Implementado en parte (D72, D73, R20):** el esquema tiene esta sección, el motor la comprueba y calcula con invitados, y los verificadores los leen del registro. La instancia, el acta y la página todavía no los conocen.
 
-**No pongas todavía esta sección en unas reglas reales:** la instancia las carga sin avisar, pero ningún asunto puede llevar invitados.
+**No pongas todavía esta sección en unas reglas reales:** la instancia las carga sin avisar, pero rechaza cualquier asunto con invitados.
 
 ```yaml
 invitados:                        # opcional; sin ella, no se admiten
@@ -180,7 +180,7 @@ invitados:                        # opcional; sin ella, no se admiten
   maximo: 2                       # cuántos como máximo en un asunto
 ```
 
-- **Para qué vale.** Quien tiene el cargo de `anade` puede abrir un asunto de esos tipos con votantes que no son miembros del órgano. De su credencial dio fe antes quien tiene el cargo de `credenciales.da_fe`. El acto, todavía sin implementar, está en el [registro](../registro/README.md#votantes-invitados-d72).
+- **Para qué vale.** Quien tiene el cargo de `anade` puede abrir un asunto de esos tipos con votantes que no son miembros del órgano. De su credencial dio fe antes quien tiene el cargo de `credenciales.da_fe`. El acto, que la instancia todavía no admite, está en el [registro](../registro/README.md#votantes-invitados-d72).
 - **El cálculo no cambia** (D22). Cada invitado entra en el motor como un miembro con voto y sin cargo, también en las bases del quórum y de la mayoría. Si no participa, dificulta llegar al quórum.
 - **Un invitado decide con el órgano, no en su lugar** (D73). Si todos los miembros con voto declaran un conflicto, se aplica `si_todos_afectados`, aunque un invitado no lo tenga o ya haya votado. Si queda un miembro con voto sin conflicto, la votación sigue.
 - **El procedimiento es del órgano.** Un invitado no cuenta para `oposicion`, tampoco con `miembros_con_voto_en_el_asunto`, ni delega ni recibe delegaciones.

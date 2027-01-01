@@ -709,6 +709,14 @@ fn comprobar_apertura(config: &Config, organo: &Organo, contenido: &Value) -> Re
             "un asunto de tipo «{t}» no se vota: su calendario no lleva votacion_hasta"
         )]));
     }
+    // Los verificadores ya conocen los votantes invitados (D72), y esta
+    // instancia todavía no: ni los deja entrar ni los nombra en el acta (#159).
+    // Sin el registro del órgano no lo diría nadie.
+    if acto.get("invitados").is_some() {
+        return Err(Rechazo::Acto(vec![
+            "esta instancia todavía no admite votantes invitados".into(),
+        ]));
+    }
     let censo = acto.get("censo").and_then(Value::as_array).cloned().unwrap_or_default();
     // D68: por escrito, quien no tiene credencial no podría oponerse ni votar.
     // El nivel 2 lo dice, pero no con la apertura sola: el asunto se abriría y

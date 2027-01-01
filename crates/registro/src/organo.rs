@@ -19,7 +19,7 @@
 //! Las altas y bajas de credenciales (D37) se comprueban con
 //! `credenciales.rs`, en el registro del órgano y en sus copias del asunto. Los
 //! cambios de composición (D42) y la rotación de la clave de la instancia (D43),
-//! con `cambios.rs`. Una entrada de un tipo desconocido da un fallo, no se
+//! con `cambios.rs`, y los votantes invitados (D72), con `invitados.rs`. Una entrada de un tipo desconocido da un fallo, no se
 //! ignora.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,9 +27,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 
 use crate::cambios;
-use crate::credenciales::{self, Contexto, Estado};
+use crate::credenciales::{self, Contexto, Estado, InvitadoEn};
 use crate::firmas::{ALGORITMOS_EN_CUESTION, Confianza, Fallo, Instancia, verificar_firma_de_miembro};
 use crate::formato::{ETIQUETA_ACTO, compromiso_contenido, compromiso_sello, hash_entrada, jcs};
+use crate::invitados;
 use crate::recibos::{self, AsuntoConRecibos, ClaveVigente};
 use crate::registrado;
 use crate::verificar::{Informe, campo, entero, hex_bytes, lista, prueba_ots, texto};
@@ -44,6 +45,8 @@ pub(crate) struct AsuntoLeido<'a> {
     pub cabezas: &'a [String],
     /// El acto de la apertura.
     pub apertura: &'a Value,
+    /// Los votantes invitados de la apertura (D72), cada uno con sus credenciales.
+    pub invitados: &'a [(String, Value)],
     /// El hash de la entrada de apertura.
     pub h_apertura: &'a str,
     /// La cabeza del último sello de la exportación del asunto.
@@ -91,6 +94,7 @@ pub(crate) fn comprobar(
         tipos,
         claves,
         estados,
+        invitados,
     }) = comprobar_propio(inf, &org, confianza, asunto.da_fe, ancla)?
     else {
         return Ok(());
@@ -129,6 +133,7 @@ pub(crate) fn comprobar(
                             "paso 9: el censo es la composición del registro del órgano en su entrada {n}"
                         ));
                     }
+                    de_los_invitados(inf, asunto, &invitados[n], n)?;
                 }
             }
         }
@@ -190,6 +195,7 @@ pub(crate) fn comprobar(
             _ => entradas.len(),
         };
         // Solo se copian las altas y bajas de un miembro del censo del asunto (D42)
+        // o de un votante invitado suyo (D72)
         let del_censo: BTreeSet<&str> = asunto
             .apertura
             .get("censo")
@@ -197,6 +203,7 @@ pub(crate) fn comprobar(
             .into_iter()
             .flatten()
             .filter_map(|m| m.get("miembro").and_then(Value::as_str))
+            .chain(asunto.invitados.iter().map(|(m, _)| m.as_str()))
             .collect();
         for (j, &tipo) in tipos.iter().enumerate().take(hasta).skip(n + 1) {
             if !credenciales::TIPOS.contains(&tipo) || copiadas.contains(&j) {
@@ -374,6 +381,41 @@ pub(crate) fn comprobar(
     Ok(())
 }
 
+/// El paso 9 de los votantes invitados (D72): cada uno está en la posición `n`
+/// que cita la apertura, tal como va en ella, y quien abre no dio fe de ninguna
+/// de sus credenciales.
+fn de_los_invitados(
+    inf: &mut Informe,
+    asunto: &AsuntoLeido,
+    en_el_registro: &BTreeMap<String, InvitadoEn>,
+    n: usize,
+) -> Result<(), Fallo> {
+    let abre = asunto.apertura.get("miembro").and_then(Value::as_str).unwrap_or("None");
+    for (m, x) in asunto.invitados {
+        let Some(en) = en_el_registro.get(m) else {
+            inf.fallos.push(format!(
+                "paso 9: {m} no está entre los invitados del registro del órgano en esa posición"
+            ));
+            continue;
+        };
+        if jcs(campo(x, "credenciales")?).map_err(|x| Fallo::new(x.0))? != en.credenciales {
+            inf.fallos.push(format!(
+                "paso 9: las credenciales de {m}, votante invitado, no son las del registro del órgano en esa posición"
+            ));
+        } else if en.dieron_fe.contains(abre) {
+            inf.fallos.push(format!(
+                "paso 9: {abre} abre el asunto y dio fe de una credencial de {m}, votante invitado"
+            ));
+        } else {
+            inf.ok.push(format!(
+                "paso 9: {m}, votante invitado, está en el registro del órgano en su entrada {n}, y quien abre no dio \
+                 fe de sus credenciales"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Lo leído de un registro del órgano que se ha podido comprobar hasta su
 /// constitución.
 struct Leido<'a> {
@@ -386,6 +428,8 @@ struct Leido<'a> {
     /// El estado del registro en cada entrada: la composición con las
     /// credenciales activas, en JCS (D37).
     estados: Vec<Vec<u8>>,
+    /// Los votantes invitados en cada entrada (D72), aparte de la composición.
+    invitados: Vec<BTreeMap<String, InvitadoEn>>,
 }
 
 /// El propio registro del órgano: compromisos, cadena, la constitución firmada
@@ -554,6 +598,7 @@ fn comprobar_propio<'a>(
     let mut estado = Estado::desde(composicion_lista);
     let mut estuvieron: BTreeSet<String> = composicion.keys().map(|m| m.to_string()).collect();
     let mut estados: Vec<Vec<u8>> = vec![estado.jcs()?];
+    let mut invitados_en = vec![estado.los_invitados()?];
     // El cargo que da fe en cada posición (D51): al principio, el de antes del
     // primer cambio, o el de las reglas si no hay ninguno; sin reglas, no se comprueba.
     let mut vigente: Option<String> = da_fe.map(|d| {
@@ -606,6 +651,7 @@ fn comprobar_propio<'a>(
     for (i, e) in entradas.iter().enumerate().skip(1) {
         let Some(contenido) = e.get("contenido").filter(|c| !c.is_null()) else {
             estados.push(estados[i - 1].clone());
+            invitados_en.push(invitados_en[i - 1].clone());
             da_fe_en.push(vigente.clone());
             continue;
         };
@@ -633,6 +679,7 @@ fn comprobar_propio<'a>(
                             organo: id_organo,
                             instancia,
                             da_fe: vigente.as_deref(),
+                            abre: None,
                             confianza,
                         },
                     ),
@@ -653,6 +700,7 @@ fn comprobar_propio<'a>(
                             organo: id_organo,
                             instancia,
                             da_fe: vigente.as_deref(),
+                            abre: None,
                             confianza,
                         },
                     ),
@@ -664,6 +712,27 @@ fn comprobar_propio<'a>(
                 {
                     vigente = Some(nuevo.clone());
                 }
+                anotar(inf, &mut en_cuestion, &prefijo, resultado);
+            }
+            invitados::TIPO => {
+                let prefijo = format!("registro del órgano, entrada {i} (invitados)");
+                let resultado = match &instancia {
+                    None => Err(Fallo::new("la constitución no tiene una instancia que se pueda leer")),
+                    Some(instancia) => invitados::comprobar(
+                        &mut estado,
+                        &mut estuvieron,
+                        contenido.get("acto"),
+                        contenido.get("firmas"),
+                        &cabezas[..i],
+                        &Contexto {
+                            organo: id_organo,
+                            instancia,
+                            da_fe: vigente.as_deref(),
+                            abre: None,
+                            confianza,
+                        },
+                    ),
+                };
                 anotar(inf, &mut en_cuestion, &prefijo, resultado);
             }
             "clave_instancia" => {
@@ -681,6 +750,7 @@ fn comprobar_propio<'a>(
                             organo: id_organo,
                             instancia,
                             da_fe: vigente.as_deref(),
+                            abre: None,
                             confianza,
                         },
                     ),
@@ -711,6 +781,7 @@ fn comprobar_propio<'a>(
             )),
         }
         estados.push(estado.jcs()?);
+        invitados_en.push(estado.los_invitados()?);
         da_fe_en.push(vigente.clone());
     }
     // El ancla (D51): en esa posición, el cargo que da fe es el de las reglas
@@ -779,6 +850,7 @@ fn comprobar_propio<'a>(
         tipos,
         claves,
         estados,
+        invitados: invitados_en,
     }))
 }
 
