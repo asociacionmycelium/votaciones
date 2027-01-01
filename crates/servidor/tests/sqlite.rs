@@ -294,6 +294,12 @@ async fn altas_y_bajas_de_credenciales() {
 }
 
 #[tokio::test]
+async fn invitaciones() {
+    let dir = Directorio::nuevo();
+    comun::invitados::invitaciones(Arc::new(dir.sqlite())).await;
+}
+
+#[tokio::test]
 async fn cambios_de_composicion() {
     let dir = Directorio::nuevo();
     comun::extremo::cambios_de_composicion(dir.sqlite()).await;

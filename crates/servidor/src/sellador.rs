@@ -427,6 +427,7 @@ pub const FASES_DEL_ORGANO: &[&str] = &[
     "alta_credencial",
     "baja_credencial",
     "composicion",
+    "invitados",
     "clave_instancia",
     "asunto_abierto",
     "asunto_cerrado",

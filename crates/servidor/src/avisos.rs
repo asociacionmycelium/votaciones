@@ -221,7 +221,9 @@ fn motivo_de(cadena: Option<&str>, entrada: &Value) -> Option<(String, Option<St
     let contenido = entrada.get("contenido").filter(|c| !c.is_null())?;
     let texto = |ruta: &str| contenido.pointer(ruta).and_then(Value::as_str).map(str::to_string);
     let (motivo, asunto, plazo) = match (cadena, tipo) {
-        (None, "alta_credencial" | "baja_credencial" | "composicion" | "clave_instancia") => (tipo, None, None),
+        (None, "alta_credencial" | "baja_credencial" | "composicion" | "invitados" | "clave_instancia") => {
+            (tipo, None, None)
+        }
         (None, "asunto_abierto" | "asunto_cerrado") => (tipo, texto("/asunto"), None),
         (Some(a), "apertura_votacion") => (tipo, Some(a.to_string()), texto("/hasta")),
         (Some(a), "convocatoria") => (tipo, Some(a.to_string()), texto("/acto/primera")),
@@ -274,13 +276,17 @@ pub fn redactar(origen: &str, nombre: &str, aviso: &Aviso) -> Mensaje {
     let (titulo, frase) = match aviso.motivo.as_str() {
         "alta_credencial" => (
             "passkey nueva",
-            "Se ha dado de alta una passkey de un miembro del órgano. Si no la esperabas, míralo y avisa.",
+            "Se ha dado de alta una passkey de un miembro del órgano o de un votante invitado. Si no la esperabas, míralo y avisa.",
         ),
         "baja_credencial" => (
             "passkey dada de baja",
-            "Se ha dado de baja una passkey de un miembro del órgano.",
+            "Se ha dado de baja una passkey de un miembro del órgano o de un votante invitado.",
         ),
         "composicion" => ("cambio en el órgano", "Ha cambiado la composición del órgano."),
+        "invitados" => (
+            "votantes invitados",
+            "Ha cambiado la lista de votantes invitados del órgano. Estar en ella no da voto en ningún asunto.",
+        ),
         "clave_instancia" => (
             "clave nueva",
             "Ha cambiado la clave con la que la instancia firma los recibos.",
@@ -813,7 +819,7 @@ mod tests {
     fn de_que_se_avisa() {
         let entrada = |tipo: &str, contenido: Value| json!({ "cabecera": { "tipo": tipo }, "contenido": contenido });
         let motivo = |cadena, e: &Value| motivo_de(cadena, e).map(|m| m.0);
-        for tipo in ["alta_credencial", "baja_credencial", "composicion", "clave_instancia"] {
+        for tipo in registro_organo::TIPOS_FIRMADOS {
             assert_eq!(
                 motivo(None, &entrada(tipo, json!({ "acto": {} }))).as_deref(),
                 Some(tipo)

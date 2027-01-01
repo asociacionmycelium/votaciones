@@ -2194,7 +2194,7 @@ pub async fn votar_y_cerrar<A: Almacen + 'static>(p: &Prueba<A>) -> Vec<u8> {
 
 /// Los tipos de las entradas del registro del órgano, y que cada una tiene su
 /// sello con su tipo como fase.
-async fn tipos_del_registro<A: Almacen + 'static>(p: &Prueba<A>) -> Vec<String> {
+pub async fn tipos_del_registro<A: Almacen + 'static>(p: &Prueba<A>) -> Vec<String> {
     let registro = p.registro_del_organo().await.unwrap();
     let de = |lista: &str, campo: &str| -> Vec<String> {
         registro[lista]

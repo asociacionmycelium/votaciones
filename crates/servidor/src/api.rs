@@ -424,8 +424,8 @@ async fn credenciales<A: Almacen + 'static, S: Sellador + 'static>(
 }
 
 /// Un acto firmado del registro del órgano, con todas sus firmas: un alta o
-/// una baja de credencial (D37, D38), un cambio de composición (D42) o la
-/// rotación de la clave de la instancia (D43).
+/// una baja de credencial (D37, D38), un cambio de composición (D42), la
+/// rotación de la clave de la instancia (D43) o una invitación (D72).
 async fn al_registro<A: Almacen + 'static, S: Sellador + 'static>(
     estado: State<Arc<Estado<A, S>>>,
     organo: Path<String>,
