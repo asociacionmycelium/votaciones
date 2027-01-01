@@ -183,6 +183,13 @@ export const CLASES_DE_AVISO = [
       "Estos miembros entraron en el órgano sin una passkey ni un certificado, así que no firmaron su entrada: responden de ella quienes sí firmaron. Cuentan como los demás para saber si hay quórum. Si no sabes quiénes son, pregunta a quien da fe en el órgano.",
   },
   {
+    clave: "votantes_invitados",
+    grupo: "normal",
+    patron: /^el asunto tiene \d+ votante\(s\) invitado\(s\), que no son miembros del órgano \([^)]*\)$/,
+    explicacion:
+      "En este asunto votan también personas que no son miembros del órgano. Las reglas del órgano dicen si se admiten, cuántas como máximo y quién las añade, y eso se ha comprobado. Su voto cuenta como el de un miembro, también para saber si hay quórum. Si no sabes quiénes son, pregunta a quien abrió el asunto.",
+  },
+  {
     clave: "votos_registrados",
     grupo: "normal",
     patron: /^cierre \d+: \d+ de los votos que cuentan no los firmó su titular: los registraron y confirmaron otros dos miembros$/,
