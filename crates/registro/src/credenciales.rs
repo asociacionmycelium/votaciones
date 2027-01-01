@@ -8,7 +8,7 @@
 //! (`docs/registro/ejemplos/registro_ejemplo.py`), con los mismos mensajes,
 //! para que el primer fallo sea el mismo.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -29,8 +29,21 @@ const MOTIVOS: [&str; 3] = ["perdida", "robo", "sustitucion"];
 pub(crate) struct Estado {
     /// Cada miembro, en el orden de la composición: los que entran van al final.
     pub(crate) miembros: Vec<(String, Value)>,
-    /// Las credenciales activas de cada miembro, en orden.
+    /// Los votantes invitados (D72), aparte de los miembros: sin cargo.
+    pub(crate) invitados: Vec<(String, Value)>,
+    /// Las credenciales activas de cada miembro y de cada invitado, en orden.
     pub(crate) activas: BTreeMap<String, Vec<Value>>,
+    /// Quién dio fe de cada credencial de un invitado, por su JCS.
+    pub(crate) fe: BTreeMap<String, BTreeMap<Vec<u8>, String>>,
+}
+
+/// Un votante invitado en una posición del registro del órgano.
+#[derive(Debug, Clone)]
+pub(crate) struct InvitadoEn {
+    /// Sus credenciales activas, en JCS.
+    pub credenciales: Vec<u8>,
+    /// Quiénes dieron fe de ellas.
+    pub dieron_fe: BTreeSet<String>,
 }
 
 impl Estado {
@@ -49,13 +62,72 @@ impl Estado {
             miembros.push((id.to_string(), m.clone()));
             activas.insert(id.to_string(), creds.clone());
         }
-        Estado { miembros, activas }
+        Estado {
+            miembros,
+            invitados: Vec::new(),
+            activas,
+            fe: BTreeMap::new(),
+        }
+    }
+
+    /// El mismo estado, con los votantes invitados de la apertura (D72).
+    pub(crate) fn con_invitados(mut self, invitados: &[(String, Value)]) -> Self {
+        for (id, x) in invitados {
+            let suyas = x.get("credenciales").and_then(Value::as_array);
+            self.activas.insert(id.clone(), suyas.cloned().unwrap_or_default());
+            self.invitados.push((id.clone(), x.clone()));
+        }
+        self
+    }
+
+    pub(crate) fn es_miembro(&self, id: &str) -> bool {
+        self.miembros.iter().any(|(i, _)| i == id)
+    }
+
+    pub(crate) fn es_invitado(&self, id: &str) -> bool {
+        self.invitados.iter().any(|(i, _)| i == id)
+    }
+
+    /// Anota quién dio fe de una credencial de un invitado, por su JCS.
+    pub(crate) fn da_fe_de(&mut self, invitado: &str, cred: Vec<u8>, quien: &str) {
+        self.fe
+            .entry(invitado.to_string())
+            .or_default()
+            .insert(cred, quien.to_string());
+    }
+
+    /// Los invitados, con sus credenciales activas y quién dio fe de ellas.
+    pub(crate) fn los_invitados(&self) -> Result<BTreeMap<String, InvitadoEn>, Fallo> {
+        let mut lista = BTreeMap::new();
+        for (id, _) in &self.invitados {
+            let suyas = self.activas.get(id).cloned().unwrap_or_default();
+            let mut dieron_fe = BTreeSet::new();
+            for c in &suyas {
+                let quien = self.fe.get(id).and_then(|f| canonica(c).ok().and_then(|c| f.get(&c)));
+                dieron_fe.extend(quien.cloned());
+            }
+            let credenciales = canonica(&Value::Array(suyas))?;
+            lista.insert(
+                id.clone(),
+                InvitadoEn {
+                    credenciales,
+                    dieron_fe,
+                },
+            );
+        }
+        Ok(lista)
     }
 
     /// El miembro, con sus credenciales activas, como va en el censo.
     pub(crate) fn miembro(&self, id: &str) -> Option<Value> {
         let (_, m) = self.miembros.iter().find(|(i, _)| i == id)?;
         Some(con_credenciales(m, self.activas.get(id).cloned().unwrap_or_default()))
+    }
+
+    /// El invitado, con sus credenciales activas (D72).
+    pub(crate) fn invitado(&self, id: &str) -> Option<Value> {
+        let (_, x) = self.invitados.iter().find(|(i, _)| i == id)?;
+        Some(con_credenciales(x, self.activas.get(id).cloned().unwrap_or_default()))
     }
 
     /// La composición con las credenciales activas, en JCS: el estado del
@@ -112,6 +184,9 @@ pub(crate) struct Contexto<'c> {
     /// El cargo de `credenciales.da_fe` de las reglas. Sin él, no se
     /// comprueba el cargo y se avisa.
     pub da_fe: Option<&'c str>,
+    /// En la copia de un asunto, quien lo abrió: no da fe de la credencial de
+    /// un votante invitado (D74).
+    pub abre: Option<&'c str>,
     pub confianza: &'c Confianza,
 }
 
@@ -175,6 +250,16 @@ pub(crate) fn comprobar(
         .map(canonica)
         .collect::<Result<Vec<_>, _>>()?
         .contains(&cred_jcs);
+    // Un invitado no comparte credencial con nadie (D72)
+    let mut de_otro = false;
+    for (x, suyas) in &estado.activas {
+        if x == m || !(estado.es_invitado(x) || estado.es_invitado(m)) {
+            continue;
+        }
+        for c in suyas {
+            de_otro |= canonica(c)? == cred_jcs;
+        }
+    }
     let firmas = firmas
         .and_then(Value::as_array)
         .ok_or_else(|| Fallo::new("«firmas» no es una lista"))?;
@@ -186,9 +271,10 @@ pub(crate) fn comprobar(
         let s = f.get("miembro").and_then(Value::as_str)?;
         (tipo.is_none() && !estado.activas.contains_key(s)).then(|| s.to_string())
     };
-    let firmante = |f: &Value| -> Result<String, Fallo> {
+    // Un miembro o, si es `propia`, también el invitado de la credencial (D72)
+    let firmante = |f: &Value, propia: bool| -> Result<String, Fallo> {
         let s = f.get("miembro").and_then(Value::as_str);
-        match s.filter(|s| estado.activas.contains_key(*s)) {
+        match s.filter(|s| estado.es_miembro(s) || (propia && *s == m)) {
             Some(s) => Ok(s.to_string()),
             None => Err(Fallo::new(format!(
                 "firma de {}: no está en la composición",
@@ -202,6 +288,7 @@ pub(crate) fn comprobar(
             let miembro = estado
                 .miembros
                 .iter()
+                .chain(&estado.invitados)
                 .find(|(i, _)| i == s)
                 .map(|(_, v)| con_credenciales(v, credenciales))
                 .ok_or_else(|| Fallo::new("no está en la composición"))?;
@@ -217,7 +304,7 @@ pub(crate) fn comprobar(
     };
 
     if alta {
-        if activa {
+        if activa || de_otro {
             return Err(Fallo::new("la credencial ya está activa"));
         }
         let [nueva, fe] = firmas.as_slice() else {
@@ -231,6 +318,14 @@ pub(crate) fn comprobar(
             ));
         }
         firma_de(m, nueva, vec![cred.clone()], " con la credencial nueva")?;
+        if let Some(abre) = ctx.abre
+            && estado.es_invitado(m)
+            && fe.get("miembro").and_then(Value::as_str) == Some(abre)
+        {
+            return Err(Fallo::new(format!(
+                "{abre} abrió el asunto y da fe de una credencial de {m}, votante invitado"
+            )));
+        }
         if let Some(s) = fuera(fe) {
             let texto = format!("alta de una credencial de {m}, firmada con ella y por {s}, que no está en el censo");
             if let Some(suyas) = estado.activas.get_mut(m) {
@@ -245,7 +340,7 @@ pub(crate) fn comprobar(
                 da_fe_nuevo: None,
             });
         }
-        let s = firmante(fe)?;
+        let s = firmante(fe, false)?;
         if let Some(da_fe) = ctx.da_fe
             && estado.cargo(&s) != Some(da_fe)
         {
@@ -277,6 +372,9 @@ pub(crate) fn comprobar(
             ));
         }
         let texto = format!("alta de una credencial de {m}, firmada con ella y por {s}");
+        if estado.es_invitado(m) {
+            estado.da_fe_de(m, cred_jcs, &s);
+        }
         if let Some(suyas) = estado.activas.get_mut(m) {
             suyas.push(cred.clone());
         }
@@ -316,7 +414,7 @@ pub(crate) fn comprobar(
             da_fe_nuevo: None,
         });
     }
-    let s = firmante(f)?;
+    let s = firmante(f, true)?;
     let con_otro_cargo = s != m && ctx.da_fe.is_some_and(|da_fe| estado.cargo(&s) != Some(da_fe));
     if con_otro_cargo && tipo.is_some() {
         return Err(Fallo::new(format!(

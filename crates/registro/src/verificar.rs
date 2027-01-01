@@ -22,7 +22,7 @@ use crate::nivel2::{
     self, ActoDeSesion, ActoRegistrado, AperturaLeida, CierreLeido, ConvocatoriaDelRegistro, DelegacionSinEfecto,
     Fechado, FinLeido, FirmaDelActa, Hechos, NoCalculado,
 };
-use crate::{organo, ots, registrado};
+use crate::{invitados, organo, ots, registrado};
 use votaciones_reglas::Reglas;
 
 /// El resultado de verificar una exportación.
@@ -636,6 +636,19 @@ fn verificar_en(
         rp_id: texto(instancia_v, "rp_id")?,
     };
     let h_apertura = cabezas[0].clone();
+    // Los votantes invitados (D72), aparte del censo
+    let invitados = invitados::leer(a, censo_lista).unwrap_or_else(|f| {
+        inf.fallos.push(format!("entrada 0 (apertura): {}", f.0));
+        Vec::new()
+    });
+    if !invitados.is_empty() {
+        let quienes: Vec<&str> = invitados.iter().map(|(m, _)| m.as_str()).collect();
+        inf.avisos.push(format!(
+            "el asunto tiene {} votante(s) invitado(s), que no son miembros del órgano ({})",
+            invitados.len(),
+            quienes.join(", ")
+        ));
+    }
 
     // 4 y 5. Actos firmados
     let mut rondas: BTreeMap<i64, String> = BTreeMap::new();
@@ -664,8 +677,9 @@ fn verificar_en(
             .to_string()
     };
     let mut hechos = Hechos::new(a, fecha_de(0));
+    hechos.invitados = invitados.iter().map(|(m, _)| m.clone()).collect();
     // Las credenciales activas de cada miembro, que cambian con las entradas `credencial` (D25, D37)
-    let mut activas = Estado::desde(censo_lista);
+    let mut activas = Estado::desde(censo_lista).con_invitados(&invitados);
     let mut dadas_de_baja: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut ultima_copia: i64 = a
         .get("registro_organo")
@@ -717,6 +731,7 @@ fn verificar_en(
                         organo,
                         instancia: &instancia,
                         da_fe: da_fe.as_deref(),
+                        abre: a.get("miembro").and_then(Value::as_str),
                         confianza,
                     },
                 )
@@ -892,8 +907,16 @@ fn verificar_en(
                 }
             }
             let miembro_id = texto(acto, "miembro")?;
+            let invitado = activas.invitado(miembro_id);
+            if invitado.is_some() && !invitados::ACTOS.contains(&tipo) {
+                return Err(Fallo::new(format!(
+                    "{miembro_id} es un votante invitado y no puede firmar este acto"
+                )));
+            }
             let miembro = censo
                 .get(miembro_id)
+                .copied()
+                .or(invitado.as_ref())
                 .ok_or_else(|| Fallo::new("quien firma no está en el censo"))?;
             let metodo = texto(firma, "metodo")?;
             if metodo == "webauthn"
@@ -932,7 +955,7 @@ fn verificar_en(
                     (miembro_id, Clase::Titular)
                 };
                 let miembro = censo.get(titular).copied().unwrap_or(miembro);
-                if miembro.get("voto").and_then(Value::as_bool) != Some(true) {
+                if invitado.is_none() && miembro.get("voto").and_then(Value::as_bool) != Some(true) {
                     return Err(Fallo::new("vota quien no tiene voto"));
                 }
                 if rondas.get(&entero(acto, "ronda")?).map(String::as_str) != Some(texto(acto, "sha256_texto")?) {
@@ -1455,6 +1478,7 @@ fn verificar_en(
             }
             Some(bytes_organo) => {
                 let asunto_leido = organo::AsuntoLeido {
+                    invitados: &invitados,
                     organo,
                     asunto,
                     entradas,

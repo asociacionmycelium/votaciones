@@ -19,7 +19,7 @@ use crate::recibos::{self, ClaveInstancia};
 /// Los motivos de una rotación de la clave: una lista cerrada (D43).
 const MOTIVOS_CLAVE: [&str; 2] = ["rotacion", "compromiso"];
 
-fn canonica(v: &Value) -> Result<Vec<u8>, Fallo> {
+pub(crate) fn canonica(v: &Value) -> Result<Vec<u8>, Fallo> {
     jcs(v).map_err(|x| Fallo::new(x.0))
 }
 
@@ -32,7 +32,7 @@ fn es_id(s: &str) -> bool {
 }
 
 /// Es un acto de este tipo del registro de este órgano, con `"asunto": null`.
-fn es_acto<'a>(acto: Option<&'a Value>, tipo: &str, organo: &str) -> Option<&'a Value> {
+pub(crate) fn es_acto<'a>(acto: Option<&'a Value>, tipo: &str, organo: &str) -> Option<&'a Value> {
     acto.filter(|a| {
         a.get("formato").and_then(Value::as_str) == Some(ETIQUETA_ACTO)
             && a.get("tipo").and_then(Value::as_str) == Some(tipo)
@@ -41,7 +41,7 @@ fn es_acto<'a>(acto: Option<&'a Value>, tipo: &str, organo: &str) -> Option<&'a 
     })
 }
 
-fn cabeza_anterior(acto: &Value, cabezas: &[String]) -> Result<(), Fallo> {
+pub(crate) fn cabeza_anterior(acto: &Value, cabezas: &[String]) -> Result<(), Fallo> {
     let cabeza = acto.get("cabeza").and_then(Value::as_str);
     if cabezas.iter().any(|c| Some(c.as_str()) == cabeza) {
         Ok(())
@@ -66,14 +66,14 @@ fn cargo_y_voto<'v>(c: &'v Map<String, Value>, m: &str) -> Result<(&'v str, bool
 /// La firma de quien da fe, la última: un miembro del estado anterior, con el
 /// cargo de `credenciales.da_fe` y una credencial activa. Devuelve su seudónimo
 /// y el algoritmo de su firma, si es una passkey.
-fn firma_de_quien_da_fe(
+pub(crate) fn firma_de_quien_da_fe(
     estado: &Estado,
     acto: &Value,
     f: &Value,
     ctx: &Contexto<'_>,
 ) -> Result<(String, Option<String>), Fallo> {
     let s = f.get("miembro").and_then(Value::as_str);
-    let Some(s) = s.filter(|s| estado.activas.contains_key(*s)) else {
+    let Some(s) = s.filter(|s| estado.es_miembro(s)) else {
         return Err(Fallo::new(format!(
             "firma de {}: no está en la composición",
             s.unwrap_or("None")
@@ -206,7 +206,7 @@ pub(crate) fn composicion(
             if claves != BTreeSet::from(["sale"]) {
                 return Err(Fallo::new(format!("la salida de {m} lleva algo más")));
             }
-            if !nuevo.activas.contains_key(m) {
+            if !nuevo.es_miembro(m) {
                 return Err(Fallo::new(format!("{m} no está en la composición")));
             }
             nuevo.miembros.retain(|(i, _)| i != m);

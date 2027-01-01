@@ -745,6 +745,13 @@ pub async fn apertura_con_el_registro_del_organo<A: Almacen + 'static>(almacen: 
             "{cuerpo}"
         );
     }
+    // Con un votante invitado, tampoco: la instancia todavía no los admite (D72).
+    let (codigo, cuerpo) = p.abrir_con_un_invitado().await;
+    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
+    assert_eq!(
+        cuerpo["fallos"],
+        json!(["esta instancia todavía no admite votantes invitados"])
+    );
     // Sin citarlo, tampoco: el órgano está constituido.
     let (codigo, cuerpo) = p.abrir_citando(d, v, Some(Value::Null)).await;
     assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");

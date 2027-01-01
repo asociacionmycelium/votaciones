@@ -8,6 +8,7 @@ mod cambios;
 mod credenciales;
 pub mod firmas;
 pub mod formato;
+mod invitados;
 mod libro;
 mod nivel2;
 mod organo;

@@ -115,6 +115,8 @@ pub(crate) struct Hechos<'a> {
     /// El acto de apertura.
     pub apertura: &'a Value,
     pub fecha_apertura: String,
+    /// Los votantes invitados de la apertura (D72).
+    pub invitados: BTreeSet<String>,
     pub conflictos: Vec<Fechado>,
     /// Los conflictos que registraron otros en la sesión (D68).
     pub conflictos_registrados: Vec<Fechado>,
@@ -144,6 +146,7 @@ impl<'a> Hechos<'a> {
         Hechos {
             apertura,
             fecha_apertura,
+            invitados: BTreeSet::new(),
             conflictos: Vec::new(),
             conflictos_registrados: Vec::new(),
             registrados: Vec::new(),
@@ -163,7 +166,8 @@ impl<'a> Hechos<'a> {
     }
 
     fn hay_algo(&self) -> bool {
-        !(self.cierres.is_empty()
+        !(self.invitados.is_empty()
+            && self.cierres.is_empty()
             && self.votaciones.is_empty()
             && self.fines.is_empty()
             && self.fines_sin_votacion.is_empty()
@@ -575,8 +579,7 @@ pub(crate) fn calcular_cierre(
     let entrada = Entrada {
         tipo_de_asunto: b.tipo_de_asunto.clone(),
         censo: b.censo.clone(),
-        // Todavía no se leen de la apertura (D72, #158).
-        invitados: BTreeSet::new(),
+        invitados: h.invitados.clone(),
         excluidos,
         modalidad,
         repeticiones_hechas: por_empate,
@@ -650,6 +653,51 @@ fn de_lo_registrado(
     }
 }
 
+/// Los votantes invitados de la apertura (D72): las reglas los admiten en ese
+/// tipo de asunto, no pasan del máximo, y quien abre tiene el cargo que los
+/// añade. El motor lo comprueba también en cada cierre, salvo el cargo.
+fn de_los_invitados(inf: &mut Informe, reglas: &Reglas, h: &Hechos<'_>, b: &Base<'_>) {
+    if h.invitados.is_empty() {
+        return;
+    }
+    let entrada = "entrada 0 (apertura): nivel 2";
+    let Some(r20) = &reglas.invitados else {
+        inf.fallos
+            .push(format!("{entrada}: las reglas no admiten votantes invitados"));
+        return;
+    };
+    let antes = inf.fallos.len();
+    if !r20.tipos_de_asunto.contains(&b.tipo_de_asunto) {
+        inf.fallos.push(format!(
+            "{entrada}: las reglas no admiten votantes invitados en un asunto de tipo «{}»",
+            b.tipo_de_asunto
+        ));
+    }
+    if u32::try_from(h.invitados.len()).map_or(true, |n| n > r20.maximo) {
+        inf.fallos.push(format!(
+            "{entrada}: el asunto tiene {} votantes invitados, y las reglas permiten {}",
+            h.invitados.len(),
+            r20.maximo
+        ));
+    }
+    let abre = h.apertura.get("miembro").and_then(Value::as_str).unwrap_or_default();
+    let cargo = b
+        .censo
+        .iter()
+        .find(|m| m.miembro == abre)
+        .and_then(|m| m.cargo.as_deref());
+    if cargo != Some(r20.anade.cargo.as_str()) {
+        inf.fallos.push(format!(
+            "{entrada}: {abre} abre un asunto con votantes invitados sin el cargo que piden las reglas («{}»)",
+            r20.anade.cargo
+        ));
+    }
+    if inf.fallos.len() == antes {
+        inf.ok
+            .push(format!("{entrada}: las reglas admiten sus votantes invitados"));
+    }
+}
+
 /// Comprueba los plazos y recalcula cada cierre.
 pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'_>) {
     if !h.hay_algo() {
@@ -668,6 +716,7 @@ pub(crate) fn comprobar(inf: &mut Informe, reglas: Option<&Reglas>, h: &Hechos<'
     let tipo_de_asunto = b.tipo_de_asunto.as_str();
     let censo = &b.censo;
     let escrito = b.escrito;
+    de_los_invitados(inf, reglas, h, &b);
 
     // Las fases: el procedimiento escrito termina con su fin; después, la sesión.
     let fin = b.fin;
