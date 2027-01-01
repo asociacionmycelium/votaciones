@@ -614,22 +614,29 @@ async fn limpiar_del_organo<A: Almacen, S: Sellador>(estado: &Estado<A, S>, orga
 /// Lo que ve un miembro: si la instancia envía avisos, su dirección y qué
 /// miembros del órgano no tienen, para avisarles por otra vía. La dirección de
 /// los demás no la ve nadie. A un votante invitado, esa lista va vacía: no lee
-/// quién está en el órgano (D72).
+/// quién está en el órgano (D72). Quien está con varios seudónimos tiene
+/// dirección si todos tienen la misma: si no, le faltan avisos y la tiene que
+/// poner otra vez.
 async fn estado_de_los_avisos<A: Almacen, S: Sellador>(
     estado: &Estado<A, S>,
     organo: &str,
-    miembro: &str,
+    suyos: &[String],
 ) -> Result<Value, Rechazo> {
     let con: BTreeSet<String> = estado.almacen.con_direccion(organo).await?.into_iter().collect();
     let registro = registro_organo::registro(&estado.almacen, organo).await?;
     let composicion = registro
         .as_ref()
-        .filter(|r| !registro_organo::fue_invitado(r, miembro))
+        .filter(|r| !suyos.iter().all(|m| registro_organo::fue_invitado(r, m)))
         .and_then(registro_organo::composicion_vigente);
     let sin: Vec<String> = miembros_de(composicion.as_ref()).difference(&con).cloned().collect();
+    let mut direcciones = BTreeSet::new();
+    for m in suyos {
+        direcciones.insert(estado.almacen.direccion(organo, m).await?);
+    }
+    let direccion = direcciones.pop_first().filter(|_| direcciones.is_empty()).flatten();
     Ok(json!({
         "activos": estado.cartero.is_some(),
-        "direccion": estado.almacen.direccion(organo, miembro).await?,
+        "direccion": direccion,
         "sin_direccion": sin,
     }))
 }
@@ -648,7 +655,7 @@ pub async fn ver<A: Almacen + 'static, S: Sellador + 'static>(
     quien: Quien,
 ) -> Response {
     match exigir_participante(&estado, quien, &organo).await {
-        Ok(miembro) => responder(estado_de_los_avisos(&estado, &organo, &miembro).await),
+        Ok(suyos) => responder(estado_de_los_avisos(&estado, &organo, &suyos).await),
         Err(r) => r,
     }
 }
@@ -661,7 +668,7 @@ pub async fn guardar<A: Almacen + 'static, S: Sellador + 'static>(
     quien: Quien,
     Cuerpo(cuerpo): Cuerpo,
 ) -> Response {
-    let miembro = match exigir_participante_con_passkey(&estado, quien, &organo).await {
+    let suyos = match exigir_participante_con_passkey(&estado, quien, &organo).await {
         Ok(m) => m,
         Err(r) => return r,
     };
@@ -681,13 +688,16 @@ pub async fn guardar<A: Almacen + 'static, S: Sellador + 'static>(
             return Err(registro_organo::no_constituido(&organo));
         }
         empezar_desde_ahora(&estado.almacen, &organo).await?;
-        despedir(&estado, &organo, &miembro, Some(&direccion)).await?;
-        estado.almacen.guardar_direccion(&organo, &miembro, &direccion).await?;
+        despedir(&estado, &organo, &suyos, Some(&direccion)).await?;
+        for m in &suyos {
+            estado.almacen.guardar_direccion(&organo, m, &direccion).await?;
+        }
+        // Un solo correo de prueba, también con varios seudónimos
         let prueba = Aviso {
             organo: organo.clone(),
             cadena: None,
             n: -1,
-            miembro: miembro.clone(),
+            miembro: suyos.first().cloned().unwrap_or_default(),
             motivo: PRUEBA.to_string(),
             asunto: None,
             plazo: None,
@@ -699,7 +709,7 @@ pub async fn guardar<A: Almacen + 'static, S: Sellador + 'static>(
             .almacen
             .encolar_avisos(&organo, &BTreeMap::new(), &[prueba])
             .await?;
-        estado_de_los_avisos(&estado, &organo, &miembro).await
+        estado_de_los_avisos(&estado, &organo, &suyos).await
     };
     responder(hecho.await)
 }
@@ -712,15 +722,17 @@ pub async fn borrar<A: Almacen + 'static, S: Sellador + 'static>(
     Path(organo): Path<String>,
     quien: Quien,
 ) -> Response {
-    let miembro = match exigir_participante_con_passkey(&estado, quien, &organo).await {
+    let suyos = match exigir_participante_con_passkey(&estado, quien, &organo).await {
         Ok(m) => m,
         Err(r) => return r,
     };
     let _turno = estado.escritura.lock().await;
     let hecho = async {
-        despedir(&estado, &organo, &miembro, None).await?;
-        estado.almacen.borrar_direccion(&organo, &miembro).await?;
-        estado_de_los_avisos(&estado, &organo, &miembro).await
+        despedir(&estado, &organo, &suyos, None).await?;
+        for m in &suyos {
+            estado.almacen.borrar_direccion(&organo, m).await?;
+        }
+        estado_de_los_avisos(&estado, &organo, &suyos).await
     };
     responder(hecho.await)
 }
@@ -732,22 +744,24 @@ pub async fn borrar<A: Almacen + 'static, S: Sellador + 'static>(
 async fn despedir<A: Almacen, S: Sellador>(
     estado: &Estado<A, S>,
     organo: &str,
-    miembro: &str,
+    suyos: &[String],
     nueva: Option<&str>,
 ) -> Result<(), Rechazo> {
     let Some(cartero) = &estado.cartero else {
         return Ok(());
     };
-    let Some(anterior) = estado.almacen.direccion(organo, miembro).await? else {
-        return Ok(());
-    };
+    let mut anteriores = BTreeSet::new();
+    for m in suyos {
+        anteriores.extend(estado.almacen.direccion(organo, m).await?);
+    }
+    anteriores.retain(|a| nueva != Some(a.as_str()));
     let sin_probar = estado
         .almacen
         .avisos_en_cola()
         .await?
         .iter()
-        .any(|a| a.organo == organo && a.miembro == miembro && a.motivo == PRUEBA);
-    if nueva == Some(anterior.as_str()) || sin_probar {
+        .any(|a| a.organo == organo && suyos.contains(&a.miembro) && a.motivo == PRUEBA);
+    if anteriores.is_empty() || sin_probar {
         return Ok(());
     }
     let Some(nombre) = nombre_del_organo(&estado.config, organo) else {
@@ -757,7 +771,7 @@ async fn despedir<A: Almacen, S: Sellador>(
         organo: organo.to_string(),
         cadena: None,
         n: -1,
-        miembro: miembro.to_string(),
+        miembro: suyos.first().cloned().unwrap_or_default(),
         motivo: DIRECCION_QUITADA.to_string(),
         asunto: None,
         plazo: None,
@@ -768,8 +782,10 @@ async fn despedir<A: Almacen, S: Sellador>(
     let mensaje = redactar(&estado.config.instancia.origen, nombre, &aviso);
     let (cartero, que) = (Arc::clone(cartero), format!("aviso de {organo} ({DIRECCION_QUITADA})"));
     tokio::spawn(async move {
-        if let Err(fallo) = cartero.enviar(&anterior, &mensaje).await {
-            eprintln!("votaciones-servidor: {que}: {fallo}");
+        for anterior in anteriores {
+            if let Err(fallo) = cartero.enviar(&anterior, &mensaje).await {
+                eprintln!("votaciones-servidor: {que}: {fallo}");
+            }
         }
     });
     Ok(())

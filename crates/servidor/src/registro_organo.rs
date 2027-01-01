@@ -1157,8 +1157,8 @@ pub fn leer_acto_del_registro(
 /// lo sella. Un cambio del cargo que da fe va al de la configuración, desde el
 /// vigente. Después de un cambio de composición queda alguien que puede dar fe,
 /// con una credencial activa (D68). Una credencial nueva no comparte el `id` ni la clave con otra
-/// activa del órgano, y de la de un votante invitado no da fe quien abrió un
-/// asunto abierto que lo lleva (D74). La copia de un alta o una baja a cada asunto abierto la hace la
+/// activa del órgano, y se puede copiar a los asuntos abiertos con votantes
+/// invitados (D72, D74). La copia de un alta o una baja a cada asunto abierto la hace la
 /// capa. Devuelve la cabecera.
 #[allow(clippy::too_many_arguments)]
 pub async fn escribir_en_el_registro<A: Almacen, S: Sellador>(
@@ -1202,7 +1202,7 @@ pub async fn escribir_en_el_registro<A: Almacen, S: Sellador>(
         }
     }
     nuevas_sin_repetir(contenido, &candidata)?;
-    da_fe_otro_que_quien_abrio(almacen, organo, &registro, contenido).await?;
+    se_puede_copiar(almacen, organo, &registro, contenido).await?;
     let guardada = almacen.anadir(organo, None, tipo, fecha, contenido, nonce).await?;
     if guardada != cabecera {
         return Err(Rechazo::Almacen(Error::Base(format!(
@@ -1213,11 +1213,27 @@ pub async fn escribir_en_el_registro<A: Almacen, S: Sellador>(
     Ok(guardada)
 }
 
-/// Quien abrió un asunto no da fe de otra credencial de uno de sus votantes
-/// invitados mientras está abierto (D74). En el registro del órgano el acto
-/// vale, pero su copia en el asunto sería un fallo: no se podría escribir, y el
-/// asunto se quedaría parado.
-async fn da_fe_otro_que_quien_abrio<A: Almacen>(
+/// Si después de la posición `n` cambia quién está en el órgano, quién está
+/// invitado o con qué credenciales.
+pub fn cambian_las_personas_desde(registro: &Value, n: u64) -> bool {
+    let entradas = registro.get("entradas").and_then(Value::as_array);
+    entradas
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.get("cabecera"))
+        .filter(|c| c.get("n").and_then(Value::as_u64).is_some_and(|k| k > n))
+        .filter_map(|c| c.get("tipo").and_then(Value::as_str))
+        .any(|t| matches!(t, "composicion" | INVITADOS) || TIPOS_DE_CREDENCIAL.contains(&t))
+}
+
+/// Comprueba que un alta que va a entrar en el registro del órgano se puede
+/// copiar a los asuntos abiertos con votantes invitados (D72, D74). En el
+/// registro el acto vale, pero su copia en el asunto sería un fallo: no se
+/// podría escribir, y el asunto se quedaría parado. Son dos casos:
+/// - da fe de la credencial de un invitado quien abrió el asunto (D74);
+/// - la credencial es ya la de otra persona del asunto, y una de las dos es un
+///   invitado: el asunto sigue con quien salió del órgano o se retiró.
+async fn se_puede_copiar<A: Almacen>(
     almacen: &A,
     organo: &str,
     registro: &Value,
@@ -1231,6 +1247,7 @@ async fn da_fe_otro_que_quien_abrio<A: Almacen>(
     let (Some(miembro), Some(da_fe)) = (de("/acto/miembro"), de("/firmas/1/miembro")) else {
         return Ok(());
     };
+    let nueva = contenido.pointer("/acto/credencial").and_then(|c| jcs(c).ok());
     let cerrados: BTreeSet<&str> = entradas_del_tipo(registro, "asunto_cerrado")
         .filter_map(|c| c.get("asunto").and_then(Value::as_str))
         .collect();
@@ -1239,19 +1256,38 @@ async fn da_fe_otro_que_quien_abrio<A: Almacen>(
             continue;
         }
         let exportacion = almacen.exportar(organo, Some(&asunto)).await?;
-        let apertura = exportacion.pointer("/entradas/0/contenido/acto");
-        let abre = apertura.and_then(|a| a.get("miembro")).and_then(Value::as_str);
-        let lo_lleva = apertura
-            .and_then(|a| a.get("invitados"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .any(|x| x.get("miembro").and_then(Value::as_str) == Some(miembro));
-        if lo_lleva && abre == Some(da_fe) {
+        let invitados = invitados_del_asunto(&exportacion);
+        let censo = censo_del_asunto(&exportacion).unwrap_or(Value::Null);
+        let quien = |x: &Value| x.get("miembro").and_then(Value::as_str).map(str::to_string);
+        let en = |lista: &Value| -> Vec<Value> { lista.as_array().cloned().unwrap_or_default() };
+        let es_invitado = en(&invitados).iter().any(|x| quien(x).as_deref() == Some(miembro));
+        if !es_invitado && !en(&censo).iter().any(|x| quien(x).as_deref() == Some(miembro)) {
+            continue;
+        }
+        let abre = exportacion
+            .pointer("/entradas/0/contenido/acto/miembro")
+            .and_then(Value::as_str);
+        if es_invitado && abre == Some(da_fe) {
             return Err(Rechazo::Acto(vec![format!(
                 "{da_fe} abrió el asunto {asunto}, que lleva a {miembro} como votante invitado, y no puede dar fe de \
                  otra credencial suya mientras esté abierto: da fe otro miembro con el cargo, o se espera al cierre"
             )]));
+        }
+        // Dos miembros sí pueden compartirla para el verificador: solo se mira
+        // si una de las dos personas es un invitado.
+        let mut otros = en(&invitados);
+        if es_invitado {
+            otros.extend(en(&censo));
+        }
+        for otro in otros.iter().filter(|x| quien(x).as_deref() != Some(miembro)) {
+            let suyas = otro.get("credenciales").and_then(Value::as_array);
+            if suyas.into_iter().flatten().any(|c| jcs(c).ok() == nueva) {
+                return Err(Rechazo::Acto(vec![format!(
+                    "la credencial es la de {} en el asunto {asunto}, que sigue abierto, y {miembro} también está en él: \
+                     usa otra, o espera al cierre",
+                    quien(otro).unwrap_or_default()
+                )]));
+            }
         }
     }
     Ok(())

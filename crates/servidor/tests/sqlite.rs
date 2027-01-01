@@ -330,6 +330,24 @@ async fn avisos_de_un_invitado() {
 }
 
 #[tokio::test]
+async fn apertura_con_invitados_de_antes() {
+    let dir = Directorio::nuevo();
+    comun::invitados::apertura_con_invitados_de_antes(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn invitado_con_dos_seudonimos() {
+    let dir = Directorio::nuevo();
+    comun::invitados::invitado_con_dos_seudonimos(Arc::new(dir.sqlite())).await;
+}
+
+#[tokio::test]
+async fn passkey_de_otro_en_el_asunto() {
+    let dir = Directorio::nuevo();
+    comun::invitados::passkey_de_otro_en_el_asunto(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn cambios_de_composicion() {
     let dir = Directorio::nuevo();
     comun::extremo::cambios_de_composicion(dir.sqlite()).await;

@@ -603,3 +603,103 @@ pub async fn avisos_de_un_invitado<A: Almacen + Clone + 'static>(almacen: A) {
     encolar_avisos(&p.estado).await;
     assert_eq!(limpiar_direcciones(&p.estado).await, 0);
 }
+
+/// Una apertura con invitados que cita el registro del órgano de antes de un
+/// cambio de personas o de passkeys no entra (409): llevaría a quien ya no está
+/// invitado, o dejaría parado el asunto por D74.
+pub async fn apertura_con_invitados_de_antes<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::con_config(almacen, config_con_invitados());
+    p.con_invitados(&["I1", "I2"]).await;
+    let de_antes = p.posicion().await;
+    let campos = json!({
+        "invitados": p.los_invitados(&["I1"]).await,
+        "censo": de_antes["composicion"],
+        "registro_organo": { "n": de_antes["n"], "cabeza": de_antes["cabeza"] },
+    });
+    let (codigo, r) = p.invitar(json!([{ "retira": "I1" }]), &[]).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    let (codigo, r) = p.abrir_en_sesion_con("M1", ASUNTO, campos).await;
+    assert_eq!(codigo, StatusCode::CONFLICT, "{r}");
+    assert!(r.to_string().contains("anterior a un cambio en sus personas"), "{r}");
+
+    // Otro asunto que se abre entremedias no cambia a nadie: vale.
+    let de_antes = p.posicion().await;
+    assert_eq!(
+        p.abrir_en_sesion_con("M1", OTRO, json!({})).await.0,
+        StatusCode::CREATED
+    );
+    let campos = json!({
+        "invitados": p.los_invitados(&["I2"]).await,
+        "registro_organo": { "n": de_antes["n"], "cabeza": de_antes["cabeza"] },
+    });
+    let (codigo, r) = p.abrir_en_sesion_con("M1", ASUNTO, campos).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+}
+
+/// Una persona con dos seudónimos: I1 en un asunto, y después de retirar su
+/// invitación, I3 en otro, con la misma passkey. Lee los dos asuntos, y su
+/// dirección vale para los avisos de los dos.
+pub async fn invitado_con_dos_seudonimos<A: Almacen + Clone + 'static>(almacen: A) {
+    let buzon = Buzon::default();
+    let p = Prueba::con_config(almacen, config_con_invitados()).reiniciada_con_cartero(Arc::new(buzon.clone()));
+    p.con_invitados(&["I1"]).await;
+    p.abrir_con_invitados(ASUNTO, &["I1"]).await;
+    poner(&p, "I1").await;
+    let suya = p.passkey("I1");
+    let (codigo, r) = p
+        .invitar(json!([{ "retira": "I1" }, invita("I3", &suya)]), &[("I3", &suya)])
+        .await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    p.abrir_con_invitados(OTRO, &["I3"]).await;
+
+    let (_, sesion) = p.enviar(Some("I1"), "GET", "/v1/sesion", None).await;
+    assert_eq!(
+        sesion["organos"],
+        json!([
+            { "organo": ORGANO, "miembro": "I1", "constituido": true, "invitado": true, "asuntos": [ASUNTO] },
+            { "organo": ORGANO, "miembro": "I3", "constituido": true, "invitado": true, "asuntos": [OTRO] },
+        ])
+    );
+    for asunto in [ASUNTO, OTRO] {
+        assert_eq!(
+            p.lee("I1", &format!("asuntos/{asunto}/exportacion")).await,
+            StatusCode::OK
+        );
+    }
+    // I3 no tiene dirección: la pone otra vez, y vale para los dos.
+    let (_, avisos) = p.al_organo_como("I1", "GET", "avisos", None).await;
+    assert_eq!(avisos["direccion"], Value::Null);
+    vuelta(&p, &buzon).await;
+    poner(&p, "I1").await;
+    assert_eq!(vuelta(&p, &buzon).await, a(&["i1"], "avisos activados"));
+    let mut con = p.estado.almacen.con_direccion(ORGANO).await.unwrap();
+    con.sort();
+    assert_eq!(con, ["I1", "I3"]);
+    let (_, avisos) = p.al_organo_como("I1", "GET", "avisos", None).await;
+    assert_eq!(avisos["direccion"], "i1@correo.example");
+    assert_eq!(avisos["sin_direccion"], json!([]));
+    let (codigo, r) = p.al_organo_como("I1", "DELETE", "avisos", None).await;
+    assert_eq!(codigo, StatusCode::OK, "{r}");
+    assert!(p.estado.almacen.con_direccion(ORGANO).await.unwrap().is_empty());
+}
+
+/// M3 sale del órgano con un asunto abierto que lleva a I1. La passkey de M3 ya
+/// no está activa en el registro, pero sí en el asunto: I1 no la da de alta, y
+/// el asunto no se queda parado.
+pub async fn passkey_de_otro_en_el_asunto<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::con_config(almacen, config_con_invitados());
+    p.con_invitados(&["I1"]).await;
+    p.abrir_con_invitados(ASUNTO, &["I1"]).await;
+    let cambio = p
+        .acto_del_registro("composicion", json!({ "cambios": [{ "sale": "M3" }] }))
+        .await;
+    let firma = [p.firma_con("M2", &p.passkey("M2"), &cambio)];
+    let (codigo, r) = p.enviar_al_registro("M2", &cambio, &firma).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    rechazado(
+        p.alta("I1", &p.passkey("M3")).await,
+        "la credencial es la de M3 en el asunto A-7, que sigue abierto",
+    );
+    let (codigo, r) = p.alta("I1", &Passkey::nueva()).await;
+    assert_eq!((codigo, &r["copias"]), (StatusCode::CREATED, &json!([ASUNTO])), "{r}");
+}

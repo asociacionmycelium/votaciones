@@ -240,6 +240,18 @@ pub async fn aceptar_acto<A: Almacen>(
                         &de_la_config,
                     )));
                 }
+                // D72, D74: con invitados, la apertura cita a quienes están hoy
+                // en el registro. Con una posición de antes entraría alguien con
+                // la invitación retirada, o de quien dio fe después quien abre.
+                if contenido.pointer("/acto/invitados").is_some()
+                    && let Some(n) = contenido.pointer("/acto/registro_organo/n").and_then(Value::as_u64)
+                    && registro_organo::cambian_las_personas_desde(r, n)
+                {
+                    return Err(Rechazo::Conflicto(format!(
+                        "la apertura lleva votantes invitados y cita una posición del registro del órgano {organo} \
+                         anterior a un cambio en sus personas o en sus passkeys: vuelve a leerlo y firma otra vez"
+                    )));
+                }
                 ConRegistro::ConApertura(r)
             }
             None => {

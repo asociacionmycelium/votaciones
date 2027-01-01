@@ -103,6 +103,15 @@ con_postgres!(quien_abrio_no_da_fe_del_invitado, |a| {
     comun::invitados::quien_abrio_no_da_fe_del_invitado(a)
 });
 con_postgres!(avisos_de_un_invitado, |a| comun::invitados::avisos_de_un_invitado(a));
+con_postgres!(apertura_con_invitados_de_antes, |a| {
+    comun::invitados::apertura_con_invitados_de_antes(a)
+});
+con_postgres!(invitado_con_dos_seudonimos, |a| {
+    comun::invitados::invitado_con_dos_seudonimos(a)
+});
+con_postgres!(passkey_de_otro_en_el_asunto, |a| {
+    comun::invitados::passkey_de_otro_en_el_asunto(a)
+});
 con_postgres!(cambios_de_composicion, |a| comun::extremo::cambios_de_composicion(a));
 con_postgres!(constitucion_con_miembro_sin_credencial, |a| {
     comun::extremo::constitucion_con_miembro_sin_credencial(a)

@@ -505,29 +505,33 @@ pub async fn exigir_miembro<A: Almacen, S>(estado: &Estado<A, S>, quien: Quien, 
     }
 }
 
-/// El seudónimo de quien ha entrado, si es miembro del órgano o si está en un
+/// Los seudónimos de quien ha entrado, si es miembro del órgano o si está en un
 /// asunto abierto, porque salió y sigue en su censo (D42) o como votante
-/// invitado (D72): los que reciben avisos (D65).
+/// invitado (D72): los que reciben avisos (D65). Un miembro tiene uno; quien no
+/// lo es puede estar con más de uno, en asuntos distintos.
 pub async fn exigir_participante<A: Almacen, S>(
     estado: &Estado<A, S>,
     quien: Quien,
     organo: &str,
-) -> Result<String, Response> {
+) -> Result<Vec<String>, Response> {
     let id = quien.exigir()?;
     existe(estado, organo)?;
     if let Some(m) = miembro_del_organo(&estado.almacen, organo, &id)
         .await
         .map_err(|r| rechazo(&r))?
     {
-        return Ok(m);
+        return Ok(vec![m]);
     }
-    de_fuera(&estado.almacen, organo, id.credencial())
+    let suyos: BTreeSet<String> = de_fuera(&estado.almacen, organo, id.credencial())
         .await
         .map_err(|r| rechazo(&r))?
         .into_iter()
-        .next()
         .map(|d| d.miembro)
-        .ok_or_else(|| prohibido(&format!("solo los miembros del órgano {organo}")))
+        .collect();
+    if suyos.is_empty() {
+        return Err(prohibido(&format!("solo los miembros del órgano {organo}")));
+    }
+    Ok(suyos.into_iter().collect())
 }
 
 /// Como [`exigir_participante`], con su passkey: cambia algo sin firmarlo.
@@ -535,7 +539,7 @@ pub async fn exigir_participante_con_passkey<A: Almacen, S>(
     estado: &Estado<A, S>,
     quien: Quien,
     organo: &str,
-) -> Result<String, Response> {
+) -> Result<Vec<String>, Response> {
     let id = quien.exigir_passkey()?;
     exigir_participante(estado, Quien(Some(id)), organo).await
 }
