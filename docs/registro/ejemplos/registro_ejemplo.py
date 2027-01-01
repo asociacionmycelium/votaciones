@@ -774,7 +774,8 @@ class Organo:
                   {"miembro": da_fe, "firma": self.mat.firmar(acto, da_fe, self.contadores)}]
         contenido = {"acto": acto, "firmas": firmas}
         self.anadir("alta_credencial", cuando, contenido)
-        self.activas[miembro].append(credencial)
+        if miembro in self.activas:
+            self.activas[miembro].append(credencial)
         return contenido
 
     def baja(self, miembro: str, passkey: str, motivo: str, firmante: str, con: str | None, cuando: str) -> dict:
@@ -786,7 +787,9 @@ class Organo:
         contenido = {"acto": acto, "firmas": [
             {"miembro": firmante, "firma": self.mat.firmar(acto, firmante, self.contadores, con=con)}]}
         self.anadir("baja_credencial", cuando, contenido)
-        self.activas[miembro] = [c for c in self.activas[miembro] if c != credencial]
+        # De quien ya no está (D75), el estado del registro no cambia
+        if miembro in self.activas:
+            self.activas[miembro] = [c for c in self.activas[miembro] if c != credencial]
         return contenido
 
     def cambiar(self, cambios: list[dict], da_fe: str, cuando: str, firma_de_quien_entra: bool = True) -> dict:
@@ -1829,7 +1832,7 @@ def variante_v18(mat: Material, *, con_reglas: Material | None = None, invitan=i
                  invitados=lambda o: o.invitados("I1"), abre: str = "M1", solo_apertura: bool = False,
                  sustituye=sustituye_i1, antes_de_abrir=None, asisten: tuple = ("M1", "M2", "I1"),
                  votos: tuple = (("M1", "a_favor"), ("M2", "en_contra"), ("I1", "a_favor")), tras_los_votos=None,
-                 cierre: dict | None = None) -> tuple[dict, str, dict, dict]:
+                 cierre: dict | None = None, prefijo: str = "v18/") -> tuple[dict, str, dict, dict]:
     """V18: una sesión con un votante invitado, I1, que no es miembro del órgano (D72).
 
     La Secretaría (M2) da fe de las credenciales de I1 y de I2, y la Presidencia (M1) abre el asunto solo con I1. Con
@@ -1841,8 +1844,8 @@ def variante_v18(mat: Material, *, con_reglas: Material | None = None, invitan=i
     asunto no tenga nada más.
     """
     mat = con_reglas or mat.con_invitados()
-    o = constituido(mat, "v18/")
-    a = Asunto(mat, "v18/")
+    o = constituido(mat, prefijo)
+    a = Asunto(mat, prefijo)
     invitan(o)
     # 0-2. Apertura en sesión, con I1; la propuesta y la convocatoria
     de_la_apertura = invitados(o)
@@ -1888,6 +1891,36 @@ def variante_v18(mat: Material, *, con_reglas: Material | None = None, invitan=i
     return a.exportacion(), acta, o.exportacion(), a.exportacion_recibos()
 
 
+def bajas_de_quien_ya_no_esta(a: Asunto, o: Organo, copia_la_ultima: bool) -> None:
+    """I1 y M3 añaden una passkey, se van, y después se da de baja una de cada uno (D75).
+
+    La de I1 la firma I1 con la otra; la de M3, quien da fe (M2).
+    """
+    def copia(k: int, hacer) -> None:
+        cuando = fecha(1, horas=k)
+        a.credencial(hacer(cuando), o.posicion(), desplazar(cuando, minutos=1))
+
+    copia(1, lambda t: o.alta("I1", "I1-nueva", "M2", t))
+    copia(2, lambda t: o.alta("M3", "M3-passkey", "M2", t))
+    o.invitar([{"retira": "I1"}], "M2", fecha(1, horas=3))
+    o.cambiar([{"sale": "M3"}], "M2", fecha(1, horas=4))
+    copia(5, lambda t: o.baja("I1", "I1", "robo", "I1", "I1-nueva", t))
+    a.con["I1"] = "I1-nueva"
+    ultima = o.baja("M3", "M3-passkey", "perdida", "M2", None, fecha(1, horas=6))
+    if copia_la_ultima:
+        a.credencial(ultima, o.posicion(), fecha(1, horas=6, minutos=1))
+
+
+def variante_v19(mat: Material, *, copia_la_ultima: bool = True) -> tuple[dict, str, dict, dict]:
+    """V19: V18, con I1 y M3 fuera del órgano mientras el asunto está abierto (D75).
+
+    A I1 se le retira la invitación y M3 sale de la composición. Los dos siguen en el asunto, y se les da de baja
+    una passkey después de irse. I1 asiste y vota con la que le queda. Sin `copia_la_ultima`, al asunto le falta
+    la copia de la baja de M3, para una manipulación.
+    """
+    return variante_v18(mat, prefijo="v19/", sustituye=lambda a, o: bajas_de_quien_ya_no_esta(a, o, copia_la_ultima))
+
+
 VARIANTES = {
     "v1": (variante_v1, "v1-a1.json", "v1-a1-acta.txt", "v1-organo.json", "v1-a1-recibos.json"),
     "v2": (variante_v2, "v2-a1.json", "v2-a1-acta.txt", "v2-organo.json", "v2-a1-recibos.json"),
@@ -1907,6 +1940,7 @@ VARIANTES = {
     "v16": (variante_v16, "v16-a1.json", "v16-a1-acta.txt", "v16-organo.json", "v16-a1-recibos.json"),
     "v17": (variante_v17, "v17-a1.json", "v17-a1-acta.txt", "v17-organo.json", "v17-a1-recibos.json"),
     "v18": (variante_v18, "v18-a1.json", "v18-a1-acta.txt", "v18-organo.json", "v18-a1-recibos.json"),
+    "v19": (variante_v19, "v19-a1.json", "v19-a1-acta.txt", "v19-organo.json", "v19-a1-recibos.json"),
 }
 
 
@@ -2625,7 +2659,8 @@ def comprobar_registrado(contenido, exp: dict, a: dict, h_apertura: str, cabezas
 def comprobar_credencial(acto, firmas, tipo: str | None, organo: str, miembros: dict[str, dict],
                          activas: dict[str, list[dict]], instancia: dict, da_fe: str | None, ac_pem: bytes,
                          avisar, cabezas: list[str] | None = None, fuera_del_censo=None, otro_cargo=None,
-                         invitados: dict[str, dict] | None = None, abre: str | None = None) -> str:
+                         invitados: dict[str, dict] | None = None, abre: str | None = None,
+                         salieron: dict[str, list[dict]] | None = None) -> str:
     """Un alta o una baja de credencial (D37) con las credenciales activas; si vale, la aplica a `activas`.
 
     `tipo` es el de la entrada del registro del órgano, o None en la copia de un
@@ -2646,8 +2681,12 @@ def comprobar_credencial(acto, firmas, tipo: str | None, organo: str, miembros: 
     `invitados` son los votantes invitados (D72), con sus credenciales también en
     `activas`: las dan de alta y de baja como un miembro, y nunca dan fe. `abre` es
     quien abrió el asunto, en su copia: no da fe de la credencial de un invitado (D74).
+
+    `salieron` son las credenciales que tenía activas quien ya no está en ninguna de
+    las dos listas del registro del órgano: se pueden dar de baja, y no de alta (D75).
     """
     invitados = invitados or {}
+    salieron = {} if salieron is None else salieron
     if (not isinstance(acto, dict) or acto.get("formato") != ETIQUETA_ACTO
             or acto.get("tipo") not in TIPOS_CREDENCIAL or (tipo is not None and acto["tipo"] != tipo)
             or acto.get("organo") != organo or "asunto" not in acto or acto["asunto"] is not None):
@@ -2655,12 +2694,15 @@ def comprobar_credencial(acto, firmas, tipo: str | None, organo: str, miembros: 
     if cabezas is not None and acto.get("cabeza") not in cabezas:
         raise Fallo("la cabeza que vio quien firma no es la de una entrada anterior del registro")
     m = acto.get("miembro")
-    if m not in miembros and m not in invitados:
+    se_fue = m not in miembros and m not in invitados
+    if se_fue and (acto["tipo"] != "baja_credencial" or m not in salieron):
         raise Fallo("el miembro no está en la composición")
+    # De dónde se quita la credencial, en una baja
+    suyas_en = salieron if se_fue else activas
     cred = acto.get("credencial")
     if not isinstance(cred, dict):
         raise Fallo("la credencial no se puede leer")
-    activa = any(jcs(c) == jcs(cred) for c in activas[m])
+    activa = any(jcs(c) == jcs(cred) for c in suyas_en[m])
     # Un invitado no comparte credencial con nadie (D72)
     de_otro = any(jcs(c) == jcs(cred) for x, suyas in activas.items()
                   if x != m and (x in invitados or m in invitados) for c in suyas)
@@ -2676,7 +2718,7 @@ def comprobar_credencial(acto, firmas, tipo: str | None, organo: str, miembros: 
 
     def firma_de(s: str, f: dict, credenciales: list[dict], que: str = "") -> None:
         try:
-            persona = miembros[s] if s in miembros else invitados[s]
+            persona = miembros.get(s) or invitados.get(s) or {"miembro": s}
             verificar_firma(acto, f["firma"], {**persona, "credenciales": credenciales}, instancia, ac_pem)
         except Fallo as ex:
             raise Fallo(f"firma de {s}{que}: {ex}") from None
@@ -2724,22 +2766,23 @@ def comprobar_credencial(acto, firmas, tipo: str | None, organo: str, miembros: 
     if len(firmas) != 1:
         raise Fallo("una baja lleva una firma")
     if s := fuera(firmas[0]):
-        activas[m] = [c for c in activas[m] if jcs(c) != jcs(cred)]
+        suyas_en[m] = [c for c in suyas_en[m] if jcs(c) != jcs(cred)]
         return f"baja de una credencial de {m} ({acto['motivo']}), firmada por {s}, que no está en el censo"
     s = firmante(firmas[0], propia=True)
     con_otro_cargo = s != m and da_fe is not None and miembros[s]["cargo"] != da_fe
     if con_otro_cargo and (tipo is not None or otro_cargo is None):
         raise Fallo(f"firma de {s}: no es el miembro ni tiene el cargo que da fe ({da_fe})")
-    firma_de(s, firmas[0], [c for c in activas[s] if jcs(c) != jcs(cred)])
+    firma_de(s, firmas[0], [c for c in (suyas_en if s == m else activas)[s] if jcs(c) != jcs(cred)])
     if con_otro_cargo:
         otro_cargo(s)
-        activas[m] = [c for c in activas[m] if jcs(c) != jcs(cred)]
+        suyas_en[m] = [c for c in suyas_en[m] if jcs(c) != jcs(cred)]
         return (f"baja de una credencial de {m} ({acto['motivo']}), firmada por {s}, "
                 "con otro cargo que el de las reglas")
     if s != m and da_fe is None:
         avisar(f"sin las reglas no se comprueba que {s} tenga el cargo que da fe")
-    activas[m] = [c for c in activas[m] if jcs(c) != jcs(cred)]
-    return f"baja de una credencial de {m} ({acto['motivo']}), firmada por {s}"
+    suyas_en[m] = [c for c in suyas_en[m] if jcs(c) != jcs(cred)]
+    ya_no_esta = ", que ya no está en el órgano ni entre sus invitados" if se_fue else ""
+    return f"baja de una credencial de {m}{ya_no_esta} ({acto['motivo']}), firmada por {s}"
 
 
 ID = re.compile(r"[a-z][a-z0-9_]*")
@@ -3904,6 +3947,8 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
     # y `fe` dice quién dio fe de cada una. `invitados_en[i]`, los de la entrada i.
     invitados: dict[str, dict] = {}
     fe: dict[tuple[str, bytes], str] = {}
+    # Las credenciales que tenía activas cada uno al irse, para su baja (D75)
+    salieron: dict[str, list[dict]] = {}
     # Las claves de la instancia, con su vigencia: desde la constitución y desde cada rotación
     claves = []
     if clave is not None:
@@ -3965,7 +4010,7 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
                 hecho = comprobar_credencial(
                     e["contenido"].get("acto"), e["contenido"].get("firmas"), tipo, org["organo"], composicion,
                     activas, acto["instancia"], vigente, ac_pem, lambda m, p=prefijo: avisos.append(f"{p}: {m}"),
-                    cabezas[:i], invitados=invitados)
+                    cabezas[:i], invitados=invitados, salieron=salieron)
                 de = e["contenido"]["acto"]["miembro"]
                 if tipo == "alta_credencial" and de in invitados:
                     fe[de, jcs(e["contenido"]["acto"]["credencial"])] = e["contenido"]["firmas"][1]["miembro"]
@@ -3974,6 +4019,7 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
                 falla(f"{prefijo}: {ex}")
         elif tipo == "composicion":
             prefijo = f"registro del órgano, entrada {i} ({tipo})"
+            antes = dict(activas)
             try:
                 hecho, nuevo = comprobar_composicion(
                     e["contenido"].get("acto"), e["contenido"].get("firmas"), org["organo"], composicion, activas,
@@ -3981,11 +4027,13 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
                     cabezas[:i])
                 if nuevo is not None and vigente is not None:
                     vigente = nuevo
+                salieron |= {m: suyas for m, suyas in antes.items() if m not in activas}
                 ok(f"{prefijo}: {hecho}")
             except Fallo as ex:
                 falla(f"{prefijo}: {ex}")
         elif tipo == "invitados":
             prefijo = f"registro del órgano, entrada {i} ({tipo})"
+            antes = dict(activas)
             try:
                 hecho, quien = comprobar_invitados(
                     e["contenido"].get("acto"), e["contenido"].get("firmas"), org["organo"], composicion, invitados,
@@ -3993,6 +4041,7 @@ def comprobar_con_organo(exp: dict, org: dict, a: dict, cabezas_asunto: list[str
                     lambda m, p=prefijo: avisos.append(f"{p}: {m}"), cabezas[:i])
                 fe |= {(c["invita"], jcs(c["credencial"])): quien
                        for c in e["contenido"]["acto"]["cambios"] if "invita" in c}
+                salieron |= {m: suyas for m, suyas in antes.items() if m not in activas}
                 ok(f"{prefijo}: {hecho}")
             except Fallo as ex:
                 falla(f"{prefijo}: {ex}")
@@ -5457,6 +5506,43 @@ def manipular(salida: Path | None = None) -> int:
                        cierre={**V18_CIERRE, "recuento": {"a_favor": 1, "en_contra": 0, "abstencion": 0},
                                "quorum": {"base": 1, "asistentes": 1, "cumple": True}},
                        nivel_2="cierre 13: nivel 2: según las reglas, el resultado es «elevado», no «adoptado»")
+
+    # La baja de quien ya no está (D75): el registro del órgano de V19 con otra baja, y un asunto que solo está
+    # abierto, sin I1 ni M3.
+    def se_van(o, t):
+        o.alta("I1", "I1-nueva", "M2", t)
+        o.alta("M3", "M3-passkey", "M2", desplazar(t, minutos=5))
+        o.invitar([{"retira": "I1"}], "M2", desplazar(t, minutos=10))
+        o.cambiar([{"sale": "M3"}], "M2", desplazar(t, minutos=15))
+
+    def dos_veces(o, t):
+        o.baja("I1", "I1", "robo", "M2", None, t)
+        return o.baja("I1", "I1", "robo", "M2", None, desplazar(t, minutos=10))
+
+    for clave, nombre, hecho in (
+            ("credencial-que-no-tenia", "se da de baja a I1, que ya no está invitado, una passkey que no era suya",
+             lambda o, t: o.baja("I1", "I2", "robo", "M2", None, t)),
+            ("dos-veces", "la misma passkey de I1, que ya no está invitado, se da de baja dos veces", dos_veces),
+            ("firma-sin-el-cargo", "firma la baja de la passkey de I1, que ya no está invitado, la Presidencia",
+             lambda o, t: o.baja("I1", "I1", "robo", "M1", None, t)),
+            ("firma-con-la-que-se-quita", "I1, que ya no está invitado, firma la baja con la passkey que se quita",
+             lambda o, t: o.baja("I1", "I1", "robo", "I1", None, t)),
+            ("firma-otro-que-ya-no-esta", "la baja de la passkey de I1, que ya no está invitado, la firma M3, que "
+             "salió", lambda o, t: o.baja("I1", "I1", "robo", "M3", "M3-passkey", t)),
+            ("de-quien-no-estuvo", "se da de baja una passkey de I3, que no estuvo nunca en el registro del órgano",
+             lambda o, t: o.baja("I3", "I1", "robo", "M2", None, t)),
+            ("alta", "se da de alta una passkey a M3, que ya salió del órgano",
+             lambda o, t: o.alta("M3", "M4", "M2", t))):
+        @caso(f"v19-{clave}", nombre, "v19")
+        def _(exp, hecho=hecho):
+            return v18_organo(exp, se_van, hecho, invitados=lambda o: None, prefijo="v19/")
+
+    @caso("v19-baja-sin-copiar", "el asunto no tiene la copia de la baja de la passkey de M3, que ya salió", "v19")
+    def _(exp):
+        nuevo, _, organo, _ = variante_v19(mat(), copia_la_ultima=False)
+        exp.clear()
+        exp.update(nuevo)
+        return {"sin_acta": True, "organo": organo}
 
     errores = 0
     print("Comprobación de los originales:")

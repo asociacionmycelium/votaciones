@@ -11,7 +11,8 @@
 // vieja) y M3 da de alta otra sin entrar (D37, D38); después M2 deja la
 // Secretaría y entra M4, que firma sin entrar (D42), la instancia se reinicia
 // con una clave nueva y M4 firma su rotación (D43). M2, que salió, sigue en el
-// asunto y levanta el acta, y M1 la visa con su passkey nueva. Esto último
+// asunto y levanta el acta, M1 la visa con su passkey nueva, y M4 da de baja la
+// de M2, que ya no está (D75). Esto último
 // solo en local, no en el modo remoto. M4 crea su passkey en el inicio, sin
 // órgano, y el enlace lleva a M2 al órgano donde da fe (D64). Con el acta visada, la página enlaza
 // el libro de actas del órgano y lo descarga, con el acta dentro (D47). Al
@@ -2353,6 +2354,31 @@ async function principal() {
       assert.match(rechazoActa, /Ya habías firmado esta acta/, rechazoActa);
       assert.match(await pestana.texto("nota-del-voto"), /^Ya has firmado el acta/);
       paso(`${miembro} no puede firmar el acta otra vez: la página no lo ofrece y la instancia lo rechaza`);
+    }
+
+    if (!remoto) {
+      // M2 ya no está en el órgano, y su passkey sigue activa: M4, que da fe, la
+      // da de baja (D75). Un miembro que no da fe solo ve las suyas.
+      const deQuien = `[...document.getElementById("baja-miembro").options].map((o) => o.textContent)`;
+      await entrarComo(pestana, urlOrgano, "M1", idDe("M1"), (e) => e.startsWith("Listo"));
+      assert.deepEqual(await pestana.evaluar(deQuien), ["M1"]);
+      await entrarComo(pestana, urlOrgano, "M4", idDe("M4"), (e) => e.startsWith("Listo"));
+      assert.deepEqual(await pestana.evaluar(deQuien), ["M1", "M3", "M4", "M5", "M2 (ya no está)"]);
+      await pestana.evaluar(`(() => {
+        const quien = document.getElementById("baja-miembro");
+        quien.value = "M2";
+        quien.dispatchEvent(new Event("change"));
+        if (document.getElementById("baja-passkey").value !== ${JSON.stringify(idDe("M2"))}) throw new Error("la página no ofrece la passkey de M2");
+        document.querySelector('input[name="motivo"][value="robo"]').click();
+        return true;
+      })()`);
+      await prepararYFirmar(pestana, "baja de la passkey de M2, que ya no está (M4 da fe)", { boton: "#boton-baja", esperado: "Firmado" });
+      await enviarPaquete(pestana, "la baja de la passkey de M2");
+      const conLaBaja = await (await asunto.leer(`${base}/v1/organos/${ORGANO}/registro`)).json();
+      const bajaM2 = conLaBaja.entradas.filter((e) => e.cabecera.tipo === "baja_credencial").at(-1).contenido;
+      assert.deepEqual([bajaM2.acto.miembro, bajaM2.acto.credencial.id, bajaM2.firmas.map((f) => f.miembro)], ["M2", idDe("M2"), ["M4"]]);
+      assert.deepEqual(await pestana.evaluar(deQuien), ["M1", "M3", "M4", "M5"]);
+      paso("M4 da de baja la passkey de M2, que ya no está en el órgano");
     }
 
     // Con la votación cerrada, la página explica por qué no entra un voto.

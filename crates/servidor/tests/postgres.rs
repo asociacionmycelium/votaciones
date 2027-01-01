@@ -112,6 +112,10 @@ con_postgres!(invitado_con_dos_seudonimos, |a| {
 con_postgres!(passkey_de_otro_en_el_asunto, |a| {
     comun::invitados::passkey_de_otro_en_el_asunto(a)
 });
+con_postgres!(
+    baja_de_quien_ya_no_esta,
+    |a| comun::invitados::baja_de_quien_ya_no_esta(a)
+);
 con_postgres!(cambios_de_composicion, |a| comun::extremo::cambios_de_composicion(a));
 con_postgres!(constitucion_con_miembro_sin_credencial, |a| {
     comun::extremo::constitucion_con_miembro_sin_credencial(a)

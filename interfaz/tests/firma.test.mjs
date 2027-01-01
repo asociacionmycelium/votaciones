@@ -23,6 +23,7 @@ import {
   citaParaElActa,
   reglasParaElAsunto,
   actoDeAlta,
+  aQuienDarDeBaja,
   actoDeBaja,
   actoDeComposicion,
   actoDeRotacion,
@@ -828,6 +829,42 @@ test("quién firma un alta o una baja, y con qué passkeys", () => {
   const firmada = ponerFirma(paqueteBaja, "titular", "M1", { metodo: "webauthn" });
   assert.deepEqual(papelesQueFaltan(firmada), []);
   assert.throws(() => ponerFirma(firmada, "da_fe", "M2", { metodo: "webauthn" }), /ya está en el paquete/);
+});
+
+test("la baja de una passkey de quien ya no está en el órgano (D75)", () => {
+  // El registro del órgano de V19: I1 y M3 se fueron con passkeys sin dar de baja.
+  const registro = exportacion("v19-organo.json");
+  const { info } = infoDeV3(2);
+  const pos = info.registro_organo;
+  const [deI1, deM3] = [7, 8].map((n) => registro.entradas[n].contenido.acto);
+  const otraDeI1 = registro.entradas[3].contenido.acto.credencial;
+  const conSalidas = {
+    ...info,
+    registro_organo: {
+      ...pos,
+      composicion: pos.composicion.filter((m) => m.miembro !== "M3"),
+      invitados: [{ miembro: "I2", credenciales: [registro.entradas[1].contenido.acto.cambios[1].credencial] }],
+      salieron: [
+        { miembro: "I1", credenciales: [deI1.credencial, otraDeI1] },
+        { miembro: "M3", credenciales: [deM3.credencial] },
+      ],
+    },
+  };
+  assert.deepEqual(
+    aQuienDarDeBaja(conSalidas.registro_organo).map((m) => [m.miembro, m.nota]),
+    [["M1", ""], ["M2", ""], ["I2", "votante invitado"], ["I1", "ya no está"], ["M3", "ya no está"]],
+  );
+  const acto = actoDeBaja(conSalidas, "M3", deM3.credencial.id, deM3.motivo, new Date(deM3.fecha));
+  assert.deepEqual({ ...acto, cabeza: null }, { ...deM3, cabeza: null });
+  // La firma quien da fe, o la propia persona con otra passkey suya.
+  assert.deepEqual(papelesPosibles({ acto: deM3, firmas: [] }, conSalidas, "M2"), ["da_fe"]);
+  assert.deepEqual(papelesPosibles({ acto: deI1, firmas: [] }, conSalidas, "I1"), ["titular"]);
+  assert.deepEqual(firmanteDe({ acto: deI1, firmas: [] }, "titular", conSalidas, "I1").passkeys, [otraDeI1.id]);
+  assert.throws(() => firmanteDe({ acto: deM3, firmas: [] }, "titular", conSalidas, "M3"), /no tiene otra passkey activa/);
+  assert.deepEqual(papelesPosibles({ acto: deM3, firmas: [] }, conSalidas, "I1"), []);
+  // Un alta no: a quien ya no está no se le añade nada.
+  assert.throws(() => actoDeAlta(conSalidas, "M3", otraDeI1, new Date(deM3.fecha)), /M3 no está en la composición/);
+  assert.throws(() => actoDeBaja(info, "I1", deI1.credencial.id, "robo", new Date(deI1.fecha)), /I1 no está en el órgano/);
 });
 
 test("no prepara un alta ni una baja que el registro del órgano no admite", () => {

@@ -647,7 +647,11 @@ export function entradaConHuella(exportacion, nucleo, huellaHex) {
  * La posición del registro del órgano que cita una apertura, con la
  * composición vigente: la de la constitución con las altas y las bajas de
  * credenciales (D37).
- * @typedef {{ n: number, cabeza: string, composicion: MiembroDelCenso[] }} PosicionDelOrgano
+ * `invitados` son los votantes invitados (D72), y `salieron`, quienes ya no están
+ * en el órgano ni entre ellos y tienen alguna passkey sin dar de baja (D75). Las
+ * dos faltan si no hay nadie.
+ * @typedef {{ miembro: string, credenciales: MiembroDelCenso["credenciales"] }} ConPasskeys
+ * @typedef {{ n: number, cabeza: string, composicion: MiembroDelCenso[], invitados?: ConPasskeys[], salieron?: ConPasskeys[] }} PosicionDelOrgano
  */
 
 /**
@@ -1246,6 +1250,18 @@ function miembroVigente(info, miembro) {
 }
 
 /**
+ * De quién se puede dar de baja una passkey: los miembros, los votantes
+ * invitados (D72) y quienes ya no están y tienen alguna sin dar de baja (D75).
+ * @param {PosicionDelOrgano} pos
+ * @returns {{ miembro: string, credenciales: MiembroDelCenso["credenciales"], nota: string }[]}
+ */
+export function aQuienDarDeBaja(pos) {
+  const con = (/** @type {ConPasskeys[] | undefined} */ lista, /** @type {string} */ nota) =>
+    (lista ?? []).map(({ miembro, credenciales }) => ({ miembro, credenciales, nota }));
+  return [...con(pos.composicion, ""), ...con(pos.invitados, "votante invitado"), ...con(pos.salieron, "ya no está")];
+}
+
+/**
  * El acto de alta de una passkey de un miembro, con la cabeza del registro
  * del órgano que ve quien lo prepara (`docs/registro/README.md`, «El alta y la
  * baja de una credencial»).
@@ -1292,7 +1308,10 @@ export function actoDeAlta(info, miembro, credencial, ahora) {
  * @returns {Record<string, Json>}
  */
 export function actoDeBaja(info, miembro, id, motivo, ahora) {
-  const { pos, m } = miembroVigente(info, miembro);
+  const pos = info.registro_organo;
+  if (!pos) throw new Error("el órgano no está constituido");
+  const m = aQuienDarDeBaja(pos).find((x) => x.miembro === miembro);
+  if (!m) throw new Error(`${miembro} no está en el órgano, y no tiene ninguna passkey sin dar de baja`);
   const credencial = m.credenciales.find((c) => c.id === id);
   if (!credencial) throw new Error(`esa passkey no está activa para ${miembro}`);
   if (!(/** @type {readonly string[]} */ (MOTIVOS_DE_BAJA).includes(motivo))) throw new Error("elige el motivo de la baja");
@@ -1617,13 +1636,15 @@ export function firmanteDe(paquete, papel, info, yo, exportacion = null, reglas 
   }
   if (!info) throw new Error("para firmar en este papel, entra antes con tu passkey");
   if (!yo) throw new Error("no eres miembro de este órgano");
-  const { m } = miembroVigente(info, yo);
+  // La baja de una passkey suya la firma también quien ya no está (D75).
+  const suya = papel === "titular" && info.registro_organo ? aQuienDarDeBaja(info.registro_organo).find((x) => x.miembro === yo) : null;
+  const m = suya ?? miembroVigente(info, yo).m;
   // Nunca con la passkey que se quita (D37).
   const quitada = acto.tipo === "baja_credencial" ? acto.credencial.id : null;
   const passkeys = m.credenciales.filter((c) => c.metodo === "webauthn" && c.id !== quitada).map((c) => c.id);
   if (papel === "da_fe") {
     const cargo = cargoQueDaFe(info);
-    if (m.cargo !== cargo) throw new Error(`firma quien tiene el cargo «${cargo}», y tú (${yo}) no lo tienes`);
+    if (miembroVigente(info, yo).m.cargo !== cargo) throw new Error(`firma quien tiene el cargo «${cargo}», y tú (${yo}) no lo tienes`);
   } else if (acto.tipo !== "baja_credencial" || yo !== acto.miembro) {
     throw new Error(`la baja la firma ${acto.miembro} o quien da fe`);
   }

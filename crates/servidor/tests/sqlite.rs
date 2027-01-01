@@ -348,6 +348,12 @@ async fn passkey_de_otro_en_el_asunto() {
 }
 
 #[tokio::test]
+async fn baja_de_quien_ya_no_esta() {
+    let dir = Directorio::nuevo();
+    comun::invitados::baja_de_quien_ya_no_esta(dir.sqlite()).await;
+}
+
+#[tokio::test]
 async fn cambios_de_composicion() {
     let dir = Directorio::nuevo();
     comun::extremo::cambios_de_composicion(dir.sqlite()).await;

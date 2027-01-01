@@ -703,3 +703,70 @@ pub async fn passkey_de_otro_en_el_asunto<A: Almacen + 'static>(almacen: A) {
     let (codigo, r) = p.alta("I1", &Passkey::nueva()).await;
     assert_eq!((codigo, &r["copias"]), (StatusCode::CREATED, &json!([ASUNTO])), "{r}");
 }
+
+/// Con un asunto abierto, M3 sale del órgano y a I1 se le retira la invitación.
+/// Después se da de baja la passkey de cada uno (D75): la baja se copia al asunto,
+/// y con ella ya no se entra ni se lee.
+pub async fn baja_de_quien_ya_no_esta<A: Almacen + 'static>(almacen: A) {
+    let p = Prueba::con_config(almacen, config_con_invitados());
+    p.con_invitados(&["I1"]).await;
+    p.abrir_con_invitados(ASUNTO, &["I1"]).await;
+    let (m3, i1) = (p.passkey("M3"), p.passkey("I1"));
+    let (codigo, r) = p.invitar(json!([{ "retira": "I1" }]), &[]).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+    let acto = p
+        .acto_del_registro("composicion", json!({ "cambios": [{ "sale": "M3" }] }))
+        .await;
+    let firma = [p.firma_con("M2", &p.passkey("M2"), &acto)];
+    let (codigo, r) = p.enviar_al_registro("M2", &acto, &firma).await;
+    assert_eq!(codigo, StatusCode::CREATED, "{r}");
+
+    // Siguen en el asunto, y la instancia dice qué passkeys les quedan.
+    for quien in ["M3", "I1"] {
+        assert_eq!(
+            p.lee(quien, &format!("asuntos/{ASUNTO}/exportacion")).await,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(
+        p.posicion().await["salieron"],
+        json!([
+            { "miembro": "I1", "credenciales": [i1.credencial()] },
+            { "miembro": "M3", "credenciales": [m3.credencial()] },
+        ])
+    );
+
+    // Una que no era suya no se da de baja, ni la firma quien no da fe.
+    let ajena = p
+        .acto_de_credencial("baja_credencial", "I1", m3.credencial(), Some("robo"))
+        .await;
+    let firma = [p.firma_con("M2", &p.passkey("M2"), &ajena)];
+    rechazado(
+        p.enviar_al_registro("M2", &ajena, &firma).await,
+        "la credencial no está activa",
+    );
+    for (miembro, suya) in [("M3", &m3), ("I1", &i1)] {
+        let acto = p
+            .acto_de_credencial("baja_credencial", miembro, suya.credencial(), Some("robo"))
+            .await;
+        let firma = [p.firma_con("M1", &p.passkey("M1"), &acto)];
+        rechazado(
+            p.enviar_al_registro("M1", &acto, &firma).await,
+            "no es el miembro ni tiene el cargo que da fe",
+        );
+        let firma = [p.firma_con("M2", &p.passkey("M2"), &acto)];
+        let (codigo, r) = p.enviar_al_registro("M2", &acto, &firma).await;
+        assert_eq!((codigo, &r["copias"]), (StatusCode::CREATED, &json!([ASUNTO])), "{r}");
+        assert_eq!(
+            p.lee(miembro, &format!("asuntos/{ASUNTO}/exportacion")).await,
+            StatusCode::FORBIDDEN
+        );
+    }
+    // No queda nada que dar de baja, y el registro se sigue leyendo.
+    let posicion = p.posicion().await;
+    assert!(posicion.get("salieron").is_none(), "{posicion}");
+    assert_eq!(posicion["composicion"].as_array().unwrap().len(), 2);
+    // Otro alta, después de la baja de quien ya no está, entra como siempre.
+    let (codigo, r) = p.alta("M1", &Passkey::nueva()).await;
+    assert_eq!((codigo, &r["copias"]), (StatusCode::CREATED, &json!([ASUNTO])), "{r}");
+}

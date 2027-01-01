@@ -1893,6 +1893,94 @@
       "libro": null,
       "nivel": 2,
       "primer_fallo": "cierre 13: nivel 2: según las reglas, el resultado es «elevado», no «adoptado»"
+    },
+    {
+      "fichero": "173-v19-credencial-que-no-tenia.json",
+      "descripcion": "se da de baja a I1, que ya no está invitado, una passkey que no era suya",
+      "original": "v19-a1.json",
+      "acta": null,
+      "organo": "173-v19-credencial-que-no-tenia-organo.json",
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 6 (baja_credencial): la credencial no está activa"
+    },
+    {
+      "fichero": "174-v19-dos-veces.json",
+      "descripcion": "la misma passkey de I1, que ya no está invitado, se da de baja dos veces",
+      "original": "v19-a1.json",
+      "acta": null,
+      "organo": "174-v19-dos-veces-organo.json",
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 7 (baja_credencial): la credencial no está activa"
+    },
+    {
+      "fichero": "175-v19-firma-sin-el-cargo.json",
+      "descripcion": "firma la baja de la passkey de I1, que ya no está invitado, la Presidencia",
+      "original": "v19-a1.json",
+      "acta": null,
+      "organo": "175-v19-firma-sin-el-cargo-organo.json",
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 6 (baja_credencial): firma de M1: no es el miembro ni tiene el cargo que da fe (secretaria)"
+    },
+    {
+      "fichero": "176-v19-firma-con-la-que-se-quita.json",
+      "descripcion": "I1, que ya no está invitado, firma la baja con la passkey que se quita",
+      "original": "v19-a1.json",
+      "acta": null,
+      "organo": "176-v19-firma-con-la-que-se-quita-organo.json",
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 6 (baja_credencial): firma de I1: credencial que no está en el censo"
+    },
+    {
+      "fichero": "177-v19-firma-otro-que-ya-no-esta.json",
+      "descripcion": "la baja de la passkey de I1, que ya no está invitado, la firma M3, que salió",
+      "original": "v19-a1.json",
+      "acta": null,
+      "organo": "177-v19-firma-otro-que-ya-no-esta-organo.json",
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 6 (baja_credencial): firma de M3: no está en la composición"
+    },
+    {
+      "fichero": "178-v19-de-quien-no-estuvo.json",
+      "descripcion": "se da de baja una passkey de I3, que no estuvo nunca en el registro del órgano",
+      "original": "v19-a1.json",
+      "acta": null,
+      "organo": "178-v19-de-quien-no-estuvo-organo.json",
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 6 (baja_credencial): el miembro no está en la composición"
+    },
+    {
+      "fichero": "179-v19-alta.json",
+      "descripcion": "se da de alta una passkey a M3, que ya salió del órgano",
+      "original": "v19-a1.json",
+      "acta": null,
+      "organo": "179-v19-alta-organo.json",
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "registro del órgano, entrada 6 (alta_credencial): el miembro no está en la composición"
+    },
+    {
+      "fichero": "180-v19-baja-sin-copiar.json",
+      "descripcion": "el asunto no tiene la copia de la baja de la passkey de M3, que ya salió",
+      "original": "v19-a1.json",
+      "acta": null,
+      "organo": "180-v19-baja-sin-copiar-organo.json",
+      "recibos": null,
+      "libro": null,
+      "nivel": 1,
+      "primer_fallo": "paso 9: al asunto le falta la copia de la entrada 8 (baja_credencial) del registro del órgano"
     }
   ]
 }
