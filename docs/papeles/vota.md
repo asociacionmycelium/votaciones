@@ -12,6 +12,8 @@ Cuando entras en la página que firma, «Lo que te toca» te dice qué hacer en 
 | La deliberación | Lees la propuesta. Puede cambiar: lo que se vota es su última versión | Si tienes un conflicto de intereses, lo declaras. Si las reglas lo permiten y no quieres decidir por escrito, te opones |
 | La votación | Votas mientras está abierta. Si las reglas de tu órgano permiten cambiar el voto, puedes votar otra vez y cuenta el último; si no, votas una sola vez | Tu voto |
 | Una reunión, si el asunto pasa a sesión | A la hora convocada, entras y firmas tu asistencia, **antes de que se abra la votación**: si la firmas después, no puedes votar en ella, y la página te lo dice. Votas cuando quien convocó abre la votación | Tu asistencia, tu voto y, si te vas antes, tu salida |
+| Una reunión a la que no vas, si las reglas admiten delegar | Delegas tu voto en otro miembro antes de que se abra la votación | La delegación, una en cada asunto |
+| Una reunión en la que representas a otro miembro | Firmas tu asistencia antes de que se abra la votación. Después votas por ti y por cada miembro que delegó en ti | Tu voto y uno más por cada miembro que representas |
 | Después | Guardas una copia y la compruebas | Nada. Si tu cargo levanta o visa el acta, mira la [guía del acta](acta.md) |
 
 **Si el asunto no se vota** (por ejemplo, un informe del que se da cuenta), «Lo que te toca» lo dice. Lees el texto y, mientras dure la deliberación, te puedes oponer igual que en un asunto que se vota. No hay votación.
@@ -24,13 +26,15 @@ Cuando entras en la página que firma, «Lo que te toca» te dice qué hacer en 
 
 **Si la votación se repite**, vuelves a votar en la ronda nueva: tu voto de la anterior no cuenta. Se repite si hay empate y las reglas lo piden, o en un procedimiento escrito sin quórum si las reglas piden repetir la ronda. La página dice cuál de las dos cosas ha pasado junto al número de la ronda.
 
+**Si delegas tu voto**, tu representante decide qué vota y firma ese voto en tu nombre. La página te dice qué votó. Si firmas el tuyo mientras la votación está abierta, **cuenta el que firmas tú**. Si al final asistes a la reunión, la delegación no vale y votas tú ([cómo se hace](../guia-de-miembros.md#delegar-tu-voto-o-votar-por-quien-delega)).
+
 **Si no firmas con un dispositivo**, y las reglas de tu órgano admiten votos en papel o a mano alzada, votas en la reunión: un cargo registra tu asistencia y tu voto, y otro los confirma. Si otros registran algo de ti y tú también lo firmas, **cuenta lo que firmas tú**. Las papeletas las guarda tu organización, fuera de la plataforma ([cómo va](../guia-de-miembros.md#si-en-la-reunión-hay-quien-no-firma-con-un-dispositivo)).
 
 **El conflicto de intereses** está en «Otros actos», «Declarar un conflicto de intereses». Decláralo antes de que se cierre la votación, mejor antes de votar. Las reglas de tu órgano dicen qué pasa después: por ejemplo, que no votas en ese asunto o que no cuentas para el quórum. Si te excluyen de la votación y ya habías votado, tu voto deja de contar. Sigue en el registro, pero el recuento no lo incluye.
 
 ## Antes de firmar, comprueba
 
-- **La frase de «Revisa antes de firmar».** Tiene que decir tu seudónimo y lo que haces: en un voto, la opción que has elegido y la ronda. Si no lo dice, no firmes.
+- **La frase de «Revisa antes de firmar».** Tiene que decir tu seudónimo y lo que haces: en un voto, la opción que has elegido y la ronda. Si votas por otro miembro, tiene que decir «en nombre de» y su seudónimo. Si no lo dice, no firmes.
 - **El texto que votas.** Es el que enseña la página encima de tu voto. Si no es el que se ha deliberado, no votes y avisa.
 - **Las fechas.** La página las da en tu hora y en UTC. Fuera de su plazo, la instancia rechaza el voto o la oposición y la página explica por qué.
 

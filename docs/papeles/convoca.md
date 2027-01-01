@@ -24,7 +24,8 @@ Solo abre y cierra la votación **quien firmó la última convocatoria**. Si otr
 - **La antelación.** La página propone la antelación mínima de las reglas más unos minutos. Con menos, la página no la prepara y la instancia la rechazaría.
 - **La hora, en tu zona y en UTC.** La frase de «Revisa antes de firmar» da las dos. Comprueba que es la que vas a enviar a los miembros.
 - **El quórum, antes de abrir la votación.** Las reglas dicen cuántos tienen que asistir. Si a la hora no han firmado bastantes, vuelve a convocar.
-- **Que nadie vota sin asistir.** Solo vota quien firmó su asistencia a la última convocatoria antes de que abrieras la votación (o la tiene registrada, si no firma), o quien está representado si las reglas admiten la delegación. Si vuelves a convocar, las asistencias a la anterior no valen: cada asistente firma la suya otra vez, y las registradas se registran otra vez.
+- **Que nadie vota sin asistir.** Solo vota quien firmó su asistencia a la última convocatoria antes de que abrieras la votación (o la tiene registrada, si no firma), o quien está representado si las reglas admiten la delegación. Si vuelves a convocar, las asistencias a la anterior no valen: cada asistente firma la suya otra vez, y las registradas se registran otra vez. Las delegaciones tampoco: quien delegó delega otra vez.
+- **Quién representa a quién, si las reglas admiten la delegación.** «Cómo va» lo dice. Un representante tiene que firmar su asistencia antes de que abras la votación: si no, la delegación no cuenta, ni para el quórum. Antes de cerrarla, comprueba que ha votado por quien delegó en él.
 
 ## Después
 

@@ -154,7 +154,7 @@ Una lista equivocada no se rehace si las reglas no permiten cambiar el voto. Ant
 
 ### Votar en nombre de quien delega (D71)
 
-Lo comprueban los dos verificadores. La instancia todavía no lo admite, y la página tampoco lo ofrece.
+Lo comprueban los dos verificadores, la instancia lo admite y la página lo ofrece, desde la versión siguiente a la 0.16.6.
 
 En una sesión, quien recibió una delegación firma un `voto_delegado` por cada miembro al que representa, además de su propio voto:
 

@@ -74,9 +74,39 @@ Lo que conviene saber:
 - **Si la votación se repite**, la página lo dice junto a la ronda: «La ronda anterior terminó en empate» o «La ronda anterior no tuvo quórum». Lo segundo pasa en un procedimiento escrito si las reglas de tu órgano piden repetir la ronda cuando no votan bastantes miembros. Vota otra vez: el voto de la ronda anterior no cuenta en la nueva.
 - **Oponerte al procedimiento escrito**, si las reglas de tu órgano lo permiten: elige «Oponerme al procedimiento escrito». Si se oponen bastantes miembros, el asunto pasa a una reunión o termina sin acuerdo, según las reglas. Si ya has votado y todavía se puede, está en «Otros actos», y la página te dice antes qué pasa con tu voto.
 - **En una reunión**, si la hay: a la hora convocada, la página te ofrece firmar tu asistencia y, si te vas antes, tu salida. Si quieres votar, firma tu asistencia **antes de que se abra la votación**. Si llegas después, la página no te ofrece votar en ella y te dice por qué. Tu asistencia puedes firmarla igual, en «Otros actos»: te sirve si la votación se repite.
+- **Si no vas a estar en la reunión** y las reglas de tu órgano lo admiten, puedes delegar tu voto en otro miembro ([cómo se hace](#delegar-tu-voto-o-votar-por-quien-delega)).
 - **Si el asunto no se vota** (por ejemplo, un informe del que se da cuenta), la página lo dice en «Lo que te toca». Lee el texto. Mientras dure la deliberación, puedes oponerte igual que en un asunto que se vota. Cuando acaba la deliberación, la instancia da cuenta de la última versión del texto y escribe el acta.
 - **Si las reglas piden el acuse de lectura**, «Lo que te toca» lo dice, y en «Qué quieres firmar» aparece «Firmar el acuse de lectura del texto». Elígelo, lee el texto que enseña la página y sigue los pasos de arriba. Si llega una versión nueva antes de que acabe la deliberación, vuelve a aparecer: firma también la nueva. Lo firma cada miembro, vote o no. El acta dice quién lo firmó.
 - Lo demás está en «Otros actos», plegado.
+
+## Delegar tu voto o votar por quien delega
+
+Solo se puede si las reglas de tu órgano lo admiten, y en una reunión. Si no lo admiten, la página no enseña nada de esto. Las reglas dicen también en quién se puede delegar y a cuántos miembros puede representar cada uno.
+
+**Para delegar**, cuando la reunión está convocada y antes de que se abra la votación:
+
+1. En «Otros actos», elige «Delegar mi voto en otro miembro».
+2. Elige en quién. La página ofrece solo a quienes la pueden recibir: no salen los que ya representan al máximo.
+3. Sigue los pasos de siempre. La frase dice en quién delegas.
+
+Lo que conviene saber:
+
+- **Vale para un asunto y una convocatoria.** Si la reunión trata varios asuntos, delega en cada uno. Si se vuelve a convocar, delega otra vez.
+- **Tu representante decide el voto.** La plataforma no guarda instrucciones: si quieres que vote algo concreto, díselo tú.
+- **Tu representante tiene que asistir.** Si no ha firmado su asistencia cuando se abre la votación, tu delegación no cuenta.
+- **Puedes cambiar de representante** antes de que se abra la votación: delega otra vez, y vale la última.
+- **Si al final asistes**, firma tu asistencia: la delegación deja de valer y votas tú.
+- **Lo que firmas tú prevalece.** La página te dice qué ha votado tu representante en tu nombre. Mientras la votación está abierta, puedes firmar tu voto, y cuenta el tuyo.
+
+**Para votar por quien delegó en ti:**
+
+1. Firma tu asistencia antes de que se abra la votación, como siempre.
+2. Con la votación abierta, vota por ti. Después elige «Votar en nombre de quien delegó en mí», por quién votas y su voto. Puede ser distinto del tuyo.
+3. Comprueba que la frase dice «en nombre de» y el seudónimo correcto, y firma. Se firma un voto por cada miembro que representas.
+
+Mientras te quede alguno, la página te lo pide, también en el inicio. Si no puedes votar por alguien, te dice por qué: por ejemplo, porque ya firmó su voto, o porque un conflicto de intereses te excluye de la votación. En ese caso no votas tampoco por otros.
+
+El acta dice quién representó a quién y qué votos firmó un representante.
 
 ## Si en la reunión hay quien no firma con un dispositivo
 
@@ -141,7 +171,7 @@ Si las reglas dicen que tu cargo convoca (normalmente, quien preside), cuando un
 
 Abre y cierra solo quien firmó la convocatoria.
 
-**Volver a convocar.** Para cambiar la hora o la forma, o si a la hora convocada no hay quórum, pulsa «Volver a convocar» en «La sesión». Puedes hacerlo hasta que se abra la votación, o después de una votación que se repite. Lo puede hacer cualquier cargo que convoca según las reglas, y desde entonces abre y cierra quien firmó la nueva. La nueva sustituye a la anterior: las asistencias firmadas para la anterior no valen, y cada asistente firma la suya otra vez a la hora nueva.
+**Volver a convocar.** Para cambiar la hora o la forma, o si a la hora convocada no hay quórum, pulsa «Volver a convocar» en «La sesión». Puedes hacerlo hasta que se abra la votación, o después de una votación que se repite. Lo puede hacer cualquier cargo que convoca según las reglas, y desde entonces abre y cierra quien firmó la nueva. La nueva sustituye a la anterior: las asistencias y las delegaciones firmadas para la anterior no valen. Cada asistente firma la suya otra vez a la hora nueva, y quien delegó delega otra vez.
 
 ## Abrir un asunto
 
