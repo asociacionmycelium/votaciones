@@ -1,4 +1,4 @@
-//! Los vectores de test del registro: `v1-a1.json` a `v17-a1.json` verifican, y
+//! Los vectores de test del registro: `v1-a1.json` a `v18-a1.json` verifican, y
 //! cada manipulación que genera el script de referencia en Python se detecta
 //! (D20), con el primer fallo que dice su índice.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
@@ -447,7 +447,7 @@ fn sin_ancla_de_confianza_la_firma_con_certificado_no_vale() {
 fn cada_manipulacion_se_detecta() {
     let indice: Value = serde_json::from_slice(&leer("manipulaciones/indice.json")).unwrap();
     let casos = indice["casos"].as_array().unwrap();
-    assert_eq!(casos.len(), 125);
+    assert_eq!(casos.len(), 172);
     let confianza = confianza();
     for caso in casos {
         let fichero = caso["fichero"].as_str().unwrap();
@@ -813,6 +813,45 @@ fn v17_cuenta_el_voto_delegado() {
         "{:#?}",
         informe.avisos
     );
+}
+
+#[test]
+fn v18_cuenta_el_voto_del_invitado() {
+    // I1 no es miembro del órgano y vota en este asunto (D72). M3 no asiste, y sin
+    // el voto de I1 habría empate.
+    let informe = con_sus_recibos("v18", &leer("v18-a1-recibos.json"));
+    assert!(informe.verifica(), "{:#?}", informe.fallos);
+    for esperado in [
+        "entrada 11 (voto): firma de I1 con webauthn",
+        "entrada 0 (apertura): nivel 2: las reglas admiten sus votantes invitados",
+        "cierre 12: recuento {\"a_favor\":2,\"abstencion\":0,\"en_contra\":1}",
+        "cierre 12: nivel 2: el resultado «adoptado» es el que dan las reglas",
+        "registro del órgano, entrada 1 (invitados): invita a I1, invita a I2; firmado por I1 y I2 y M2",
+        "registro del órgano, entrada 5 (invitados): retira la invitación de I2; firmado por M2",
+        "paso 9: I1, votante invitado, está en el registro del órgano en su entrada 1, y quien abre no dio fe de sus \
+         credenciales",
+        "paso 9: la entrada 3 (credencial) copia la entrada 3 del registro del órgano",
+        "acta firmada: levanta, visa",
+    ] {
+        assert!(
+            informe.ok.iter().any(|m| m == esperado),
+            "falta «{esperado}»: {:#?}",
+            informe.ok
+        );
+    }
+}
+
+#[test]
+fn siempre_se_avisa_de_los_votantes_invitados() {
+    let aviso = "el asunto tiene 1 votante(s) invitado(s), que no son miembros del órgano (I1)";
+    let avisa = |fichero: &str| {
+        let informe = verificar(&leer(fichero), None, &confianza());
+        informe.avisos.iter().filter(|a| *a == aviso).count()
+    };
+    assert_eq!(avisa("v18-a1.json"), 1);
+    // También con el asunto recién abierto, y aunque algo falle.
+    assert_eq!(avisa("manipulaciones/169-v18-abre-sin-el-cargo.json"), 1);
+    assert_eq!(avisa("v17-a1.json"), 0);
 }
 
 /// Los avisos de los votos delegados y registrados de una manipulación.
@@ -1266,6 +1305,7 @@ fn los_ejemplos_verifican_con_sus_recibos() {
         ("v15", 12),
         ("v16", 11),
         ("v17", 10),
+        ("v18", 10),
     ];
     for (variante, cuantos) in variantes {
         let informe = con_sus_recibos(variante, &leer(&format!("{variante}-a1-recibos.json")));
