@@ -745,13 +745,6 @@ pub async fn apertura_con_el_registro_del_organo<A: Almacen + 'static>(almacen: 
             "{cuerpo}"
         );
     }
-    // Con un votante invitado, tampoco: la instancia todavía no los admite (D72).
-    let (codigo, cuerpo) = p.abrir_con_un_invitado().await;
-    assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
-    assert_eq!(
-        cuerpo["fallos"],
-        json!(["esta instancia todavía no admite votantes invitados"])
-    );
     // Sin citarlo, tampoco: el órgano está constituido.
     let (codigo, cuerpo) = p.abrir_citando(d, v, Some(Value::Null)).await;
     assert_eq!(codigo, StatusCode::UNPROCESSABLE_ENTITY, "{cuerpo}");
@@ -922,6 +915,12 @@ pub async fn procedimiento_escrito<A: Almacen + 'static, S: Sellador + 'static>(
     tiene(&informe, "nivel 2: plazos del procedimiento escrito");
     // La tarea de avance encuentra el asunto.
     assert_eq!(p.estado.almacen.asuntos(ORGANO).await.unwrap(), [ASUNTO]);
+    // El acta dice si hay votantes invitados solo si las reglas los admiten (D72).
+    let organo = p.config.organos.iter().find(|o| o.id == ORGANO).unwrap();
+    let texto = String::from_utf8_lossy(&acta);
+    let linea = "\nVotantes invitados, que no son miembros del órgano: ninguno.\n";
+    assert_eq!(texto.contains(linea), organo.reglas.invitados.is_some(), "{texto}");
+    assert!(!texto.contains("votante invitado"), "{texto}");
     (exp, acta)
 }
 
@@ -1416,7 +1415,7 @@ impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
     /// Si se pide con `VOTACIONES_PRUEBA_SALIDA`, deja en `<salida>/<nombre>/`
     /// la exportación, el acta, el registro del órgano y los recibos, para
     /// pasarlos por `votaciones-verificar` o por el script de referencia.
-    async fn volcar(&self, nombre: &str, exportacion: &Value, acta: &[u8]) {
+    pub async fn volcar(&self, nombre: &str, exportacion: &Value, acta: &[u8]) {
         let Some(salida) = std::env::var_os("VOTACIONES_PRUEBA_SALIDA") else {
             return;
         };
@@ -1434,7 +1433,7 @@ impl<A: Almacen + 'static, S: Sellador + 'static> Prueba<A, S> {
     }
 
     /// Quien levanta el acta y quien la visa la firman.
-    async fn firmar_acta(&self, desde: i64) -> Vec<u8> {
+    pub async fn firmar_acta(&self, desde: i64) -> Vec<u8> {
         let (codigo, acta) = self.acta().await;
         assert_eq!(codigo, StatusCode::OK);
         for (miembro, papel, cuando) in [("M2", "levanta", desde), ("M1", "visa", desde + HORA)] {
@@ -3704,7 +3703,7 @@ impl<A: Almacen + 'static> Prueba<A> {
     }
 
     /// `quien` firma su asistencia (`asistencia`) o que se va (`retirada`).
-    async fn en_la_sala(&self, tipo: &str, quien: &str) {
+    pub async fn en_la_sala(&self, tipo: &str, quien: &str) {
         let convocatoria = self.hash_de_la_ultima("convocatoria").await;
         let (codigo, r) = self.acto(tipo, quien, json!({ "convocatoria": convocatoria })).await;
         assert_eq!(codigo, StatusCode::CREATED, "{tipo} de {quien}: {r}");

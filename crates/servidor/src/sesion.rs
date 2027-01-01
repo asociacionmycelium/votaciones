@@ -9,9 +9,9 @@
 //! reto `H("votaciones/v1/sesion", nonce)`, que no es nunca la huella de un
 //! acto (A14), y lo envía a `POST /v1/sesion` con la aserción. Entra una
 //! credencial que está en `operadores`, en la composición de un órgano o en el
-//! borrador de la constitución de un órgano sin constituir. También la de quien
-//! salió del órgano y sigue en el censo de un asunto abierto (D42), solo para
-//! ese asunto.
+//! borrador de la constitución de un órgano sin constituir. También, solo para
+//! sus asuntos abiertos, la de quien salió del órgano y sigue en su censo (D42)
+//! y la de un votante invitado (D72).
 //!
 //! **La sesión** es un token aleatorio de 32 bytes en una cookie `HttpOnly`,
 //! `Secure` y `SameSite=Strict`. El servidor guarda en memoria su SHA-256, la
@@ -28,7 +28,7 @@
 //! en la sesión: quien opera no tiene los permisos de un miembro sin colar una
 //! credencial, y eso se ve (A6).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use aws_lc_rs::{constant_time, hmac};
@@ -395,28 +395,30 @@ async fn composicion<A: Almacen>(almacen: &A, organo: &str) -> Result<Option<(Va
         .map(|c| (c, false)))
 }
 
-/// Quien salió del órgano (D42) y sigue en el censo de algún asunto abierto.
-struct Salido {
-    /// Su seudónimo en el censo de esos asuntos.
+/// Alguien que no es miembro del órgano y está en algún asunto abierto.
+struct DeFuera {
+    /// Su seudónimo en esos asuntos.
     miembro: String,
-    /// Los asuntos abiertos en cuyo censo sigue.
+    /// Un votante invitado (D72). Si no, salió del órgano y sigue en el censo
+    /// (D42).
+    invitado: bool,
+    /// Los asuntos abiertos en los que está.
     asuntos: Vec<String>,
 }
 
-/// Si esta credencial es de alguien que salió del órgano y sigue en el censo
-/// de algún asunto abierto que cita el registro del órgano: ya no está en la
-/// composición vigente, y su credencial no tiene ninguna baja.
-async fn de_quien_salio<A: Almacen>(
-    almacen: &A,
-    organo: &str,
-    credencial: &Credencial,
-) -> Result<Option<Salido>, Rechazo> {
+/// Quién es esta credencial en los asuntos abiertos que citan el registro del
+/// órgano, si no es la de un miembro: quien salió y sigue en un censo (D42), o
+/// un votante invitado (D72). Ya no está en la composición vigente, o no estuvo
+/// nunca, y su credencial no tiene ninguna baja. Una persona puede estar con
+/// más de un seudónimo: uno por cada vez que la han invitado, y el que tuvo como
+/// miembro.
+async fn de_fuera<A: Almacen>(almacen: &A, organo: &str, credencial: &Credencial) -> Result<Vec<DeFuera>, Rechazo> {
     let Some(registro) = registro_organo::registro(almacen, organo).await? else {
-        return Ok(None);
+        return Ok(vec![]);
     };
     let vigente = registro_organo::composicion_vigente(&registro).unwrap_or(Value::Null);
     if miembro_con(&vigente, credencial).is_some() || registro_organo::dada_de_baja(&registro, credencial) {
-        return Ok(None);
+        return Ok(vec![]);
     }
     let sigue: Vec<&str> = vigente
         .as_array()
@@ -424,7 +426,7 @@ async fn de_quien_salio<A: Almacen>(
         .flatten()
         .filter_map(|m| m.get("miembro").and_then(Value::as_str))
         .collect();
-    let mut salido: Option<Salido> = None;
+    let mut encontrados: Vec<DeFuera> = Vec::new();
     for asunto in registro_organo::asuntos_abiertos(&registro) {
         let exportacion = match almacen.exportar(organo, Some(&asunto)).await {
             Ok(e) => e,
@@ -434,26 +436,27 @@ async fn de_quien_salio<A: Almacen>(
         if !registro_organo::cita_el_registro(&exportacion) {
             continue;
         }
-        let Some(censo) = registro_organo::censo_del_asunto(&exportacion) else {
-            continue;
-        };
-        let Some(miembro) = miembro_con(&censo, credencial) else {
-            continue;
-        };
-        if sigue.contains(&miembro.as_str()) {
-            continue;
-        }
-        match &mut salido {
-            Some(s) => s.asuntos.push(asunto),
-            None => {
-                salido = Some(Salido {
-                    miembro: miembro.clone(),
-                    asuntos: vec![asunto],
-                })
+        let censo = registro_organo::censo_del_asunto(&exportacion).unwrap_or(Value::Null);
+        let salio = miembro_con(&censo, credencial).filter(|m| !sigue.contains(&m.as_str()));
+        let invitado = miembro_con(&registro_organo::invitados_del_asunto(&exportacion), credencial);
+        for (miembro, invitado) in [(salio, false), (invitado, true)] {
+            let Some(miembro) = miembro else {
+                continue;
+            };
+            match encontrados
+                .iter_mut()
+                .find(|d| d.miembro == miembro && d.invitado == invitado)
+            {
+                Some(d) => d.asuntos.push(asunto.clone()),
+                None => encontrados.push(DeFuera {
+                    miembro,
+                    invitado,
+                    asuntos: vec![asunto.clone()],
+                }),
             }
         }
     }
-    Ok(salido)
+    Ok(encontrados)
 }
 
 /// El miembro del órgano que entró con esta identidad, si lo es.
@@ -502,8 +505,9 @@ pub async fn exigir_miembro<A: Almacen, S>(estado: &Estado<A, S>, quien: Quien, 
     }
 }
 
-/// El seudónimo de quien ha entrado, si es miembro del órgano o si salió y
-/// sigue en el censo de un asunto abierto (D42): los que reciben avisos (D65).
+/// El seudónimo de quien ha entrado, si es miembro del órgano o si está en un
+/// asunto abierto, porque salió y sigue en su censo (D42) o como votante
+/// invitado (D72): los que reciben avisos (D65).
 pub async fn exigir_participante<A: Almacen, S>(
     estado: &Estado<A, S>,
     quien: Quien,
@@ -517,10 +521,12 @@ pub async fn exigir_participante<A: Almacen, S>(
     {
         return Ok(m);
     }
-    de_quien_salio(&estado.almacen, organo, id.credencial())
+    de_fuera(&estado.almacen, organo, id.credencial())
         .await
         .map_err(|r| rechazo(&r))?
-        .map(|s| s.miembro)
+        .into_iter()
+        .next()
+        .map(|d| d.miembro)
         .ok_or_else(|| prohibido(&format!("solo los miembros del órgano {organo}")))
 }
 
@@ -534,34 +540,67 @@ pub async fn exigir_participante_con_passkey<A: Almacen, S>(
     exigir_participante(estado, Quien(Some(id)), organo).await
 }
 
-/// Un miembro del órgano o quien opera: leen el órgano.
+/// Lo que lee del órgano quien ha entrado.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Lectura {
+    /// Todo: quien opera, los miembros y quien salió y sigue en un asunto
+    /// abierto (D42).
+    Entera,
+    /// Las reglas, sin su registro ni su composición: un votante invitado en un
+    /// asunto abierto (D72).
+    SinElRegistro,
+}
+
+/// Qué lee del órgano quien ha entrado, o 401 o 403 si no lee nada.
+pub async fn lectura_del_organo<A: Almacen, S>(
+    estado: &Estado<A, S>,
+    quien: Quien,
+    organo: &str,
+) -> Result<Lectura, Response> {
+    let id = quien.exigir()?;
+    existe(estado, organo)?;
+    if es_operador(estado, &id) {
+        return Ok(Lectura::Entera);
+    }
+    let miembro = miembro_del_organo(&estado.almacen, organo, &id).await;
+    if miembro.map_err(|r| rechazo(&r))?.is_some() {
+        return Ok(Lectura::Entera);
+    }
+    let suyos = de_fuera(&estado.almacen, organo, id.credencial())
+        .await
+        .map_err(|r| rechazo(&r))?;
+    // Quien salió y sigue en un asunto abierto lee el órgano, para sus reglas (D42).
+    if suyos.iter().any(|d| !d.invitado) {
+        Ok(Lectura::Entera)
+    } else if suyos.is_empty() {
+        Err(solo_miembros_y_quien_opera(organo))
+    } else {
+        Ok(Lectura::SinElRegistro)
+    }
+}
+
+fn solo_miembros_y_quien_opera(organo: &str) -> Response {
+    prohibido(&format!(
+        "solo los miembros del órgano {organo} y quien opera la instancia"
+    ))
+}
+
+/// Quien lee el registro del órgano: los de [`Lectura::Entera`].
 pub async fn exigir_lector_del_organo<A: Almacen, S>(
     estado: &Estado<A, S>,
     quien: Quien,
     organo: &str,
 ) -> Result<(), Response> {
-    let id = quien.exigir()?;
-    existe(estado, organo)?;
-    if es_operador(estado, &id) {
-        return Ok(());
-    }
-    match miembro_del_organo(&estado.almacen, organo, &id).await {
-        Ok(Some(_)) => Ok(()),
-        // Quien salió y sigue en un asunto abierto lee el órgano, para sus reglas (D42).
-        Ok(None) => match de_quien_salio(&estado.almacen, organo, id.credencial()).await {
-            Ok(Some(_)) => Ok(()),
-            Ok(None) => Err(prohibido(&format!(
-                "solo los miembros del órgano {organo} y quien opera la instancia"
-            ))),
-            Err(r) => Err(rechazo(&r)),
-        },
-        Err(r) => Err(rechazo(&r)),
+    match lectura_del_organo(estado, quien, organo).await? {
+        Lectura::Entera => Ok(()),
+        Lectura::SinElRegistro => Err(solo_miembros_y_quien_opera(organo)),
     }
 }
 
 /// Los asuntos del órgano que lista quien ha entrado (D64): `None` son todos,
-/// para quien opera y los miembros; quien salió (D42), solo los asuntos
-/// abiertos en cuyo censo sigue, los que ya puede leer. A los demás, 403.
+/// para quien opera y los miembros; quien salió (D42) o es un votante invitado
+/// (D72), solo los asuntos abiertos en los que está, los que ya puede leer. A
+/// los demás, 403.
 pub async fn asuntos_que_lee<A: Almacen, S>(
     estado: &Estado<A, S>,
     quien: Quien,
@@ -574,11 +613,14 @@ pub async fn asuntos_que_lee<A: Almacen, S>(
     }
     match miembro_del_organo(&estado.almacen, organo, &id).await {
         Ok(Some(_)) => Ok(None),
-        Ok(None) => match de_quien_salio(&estado.almacen, organo, id.credencial()).await {
-            Ok(Some(s)) => Ok(Some(s.asuntos)),
-            Ok(None) => Err(prohibido(&format!(
+        Ok(None) => match de_fuera(&estado.almacen, organo, id.credencial()).await {
+            Ok(d) if d.is_empty() => Err(prohibido(&format!(
                 "solo los miembros del órgano {organo} y quien opera la instancia"
             ))),
+            Ok(d) => {
+                let suyos: BTreeSet<String> = d.into_iter().flat_map(|d| d.asuntos).collect();
+                Ok(Some(suyos.into_iter().collect()))
+            }
             Err(r) => Err(rechazo(&r)),
         },
         Err(r) => Err(rechazo(&r)),
@@ -681,15 +723,16 @@ async fn del_organo_o_del_asunto<A: Almacen, S>(
     // El censo del asunto vale solo si el asunto no cita el registro del
     // órgano. Si lo cita, las credenciales son las de la composición vigente:
     // una dada de baja sigue en el censo, pero ya no entra (D37). Quien salió
-    // del órgano sigue en los asuntos abiertos en cuyo censo está (D42).
+    // del órgano sigue en los asuntos abiertos en cuyo censo está (D42), y un
+    // votante invitado, en los que lo llevan (D72).
     let exportacion = match estado.almacen.exportar(organo, Some(asunto)).await {
         Ok(e) => e,
         Err(Error::NoExiste(_)) => return Ok(false),
         Err(e) => return Err(rechazo(&Rechazo::from(e))),
     };
     if registro_organo::cita_el_registro(&exportacion) {
-        return match de_quien_salio(&estado.almacen, organo, id.credencial()).await {
-            Ok(s) => Ok(s.is_some_and(|s| s.asuntos.iter().any(|a| a == asunto))),
+        return match de_fuera(&estado.almacen, organo, id.credencial()).await {
+            Ok(d) => Ok(d.iter().flat_map(|d| &d.asuntos).any(|a| a == asunto)),
             Err(r) => Err(rechazo(&r)),
         };
     }
@@ -779,9 +822,9 @@ async fn vigentes<A: Almacen, S>(estado: &Estado<A, S>, id: &str) -> Result<Vec<
     Ok(encontradas)
 }
 
-/// Las credenciales con este `id` de quien salió de un órgano y sigue en el
-/// censo de un asunto abierto (D42).
-async fn de_quienes_salieron<A: Almacen, S>(estado: &Estado<A, S>, id: &str) -> Result<Vec<Value>, Rechazo> {
+/// Las credenciales con este `id` de quien no es miembro y está en un asunto
+/// abierto: salió y sigue en su censo (D42), o es un votante invitado (D72).
+async fn de_los_asuntos<A: Almacen, S>(estado: &Estado<A, S>, id: &str) -> Result<Vec<Value>, Rechazo> {
     let mut encontradas: Vec<Value> = Vec::new();
     for organo in &estado.config.organos {
         let Some(registro) = registro_organo::registro(&estado.almacen, &organo.id).await? else {
@@ -794,12 +837,15 @@ async fn de_quienes_salieron<A: Almacen, S>(estado: &Estado<A, S>, id: &str) -> 
                 Err(e) => return Err(e.into()),
             };
             let censo = registro_organo::censo_del_asunto(&exportacion).unwrap_or(Value::Null);
-            for c in credenciales_con_id(&censo, id) {
+            let mut candidatas = credenciales_con_id(&censo, id);
+            candidatas.extend(credenciales_con_id(
+                &registro_organo::invitados_del_asunto(&exportacion),
+                id,
+            ));
+            for c in candidatas {
                 if !encontradas.contains(&c)
                     && let Some(credencial) = Credencial::de(&c)
-                    && de_quien_salio(&estado.almacen, &organo.id, &credencial)
-                        .await?
-                        .is_some()
+                    && !de_fuera(&estado.almacen, &organo.id, &credencial).await?.is_empty()
                 {
                     encontradas.push(c);
                 }
@@ -815,7 +861,7 @@ pub(crate) async fn conocida<A: Almacen, S>(estado: &Estado<A, S>, credencial: &
         return Ok(true);
     }
     for organo in &estado.config.organos {
-        if de_quien_salio(&estado.almacen, &organo.id, credencial).await?.is_some() {
+        if !de_fuera(&estado.almacen, &organo.id, credencial).await?.is_empty() {
             return Ok(true);
         }
     }
@@ -866,7 +912,7 @@ pub(crate) async fn comprobar_passkey<A: Almacen, S>(
     };
     let mut credencial = la_que_firma(vigentes(estado, id).await.map_err(|r| rechazo(&r))?);
     if credencial.is_none() {
-        credencial = la_que_firma(de_quienes_salieron(estado, id).await.map_err(|r| rechazo(&r))?);
+        credencial = la_que_firma(de_los_asuntos(estado, id).await.map_err(|r| rechazo(&r))?);
     }
     let Some(credencial) = credencial else {
         let por = fallo.unwrap_or_else(|| "la instancia no conoce esta passkey".into());
@@ -934,16 +980,20 @@ async fn quien_es<A: Almacen, S>(estado: &Estado<A, S>, identidad: &Identidad) -
             && let Some(m) = miembro_con(&c, identidad.credencial())
         {
             organos.push(json!({ "organo": o.id, "miembro": m, "constituido": constituido }));
-        } else if let Some(s) = de_quien_salio(&estado.almacen, &o.id, identidad.credencial())
-            .await
-            .map_err(|r| rechazo(&r))?
-        {
+        } else {
             // Quien salió (D42) sigue en los asuntos abiertos en cuyo censo
-            // está: la página que firma se los enseña.
-            organos.push(json!({
-                "organo": o.id, "miembro": s.miembro, "constituido": true,
-                "salio": true, "asuntos": s.asuntos,
-            }));
+            // está, y un votante invitado (D72), en los que lo llevan: la página
+            // que firma se los enseña.
+            let suyos = de_fuera(&estado.almacen, &o.id, identidad.credencial())
+                .await
+                .map_err(|r| rechazo(&r))?;
+            for d in suyos {
+                let por = if d.invitado { "invitado" } else { "salio" };
+                organos.push(json!({
+                    "organo": o.id, "miembro": d.miembro, "constituido": true,
+                    por: true, "asuntos": d.asuntos,
+                }));
+            }
         }
     }
     // Los libros de actas que lee (D47): la página los enlaza, también los

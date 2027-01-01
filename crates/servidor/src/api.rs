@@ -73,8 +73,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
 use crate::sesion::{
-    self, Quien, Sesiones, asuntos_que_lee, exigir_convocante, exigir_lector_del_asunto, exigir_lector_del_libro,
-    exigir_lector_del_organo, exigir_miembro, exigir_miembro_del_asunto, exigir_operador,
+    self, Lectura, Quien, Sesiones, asuntos_que_lee, exigir_convocante, exigir_lector_del_asunto,
+    exigir_lector_del_libro, exigir_lector_del_organo, exigir_miembro, exigir_miembro_del_asunto, exigir_operador,
+    lectura_del_organo,
 };
 use axum::{Json, extract::FromRequest};
 use serde_json::{Value, json};
@@ -437,8 +438,8 @@ async fn al_registro<A: Almacen + 'static, S: Sellador + 'static>(
 
 /// Lo envía un miembro: quien da fe, o el propio miembro con otra credencial.
 /// Antes de escribirlo, la capa pone al día los asuntos del órgano; después,
-/// copia un alta o una baja a cada asunto abierto en cuyo censo está el
-/// miembro. 201 con la cabecera y los asuntos con copia.
+/// copia un alta o una baja a cada asunto abierto en el que está el miembro o
+/// el votante invitado. 201 con la cabecera y los asuntos con copia.
 async fn con_firmas<A: Almacen + 'static, S: Sellador + 'static>(
     State(estado): State<Arc<Estado<A, S>>>,
     Path(organo): Path<String>,
@@ -757,9 +758,10 @@ async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
     Path(organo): Path<String>,
     quien: Quien,
 ) -> Response {
-    if let Err(r) = exigir_lector_del_organo(&estado, quien, &organo).await {
-        return r;
-    }
+    let lectura = match lectura_del_organo(&estado, quien, &organo).await {
+        Ok(l) => l,
+        Err(r) => return r,
+    };
     let Some(o) = estado.config.organos.iter().find(|o| o.id == organo) else {
         return error(StatusCode::NOT_FOUND, &format!("no existe: el órgano {organo}"));
     };
@@ -773,6 +775,8 @@ async fn organo<A: Almacen + 'static, S: Sellador + 'static>(
         Ok(None) => (None, None, estado.config.da_fe(&organo).map(str::to_string)),
         Err(r) => return rechazo(&r),
     };
+    // Un votante invitado necesita las reglas, no quién está en el órgano (D72).
+    let posicion = posicion.filter(|_| lectura == Lectura::Entera);
     Json(json!({
         "organo": o.id,
         "instancia": { "origen": estado.config.instancia.origen, "rp_id": estado.config.instancia.rp_id },

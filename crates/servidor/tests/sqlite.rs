@@ -300,6 +300,36 @@ async fn invitaciones() {
 }
 
 #[tokio::test]
+async fn asunto_con_un_invitado() {
+    let dir = Directorio::nuevo();
+    comun::invitados::asunto_con_un_invitado(Arc::new(dir.sqlite())).await;
+}
+
+#[tokio::test]
+async fn acta_sin_invitados() {
+    let dir = Directorio::nuevo();
+    comun::invitados::acta_sin_invitados(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn aperturas_con_invitados_que_no_entran() {
+    let dir = Directorio::nuevo();
+    comun::invitados::aperturas_con_invitados_que_no_entran(Arc::new(dir.sqlite())).await;
+}
+
+#[tokio::test]
+async fn quien_abrio_no_da_fe_del_invitado() {
+    let dir = Directorio::nuevo();
+    comun::invitados::quien_abrio_no_da_fe_del_invitado(dir.sqlite()).await;
+}
+
+#[tokio::test]
+async fn avisos_de_un_invitado() {
+    let dir = Directorio::nuevo();
+    comun::invitados::avisos_de_un_invitado(Arc::new(dir.sqlite())).await;
+}
+
+#[tokio::test]
 async fn cambios_de_composicion() {
     let dir = Directorio::nuevo();
     comun::extremo::cambios_de_composicion(dir.sqlite()).await;

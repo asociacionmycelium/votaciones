@@ -94,6 +94,15 @@ con_postgres!(altas_y_bajas_de_credenciales, |a| {
     comun::extremo::altas_y_bajas_de_credenciales(a)
 });
 con_postgres!(invitaciones, |a| comun::invitados::invitaciones(a));
+con_postgres!(asunto_con_un_invitado, |a| comun::invitados::asunto_con_un_invitado(a));
+con_postgres!(acta_sin_invitados, |a| comun::invitados::acta_sin_invitados(a));
+con_postgres!(aperturas_con_invitados_que_no_entran, |a| {
+    comun::invitados::aperturas_con_invitados_que_no_entran(a)
+});
+con_postgres!(quien_abrio_no_da_fe_del_invitado, |a| {
+    comun::invitados::quien_abrio_no_da_fe_del_invitado(a)
+});
+con_postgres!(avisos_de_un_invitado, |a| comun::invitados::avisos_de_un_invitado(a));
 con_postgres!(cambios_de_composicion, |a| comun::extremo::cambios_de_composicion(a));
 con_postgres!(constitucion_con_miembro_sin_credencial, |a| {
     comun::extremo::constitucion_con_miembro_sin_credencial(a)
