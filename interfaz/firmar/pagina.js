@@ -2820,9 +2820,11 @@ function firmaDelPaquete(firma) {
   elementoFirma("revisar", HTMLElement).hidden = true;
   pintarPaquete();
   const completo = papelesQueFaltan(paqueteActual).length === 0;
+  // Quien salió del órgano firma la baja de una passkey suya, y no la envía (D75).
+  const puedeEnviar = !elementoFirma("boton-paquete-enviar", HTMLButtonElement).hidden;
   pintarResultado(true, "Firmado", [
     completo
-      ? miMiembro()
+      ? puedeEnviar
         ? "Tu firma está en el paquete y ya tiene todas. Pulsa «Enviar a la instancia»."
         : "Tu firma está en el paquete y ya tiene todas. Copia el enlace y devuélveselo a quien da fe: lo envía un miembro que haya entrado."
       : "Tu firma está en el paquete. Copia el enlace y mándaselo a quien tiene que firmar después.",
