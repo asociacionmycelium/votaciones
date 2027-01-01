@@ -46,7 +46,12 @@ export const ACTOS_DE_MIEMBRO = /** @type {const} */ ([
   "retirada",
   "firma_acta",
   "enterado",
+  "voto_delegado",
+  "delegacion",
 ]);
+
+/** Los actos que la página solo enseña si las reglas admiten delegar (R8, D71). @type {readonly string[]} */
+const DE_LA_DELEGACION = ["voto_delegado", "delegacion"];
 
 /** @typedef {typeof ACTOS_DE_MIEMBRO[number]} ActoDeMiembro */
 
@@ -290,7 +295,9 @@ export function propuestaDelAsunto(exportacion) {
  * @param {Json} exportacion
  * @param {Nucleo} nucleo
  * @param {ActoDeMiembro} tipo
- * @param {{ opcion?: string, papel?: string, sha256Acta?: string, registroOrgano?: { n: number, cabeza: string } | null }} eleccion
+ * @param {{ opcion?: string, papel?: string, sha256Acta?: string, registroOrgano?: { n: number, cabeza: string } | null,
+ *   en?: string, enNombreDe?: string, delegacion?: number }} eleccion `en`, en quién se delega; `enNombreDe` y `delegacion`, por
+ *   quién se vota y la posición de la delegación que lo autoriza
  * @returns {Record<string, Json>}
  */
 export function camposDe(exportacion, nucleo, tipo, eleccion) {
@@ -300,6 +307,19 @@ export function camposDe(exportacion, nucleo, tipo, eleccion) {
       if (!v) throw new Error("no hay ninguna votación abierta");
       if (!OPCIONES_DE_VOTO.includes(/** @type {any} */ (eleccion.opcion))) throw new Error("falta la opción del voto");
       return { ronda: v.contenido.ronda, sha256_texto: v.contenido.sha256_texto, opcion: eleccion.opcion };
+    }
+    case "voto_delegado": {
+      const cita = eleccion.delegacion === undefined ? undefined : entradasDe(exportacion)[eleccion.delegacion];
+      if (!eleccion.enNombreDe || cita?.cabecera?.tipo !== "delegacion") throw new Error("elige en nombre de quién votas");
+      return {
+        ...camposDe(exportacion, nucleo, "voto", eleccion),
+        delegacion: nucleo.hashEntrada(JSON.stringify(cita.cabecera)),
+        en_nombre_de: eleccion.enNombreDe,
+      };
+    }
+    case "delegacion": {
+      if (!eleccion.en) throw new Error("elige en quién delegas tu voto");
+      return { ...camposDe(exportacion, nucleo, "asistencia", {}), en: eleccion.en };
     }
     case "asistencia":
     case "retirada": {
@@ -1835,9 +1855,17 @@ export function citaParaElActa(papel, miembro, censo, posicion, reglas) {
  * @param {InfoOrgano["reglas"] | undefined} reglas
  * @param {string | null} [miembro] quien ha entrado
  * @param {readonly ("levanta" | "visa")[]} [papeles] con los que firma el acta (`papelesDelActaEnElAsunto`); si no, los de `cargo`
+ * @param {Representado[] | null} [representados] los de la última ronda, del núcleo; `null` si no se sabe
  * @returns {{ principales: ActoDeMiembro[], otros: ActoDeMiembro[], cerrados: ActoDeMiembro[] }}
  */
-export function actosQueTocan(exportacion, cargo, reglas, miembro = null, papeles = papelesDelActa(cargo, reglas)) {
+export function actosQueTocan(
+  exportacion,
+  cargo,
+  reglas,
+  miembro = null,
+  papeles = papelesDelActa(cargo, reglas),
+  representados = null,
+) {
   // La sesión sigue abierta con una convocatoria y hasta que la votación se
   // cierra con un resultado, el punto termina sin votación o hay acta (#71).
   const sesionAbierta =
@@ -1848,8 +1876,12 @@ export function actosQueTocan(exportacion, cargo, reglas, miembro = null, papele
   const acta = Boolean(ultimaDeTipo(exportacion, "acta")) && (!reglas?.acta || papelEnElActa(cargo, reglas) !== null);
   const seVota = seVotaElAsunto(exportacion, reglas);
   const sinAsistir = faltaALaVotacion(exportacion, miembro) !== null;
+  const porOtros = porQuienVota(exportacion, reglas, miembro, representados);
+  const delegacion = delegacionDe(exportacion, reglas, miembro, representados);
   /** @type {Record<ActoDeMiembro, boolean>} */
   const aLaVista = {
+    voto_delegado: porOtros.some((d) => d.pendiente),
+    delegacion: false,
     voto: seVota && votacionAbierta(exportacion),
     oposicion: enPlazoDeOposicion(exportacion, reglas) && !haVotadoEnLaRondaAbierta(exportacion, miembro),
     conflicto: false,
@@ -1873,11 +1905,18 @@ export function actosQueTocan(exportacion, cargo, reglas, miembro = null, papele
     (t === "voto" &&
       (excluidoDeVotar(exportacion, reglas, miembro) ||
         sinAsistir ||
+        delegacion?.estado === "sin_efecto" ||
         (reglas?.voto?.se_puede_cambiar_hasta_el_cierre === false && yaHaVotado(exportacion, miembro))));
+  // Lo de la delegación solo se enseña cuando se puede firmar: sin permiso en
+  // las reglas, la página no cambia.
+  const seOfrece = (/** @type {ActoDeMiembro} */ t) =>
+    !DE_LA_DELEGACION.includes(t) ||
+    (t === "voto_delegado" ? porOtros.some((d) => d.motivo === null) : enQuienDelegar(exportacion, reglas, miembro).length > 0);
+  const actos = ACTOS_DE_MIEMBRO.filter(seOfrece);
   return {
-    principales: ACTOS_DE_MIEMBRO.filter((t) => aLaVista[t] && !cerrado(t)),
-    otros: ACTOS_DE_MIEMBRO.filter((t) => !aLaVista[t] && !cerrado(t)),
-    cerrados: ACTOS_DE_MIEMBRO.filter(cerrado),
+    principales: actos.filter((t) => aLaVista[t] && !cerrado(t)),
+    otros: actos.filter((t) => !aLaVista[t] && !cerrado(t)),
+    cerrados: actos.filter(cerrado),
   };
 }
 
@@ -2734,17 +2773,18 @@ export function registradoDe(exportacion, reglas, miembro) {
 
 /**
  * La delegación de un miembro que no asiste, en la sesión de ahora. `en`, quien
- * la recibe. `estado`:
+ * la recibe, y `entrada`, su posición en la exportación. `estado`:
  * - `antes`: no hay ninguna votación abierta ni terminada;
  * - `espera`: cuenta, y su representante no ha votado por él;
  * - `votado`: cuenta el voto que firmó su representante;
  * - `suyo`: firmó él su voto, y prevalece;
  * - `excluido`: un conflicto de intereses excluye a su representante;
+ * - `titular_excluido`: un conflicto de intereses excluye a quien delegó, y nadie vota por él;
  * - `sin_efecto`: no cuenta en la ronda (D70);
  * - `sin_saber`: el núcleo no lo ha podido decir.
  * `opcion`, lo que votó su representante por él, si lo hizo. `cerrada`, si la
  * votación ya terminó.
- * @typedef {{ en: string, estado: "antes" | "espera" | "votado" | "suyo" | "excluido" | "sin_efecto" | "sin_saber",
+ * @typedef {{ en: string, entrada: number, estado: "antes" | "espera" | "votado" | "suyo" | "excluido" | "titular_excluido" | "sin_efecto" | "sin_saber",
  *   opcion: string | null, cerrada: boolean }} Delegacion
  */
 
@@ -2845,7 +2885,7 @@ function votosDelegadosDeLaRonda(exportacion, reglas) {
 /**
  * La delegación de `miembro` en la sesión de ahora, y qué ha pasado con ella.
  * `null` si las reglas no admiten delegar, si no ha delegado, si asiste (asistir
- * prevalece, D70), si no tiene voto o si un conflicto lo excluye de la votación.
+ * prevalece, D70) o si no tiene voto.
  *
  * @param {Json} exportacion
  * @param {InfoOrgano["reglas"] | undefined} reglas
@@ -2866,9 +2906,11 @@ export function delegacionDe(exportacion, reglas, miembro, representados = null)
   if (convocatoria < 0) return null;
   /** @type {string | null} */
   let en = null;
+  let entrada = -1;
   let asiste = false;
   let salio = false;
-  for (const e of entradas.slice(convocatoria + 1, fin)) {
+  for (let i = convocatoria + 1; i < fin; i++) {
+    const e = entradas[i];
     const acto = e?.contenido?.acto;
     const tipo = e?.cabecera?.tipo;
     if (tipo === "registrado_en_sesion" && Array.isArray(acto?.miembros) && acto.miembros.includes(miembro)) {
@@ -2876,7 +2918,10 @@ export function delegacionDe(exportacion, reglas, miembro, representados = null)
       if (acto.que === "retirada") asiste = false;
     }
     if (acto?.miembro !== miembro) continue;
-    if (tipo === "delegacion") en = String(acto.en);
+    if (tipo === "delegacion") {
+      en = String(acto.en);
+      entrada = i;
+    }
     if (tipo === "asistencia" || tipo === "retirada") {
       asiste = tipo === "asistencia";
       salio = !asiste;
@@ -2884,9 +2929,10 @@ export function delegacionDe(exportacion, reglas, miembro, representados = null)
   }
   if (en === null || asiste) return null;
   const exp = hastaElCierre(exportacion);
-  if (loExcluyeUnConflicto(exp, reglas, miembro)) return null;
-  if (!enRonda) return { en, estado: "antes", opcion: null, cerrada };
-  if (representados && !representados.some((r) => r.miembro === miembro)) return { en, estado: "sin_efecto", opcion: null, cerrada };
+  const base = { en, entrada, opcion: null, cerrada };
+  if (loExcluyeUnConflicto(exp, reglas, miembro)) return { ...base, estado: "titular_excluido" };
+  if (!enRonda) return { ...base, estado: "antes" };
+  if (representados && !representados.some((r) => r.miembro === miembro)) return { ...base, estado: "sin_efecto" };
   const { votos, suyos } = votosDelegadosDeLaRonda(exp, reglas);
   const opcion = votos.get(miembro)?.opcion ?? null;
   const estado = suyos.has(miembro)
@@ -2898,7 +2944,126 @@ export function delegacionDe(exportacion, reglas, miembro, representados = null)
         : representados
           ? "espera"
           : "sin_saber";
-  return { en, estado, opcion, cerrada };
+  return { ...base, estado, opcion };
+}
+
+/**
+ * Los miembros en los que `miembro` puede delegar su voto ahora (R8, D70): con
+ * la sesión convocada y sin la votación abierta, si no asiste él. Los que
+ * dicen las reglas, salvo quien no tiene credencial, que no podría firmar, y
+ * quien ya tiene el máximo de otros. La instancia lo comprueba al recibirla.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {string | null | undefined} miembro
+ * @returns {string[]}
+ */
+export function enQuienDelegar(exportacion, reglas, miembro) {
+  const r8 = reglas?.delegacion;
+  if (!miembro || !r8?.permitida || !enSesion(exportacion) || votacionAbierta(exportacion) || !seVotaElAsunto(exportacion, reglas)) return [];
+  if (cierreConResultado(exportacion) || ultimaDeTipo(exportacion, "fin_sin_votacion") || ultimaDeTipo(exportacion, "acta")) return [];
+  if (!ultimaDeTipo(exportacion, "convocatoria") || loExcluyeUnConflicto(exportacion, reglas, miembro) || asisteAhora(exportacion, miembro)) return [];
+  /** @type {Json[]} */
+  const censo = Array.isArray(aperturaDe(exportacion)?.censo) ? aperturaDe(exportacion).censo : [];
+  if (censo.find((m) => m?.miembro === miembro)?.voto !== true) return [];
+  const sinFirma = miembrosSinPasskey(censo);
+  const recibidas = (/** @type {string} */ quien) =>
+    censo.filter((m) => m.miembro !== miembro && delegacionDe(exportacion, reglas, m.miembro)?.en === quien).length;
+  return censo
+    .filter((m) => m.miembro !== miembro && (m.voto === true || r8.en === "cualquier_miembro") && !sinFirma.includes(m.miembro))
+    .map((m) => String(m.miembro))
+    .filter((m) => typeof r8.maximo_por_persona !== "number" || recibidas(m) < r8.maximo_por_persona);
+}
+
+/**
+ * Si `miembro` asiste ahora a la sesión: firmó su asistencia a la última
+ * convocatoria, o la registraron otros (D68), y no se ha ido.
+ * @param {Json} exportacion @param {string} miembro
+ */
+function asisteAhora(exportacion, miembro) {
+  if (registradoDe(exportacion, undefined, miembro).asistencia) return true;
+  const entradas = entradasDe(exportacion);
+  const suyas = entradas
+    .slice(posicionDeLaUltima(entradas, "convocatoria") + 1)
+    .filter((e) => ["asistencia", "retirada"].includes(e?.cabecera?.tipo) && e?.contenido?.acto?.miembro === miembro);
+  return suyas.at(-1)?.cabecera?.tipo === "asistencia";
+}
+
+/**
+ * Un miembro que delegó en quien ha entrado. `motivo`, por qué no se puede
+ * votar en su nombre ahora, o `null` si se puede; `pendiente`, si se puede y
+ * todavía no se ha hecho.
+ * @typedef {{ miembro: string, entrada: number, motivo: string | null, pendiente: boolean }} PorQuien
+ */
+
+/**
+ * Por quién vota `yo` en la votación abierta: uno por cada miembro que delegó
+ * en él (D71). Vacío sin una votación abierta o sin delegaciones.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {string | null | undefined} yo
+ * @param {Representado[] | null} [representados] los de la última ronda, del núcleo; `null` si no se sabe
+ * @returns {PorQuien[]}
+ */
+export function porQuienVota(exportacion, reglas, yo, representados = null) {
+  if (!yo || !reglas?.delegacion?.permitida || !votacionAbierta(exportacion)) return [];
+  const cambia = reglas.voto?.se_puede_cambiar_hasta_el_cierre === true;
+  return delegacionesEn(exportacion, reglas, yo, representados).map(({ miembro, entrada, estado }) => {
+    const motivo = {
+      antes: null,
+      espera: null,
+      sin_saber: null,
+      votado: cambia ? null : `Ya has votado en nombre de ${miembro}. Las reglas del órgano no permiten cambiarlo.`,
+      suyo: `${miembro} ha firmado su voto: cuenta el suyo, y no votas en su nombre.`,
+      excluido: `No puedes votar en nombre de ${miembro}: un conflicto de intereses te excluye de esta votación, también para votar por otros.`,
+      titular_excluido: `No se vota en nombre de ${miembro}: un conflicto de intereses lo excluye de esta votación.`,
+      sin_efecto: `No puedes votar en nombre de ${miembro}: su delegación en ti no cuenta en esta votación. Por ejemplo, porque no asistías cuando se abrió o ya representabas al máximo de miembros.`,
+    }[estado];
+    return { miembro, entrada, motivo, pendiente: estado === "espera" || estado === "sin_saber" };
+  });
+}
+
+/**
+ * Quiénes delegaron en `yo` y no asisten, con lo que ha pasado con cada una.
+ * @param {Json} exportacion @param {InfoOrgano["reglas"] | undefined} reglas @param {string} yo @param {Representado[] | null} representados
+ * @returns {(Delegacion & { miembro: string })[]}
+ */
+function delegacionesEn(exportacion, reglas, yo, representados) {
+  const censo = Array.isArray(aperturaDe(exportacion)?.censo) ? aperturaDe(exportacion).censo : [];
+  return censo.flatMap((/** @type {Json} */ m) => {
+    const d = m?.miembro === yo ? null : delegacionDe(exportacion, reglas, m?.miembro, representados);
+    return d?.en === yo ? [{ ...d, miembro: String(m.miembro) }] : [];
+  });
+}
+
+/**
+ * Lo que la página dice a quien recibió delegaciones: antes de la votación, que
+ * tiene que asistir; con ella abierta, por quién no puede votar y por qué.
+ *
+ * @param {Json} exportacion
+ * @param {InfoOrgano["reglas"] | undefined} reglas
+ * @param {string | null | undefined} yo
+ * @param {Representado[] | null} [representados]
+ * @returns {string[]}
+ */
+export function notasDeQuienRepresenta(exportacion, reglas, yo, representados = null) {
+  if (!yo || !reglas?.delegacion?.permitida) return [];
+  if (votacionAbierta(exportacion)) return porQuienVota(exportacion, reglas, yo, representados).flatMap((d) => d.motivo ?? []);
+  const de = delegacionesEn(exportacion, reglas, yo, representados).filter((d) => d.estado === "antes").map((d) => d.miembro);
+  if (de.length === 0) return [];
+  const quienes = `${enumerar(de)} ${de.length === 1 ? "ha" : "han"} delegado su voto en ti para esta sesión.`;
+  return [
+    asisteAhora(exportacion, yo)
+      ? `${quienes} Cuando se abra la votación, votas también en su nombre.`
+      : `${quienes} Para votar en su nombre, firma tu asistencia antes de que se abra la votación.`,
+  ];
+}
+
+/** «Te toca votar en nombre de M3 y M4». @param {readonly PorQuien[]} porQuien @param {string} sinNadie el título si no hay nadie */
+export function tituloDelVotoDelegado(porQuien, sinNadie) {
+  const de = porQuien.filter((d) => d.pendiente).map((d) => d.miembro);
+  return de.length ? `Te toca votar en nombre de ${enumerar(de)}` : sinNadie;
 }
 
 /**
@@ -2942,6 +3107,8 @@ export function notasDeLaDelegacion(delegacion, reglas) {
       ];
     case "sin_saber":
       return [`Has delegado tu voto en ${en} para esta sesión.`];
+    case "titular_excluido":
+      return [];
   }
 }
 
@@ -3789,6 +3956,19 @@ export function resumenDeActo(acto, reglas) {
           (como ? ` Según las reglas, el bloqueo cuenta ${como}.` : ""),
       ];
     }
+    case "voto_delegado": {
+      const como = acto.opcion === "bloqueo" ? comoCuentaElBloqueo(reglas) : "";
+      return [
+        `${quien} vota «${NOMBRES_DE_OPCION[acto.opcion] ?? acto.opcion}» en nombre de ${acto.en_nombre_de ?? "?"} en la ronda ${acto.ronda}, sobre el texto de arriba.` +
+          (como ? ` Según las reglas, el bloqueo cuenta ${como}.` : ""),
+        `No es el voto de ${quien}: es el de ${acto.en_nombre_de ?? "?"}, que delegó en ${quien}. Si ${acto.en_nombre_de ?? "?"} firma el suyo, cuenta el suyo.`,
+      ];
+    }
+    case "delegacion":
+      return [
+        `${quien} delega su voto en ${acto.en ?? "?"} en este asunto, para la sesión convocada.`,
+        `${acto.en ?? "?"} vota lo que decida, en nombre de ${quien}. La delegación no vale si ${quien} asiste, si ${acto.en ?? "?"} no asiste o si se convoca la sesión otra vez.`,
+      ];
     case "oposicion":
       return [`${quien} se opone a que el asunto se decida por procedimiento escrito.`];
     case "enterado":
@@ -3890,6 +4070,10 @@ export function mensajeDeRechazo(estado, cuerpo) {
     return "Tu passkey no es de un miembro de este órgano o de este asunto: no puedes hacer esto.";
   }
   if (estado === 422) {
+    if (/las reglas no admiten la delegación de voto/.test(primero)) return "Las reglas del órgano no admiten delegar el voto.";
+    if (/nadie delega en sí mismo/.test(primero)) return "No puedes delegar en ti: elige a otro miembro.";
+    const noRecibe = /^(\S+) no puede recibir la delegación/.exec(primero);
+    if (noRecibe) return `Según las reglas del órgano, no se puede delegar en ${noRecibe[1]}: elige a otro miembro.`;
     if (/la ronda \d+ ya está cerrada/.test(primero)) return "La votación ya se cerró: tu voto no entra.";
     if (/fuera de plazo/.test(primero)) return "La votación terminó antes de que llegara tu voto: no entra.";
     if (/la opción de voto .* no es una de las que acepta/.test(primero)) {
@@ -3976,6 +4160,24 @@ export function mensajeDeRechazo(estado, cuerpo) {
     return `La instancia no lo registra porque el registro dejaría de verificar: ${primero}`;
   }
   if (estado === 409) {
+    const noVale = /^la delegación no vale: (.+)$/.exec(error);
+    if (noVale) {
+      const lleno = /^(\S+) ya recibe el máximo/.exec(noVale[1]);
+      if (lleno) return `${lleno[1]} ya representa al máximo de miembros que admiten las reglas: delega en otro miembro.`;
+      if (/ asiste$/.test(noVale[1])) return "Has firmado tu asistencia a la sesión: votas tú, y no puedes delegar. Si te vas, firma antes tu salida.";
+      return `La delegación no valdría, y no se ha registrado: ${noVale[1]}.`;
+    }
+    const sinContar = /^el voto en nombre de otro no cuenta: (.+)$/.exec(error);
+    if (sinContar) {
+      if (/lo excluye de la votación el conflicto de intereses/.test(sinContar[1])) {
+        return "Un conflicto de intereses te excluye de esta votación: tampoco puedes votar en nombre de otros.";
+      }
+      return `El voto en nombre de otro no contaría, y no se ha registrado: ${sinContar[1]}.`;
+    }
+    const yaFirmo = /^(\S+) ya ha firmado su voto en la ronda \d+: vale ese, y no se vota en su nombre/.exec(error);
+    if (yaFirmo) return `${yaFirmo[1]} ya ha firmado su voto, y cuenta ese: no votas en su nombre.`;
+    const yaVotoPor = /^(\S+) ya ha votado en nombre de (\S+) en la ronda \d+, y las reglas no permiten/.exec(error);
+    if (yaVotoPor) return `Ya se ha votado en nombre de ${yaVotoPor[2]} en esta ronda, y las reglas del órgano no permiten cambiar el voto.`;
     if (/no envía avisos por correo/.test(error)) return "Esta instancia no envía avisos por correo: no hace falta poner una dirección.";
     if (/ya ha firmado la constitución/.test(error)) return "Ya habías firmado la constitución: no hace falta otra vez.";
     if (/ya está constituido/.test(error)) return "El órgano ya está constituido. Vuelve a cargar la página.";
@@ -4096,6 +4298,7 @@ export function librosParaEnlazar(libros, organo) {
 export const LO_QUE_TOCA = /** @type {const} */ ([
   ["firma_acta", "Te toca firmar el acta", "Firmar el acta"],
   ["voto", "Te toca votar", "Votar"],
+  ["voto_delegado", "Te toca votar en nombre de quien delegó en ti", "Votar por quien delegó en mí"],
   ["asistencia", "Te toca firmar tu asistencia a la sesión", "Firmar mi asistencia"],
   ["enterado", "Te toca firmar el acuse de lectura", "Leer y acusar"],
   ["oposicion", "Puedes oponerte a que se decida por escrito", "Oponerme"],
@@ -4171,11 +4374,15 @@ export function pendienteDelAsunto({ exportacion, reglas, miembro, posicion = nu
       reglas,
       miembro,
       papeles,
+      representados,
     );
     const delegacion = delegacionDe(exportacion, reglas, miembro, representados);
     const pendientes = loPendiente(exportacion, principales, miembro, delegacion);
     for (const [acto, titulo, boton] of LO_QUE_TOCA) {
-      if (acto !== "oposicion" && pendientes.includes(acto)) deberes.push({ clave: acto, titulo, boton });
+      if (acto !== "oposicion" && pendientes.includes(acto)) {
+        const suTitulo = acto === "voto_delegado" ? tituloDelVotoDelegado(porQuienVota(exportacion, reglas, miembro, representados), titulo) : titulo;
+        deberes.push({ clave: acto, titulo: suTitulo, boton });
+      }
     }
     const sesion = laSesion(exportacion, miembro, cargo, reglas, ahora);
     if (sesion.convocar) deberes.push({ clave: "convocar", titulo: "Te toca convocar la sesión", boton: "Convocar" });

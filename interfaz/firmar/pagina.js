@@ -114,6 +114,10 @@ import {
   delegacionDe,
   notasDeLaDelegacion,
   rondaConRepresentados,
+  enQuienDelegar,
+  porQuienVota,
+  notasDeQuienRepresenta,
+  tituloDelVotoDelegado,
   notaDeLaOposicion,
   excluidoDeVotar,
   actosPendientes,
@@ -171,6 +175,8 @@ const NOMBRES_DE_ACTO = {
   retirada: "Firmar que me voy de la sesión",
   firma_acta: "Firmar el acta",
   enterado: "Firmar el acuse de lectura del texto",
+  voto_delegado: "Votar en nombre de quien delegó en mí",
+  delegacion: "Delegar mi voto en otro miembro",
   pegado: "Otro acto (pegar el JSON)",
 };
 
@@ -360,6 +366,13 @@ function miDelegacion() {
   if (!exportacionActual) return null;
   const reglas = reglasEnUso();
   return delegacionDe(exportacionActual, reglas, quienSoy().yo, representadosDe(exportacionActual, reglas));
+}
+
+/** Por quién puede votar quien ha entrado en la votación abierta (D71). */
+function misRepresentados() {
+  if (!exportacionActual) return [];
+  const reglas = reglasEnUso();
+  return porQuienVota(exportacionActual, reglas, quienSoy().yo, representadosDe(exportacionActual, reglas));
 }
 
 /** El acta del asunto, si la hay, con su SHA-256 calculado aquí. */
@@ -1622,7 +1635,8 @@ function pintarLoQueToca(principales, cerrados) {
   const { yo } = quienSoy();
   const delegacion = miDelegacion();
   const pendientes = exportacionActual ? loPendiente(exportacionActual, principales, yo, delegacion) : [];
-  const titulo = LO_QUE_TOCA.find(([t]) => pendientes.includes(t))?.[1];
+  const loPrimero = LO_QUE_TOCA.find(([t]) => pendientes.includes(t));
+  const titulo = loPrimero?.[0] === "voto_delegado" ? tituloDelVotoDelegado(misRepresentados(), loPrimero[1]) : loPrimero?.[1];
   // Quien está excluido de votar por un conflicto no ha firmado su voto: no lo cuenta (D69).
   const excluido = Boolean(exportacionActual) && excluidoDeVotar(exportacionActual, reglasEnUso(), yo);
   // Un acta con todas las firmas está cerrada también para quien no la ha firmado.
@@ -1636,7 +1650,11 @@ function pintarLoQueToca(principales, cerrados) {
   elementoFirma("nota-del-voto", HTMLElement).textContent = nota ?? "";
   elementoFirma("nota-del-voto", HTMLElement).hidden = nota === null;
   const registrado = exportacionActual
-    ? [...notasDeLaDelegacion(delegacion, reglasEnUso()), ...notasDeLoRegistrado(exportacionActual, reglasEnUso(), yo)]
+    ? [
+        ...notasDeLaDelegacion(delegacion, reglasEnUso()),
+        ...notasDeQuienRepresenta(exportacionActual, reglasEnUso(), yo, representadosDe(exportacionActual, reglasEnUso())),
+        ...notasDeLoRegistrado(exportacionActual, reglasEnUso(), yo),
+      ]
     : [];
   elementoFirma("nota-registrado", HTMLElement).replaceChildren(...registrado.map((n) => crear("p", n)));
   elementoFirma("nota-registrado", HTMLElement).hidden = registrado.length === 0;
@@ -1648,7 +1666,7 @@ function pintarLoQueToca(principales, cerrados) {
 function pintarTipos() {
   const elegido = tipoElegido();
   const { principales, otros, cerrados } = exportacionActual
-    ? actosQueTocan(exportacionActual, cargoParaElActa(), reglasEnUso(), quienSoy().yo, misPapelesDelActa())
+    ? actosQueTocan(exportacionActual, cargoParaElActa(), reglasEnUso(), quienSoy().yo, misPapelesDelActa(), representadosDe(exportacionActual, reglasEnUso()))
     : { principales: [], otros: [], cerrados: [] };
   const opcion = (/** @type {string} */ t) => {
     const etiqueta = crear("label");
@@ -1684,11 +1702,54 @@ function pintarTipos() {
   );
 }
 
+/**
+ * Las opciones de una lista de miembros, con el que ya estaba elegido. Con
+ * varios y ninguno elegido, hay que elegir: no se vota ni se delega por defecto.
+ * @param {string} id @param {string[]} miembros
+ */
+function llenarConMiembros(id, miembros) {
+  const lista = elementoFirma(id, HTMLSelectElement);
+  const antes = lista.value;
+  const opcion = (/** @type {string} */ texto, /** @type {string} */ valor) => {
+    const o = /** @type {HTMLOptionElement} */ (crear("option", texto));
+    o.value = valor;
+    return o;
+  };
+  lista.replaceChildren(...(miembros.length === 1 ? [] : [opcion("Elige a un miembro", "")]), ...miembros.map((m) => opcion(m, m)));
+  lista.value = miembros.includes(antes) ? antes : miembros.length === 1 ? miembros[0] : "";
+}
+
+/** De quién es el voto que se elige: el propio o el de quien delegó. */
+function pintarPorQuien() {
+  const de = tipoElegido() === "voto_delegado" ? elementoFirma("votar-por", HTMLSelectElement).value : "";
+  elementoFirma("leyenda-voto", HTMLElement).textContent = tipoElegido() !== "voto_delegado" ? "Tu voto" : de ? `El voto de ${de}` : "Su voto";
+}
+
+/** Cambia el miembro por el que se vota: su opción se elige de nuevo. */
+function cambiarPorQuien() {
+  for (const o of document.querySelectorAll('input[name="opcion"]')) if (o instanceof HTMLInputElement) o.checked = false;
+  elementoFirma("revisar", HTMLElement).hidden = true;
+  preparado = null;
+  pintarPorQuien();
+}
+
 async function pintarDetalle() {
   const tipo = tipoElegido();
   const voto = elementoFirma("detalle-voto", HTMLElement);
   const acta = elementoFirma("detalle-acta", HTMLElement);
-  voto.hidden = tipo !== "voto";
+  const votaPorOtro = tipo === "voto_delegado";
+  voto.hidden = tipo !== "voto" && !votaPorOtro;
+  // Cada voto se elige de nuevo: la opción del voto propio no pasa al de otro.
+  for (const o of document.querySelectorAll('input[name="opcion"]')) if (o instanceof HTMLInputElement) o.checked = false;
+  elementoFirma("detalle-por-quien", HTMLElement).hidden = !votaPorOtro;
+  elementoFirma("detalle-delegacion", HTMLElement).hidden = tipo !== "delegacion";
+  if (votaPorOtro) {
+    llenarConMiembros("votar-por", misRepresentados().filter((d) => d.motivo === null).map((d) => d.miembro));
+  }
+  if (tipo === "delegacion" && exportacionActual) {
+    llenarConMiembros("delegar-en", enQuienDelegar(exportacionActual, reglasEnUso(), quienSoy().yo));
+  }
+  pintarPorQuien();
   acta.hidden = tipo !== "firma_acta";
   elementoFirma("detalle-acuse", HTMLElement).hidden = tipo !== "enterado";
   elementoFirma("detalle-pegado", HTMLElement).hidden = tipo !== "pegado";
@@ -1698,7 +1759,7 @@ async function pintarDetalle() {
   elementoFirma("detalle-oposicion", HTMLElement).hidden = sobreOponerse === null;
   elementoFirma("revisar", HTMLElement).hidden = true;
   preparado = null;
-  if (tipo === "voto" && exportacionActual) {
+  if ((tipo === "voto" || votaPorOtro) && exportacionActual) {
     const v = ultimaDeTipo(exportacionActual, "apertura_votacion");
     const ronda = elementoFirma("ronda-voto", HTMLElement);
     const texto = elementoFirma("texto-voto", HTMLElement);
@@ -1829,7 +1890,16 @@ function prepararActo() {
     tipo === "firma_acta" && (papel === "levanta" || papel === "visa")
       ? citaParaElActa(papel, miembro, apertura?.censo, organoActual?.info.registro_organo, reglasEnUso())
       : null;
-  const eleccion = { opcion: radioElegido("opcion"), papel, sha256Acta: actaActual?.sha, registroOrgano: cita };
+  const enNombreDe = elementoFirma("votar-por", HTMLSelectElement).value;
+  const eleccion = {
+    opcion: radioElegido("opcion"),
+    papel,
+    sha256Acta: actaActual?.sha,
+    registroOrgano: cita,
+    en: elementoFirma("delegar-en", HTMLSelectElement).value,
+    enNombreDe,
+    delegacion: misRepresentados().find((d) => d.miembro === enNombreDe && d.motivo === null)?.entrada,
+  };
   const tipoMiembro = /** @type {ActoDeMiembro} */ (tipo);
   const campos = camposDe(exportacionActual, nucleoFirma, tipoMiembro, /** @type {any} */ (eleccion));
   mostrarParaFirmar(armarActo(exportacionActual, nucleoFirma, tipoMiembro, miembro, campos, fechaDeActo()), apertura);
@@ -3551,6 +3621,7 @@ async function empezar() {
     elementoFirma("constituir-composicion", HTMLElement).append(filaDeMiembro(organoActual.info));
   });
   elementoFirma("miembro", HTMLSelectElement).addEventListener("change", () => void pintarDetalle());
+  elementoFirma("votar-por", HTMLSelectElement).addEventListener("change", cambiarPorQuien);
   // Un enlace abierto en una pestaña que ya tiene esta página solo cambia el
   // fragmento: el navegador no la vuelve a cargar.
   addEventListener("hashchange", () => {

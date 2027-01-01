@@ -42,6 +42,11 @@
 // Al final entra en el órgano M5, sin passkey, con la firma de M4, que da fe, y
 // M1 abre un quinto asunto en sesión: por escrito, la página ya no lo ofrece.
 //
+// Y otro más, también solo en local, con una delegación (D70, D71, #148): M3
+// delega en M1, que vota por sí mismo y en nombre de M3 con opciones distintas.
+// M3 ve qué se votó en su nombre, el acta lo dice, y la página de verificación
+// da el asunto por bueno.
+//
 // Los avisos por correo (D65, #24), solo en local: la instancia los manda a un
 // servidor SMTP de esta prueba, en 127.0.0.1. M1 pone su dirección en la vista
 // del órgano, y al final se mira lo que le ha llegado: el correo de prueba, el
@@ -67,7 +72,8 @@
 // `acta.txt`, `organo.json` y `recibos.json`, descargados desde la página, para
 // pasarlos por `votaciones-verificar`; y los del asunto que no se vota, con el
 // prefijo `dar-cuenta-`, los del asunto que pasa a sesión, con `sesion-`, y los
-// del que lleva votos en papel, con `papel-`, que se verifican con el mismo `organo.json`. Con CI=true, Chrome va
+// del que lleva votos en papel, con `papel-`, y los del que lleva un voto
+// delegado, con `delegado-`, que se verifican con el mismo `organo.json`. Con CI=true, Chrome va
 // con --no-sandbox: Ubuntu 24.04 no deja crear el sandbox sin privilegios.
 //
 // **El modo remoto** (D36, la skill validar-qa) lleva el mismo asunto en una
@@ -118,6 +124,10 @@ const TEXTO_SESION = "Se acuerda abrir la sala de reuniones los sábados de 10 a
 const PAPEL = "A-10";
 const TITULO_PAPEL = "Renovar el seguro de la sala de reuniones (prueba)";
 const TEXTO_PAPEL = "Se acuerda renovar un año el seguro de la sala de reuniones.";
+/** El asunto con un voto delegado (D71, #148): solo en local. */
+const DELEGADO = "A-12";
+const TITULO_DELEGADO = "Cambiar la cerradura de la sala de reuniones (prueba)";
+const TEXTO_DELEGADO = "Se acuerda cambiar la cerradura de la sala de reuniones, por un máximo de 200 euros.";
 const REUNION = "A-11";
 const TITULO_REUNION = "Pintar la sala de reuniones (prueba)";
 /** La dirección inventada de M1 para los avisos (D65): solo en local. */
@@ -556,19 +566,26 @@ function escribirConfig(puerto, credencialDeOperador, puertoCorreo, emisor) {
   if (!rapidas.includes(SESIONES)) throw new Error(`las reglas rápidas ya no llevan «${SESIONES.trim()}»: revisa la copia de navegador.mjs`);
   const CAMBIO = "  se_puede_cambiar_hasta_el_cierre: false\n";
   if (!rapidas.includes(CAMBIO)) throw new Error(`las reglas rápidas ya no llevan «${CAMBIO.trim()}»: revisa la copia de navegador.mjs`);
+  // Y delegar el voto, una por persona (D71, #148).
+  const DELEGACION = "delegacion:\n  permitida: false\n";
+  if (!rapidas.includes(DELEGACION)) throw new Error("las reglas rápidas ya no llevan la delegación sin permitir: revisa la copia de navegador.mjs");
   const reglas = join(temporal, "junta-de-prueba-sesion.yaml");
   writeFileSync(
     reglas,
     rapidas
       .replace(
         /^# Reglas de la Junta de prueba con plazos de minutos/,
-        "# Copia de la prueba en navegador: la antelación de la convocatoria, de un minuto, la oposición hasta el cierre, los votos en papel en una sesión mixta y el acuse de lectura en dar_cuenta.\n$&",
+        "# Copia de la prueba en navegador: la antelación de la convocatoria, de un minuto, la oposición hasta el cierre, los votos en papel en una sesión mixta, la delegación del voto y el acuse de lectura en dar_cuenta.\n$&",
       )
       .replace(ANTELACION, "antelacion_minima: PT1M")
       .replace(SESIONES, "  sesion: [telematica, mixta]\n")
       .replace(
         CAMBIO,
         `${CAMBIO}  fuera_de_la_plataforma:\n    medios: [papel, mano_alzada]\n    registra: { cargo: secretaria }\n    confirma: { cargo: presidencia }\n`,
+      )
+      .replace(
+        DELEGACION,
+        "delegacion:\n  permitida: true\n  en: miembros_con_voto\n  maximo_por_persona: 1\n  constancia: por_escrito\n  alcance: por_asunto\n",
       )
       .replace(OPOSICION, "plazo: hasta_cerrar_votacion")
       .replace(DAR_CUENTA, "dar_cuenta: { se_vota: false, acuse: true }"),
@@ -1067,6 +1084,7 @@ async function principal() {
   const urlCuenta = `${urlOrgano}&asunto=${CUENTA}`;
   const urlSesion = `${urlOrgano}&asunto=${SESION}`;
   const urlPapel = `${urlOrgano}&asunto=${PAPEL}`;
+  const urlDelegado = `${urlOrgano}&asunto=${DELEGADO}`;
   const urlReunion = `${urlOrgano}&asunto=${REUNION}`;
   const salida = process.env.VOTACIONES_NAVEGADOR_SALIDA;
   const dirFicheros = salida ? resolve(salida) : join(temporal, "salida");
@@ -1130,6 +1148,7 @@ async function principal() {
     const sesion = api(base, await cookieDeOperador(base, origen, rpId, operador), SESION);
     if (!remoto) assert.equal(await sesion.exportacion(), null, `el asunto ${SESION} ya existe en la instancia`);
     const papel = api(base, await cookieDeOperador(base, origen, rpId, operador), PAPEL);
+    const delegado = api(base, await cookieDeOperador(base, origen, rpId, operador), DELEGADO);
 
     // Sin sesión, la página solo deja entrar y crear una passkey.
     await pestana.navegar(urlOrgano);
@@ -1697,6 +1716,45 @@ async function principal() {
       assert.equal(await pestana.evaluar(`document.getElementById("sesion-convocar").hidden`), true);
       assert.equal(await pestana.evaluar(`document.getElementById("sesion-reconvocar").hidden`), false);
       paso(`${SESION}: M1 vuelve a convocar desde la página`);
+      // Mientras llega la hora, un asunto en el que M3 no va a estar: M1 lo abre
+      // en sesión y la convoca, y M3 delega en M1 (D70, D71, #148).
+      await entrarComo(pestana, urlDelegado, "M1", idDe("M1"), (e) => e.startsWith("Listo. El asunto no está abierto"));
+      await pestana.clic("#abrir-sesion");
+      await pestana.evaluar(`(() => {
+        const poner = (id, valor, evento = "input") => { const e = document.getElementById(id); e.value = valor; e.dispatchEvent(new Event(evento)); };
+        poner("abrir-titulo", ${JSON.stringify(TITULO_DELEGADO)});
+        poner("abrir-tipo", "acuerdo", "change");
+      })()`);
+      await prepararYFirmar(pestana, `apertura de ${DELEGADO} (M1)`, { boton: "#boton-abrir" });
+      await entrarComo(pestana, urlDelegado, OPERA, idDe(OPERA), (e) => e.startsWith("Listo. Como operas la instancia"));
+      await pestana.evaluar(`document.getElementById("propuesta-texto").value = ${JSON.stringify(TEXTO_DELEGADO)}`);
+      await pestana.clic("#boton-propuesta");
+      await pestana.esperarEstado(`la propuesta de ${DELEGADO}`, (e) => {
+        if (e.startsWith("No se ha podido") || e.startsWith("La instancia no ha")) throw new Error(`la página dice: ${e}`);
+        return e === "Propuesta registrada.";
+      });
+      const tiposDeLaPagina = () => pestana.evaluar(`[...document.querySelectorAll('input[name="tipo"]')].map((i) => i.value)`);
+      await entrarComo(pestana, urlDelegado, "M1", idDe("M1"), (e) => e.startsWith("Listo. Elige qué firmas"));
+      assert.ok(!(await tiposDeLaPagina()).includes("delegacion"), "sin convocatoria no se delega");
+      const horaDelegado = new Date(Math.ceil((Date.now() + 70_000) / 1000) * 1000);
+      await pestana.evaluar(`document.getElementById("convocar-primera").value = ${JSON.stringify(fechaLocal(horaDelegado))}`);
+      await prepararYFirmar(pestana, `convocatoria de ${DELEGADO} (M1)`, { boton: "#boton-convocar" });
+      await entrarComo(pestana, urlDelegado, "M3", idDe("M3"), (e) => e.startsWith("Listo. Elige qué firmas"));
+      await elegir(pestana, urlDelegado, "M3", "delegacion");
+      assert.deepEqual(
+        await pestana.evaluar(`[...document.getElementById("delegar-en").options].map((o) => o.value)`),
+        ["", "M1", "M2"],
+      );
+      await pestana.evaluar(`document.getElementById("delegar-en").value = "M1"`);
+      const { acto: laDelegacion, resumen: loQueDelega } = await prepararYFirmar(pestana, `delegación de M3 en M1 en ${DELEGADO}`);
+      assert.deepEqual([laDelegacion.tipo, laDelegacion.miembro, laDelegacion.en], ["delegacion", "M3", "M1"]);
+      assert.match(loQueDelega[0], /^M3 delega su voto en M1 en este asunto/);
+      await pestana.navegar(urlDelegado);
+      await pestana.esperarEstado("la página lista", (e) => e.startsWith("Listo"));
+      assert.match(await pestana.texto("nota-registrado"), /^Has delegado tu voto en M1 para esta sesión\./);
+      assert.equal(await pestana.texto("preparar-titulo"), "Ahora no te toca nada");
+      paso(`${DELEGADO}: M1 lo abre en sesión y la convoca, y M3 delega su voto en M1`);
+      await entrarComo(pestana, urlSesion, "M1", idDe("M1"), (e) => e.startsWith("Listo. Elige qué firmas"));
       await esperar("«Abrir la votación» a la hora convocada", ESPERA_CAPA, () =>
         pestana.evaluar(`!document.getElementById("boton-sesion-abrir").hidden`),
       1000);
@@ -1903,6 +1961,89 @@ async function principal() {
       // asistencias, dos listas, dos votos y dos firmas del acta.
       assert.equal((await descargarAsunto(PAPEL, "papel", papel)).recibos.length, 11);
       paso(`${PAPEL}: el acta firmada, con un voto en papel, y sus ficheros descargados`);
+
+      // El asunto en el que M3 delegó en M1 (D70, D71, #148).
+      await esperar(`la hora de ${DELEGADO}`, ESPERA_CAPA, async () => Date.now() > horaDelegado.getTime() + 1000);
+      await entrarComo(pestana, urlDelegado, "M1", idDe("M1"), listo);
+      assert.match(await pestana.texto("nota-registrado"), /^M3 ha delegado su voto en ti para esta sesión\. Para votar en su nombre, firma tu asistencia/);
+      for (const m of ["M2", "M1"]) {
+        await entrarComo(pestana, urlDelegado, m, idDe(m), listo);
+        await elegir(pestana, urlDelegado, m, "asistencia");
+        await prepararYFirmar(pestana, `asistencia de ${m} en ${DELEGADO}`);
+      }
+      await pestana.navegar(urlDelegado);
+      await pestana.esperarEstado("la página lista", listo);
+      await pestana.clic("#boton-sesion-abrir");
+      await pestana.esperarEstado(`la votación de ${DELEGADO} abierta`, (e) => {
+        if (e.startsWith("La instancia no lo ha")) throw new Error(`la página dice: ${e}`);
+        return e === "Votación abierta.";
+      });
+      await elegir(pestana, urlDelegado, "M1", "voto");
+      await pestana.clic('input[name="opcion"][value="a_favor"]');
+      await prepararYFirmar(pestana, `voto de M1 en ${DELEGADO}`);
+      // Con su voto firmado le queda el de M3, también en el inicio.
+      await pestana.navegar(`${origen}/firmar`);
+      const enElInicio = await esperar(`${DELEGADO} en el inicio de M1`, ESPERA_PAGINA, () =>
+        pestana.evaluar(`(() => {
+          const li = document.querySelector('#inicio-te-toca-lista li[data-asunto="${DELEGADO}"]');
+          return li && { deber: li.dataset.deber, donde: li.querySelector(".donde").textContent };
+        })()`),
+      );
+      assert.equal(enElInicio.deber, "voto_delegado");
+      assert.match(enElInicio.donde, /Te toca votar en nombre de M3\./);
+      await elegir(pestana, urlDelegado, "M1", "voto_delegado");
+      assert.equal(await pestana.texto("preparar-titulo"), "Te toca votar en nombre de M3");
+      assert.equal(await pestana.evaluar(`document.getElementById("votar-por").value`), "M3");
+      assert.equal(await pestana.texto("leyenda-voto"), "El voto de M3");
+      assert.equal(await pestana.evaluar(`document.querySelector('input[name="opcion"]:checked') === null`), true, "la opción se elige para cada voto");
+      await pestana.clic('input[name="opcion"][value="en_contra"]');
+      const { acto: votoPorM3, resumen: loQueVotaPorM3 } = await prepararYFirmar(pestana, `voto de M1 en nombre de M3 en ${DELEGADO}`);
+      assert.deepEqual([votoPorM3.tipo, votoPorM3.miembro, votoPorM3.en_nombre_de, votoPorM3.opcion], ["voto_delegado", "M1", "M3", "en_contra"]);
+      assert.match(loQueVotaPorM3[0], /^M1 vota «En contra» en nombre de M3 en la ronda 1/);
+      await pestana.navegar(urlDelegado);
+      await pestana.esperarEstado("la página lista", listo);
+      assert.ok(!(await tiposDeLaPagina()).includes("voto_delegado"), "ya votó por M3");
+      assert.match(await pestana.texto("nota-registrado"), /^Ya has votado en nombre de M3\./);
+      // M3 ve qué se votó en su nombre, y que puede firmar el suyo.
+      await entrarComo(pestana, urlDelegado, "M3", idDe("M3"), listo);
+      assert.match(await pestana.texto("nota-registrado"), /^M1 ha votado en tu nombre: en contra\./);
+      assert.ok((await tiposDeLaPagina()).includes("voto"), "M3 puede firmar su voto");
+      await entrarComo(pestana, urlDelegado, "M2", idDe("M2"), listo);
+      await elegir(pestana, urlDelegado, "M2", "voto");
+      await pestana.clic('input[name="opcion"][value="a_favor"]');
+      await prepararYFirmar(pestana, `voto de M2 en ${DELEGADO}`);
+      assert.match(await pestana.texto("como-va-lista"), /Han votado 3 de 3 miembros con voto\..*1 lo firmó un representante: M1 por M3\./);
+      paso(`${DELEGADO}: M1 vota a favor y, en nombre de M3, en contra; M3 lo ve`);
+      await entrarComo(pestana, urlDelegado, "M1", idDe("M1"), listo);
+      await pestana.clic("#boton-sesion-cerrar");
+      await pestana.esperarEstado(`la votación de ${DELEGADO} cerrada`, (e) => {
+        if (e.startsWith("La instancia no lo ha")) throw new Error(`la página dice: ${e}`);
+        return e === "Votación cerrada.";
+      });
+      await esperar(`el acta de ${DELEGADO}`, ESPERA_CAPA, async () => tipos(await delegado.exportacion()).includes("acta"), 1000);
+      const cierreDelegado = (await delegado.exportacion()).entradas.find((e) => e.cabecera.tipo === "cierre").contenido;
+      assert.deepEqual(cierreDelegado.recuento, { a_favor: 2, en_contra: 1, abstencion: 0 });
+      assert.equal(cierreDelegado.quorum.asistentes, 3);
+      const actaDelegado = await delegado.acta();
+      assert.match(actaDelegado, /Representados: M3/);
+      assert.match(actaDelegado, /Votos firmados por un representante: /);
+      for (const [miembro, suPapel] of [
+        ["M2", "levanta"],
+        ["M1", "visa"],
+      ]) {
+        await entrarComo(pestana, urlDelegado, miembro, idDe(miembro), listo);
+        await elegir(pestana, urlDelegado, miembro, "firma_acta");
+        assert.match(await esperar(`el SHA-256 del acta de ${DELEGADO}`, ESPERA_PAGINA, () => pestana.texto("sha-acta")), /Es el del registro\.$/);
+        await pestana.clic(`input[name="papel"][value="${suPapel}"]`);
+        await prepararYFirmar(pestana, `firma del acta de ${DELEGADO} de ${miembro} (${suPapel})`);
+      }
+      await esperar(`el cierre de ${DELEGADO} en el registro del órgano`, ESPERA_CAPA, async () =>
+        (await leerRegistro()).entradas.some((e) => e.cabecera.tipo === "asunto_cerrado" && e.contenido.asunto === DELEGADO),
+      2000);
+      // Un recibo por acto: la apertura, la convocatoria, la delegación, dos
+      // asistencias, dos votos, el voto delegado y dos firmas del acta.
+      assert.equal((await descargarAsunto(DELEGADO, "delegado", delegado)).recibos.length, 10);
+      paso(`${DELEGADO}: el acta dice quién representó a quién, y sus ficheros están descargados`);
     }
 
     // Y la cierra al terminar la votación, con el acta.
@@ -2310,7 +2451,7 @@ async function principal() {
       );
       assert.deepEqual([...new Set(correos.map((c) => c.para))], [CORREO_M1]);
       for (const c of correos) {
-        for (const ajeno of [TITULO, TITULO_CUENTA, TITULO_SESION, TITULO_PAPEL, TITULO_REUNION, TEXTO, "M1", "M2", "M3"]) {
+        for (const ajeno of [TITULO, TITULO_CUENTA, TITULO_SESION, TITULO_PAPEL, TITULO_DELEGADO, TITULO_REUNION, TEXTO, "M1", "M2", "M3"]) {
           assert.ok(!c.titulo.includes(ajeno) && !c.texto.includes(ajeno), `un aviso lleva «${ajeno}»: ${c.titulo}`);
         }
       }
@@ -2370,6 +2511,11 @@ async function principal() {
       assert.equal(conPapel.veredicto, "Verifica", conPapel.informe);
       assert.match(conPapel.informe, /Quien vota así no firma: responden de su voto los dos miembros que lo registraron y lo confirmaron/);
       paso(`la página de verificación da ${PAPEL} por bueno, con el aviso del voto en papel`);
+      // Y el asunto con un voto delegado (#148).
+      const conDelegacion = await verificarEnLaPagina("delegado-");
+      assert.equal(conDelegacion.veredicto, "Verifica", conDelegacion.informe);
+      assert.match(conDelegacion.informe, /\(voto_delegado\): firma de M1 en nombre de M3 con webauthn/);
+      paso(`la página de verificación da ${DELEGADO} por bueno, con el voto de M1 en nombre de M3`);
     }
     const { veredicto, informe } = await verificarEnLaPagina("");
     assert.equal(veredicto, "Verifica", informe);
