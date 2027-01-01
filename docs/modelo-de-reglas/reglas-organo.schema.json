@@ -191,7 +191,7 @@
         "cuenta_para_quorum": { "type": "boolean", "description": "Si sigue contando en la base del quórum." },
         "cuenta_para_mayoria": { "type": "boolean", "description": "Si sigue contando en la base de la mayoría, cuando esa base es de asistentes o de miembros." },
         "si_todos_afectados": {
-          "description": "Qué pasa si todos los miembros con voto declaran conflicto: elevar el asunto al órgano superior o rechazarlo.",
+          "description": "Qué pasa si todos los miembros con voto declaran conflicto: elevar el asunto al órgano superior o rechazarlo. Los votantes invitados no cuentan aquí (D73).",
           "enum": ["elevar", "rechazar"]
         }
       }
@@ -337,6 +337,26 @@
       "required": ["da_fe"],
       "properties": {
         "da_fe": { "$ref": "#/$defs/referencia_cargo", "description": "Cargo que da fe del alta y la baja de las credenciales, de los cambios de composición y de la rotación de la clave de la instancia." }
+      }
+    },
+    "invitados": {
+      "description": "R20. Votantes que no son miembros del órgano y votan solo en un asunto (D72). Opcional: sin esta sección no se admiten.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tipos_de_asunto", "anade", "maximo"],
+      "properties": {
+        "tipos_de_asunto": {
+          "description": "En qué tipos de asunto puede haber invitados. Son tipos que se votan.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/id" }
+        },
+        "anade": {
+          "$ref": "#/$defs/referencia_cargo",
+          "description": "Cargo que los añade, al abrir el asunto. Es distinto del que da fe de las credenciales."
+        },
+        "maximo": { "type": "integer", "minimum": 1, "description": "Cuántos invitados puede tener un asunto como máximo." }
       }
     }
   },
