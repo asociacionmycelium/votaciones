@@ -221,7 +221,7 @@ Si las reglas lo admiten (`invitados`, [modelo de reglas](../modelo-de-reglas/RE
 - **el registro del órgano:** el acto `invitados`, con sus firmas y sus dos listas;
 - **4 y 5:** la firma de un invitado vale con sus credenciales del asunto, y solo en los actos que puede firmar. Tiene voto;
 - **9:** cada invitado de la apertura está en el estado que cita, con las mismas credenciales, y quien abre no dio fe de ninguna de ellas. Las copias `credencial` incluyen las de los invitados del asunto;
-- **nivel 2:** las reglas admiten invitados en ese tipo de asunto, no pasan de `maximo`, y quien abre tiene el cargo de `anade`. El cierre se recalcula con el censo más los invitados;
+- **nivel 2:** las reglas admiten invitados en ese tipo de asunto, no pasan de `maximo`, y quien abre tiene el cargo de `anade`. El cierre se recalcula con el censo más los invitados, que no cuentan para saber si todos los miembros tienen un conflicto (D73);
 - **siempre** se avisa de cuántos votantes invitados tiene el asunto.
 
 **El acta** dice siempre si hubo votantes invitados y cuáles, aparte de los miembros. Un acta de un asunto sin la opción en sus reglas no cambia.
