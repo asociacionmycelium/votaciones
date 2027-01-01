@@ -479,6 +479,113 @@
         "mayoria": { "base": 2, "a_favor": 1, "en_contra": 1, "abstencion": 0, "cumple": false },
         "resultado": "adoptado", "motivo": "voto_de_calidad"
       }
+    },
+    {
+      "nombre": "Invitados: el voto de I1 decide la mayoría (D72)",
+      "reglas": "junta-de-prueba-con-invitados.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "invitados": ["I1"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor", "M2": "en_contra", "M3": "abstencion", "I1": "a_favor" }
+      },
+      "esperado": {
+        "quorum": { "base": 4, "asistentes": 4, "cumple": true },
+        "mayoria": { "base": 3, "a_favor": 2, "en_contra": 1, "abstencion": 1, "cumple": true },
+        "resultado": "adoptado", "motivo": "mayoria"
+      }
+    },
+    {
+      "nombre": "Invitados: I1 no vota y su ausencia deja sin quórum; con 2 de 3 habría bastado (D72)",
+      "reglas": "junta-de-prueba-con-invitados.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "invitados": ["I1"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor", "M2": "a_favor" }
+      },
+      "esperado": {
+        "quorum": { "base": 4, "asistentes": 2, "cumple": false },
+        "resultado": "sin_quorum"
+      }
+    },
+    {
+      "nombre": "Invitados: todos los miembros con voto están afectados y I1 no; el asunto se eleva y el voto de I1 no decide (D73)",
+      "reglas": "junta-de-prueba-con-invitados.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "invitados": ["I1"], "excluidos": ["M1", "M2", "M3"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "I1": "a_favor" }
+      },
+      "esperado": {
+        "resultado": "elevado", "motivo": "todos_afectados"
+      }
+    },
+    {
+      "nombre": "Invitados: queda un miembro sin conflicto y la votación sigue (D73)",
+      "reglas": "junta-de-prueba-con-invitados.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "invitados": ["I1"], "excluidos": ["M1", "M2"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M3": "a_favor", "I1": "a_favor" }
+      },
+      "esperado": {
+        "quorum": { "base": 2, "asistentes": 2, "cumple": true },
+        "mayoria": { "base": 2, "a_favor": 2, "en_contra": 0, "abstencion": 0, "cumple": true },
+        "resultado": "adoptado", "motivo": "mayoria"
+      }
+    },
+    {
+      "nombre": "Invitados: I1 declara un conflicto y sale de la base (D72)",
+      "reglas": "junta-de-prueba-con-invitados.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "invitados": ["I1"], "excluidos": ["I1"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor", "M2": "a_favor" }
+      },
+      "esperado": {
+        "quorum": { "base": 3, "asistentes": 2, "cumple": true },
+        "mayoria": { "base": 2, "a_favor": 2, "en_contra": 0, "abstencion": 0, "cumple": true },
+        "resultado": "adoptado", "motivo": "mayoria"
+      }
+    },
+    {
+      "nombre": "Invitados: I1 está excluido y vota (D72)",
+      "reglas": "junta-de-prueba-con-invitados.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "invitados": ["I1"], "excluidos": ["I1"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor", "I1": "a_favor" }
+      },
+      "error": "vota I1, que está excluido por un conflicto de intereses"
+    },
+    {
+      "nombre": "Invitados: la Junta A no los admite (D72)",
+      "reglas": "junta-de-prueba-a.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "invitados": ["I1"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor" }
+      },
+      "error": "el órgano no admite votantes invitados"
+    },
+    {
+      "nombre": "Invitados: tres pasan del máximo (D72)",
+      "reglas": "junta-de-prueba-con-invitados.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "invitados": ["I1", "I2", "I3"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor" }
+      },
+      "error": "3 votantes invitados, y las reglas permiten 2"
+    },
+    {
+      "nombre": "Invitados: M3 es miembro del órgano y no puede ser invitado (D72)",
+      "reglas": "junta-de-prueba-con-invitados.yaml",
+      "entrada": {
+        "tipo_de_asunto": "acuerdo", "censo": "junta", "invitados": ["M3"],
+        "modalidad": { "tipo": "procedimiento_escrito" },
+        "votos": { "M1": "a_favor" }
+      },
+      "error": "M3 es votante invitado y está en el censo"
     }
   ]
 }

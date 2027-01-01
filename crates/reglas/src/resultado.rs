@@ -30,6 +30,10 @@ pub struct Entrada {
     pub tipo_de_asunto: String,
     /// Los miembros del órgano en este asunto.
     pub censo: Vec<MiembroDelCenso>,
+    /// Los votantes invitados en este asunto, por su seudónimo: no son miembros
+    /// del órgano (D72). Van aparte del censo, así que no pueden traer un cargo.
+    #[serde(default)]
+    pub invitados: BTreeSet<String>,
     /// Quienes han declarado un conflicto de intereses en el asunto.
     #[serde(default)]
     pub excluidos: BTreeSet<String>,
@@ -137,7 +141,7 @@ pub enum Motivo {
     VotoDeCalidad,
     /// Por la cadena de empate.
     Empate,
-    /// Todos los miembros con voto declararon un conflicto.
+    /// Todos los miembros del órgano con voto declararon un conflicto.
     TodosAfectados,
     /// No hubo quórum en una ronda por escrito (D61).
     SinQuorum,
@@ -267,6 +271,26 @@ pub fn calcular(reglas: &Reglas, e: &Entrada) -> Result<Calculo, ErrorCalculo> {
     if con_voto.is_empty() {
         return error("el censo no tiene miembros con voto");
     }
+
+    // Los invitados cuentan como un miembro con voto y sin cargo (D72). El censo
+    // del órgano se queda aparte: lo usan las delegaciones y «todos afectados».
+    comprobar_invitados(reglas, &censo, e)?;
+    let invitados: Vec<MiembroDelCenso> = e
+        .invitados
+        .iter()
+        .map(|i| MiembroDelCenso {
+            miembro: i.clone(),
+            cargo: None,
+            voto: true,
+        })
+        .collect();
+    let del_organo = censo;
+    let del_organo_con_voto = con_voto;
+    let mut censo = del_organo.clone();
+    censo.extend(invitados.iter().map(|m| (m.miembro.as_str(), m)));
+    let mut con_voto = del_organo_con_voto.clone();
+    con_voto.extend(e.invitados.iter().map(String::as_str));
+
     if let Some(x) = e.excluidos.iter().find(|x| !censo.contains_key(x.as_str())) {
         return error(format!("{x} declara un conflicto y no está en el censo"));
     }
@@ -302,7 +326,7 @@ pub fn calcular(reglas: &Reglas, e: &Entrada) -> Result<Calculo, ErrorCalculo> {
                 return error(format!("{p} asiste y no está en el censo"));
             }
             let mut asistentes: BTreeSet<&str> = presentes.iter().map(String::as_str).collect();
-            comprobar_delegaciones(reglas, &censo, presentes, delegaciones)?;
+            comprobar_delegaciones(reglas, &del_organo, presentes, delegaciones)?;
             asistentes.extend(delegaciones.iter().map(|d| d.de.as_str()));
             Some(asistentes)
         }
@@ -357,8 +381,9 @@ pub fn calcular(reglas: &Reglas, e: &Entrada) -> Result<Calculo, ErrorCalculo> {
         ));
     }
 
-    // Todos afectados: no hay votación
-    if con_voto.iter().all(|m| e.excluidos.contains(*m)) {
+    // Todos afectados: no hay votación. Solo cuentan los miembros del órgano: un
+    // invitado decide con ellos, no en su lugar (D73).
+    if del_organo_con_voto.iter().all(|m| e.excluidos.contains(*m)) {
         return Ok(Calculo {
             quorum: None,
             mayoria: None,
@@ -527,7 +552,39 @@ pub fn calcular(reglas: &Reglas, e: &Entrada) -> Result<Calculo, ErrorCalculo> {
     error("la cadena de empate no termina con una decisión")
 }
 
-/// Las delegaciones tienen que cumplir R8.
+/// Las reglas admiten a los invitados del asunto (R20, D72).
+fn comprobar_invitados(
+    reglas: &Reglas,
+    censo: &BTreeMap<&str, &MiembroDelCenso>,
+    e: &Entrada,
+) -> Result<(), ErrorCalculo> {
+    if e.invitados.is_empty() {
+        return Ok(());
+    }
+    let Some(r20) = &reglas.invitados else {
+        return error("el órgano no admite votantes invitados");
+    };
+    if !r20.tipos_de_asunto.contains(&e.tipo_de_asunto) {
+        return error(format!(
+            "el tipo de asunto «{}» no admite votantes invitados",
+            e.tipo_de_asunto
+        ));
+    }
+    if cuenta(e.invitados.len()) > u64::from(r20.maximo) {
+        return error(format!(
+            "{} votantes invitados, y las reglas permiten {}",
+            e.invitados.len(),
+            r20.maximo
+        ));
+    }
+    if let Some(i) = e.invitados.iter().find(|i| censo.contains_key(i.as_str())) {
+        return error(format!("{i} es votante invitado y está en el censo"));
+    }
+    Ok(())
+}
+
+/// Las delegaciones tienen que cumplir R8. El censo es el del órgano: un
+/// invitado ni delega ni recibe delegaciones (D72).
 fn comprobar_delegaciones(
     reglas: &Reglas,
     censo: &BTreeMap<&str, &MiembroDelCenso>,
