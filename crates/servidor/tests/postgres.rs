@@ -93,6 +93,7 @@ con_postgres!(constitucion_asincrona, |a| comun::extremo::constitucion_asincrona
 con_postgres!(altas_y_bajas_de_credenciales, |a| {
     comun::extremo::altas_y_bajas_de_credenciales(a)
 });
+con_postgres!(invitaciones, |a| comun::invitados::invitaciones(a));
 con_postgres!(cambios_de_composicion, |a| comun::extremo::cambios_de_composicion(a));
 con_postgres!(constitucion_con_miembro_sin_credencial, |a| {
     comun::extremo::constitucion_con_miembro_sin_credencial(a)

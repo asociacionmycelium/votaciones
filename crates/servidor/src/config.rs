@@ -298,6 +298,7 @@ impl Categoria {
             | "alta_credencial"
             | "baja_credencial"
             | "composicion"
+            | "invitados"
             | "clave_instancia" => Some(Categoria::Actos),
             "fin_procedimiento_escrito"
             | "apertura_votacion"

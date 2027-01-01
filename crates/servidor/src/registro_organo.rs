@@ -9,8 +9,8 @@
 //! valer y se descartan.
 //!
 //! **El alta y la baja de una credencial** (D37, D38), **los cambios de
-//! composición** (D42) y **la rotación de la clave de la instancia** (D43)
-//! llegan con todas sus firmas, en un solo envío: el servidor no guarda
+//! composición** (D42), **la rotación de la clave de la instancia** (D43) y
+//! **las invitaciones** a votantes que no son miembros (D72) llegan con todas sus firmas, en un solo envío: el servidor no guarda
 //! borradores de ellos. Se verifican con el registro del órgano, se escriben y
 //! se sellan. La capa copia las altas y bajas de los miembros del censo a cada
 //! asunto abierto en una entrada `credencial`; los cambios de composición no
@@ -54,15 +54,21 @@ pub async fn registro<A: Almacen>(almacen: &A, organo: &str) -> Result<Option<Va
 
 /// La posición actual del registro del órgano (`{n, cabeza}`), la que cita la
 /// apertura de un asunto, con la composición en esa posición: la vigente,
-/// con las altas y bajas de credenciales (D37).
+/// con las altas y bajas de credenciales (D37). Si hay votantes invitados (D72),
+/// también ellos, aparte y como van en la apertura que los lleva.
 pub fn posicion(registro: &Value) -> Option<Value> {
     let entradas = registro.get("entradas")?.as_array()?;
     let ultima = entradas.last()?.get("cabecera")?;
-    Some(json!({
+    let listas = listas_en(registro, entradas.len().checked_sub(1)?)?;
+    let mut posicion = json!({
         "n": ultima.get("n")?,
         "cabeza": hash_entrada(ultima).ok()?,
-        "composicion": composicion_vigente(registro)?,
-    }))
+        "composicion": listas.composicion,
+    });
+    if !listas.invitados.is_empty() {
+        posicion["invitados"] = Value::Array(listas.invitados);
+    }
+    Some(posicion)
 }
 
 /// La composición del órgano al final de su registro: la de la constitución
@@ -82,6 +88,33 @@ pub fn composicion_vigente(registro: &Value) -> Option<Value> {
 /// firma del acta de quien sustituye a un cargo (D50). `None` si no se puede
 /// leer o si la posición no existe.
 pub fn composicion_en(registro: &Value, n: usize) -> Option<Value> {
+    Some(Value::Array(listas_en(registro, n)?.composicion))
+}
+
+/// Los votantes invitados al final del registro del órgano (D72), cada uno con
+/// su seudónimo y sus credenciales activas: la lista que va aparte de la
+/// composición. Vacía si no hay ninguno o si no se puede leer.
+pub fn invitados_vigentes(registro: &Value) -> Vec<Value> {
+    let ultima = registro
+        .get("entradas")
+        .and_then(Value::as_array)
+        .and_then(|e| e.len().checked_sub(1));
+    ultima
+        .and_then(|n| listas_en(registro, n))
+        .map(|l| l.invitados)
+        .unwrap_or_default()
+}
+
+/// Las dos listas del registro del órgano en una posición.
+struct Listas {
+    composicion: Vec<Value>,
+    /// Los votantes invitados (D72): no son miembros.
+    invitados: Vec<Value>,
+}
+
+/// Las dos listas en la posición `n`, con esa entrada incluida. Un alta o una
+/// baja de credencial es de quien esté en cualquiera de las dos.
+fn listas_en(registro: &Value, n: usize) -> Option<Listas> {
     let entradas = registro.get("entradas")?.as_array()?;
     if n >= entradas.len() {
         return None;
@@ -91,11 +124,18 @@ pub fn composicion_en(registro: &Value, n: usize) -> Option<Value> {
         .pointer("/contenido/acto/composicion")?
         .as_array()?
         .clone();
+    let mut invitados: Vec<Value> = Vec::new();
     for e in entradas.iter().take(n + 1).skip(1) {
         let tipo = e.pointer("/cabecera/tipo").and_then(Value::as_str);
         if tipo == Some("composicion") {
             for cambio in e.pointer("/contenido/acto/cambios")?.as_array()? {
                 aplicar_cambio(&mut composicion, cambio)?;
+            }
+            continue;
+        }
+        if tipo == Some(INVITADOS) {
+            for cambio in e.pointer("/contenido/acto/cambios")?.as_array()? {
+                aplicar_invitacion(&mut invitados, cambio)?;
             }
             continue;
         }
@@ -107,6 +147,7 @@ pub fn composicion_en(registro: &Value, n: usize) -> Option<Value> {
         let credencial = acto.get("credencial")?;
         let suyas = composicion
             .iter_mut()
+            .chain(&mut invitados)
             .find(|m| m.get("miembro").and_then(Value::as_str) == Some(miembro))?
             .get_mut("credenciales")?
             .as_array_mut()?;
@@ -117,7 +158,18 @@ pub fn composicion_en(registro: &Value, n: usize) -> Option<Value> {
             suyas.retain(|c| jcs(c).ok().as_ref() != Some(&quitar));
         }
     }
-    Some(Value::Array(composicion))
+    Some(Listas { composicion, invitados })
+}
+
+/// Una invitación o su retirada (D72), aplicada a la lista de invitados.
+fn aplicar_invitacion(invitados: &mut Vec<Value>, cambio: &Value) -> Option<()> {
+    if let Some(m) = cambio.get("invita").and_then(Value::as_str) {
+        invitados.push(json!({ "miembro": m, "credenciales": [cambio.get("credencial")?] }));
+    } else {
+        let m = cambio.get("retira")?.as_str()?;
+        invitados.retain(|x| x.get("miembro").and_then(Value::as_str) != Some(m));
+    }
+    Some(())
 }
 
 /// Un cambio de composición (D42), aplicado a la lista de miembros. El cambio
@@ -338,10 +390,21 @@ pub fn censo_del_asunto(exportacion: &Value) -> Option<Value> {
 pub const TIPOS_DE_CREDENCIAL: [&str; 2] = ["alta_credencial", "baja_credencial"];
 
 /// Los tipos de entrada del registro del órgano que llegan firmados por sus
-/// miembros, sin borrador (D38, D42, D43).
-pub const TIPOS_FIRMADOS: [&str; 4] = ["alta_credencial", "baja_credencial", "composicion", "clave_instancia"];
+/// miembros, sin borrador (D38, D42, D43, D72).
+pub const TIPOS_FIRMADOS: [&str; 5] = [
+    "alta_credencial",
+    "baja_credencial",
+    "composicion",
+    "clave_instancia",
+    INVITADOS,
+];
 
-/// Los campos del acto de un cambio de composición (D42).
+/// El acto que invita a un votante que no es miembro, o retira su invitación
+/// (D72).
+pub const INVITADOS: &str = "invitados";
+
+/// Los campos del acto de un cambio de composición (D42), que son también los
+/// de un acto de invitados (D72).
 const CAMPOS_DE_LA_COMPOSICION: &[&str] = &["asunto", "cabeza", "cambios", "fecha", "formato", "organo", "tipo"];
 
 /// Los campos del acto de una rotación de la clave de la instancia (D43).
@@ -631,8 +694,9 @@ fn sin_repetir(composicion: &[Value]) -> Result<(), Rechazo> {
     Ok(())
 }
 
-/// Comprueba que las passkeys que añade un alta o un cambio de composición no
-/// comparten el `id` ni la clave con otra activa después de él. Solo las que
+/// Comprueba que las passkeys que añade un alta, un cambio de composición o una
+/// invitación (D72) no comparten el `id` ni la clave con otra activa después de
+/// él, de un miembro o de un invitado. Solo las que
 /// añade: un órgano que ya tuviera una repetida puede darla de baja.
 fn nuevas_sin_repetir(contenido: &Value, candidata: &Value) -> Result<(), Rechazo> {
     let acto = contenido.get("acto");
@@ -649,10 +713,13 @@ fn nuevas_sin_repetir(contenido: &Value, candidata: &Value) -> Result<(), Rechaz
     if nuevas.is_empty() {
         return Ok(());
     }
-    let composicion = composicion_vigente(candidata).unwrap_or(Value::Null);
-    let activas = passkeys_de(composicion.as_array().map_or(&[], Vec::as_slice));
+    let mut todos = invitados_vigentes(candidata);
+    if let Some(Value::Array(composicion)) = composicion_vigente(candidata) {
+        todos.extend(composicion);
+    }
+    let activas = passkeys_de(&todos);
     for nueva in nuevas.into_iter().filter_map(Credencial::de) {
-        // Ella misma ya está en la composición: tiene que ser la única.
+        // Ella misma ya está en su lista: tiene que ser la única.
         let suyas: Vec<&str> = activas
             .iter()
             .filter(|(_, c)| nueva.choca_con(c))
@@ -948,7 +1015,7 @@ pub fn leer_acto_del_registro(
     let campos = match tipo {
         "alta_credencial" => CAMPOS_DEL_ALTA,
         "baja_credencial" => CAMPOS_DE_LA_BAJA,
-        "composicion" => CAMPOS_DE_LA_COMPOSICION,
+        "composicion" | INVITADOS => CAMPOS_DE_LA_COMPOSICION,
         _ => CAMPOS_DE_LA_ROTACION,
     };
     let claves: Vec<&str> = acto
@@ -990,7 +1057,8 @@ pub fn leer_acto_del_registro(
     if !firmas.as_array().is_some_and(|f| !f.is_empty()) {
         return Err(peticion("«firmas» es una lista con alguna firma"));
     }
-    // Las credenciales nuevas: la del alta y la de cada miembro que entra
+    // Las credenciales nuevas: la del alta y la de cada persona que entra o a
+    // la que se invita
     let nuevas: Vec<&Value> = match tipo {
         "alta_credencial" => acto.get("credencial").into_iter().collect(),
         "composicion" => {
@@ -1010,6 +1078,25 @@ pub fn leer_acto_del_registro(
             {
                 return Err(Rechazo::Acto(vec![format!(
                     "{m} entra sin credencial, y las reglas del órgano no admiten votos fuera de la plataforma"
+                )]));
+            }
+            cambios.iter().filter_map(|c| c.get("credencial")).collect()
+        }
+        INVITADOS => {
+            let cambios = acto
+                .get("cambios")
+                .and_then(Value::as_array)
+                .filter(|c| !c.is_empty())
+                .ok_or_else(|| peticion("«cambios» es una lista con algún cambio"))?;
+            // Se invita a alguien solo si las reglas admiten invitados (D72).
+            // El verificador no lo sabe: el registro del órgano no lleva las
+            // reglas. Retirar una invitación vale siempre: las reglas pueden
+            // haber dejado de admitirlos.
+            if org.reglas.invitados.is_none()
+                && let Some(m) = cambios.iter().find_map(|c| c.get("invita").and_then(Value::as_str))
+            {
+                return Err(Rechazo::Acto(vec![format!(
+                    "no se puede invitar a {m}: las reglas del órgano no admiten votantes invitados"
                 )]));
             }
             cambios.iter().filter_map(|c| c.get("credencial")).collect()
