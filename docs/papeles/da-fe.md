@@ -15,6 +15,8 @@ Tu papel no sigue los momentos de un asunto: te toca cuando cambia quién firma 
 | Una passkey se pierde o la roban | En «Dar de baja una passkey», eliges de quién, cuál y por qué. **Si la han robado, en seguida**: mientras no esté de baja, quien la tenga puede firmar | La baja |
 | Alguien entra o sale del órgano, o cambia de cargo o de si vota | En «Cambiar la composición del órgano», añades los cambios y pulsas «Preparar el cambio». Quien entra lo firma con su passkey nueva, sin entrar | El cambio, al final, después de quien entra |
 | Entra un miembro que no tiene passkey, si las reglas admiten votos fuera de la plataforma | En «Cambiar la composición del órgano», marcas «No tiene passkey» y escribes su seudónimo. Si más adelante crea una, la das de alta como la de quien ha perdido la suya | El cambio, tú solo |
+| Se invita a alguien a votar sin ser del órgano, si las reglas lo admiten | En «Votantes invitados», añades a la persona con el enlace que te manda y pulsas «Preparar el acto». Lo firma con su passkey nueva, sin entrar | La invitación, al final, después de esa persona |
+| Un votante invitado ya no hace falta | En «Votantes invitados», eliges «Retirar una invitación» | La retirada, tú solo |
 | Quien opera la instancia cambia su clave | «Lo que te toca» te lo dice. Compruebas el id de la clave nueva con quien opera, por otra vía, y firmas en «Firmar la clave nueva de la instancia» | La rotación de la clave |
 
 Si sale quien da fe, en el mismo cambio alguien con passkey tiene que entrar en ese cargo o pasar a él: el órgano no puede quedar sin nadie que dé fe. Quien sale puede firmar el cambio para entregar el puesto.
@@ -27,12 +29,15 @@ Si la organización cambia en sus reglas **qué cargo** da fe, por ejemplo tras 
 - **Que el seudónimo es el suyo,** sin su nombre real ni su cargo. Un seudónimo que ya estuvo en el órgano no puede volver.
 - **Si alguien entra sin passkey, que existe y es miembro.** No firma nada: solo lo dice tu firma, y desde entonces cuenta para el quórum. Además, los asuntos nuevos ya no se pueden abrir por escrito mientras no tenga una. Si tu cargo también registra o confirma votos en papel, conviene que otra persona compruebe esa entrada.
 - **En un cambio de composición, cada cambio:** quién entra, con qué cargo y si vota; quién sale; quién cambia. La frase de «Revisa antes de firmar» los dice todos.
+- **En una invitación, que la persona existe y que el órgano quiere invitarla.** Tu firma no le da voto: se lo da quien abre el asunto, que tiene otro cargo. Son dos personas a propósito, para que nadie pueda crear votantes en solitario.
 - **En la rotación,** que el id que enseña la página es el que te da quien opera.
 
 ## Qué pasa en los asuntos abiertos
 
 - Un alta o una baja de un miembro del censo de un asunto abierto se copia a ese asunto: desde entonces, su passkey nueva firma en él y la dada de baja ya no.
 - Un cambio de composición no cambia los asuntos ya abiertos: siguen con quien estaba al abrirlos. Vale desde el siguiente asunto. Quien sale sigue votando y firmando en los abiertos en los que estaba.
+- Retirar una invitación no cambia los asuntos abiertos: quien ya está en uno sigue votando en él. Si le han robado la passkey, dala de baja; puedes hacerlo también después de retirar la invitación.
+- **Si abriste un asunto con votantes invitados,** no puedes dar fe de otra passkey de ellos mientras siga abierto (D74). Da fe otro miembro con el cargo, o se espera al cierre.
 - La excepción es el acta (D50). Si quien levanta o visa el acta no puede hacerlo, registra que otro miembro pasa a ese cargo, como dicen las reglas de sustitución de la organización. Con eso, firma el acta de los asuntos abiertos, si estaba en ellos al abrirse. Quien tenía el cargo también puede firmarla. Cuando vuelva, otro cambio lo deja como estaba.
 
 ## Después y si algo no cuadra
