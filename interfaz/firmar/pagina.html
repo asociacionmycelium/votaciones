@@ -154,6 +154,7 @@ details.guia > summary { font-size: 1.05rem; }
 
 <section id="asunto" aria-label="El asunto" hidden>
 <p class="subtitulo" id="datos-asunto"></p>
+<p class="dato" id="asunto-invitados" hidden></p>
 <ol class="recorrido" id="recorrido-asunto" aria-label="El recorrido del asunto" hidden></ol>
 </section>
 
@@ -413,6 +414,11 @@ details.guia > summary { font-size: 1.05rem; }
     <label for="abrir-quien">Quién abre el asunto</label>
     <select id="abrir-quien"></select>
     <p class="dato">Firma la apertura con su passkey, en este dispositivo.</p>
+  </li>
+  <li id="abrir-invitados" hidden>
+    <span class="etiqueta"><strong>Votantes invitados</strong></span>
+    <p class="dato" id="abrir-invitados-que"></p>
+    <div class="opciones" id="abrir-invitados-lista"></div>
   </li>
 </ol>
 <p><button type="button" id="boton-abrir">Preparar la apertura</button></p>

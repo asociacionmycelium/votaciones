@@ -129,6 +129,10 @@ const TEXTO_PAPEL = "Se acuerda renovar un año el seguro de la sala de reunione
 const DELEGADO = "A-12";
 const TITULO_DELEGADO = "Cambiar la cerradura de la sala de reuniones (prueba)";
 const TEXTO_DELEGADO = "Se acuerda cambiar la cerradura de la sala de reuniones, por un máximo de 200 euros.";
+/** El asunto con un votante invitado (D72). Solo en local. */
+const INVITADO = "A-13";
+const TITULO_INVITADO = "Elegir a quien da el taller de primavera (prueba)";
+const TEXTO_INVITADO = "Se acuerda encargar el taller de primavera a la persona que propone la comisión.";
 const REUNION = "A-11";
 const TITULO_REUNION = "Pintar la sala de reuniones (prueba)";
 /** La dirección inventada de M1 para los avisos (D65): solo en local. */
@@ -570,13 +574,15 @@ function escribirConfig(puerto, credencialDeOperador, puertoCorreo, emisor) {
   // Y delegar el voto, una por persona (D71, #148).
   const DELEGACION = "delegacion:\n  permitida: false\n";
   if (!rapidas.includes(DELEGACION)) throw new Error("las reglas rápidas ya no llevan la delegación sin permitir: revisa la copia de navegador.mjs");
+  // Y los votantes invitados, que los añade la presidencia (D72, #160).
+  if (/^invitados:/m.test(rapidas)) throw new Error("las reglas rápidas ya llevan «invitados»: revisa la copia de navegador.mjs");
   const reglas = join(temporal, "junta-de-prueba-sesion.yaml");
   writeFileSync(
     reglas,
     rapidas
       .replace(
         /^# Reglas de la Junta de prueba con plazos de minutos/,
-        "# Copia de la prueba en navegador: la antelación de la convocatoria, de un minuto, la oposición hasta el cierre, los votos en papel en una sesión mixta, la delegación del voto y el acuse de lectura en dar_cuenta.\n$&",
+        "# Copia de la prueba en navegador: la antelación de la convocatoria, de un minuto, la oposición hasta el cierre, los votos en papel en una sesión mixta, la delegación del voto, los votantes invitados y el acuse de lectura en dar_cuenta.\n$&",
       )
       .replace(ANTELACION, "antelacion_minima: PT1M")
       .replace(SESIONES, "  sesion: [telematica, mixta]\n")
@@ -589,7 +595,8 @@ function escribirConfig(puerto, credencialDeOperador, puertoCorreo, emisor) {
         "delegacion:\n  permitida: true\n  en: miembros_con_voto\n  maximo_por_persona: 1\n  constancia: por_escrito\n  alcance: por_asunto\n",
       )
       .replace(OPOSICION, "plazo: hasta_cerrar_votacion")
-      .replace(DAR_CUENTA, "dar_cuenta: { se_vota: false, acuse: true }"),
+      .replace(DAR_CUENTA, "dar_cuenta: { se_vota: false, acuse: true }")
+      .concat("\ninvitados:\n  tipos_de_asunto: [acuerdo]\n  anade: { cargo: presidencia }\n  maximo: 1\n"),
   );
   const texto = `# Instancia local de la prueba en navegador (interfaz/tests/navegador.mjs). Datos inventados.
 instancia:
@@ -849,7 +856,7 @@ const tipos = (exp) => (exp?.entradas ?? []).map((e) => e.cabecera.tipo);
  * @param {Pestana} pestana
  * @param {string} quien
  */
-async function prepararYFirmar(pestana, quien, { boton = "#boton-preparar", esperado = "Registrado" } = {}) {
+async function prepararYFirmar(pestana, quien, { boton = "#boton-preparar", esperado = "Registrado", invitado = false } = {}) {
   await pestana.clic(boton);
   const huella = await esperar(`la huella del acto de ${quien}`, ESPERA_PAGINA, async () => {
     const visible = await pestana.evaluar(`!document.getElementById("revisar").hidden`);
@@ -878,7 +885,11 @@ async function prepararYFirmar(pestana, quien, { boton = "#boton-preparar", espe
   if (esperado === "Registrado") {
     assert.match(resultado, new RegExp(`con la huella ${huella}`), `${quien}: ${resultado}`);
     // El recibo de la instancia, comprobado en la página con el registro del órgano (paso 11).
-    assert.match(resultado, /te ha dado un recibo de la entrada \d+, firmado con su clave, y coincide con el registro/, `${quien}: ${resultado}`);
+    // Un votante invitado no lo lee, y la página lo dice (D72).
+    const delRecibo = invitado
+      ? /te ha dado un recibo de la entrada \d+\. Aquí no se puede comprobar con qué clave está firmado/
+      : /te ha dado un recibo de la entrada \d+, firmado con su clave, y coincide con el registro/;
+    assert.match(resultado, delRecibo, `${quien}: ${resultado}`);
     paso(`${quien}: registrado, con recibo (${huella.slice(0, 16)}…)`);
   }
   return { acto, resumen, resultado };
@@ -1086,6 +1097,7 @@ async function principal() {
   const urlSesion = `${urlOrgano}&asunto=${SESION}`;
   const urlPapel = `${urlOrgano}&asunto=${PAPEL}`;
   const urlDelegado = `${urlOrgano}&asunto=${DELEGADO}`;
+  const urlInvitado = `${urlOrgano}&asunto=${INVITADO}`;
   const urlReunion = `${urlOrgano}&asunto=${REUNION}`;
   const salida = process.env.VOTACIONES_NAVEGADOR_SALIDA;
   const dirFicheros = salida ? resolve(salida) : join(temporal, "salida");
@@ -1150,6 +1162,8 @@ async function principal() {
     if (!remoto) assert.equal(await sesion.exportacion(), null, `el asunto ${SESION} ya existe en la instancia`);
     const papel = api(base, await cookieDeOperador(base, origen, rpId, operador), PAPEL);
     const delegado = api(base, await cookieDeOperador(base, origen, rpId, operador), DELEGADO);
+
+    const conInvitado = api(base, await cookieDeOperador(base, origen, rpId, operador), INVITADO);
 
     // Sin sesión, la página solo deja entrar y crear una passkey.
     await pestana.navegar(urlOrgano);
@@ -2045,6 +2059,184 @@ async function principal() {
       // asistencias, dos votos, el voto delegado y dos firmas del acta.
       assert.equal((await descargarAsunto(DELEGADO, "delegado", delegado)).recibos.length, 10);
       paso(`${DELEGADO}: el acta dice quién representó a quién, y sus ficheros están descargados`);
+
+      // Un asunto con un votante invitado, de la invitación al acta (D72, #160).
+      // I1 crea su passkey sin entrar y manda el enlace a M2, que da fe.
+      await pestana.navegar(urlOrgano);
+      await pestana.esperarEstado("la página", (e) => e.startsWith("Listo") || e.startsWith("Entra con tu passkey"));
+      if (!(await pestana.evaluar(`document.getElementById("boton-salir").hidden`))) {
+        await pestana.clic("#boton-salir");
+        await pestana.esperarEstado("la salida", (e) => e.startsWith("Has salido"));
+      }
+      await pestana.evaluar(`document.getElementById("seudonimo").value = "I1"`);
+      await pestana.clic("#boton-alta");
+      await pestana.esperarEstado("la passkey de I1", (e) => e.startsWith("Passkey creada para I1"));
+      credenciales.I1 = JSON.parse(await pestana.texto("credencial"));
+      const enlaceI1 = await pestana.texto("credencial-enlace");
+      await entrarComo(pestana, urlOrgano, "M2", idDe("M2"), (e) => e.startsWith("Listo"));
+      await pestana.abrirEnlace(enlaceI1);
+      await pestana.esperarEstado("el enlace de I1 en la página de M2", (e) => e.startsWith("Te han mandado la passkey de I1"));
+      assert.equal(await pestana.evaluar(`document.getElementById("invitaciones").hidden`), false);
+      assert.equal(await pestana.evaluar(`document.getElementById("invitacion-envio").value`), enlaceI1);
+      await pestana.evaluar(`document.getElementById("invitaciones").open = true`);
+      await pestana.clic("#boton-invitacion-anadir");
+      await esperar("la invitación en la lista", ESPERA_PAGINA, () => pestana.evaluar(`document.getElementById("invitaciones-lista").childElementCount === 1`));
+      await pestana.clic("#boton-invitacion-preparar");
+      await esperar("la invitación preparada", ESPERA_PAGINA, () => pestana.evaluar(`!document.getElementById("paquete").hidden`));
+      let invitacion = await paqueteDe(pestana);
+      assert.deepEqual(invitacion.acto.cambios, [{ invita: "I1", credencial: credenciales.I1.credencial }]);
+      const enlaceInvitacion = await pestana.texto("paquete-enlace");
+      // I1 la firma sin entrar, y M2 la firma y la envía.
+      await pestana.clic("#boton-salir");
+      await pestana.esperarEstado("la salida", (e) => e.startsWith("Has salido"));
+      await pestana.abrirEnlace(enlaceInvitacion);
+      await esperar("la invitación del enlace en la página", ESPERA_PAGINA, () => pestana.evaluar(`!document.getElementById("paquete").hidden`));
+      assert.deepEqual(await pestana.evaluar(`[...document.getElementById("paquete-papel").options].map((o) => o.value)`), ["invita:I1"]);
+      await prepararYFirmar(pestana, "invitación de I1 (I1, sin entrar)", { boton: "#boton-paquete-firmar", esperado: "Firmado" });
+      invitacion = await paqueteDe(pestana);
+      await entrarComo(pestana, urlOrgano, "M2", idDe("M2"), (e) => e.startsWith("Listo"));
+      await pegarPaquete(pestana, invitacion);
+      await prepararYFirmar(pestana, "invitación de I1 (M2 da fe)", { boton: "#boton-paquete-firmar", esperado: "Firmado" });
+      assert.deepEqual((await paqueteDe(pestana)).firmas.map((f) => f.miembro), ["I1", "M2"]);
+      await enviarPaquete(pestana, "la invitación de I1");
+      assert.match(await pestana.texto("organo-invitados"), /I1/);
+      // Invitado y sin ningún asunto que le lleve, no entra.
+      await pestana.clic("#boton-salir");
+      await pestana.esperarEstado("la salida", (e) => e.startsWith("Has salido"));
+      const noEntra = async (/** @type {string} */ cuando) => {
+        await recordar([{ id: idDe("I1"), miembro: "I1" }]);
+        await pestana.navegar(urlOrgano);
+        await pestana.esperarEstado("la página sin sesión", (e) => e.startsWith("Entra con tu passkey"));
+        await pestana.evaluar(`document.getElementById("entrar-con").value = ${JSON.stringify(idDe("I1"))}`);
+        await pestana.clic("#boton-entrar");
+        const dice = await esperar(`el rechazo de I1, ${cuando}`, ESPERA_PAGINA, async () => {
+          const e = await pestana.estado();
+          return e.startsWith("No se ha podido") ? e : false;
+        });
+        assert.match(dice, /Si eres votante invitado, entras desde que se abre un asunto que te lleva y hasta que se cierra/, dice);
+      };
+      await noEntra("antes de abrir el asunto");
+      paso("M2 invita a I1, que firma sin entrar; sin ningún asunto abierto que le lleve, no entra");
+
+      // M1 abre el asunto en sesión y le añade.
+      await entrarComo(pestana, urlInvitado, "M1", idDe("M1"), (e) => e.startsWith("Listo. El asunto no está abierto"));
+      await pestana.clic("#abrir-sesion");
+      await pestana.evaluar(`(() => {
+        const poner = (id, valor, evento = "input") => { const e = document.getElementById(id); e.value = valor; e.dispatchEvent(new Event(evento)); };
+        poner("abrir-titulo", ${JSON.stringify(TITULO_INVITADO)});
+        poner("abrir-tipo", "acuerdo", "change");
+        poner("abrir-quien", "M2", "change");
+      })()`);
+      // Solo los añade la presidencia.
+      assert.match(await pestana.texto("abrir-invitados-que"), /quien tiene el cargo «presidencia»/);
+      assert.equal(await pestana.evaluar(`document.getElementById("abrir-invitados-lista").hidden`), true);
+      await pestana.evaluar(`(() => { const e = document.getElementById("abrir-quien"); e.value = "M1"; e.dispatchEvent(new Event("change")); })()`);
+      assert.deepEqual(
+        await pestana.evaluar(`[...document.querySelectorAll('input[name="abrir-invitado"]')].map((i) => [i.value, i.checked, i.disabled])`),
+        [["I1", false, false]],
+      );
+      await pestana.clic('input[name="abrir-invitado"][value="I1"]');
+      const { acto: abreConI1, resumen: loQueAbre } = await prepararYFirmar(pestana, `apertura de ${INVITADO} (M1)`, { boton: "#boton-abrir" });
+      assert.deepEqual(abreConI1.invitados, [{ miembro: "I1", credenciales: [credenciales.I1.credencial] }]);
+      assert.deepEqual(abreConI1.censo.map((m) => m.miembro), ["M1", "M2", "M3"]);
+      assert.match(loQueAbre.join("\n"), /Votantes invitados: I1\./);
+      await entrarComo(pestana, urlInvitado, OPERA, idDe(OPERA), (e) => e.startsWith("Listo. Como operas la instancia"));
+      await pestana.evaluar(`document.getElementById("propuesta-texto").value = ${JSON.stringify(TEXTO_INVITADO)}`);
+      await pestana.clic("#boton-propuesta");
+      await pestana.esperarEstado(`la propuesta de ${INVITADO}`, (e) => {
+        if (e.startsWith("No se ha podido") || e.startsWith("La instancia no ha")) throw new Error(`la página dice: ${e}`);
+        return e === "Propuesta registrada.";
+      });
+      await entrarComo(pestana, urlInvitado, "M1", idDe("M1"), listo);
+      assert.match(await pestana.texto("asunto-invitados"), /^I1 es votante invitado: no es miembro del órgano/);
+      const horaInvitado = new Date(Math.ceil((Date.now() + 70_000) / 1000) * 1000);
+      await pestana.evaluar(`document.getElementById("convocar-primera").value = ${JSON.stringify(fechaLocal(horaInvitado))}`);
+      await prepararYFirmar(pestana, `convocatoria de ${INVITADO} (M1)`, { boton: "#boton-convocar" });
+
+      // I1 entra: ve el órgano constituido, su asunto y nada de lo que es de los miembros.
+      const escondidos = (/** @type {string[]} */ ids) =>
+        pestana.evaluar(`${JSON.stringify(ids)}.filter((id) => !document.getElementById(id).hidden)`);
+      await entrarComo(pestana, urlOrgano, "I1", idDe("I1"), (e) => e.startsWith("Listo. Estos son los asuntos del órgano"));
+      assert.match(await pestana.texto("sesion-quien"), /como votante invitado/);
+      assert.deepEqual(await escondidos(["constituir", "passkeys", "abrir", "invitaciones", "composicion", "boton-descargar-organo"]), []);
+      assert.deepEqual(
+        await pestana.evaluar(`[...document.querySelectorAll("#organo-abiertos li[data-asunto]")].map((li) => li.dataset.asunto)`),
+        [INVITADO],
+      );
+      assert.match(await pestana.texto("tu-cargo"), /Eres votante invitado/);
+      await pestana.navegar(`${origen}/firmar`);
+      assert.match(
+        await esperar("el inicio de I1", ESPERA_PAGINA, () => pestana.evaluar(`document.querySelector("#inicio-organos .organo")?.textContent ?? ""`)),
+        /Eres I1\. Eres votante invitado/,
+      );
+      await entrarComo(pestana, urlInvitado, "I1", idDe("I1"), listo);
+      assert.deepEqual(await escondidos(["constituir", "passkeys", "abrir", "sesion-convocar", "sesion-reconvocar"]), []);
+      assert.deepEqual((await tiposDeLaPagina()).filter((t) => t !== "pegado").sort(), ["asistencia", "conflicto", "retirada", "voto"]);
+      paso(`${INVITADO}: M1 lo abre con I1, que entra y ve solo su asunto`);
+
+      await esperar(`la hora de ${INVITADO}`, ESPERA_CAPA, async () => Date.now() > horaInvitado.getTime() + 1000);
+      for (const m of ["I1", "M2", "M1"]) {
+        await entrarComo(pestana, urlInvitado, m, idDe(m), listo);
+        await elegir(pestana, urlInvitado, m, "asistencia");
+        await prepararYFirmar(pestana, `asistencia de ${m} en ${INVITADO}`, { invitado: m === "I1" });
+      }
+      await pestana.navegar(urlInvitado);
+      await pestana.esperarEstado("la página lista", listo);
+      await pestana.clic("#boton-sesion-abrir");
+      await pestana.esperarEstado(`la votación de ${INVITADO} abierta`, (e) => {
+        if (e.startsWith("La instancia no lo ha")) throw new Error(`la página dice: ${e}`);
+        return e === "Votación abierta.";
+      });
+      for (const [m, opcion] of [["I1", "a_favor"], ["M2", "en_contra"], ["M1", "a_favor"]]) {
+        await entrarComo(pestana, urlInvitado, m, idDe(m), listo);
+        await elegir(pestana, urlInvitado, m, "voto");
+        await pestana.clic(`input[name="opcion"][value="${opcion}"]`);
+        await prepararYFirmar(pestana, `voto de ${m} en ${INVITADO}`, { invitado: m === "I1" });
+      }
+      assert.match(await pestana.texto("como-va-lista"), /Han votado 3 de 4 personas con voto\./);
+      await pestana.navegar(urlInvitado);
+      await pestana.esperarEstado("la página lista", listo);
+      await pestana.clic("#boton-sesion-cerrar");
+      await pestana.esperarEstado(`la votación de ${INVITADO} cerrada`, (e) => {
+        if (e.startsWith("La instancia no lo ha")) throw new Error(`la página dice: ${e}`);
+        return e === "Votación cerrada.";
+      });
+      await esperar(`el acta de ${INVITADO}`, ESPERA_CAPA, async () => tipos(await conInvitado.exportacion()).includes("acta"), 1000);
+      const cierreInvitado = (await conInvitado.exportacion()).entradas.find((e) => e.cabecera.tipo === "cierre").contenido;
+      assert.deepEqual(cierreInvitado.recuento, { a_favor: 2, en_contra: 1, abstencion: 0 });
+      assert.deepEqual([cierreInvitado.quorum.base, cierreInvitado.quorum.asistentes], [4, 3]);
+      assert.match(await conInvitado.acta(), /Votantes invitados, que no son miembros del órgano: I1\./);
+      // I1 no firma el acta. La firman M2 y M1.
+      await entrarComo(pestana, urlInvitado, "I1", idDe("I1"), listo);
+      assert.ok(!(await tiposDeLaPagina()).includes("firma_acta"), "un invitado no firma el acta");
+      for (const [miembro, suPapel] of [["M2", "levanta"], ["M1", "visa"]]) {
+        await entrarComo(pestana, urlInvitado, miembro, idDe(miembro), listo);
+        await elegir(pestana, urlInvitado, miembro, "firma_acta");
+        assert.match(await esperar(`el SHA-256 del acta de ${INVITADO}`, ESPERA_PAGINA, () => pestana.texto("sha-acta")), /Es el del registro\.$/);
+        await pestana.clic(`input[name="papel"][value="${suPapel}"]`);
+        await prepararYFirmar(pestana, `firma del acta de ${INVITADO} de ${miembro} (${suPapel})`);
+      }
+      await esperar(`el cierre de ${INVITADO} en el registro del órgano`, ESPERA_CAPA, async () =>
+        (await leerRegistro()).entradas.some((e) => e.cabecera.tipo === "asunto_cerrado" && e.contenido.asunto === INVITADO),
+      2000);
+      // Un recibo por acto: la apertura, la convocatoria, tres asistencias, tres votos y dos firmas del acta.
+      assert.equal((await descargarAsunto(INVITADO, "invitado", conInvitado)).recibos.length, 10);
+      // Con el asunto cerrado, I1 ya no entra. M2 retira la invitación.
+      await pestana.clic("#boton-salir");
+      await pestana.esperarEstado("la salida", (e) => e.startsWith("Has salido"));
+      await noEntra("con el asunto cerrado");
+      await entrarComo(pestana, urlOrgano, "M2", idDe("M2"), (e) => e.startsWith("Listo"));
+      await pestana.evaluar(`(() => { document.getElementById("passkeys-gestion").open = true; document.getElementById("invitaciones").open = true; })()`);
+      await pestana.clic('input[name="invitacion"][value="retira"]');
+      await pestana.evaluar(`document.getElementById("invitacion-quien").value = "I1"`);
+      await pestana.clic("#boton-invitacion-anadir");
+      await esperar("la retirada en la lista", ESPERA_PAGINA, () => pestana.evaluar(`document.getElementById("invitaciones-lista").childElementCount === 1`));
+      await pestana.clic("#boton-invitacion-preparar");
+      await esperar("la retirada preparada", ESPERA_PAGINA, () => pestana.evaluar(`!document.getElementById("paquete").hidden`));
+      await prepararYFirmar(pestana, "retirada de la invitación de I1 (M2)", { boton: "#boton-paquete-firmar", esperado: "Firmado" });
+      assert.deepEqual((await paqueteDe(pestana)).acto.cambios, [{ retira: "I1" }]);
+      await enviarPaquete(pestana, "la retirada de la invitación de I1");
+      paso(`${INVITADO}: I1 vota, el acta le nombra aparte, y M2 retira la invitación`);
     }
 
     // Y la cierra al terminar la votación, con el acta.
@@ -2363,7 +2555,7 @@ async function principal() {
       await entrarComo(pestana, urlOrgano, "M1", idDe("M1"), (e) => e.startsWith("Listo"));
       assert.deepEqual(await pestana.evaluar(deQuien), ["M1"]);
       await entrarComo(pestana, urlOrgano, "M4", idDe("M4"), (e) => e.startsWith("Listo"));
-      assert.deepEqual(await pestana.evaluar(deQuien), ["M1", "M3", "M4", "M5", "M2 (ya no está)"]);
+      assert.deepEqual(await pestana.evaluar(deQuien), ["M1", "M3", "M4", "M5", "I1 (ya no está)", "M2 (ya no está)"]);
       await pestana.evaluar(`(() => {
         const quien = document.getElementById("baja-miembro");
         quien.value = "M2";
@@ -2377,7 +2569,7 @@ async function principal() {
       const conLaBaja = await (await asunto.leer(`${base}/v1/organos/${ORGANO}/registro`)).json();
       const bajaM2 = conLaBaja.entradas.filter((e) => e.cabecera.tipo === "baja_credencial").at(-1).contenido;
       assert.deepEqual([bajaM2.acto.miembro, bajaM2.acto.credencial.id, bajaM2.firmas.map((f) => f.miembro)], ["M2", idDe("M2"), ["M4"]]);
-      assert.deepEqual(await pestana.evaluar(deQuien), ["M1", "M3", "M4", "M5"]);
+      assert.deepEqual(await pestana.evaluar(deQuien), ["M1", "M3", "M4", "M5", "I1 (ya no está)"]);
       paso("M4 da de baja la passkey de M2, que ya no está en el órgano");
     }
 
@@ -2477,7 +2669,7 @@ async function principal() {
       );
       assert.deepEqual([...new Set(correos.map((c) => c.para))], [CORREO_M1]);
       for (const c of correos) {
-        for (const ajeno of [TITULO, TITULO_CUENTA, TITULO_SESION, TITULO_PAPEL, TITULO_DELEGADO, TITULO_REUNION, TEXTO, "M1", "M2", "M3"]) {
+        for (const ajeno of [TITULO, TITULO_CUENTA, TITULO_SESION, TITULO_PAPEL, TITULO_DELEGADO, TITULO_INVITADO, TITULO_REUNION, TEXTO, "M1", "M2", "M3"]) {
           assert.ok(!c.titulo.includes(ajeno) && !c.texto.includes(ajeno), `un aviso lleva «${ajeno}»: ${c.titulo}`);
         }
       }
@@ -2542,6 +2734,11 @@ async function principal() {
       assert.equal(conDelegacion.veredicto, "Verifica", conDelegacion.informe);
       assert.match(conDelegacion.informe, /\(voto_delegado\): firma de M1 en nombre de M3 con webauthn/);
       paso(`la página de verificación da ${DELEGADO} por bueno, con el voto de M1 en nombre de M3`);
+      // Y el asunto con un votante invitado (D72, #160).
+      const conI1 = await verificarEnLaPagina("invitado-");
+      assert.equal(conI1.veredicto, "Verifica", conI1.informe);
+      assert.match(conI1.informe, /votante\(s\) invitado\(s\)|votantes? invitados?/);
+      paso(`la página de verificación da ${INVITADO} por bueno, con el aviso del votante invitado`);
     }
     const { veredicto, informe } = await verificarEnLaPagina("");
     assert.equal(veredicto, "Verifica", informe);

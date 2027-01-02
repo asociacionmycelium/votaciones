@@ -18,6 +18,8 @@ import {
   organosDelInicio,
   organosParaUnaPasskey,
   pendienteDelAsunto,
+  quienEsEn,
+  quienEresEn,
 } from "../firmar/firma.js";
 
 const ejemplos = join(dirname(fileURLToPath(import.meta.url)), "../../docs/registro/ejemplos");
@@ -318,4 +320,41 @@ test("a quien delegó su voto, el inicio no le pide nada y le dice quién vota p
   // Sin la delegación en las reglas, todo sigue como antes.
   const sin = pendienteDelAsunto({ exportacion: hasta("v17-a1.json", 9), reglas: REGLAS, miembro: "M3", ahora });
   assert.deepEqual(claves(sin), ["voto", "asistencia"]);
+});
+
+test("un votante invitado ve en el inicio solo sus asuntos, con su seudónimo en cada uno (D72, V18)", () => {
+  const sesion = {
+    credencial: "x",
+    operador: false,
+    organos: [
+      { organo: "junta_de_prueba", miembro: "I7", constituido: true, invitado: true, asuntos: ["A-2"] },
+      { organo: "junta_de_prueba", miembro: "I1", constituido: true, invitado: true, asuntos: ["A-1"] },
+    ],
+  };
+  assert.equal(quienEsEn(sesion, "junta_de_prueba", "A-1")?.miembro, "I1");
+  assert.equal(quienEsEn(sesion, "junta_de_prueba", "A-2")?.miembro, "I7");
+  assert.equal(quienEsEn(sesion, "junta_de_prueba")?.miembro, "I7");
+  assert.equal(quienEsEn(sesion, "otra"), undefined);
+  assert.equal(quienEsEn(null, "junta_de_prueba"), undefined);
+  // La instancia no le da el registro del órgano, y no por eso está sin constituir.
+  const info = { ...JUNTA, registro_organo: null };
+  const inicio = inicioDe({
+    sesion,
+    organos: [
+      {
+        organo: "junta_de_prueba",
+        info,
+        asuntos: [{ asunto: "A-1", titulo: "t", terminado: false }],
+        detalle: { "A-1": { exportacion: hasta("v18-a1.json", 11), reglas: null } },
+      },
+    ],
+    ahora: new Date("2026-03-06T18:16:30Z"),
+  });
+  assert.deepEqual(organosDelInicio(sesion), ["junta_de_prueba"]);
+  assert.deepEqual(inicio.teToca.map((f) => [f.asunto, f.deber?.clave, f.enCenso]), [["A-1", "voto", true]]);
+  const [o] = inicio.organos;
+  assert.deepEqual([o.constituido, o.invitado, o.salio, o.cargo, o.daFe, o.abiertos, o.teEsperan], [true, true, false, null, false, 1, 1]);
+  assert.match(quienEresEn(o), /^Eres I7 y I1\. Eres votante invitado/);
+  // Ahí no da fe de nadie: su passkey nueva no va a ese órgano.
+  assert.deepEqual(organosParaUnaPasskey(inicio.organos), []);
 });
