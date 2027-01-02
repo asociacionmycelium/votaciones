@@ -3,7 +3,7 @@
 Gracias por el interés. El proyecto está en fase de diseño.
 
 ## Qué se acepta hoy
-- **Issues:** ideas, casos de uso de tu organización, dudas, errores en la documentación o en el análisis legal.
+- **Issues:** ideas, casos de uso de tu organización, dudas, errores en la documentación o en el análisis legal. Un fallo de seguridad no: se avisa en privado, como dice [`SECURITY.md`](SECURITY.md).
 - **Correcciones de la documentación:** se agradecen, pero se aplican a mano. Las propuestas de código o de texto se reciben como issue, no como pull request, hasta que exista la política de contribuciones.
 
 ## Por qué todavía no se aceptan pull requests
