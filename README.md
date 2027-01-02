@@ -43,5 +43,7 @@ Hasta entonces solo rige la AGPL.
 ## Contribuir
 Todavía no se aceptan contribuciones externas de código. Antes tiene que haber una política de contribuciones, que está pendiente. Mientras tanto, se agradecen las issues con ideas, dudas o errores. Detalle en [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
+**Un fallo de seguridad no va en una issue:** avisa en privado, como dice [`SECURITY.md`](SECURITY.md).
+
 ## Contacto
 administracion@asociacionmycelium.org
