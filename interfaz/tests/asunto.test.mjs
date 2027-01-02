@@ -37,6 +37,9 @@ import {
   notaDelVoto,
   notaDeLaOposicion,
   actosQueTocan,
+  esInvitado,
+  notaDeInvitados,
+  quienesParticipan,
   pendienteDelAsunto,
   quedaHasta,
   recorridoDelAsunto,
@@ -776,4 +779,39 @@ test("delegar y votar por quien delegó: a quién se lo ofrece la página y qué
       for (const t of ["voto_delegado", "delegacion"]) assert.ok(!ofrece(actos(hasta("v17-a1.json", n), yo, deM3, REGLAS), t));
     }
   }
+});
+
+test("un votante invitado vota, asiste y declara conflictos, y nada más (D72, V18)", () => {
+  const reglas = {
+    ...REGLAS,
+    convocatoria: { quien_convoca: ["presidencia"], formas: ["telematica"] },
+    acta: { levanta: "secretaria", visa: "presidencia" },
+    delegacion: { permitida: true, en: "miembros_con_voto", maximo_por_persona: 1 },
+  };
+  const todos = (/** @type {number} */ n, /** @type {string} */ m) => {
+    const { principales, otros, cerrados } = actosQueTocan(hasta("v18-a1.json", n), null, reglas, m);
+    return { principales, todos: [...principales, ...otros, ...cerrados].sort() };
+  };
+  const suyos = ["asistencia", "conflicto", "retirada", "voto"];
+  // Convocada la sesión, su asistencia; en la votación, su voto.
+  assert.deepEqual(todos(5, "I1").todos, suyos);
+  assert.ok(todos(5, "I1").principales.includes("asistencia"));
+  assert.deepEqual(todos(11, "I1").todos, suyos);
+  assert.ok(todos(11, "I1").principales.includes("voto"));
+  // Un miembro sigue teniendo los demás.
+  assert.ok(todos(5, "M3").todos.includes("delegacion"));
+  // Nadie delega en un invitado.
+  assert.ok(!enQuienDelegar(hasta("v18-a1.json", 5), reglas, "M3").includes("I1"));
+
+  const exp = hasta("v18-a1.json", 12);
+  assert.equal(esInvitado(exp, "I1"), true);
+  assert.equal(esInvitado(exp, "M1"), false);
+  assert.equal(esInvitado(exp, ""), false);
+  assert.deepEqual(quienesParticipan(exp).map((m) => m.miembro), ["M1", "M2", "M3", "I1"]);
+  assert.equal(notaDeInvitados(exp), "I1 es votante invitado: no es miembro del órgano y vota solo en este asunto.");
+  assert.equal(notaDeInvitados(hasta("v1-a1.json", 3)), "");
+  // Los recuentos son sobre los cuatro, que no son todos miembros.
+  assert.match(comoVaElAsunto(exp, reglas).join("\n"), /an votado 3 de 4 personas con voto\./);
+  assert.match(comoVaElAsunto(hasta("v18-a1.json", 8), reglas).join("\n"), /Han firmado su asistencia 3 de 4 personas/);
+  assert.match(comoVaElAsunto(hasta("v1-a1.json", 7), REGLAS).join("\n"), /miembros con voto\./);
 });

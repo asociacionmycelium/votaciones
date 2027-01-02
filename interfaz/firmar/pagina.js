@@ -129,6 +129,11 @@ import {
   notaDelActa,
   papelesPorFirmar,
   quedaHasta,
+  esInvitado,
+  invitadosParaAbrir,
+  notaDeInvitados,
+  quienEsEn,
+  quienesParticipan,
   fechaCorta,
   LO_QUE_TOCA,
   cargoParaElActaEn,
@@ -163,7 +168,7 @@ import {
  * @typedef {import("./firma.js").OrganoEnElInicio} OrganoEnElInicio
  * @typedef {import("./firma.js").Tramo} Tramo
  * @typedef {{ credencial: string, operador: boolean, metodo?: string, cuenta_enlazada?: boolean,
- *   organos: { organo: string, miembro: string, constituido: boolean, salio?: boolean, asuntos?: string[] }[],
+ *   organos: import("./firma.js").Identidad[],
  *   libros?: string[], instancia?: { organo: string, constituido: boolean }[] }} Sesion
  */
 
@@ -221,6 +226,8 @@ let asuntosDelOrgano = null;
 let avisosActuales = null;
 /** Con qué se entra en esta instancia, además de la passkey (D66). @type {import("./firma.js").Metodos | null} */
 let metodosActuales = null;
+/** El registro del órgano, para saber quién dio fe de los invitados al abrir un asunto (D72). @type {Json | null} */
+let registroParaAbrir = null;
 /** El enlace de D40 que se abrió, para que siga aquí tras ir a entrar con la cuenta. @type {string | null} */
 let enlaceAbierto = null;
 /**
@@ -425,15 +432,19 @@ async function leerRegistroOrgano(de = organo) {
 /** Lee otra vez el órgano, su constitución y el asunto, y lo pinta todo. */
 async function recargar() {
   organoActual = await leerOrgano();
-  constitucionActual = organoActual.info.registro_organo ? null : await leerConstitucion();
+  constitucionActual = estaConstituido() ? null : await leerConstitucion();
   exportacionActual = asunto ? ((await leerExportacion())?.json ?? null) : null;
   reglasDelAsuntoActual = exportacionActual ? await leerReglasDelAsunto() : null;
   asuntosDelOrgano =
-    !asunto && organoActual.info.registro_organo
+    !asunto && estaConstituido()
       ? await leerAsuntosDe(organo).catch((e) => ({ error: mensajeDe(e) }))
       : null;
-  avisosActuales = !asunto && organoActual.info.registro_organo && miMiembro() ? await leerAvisos() : null;
-  if (asunto && !exportacionActual && organoActual.info.registro_organo) prepararFormulario();
+  avisosActuales = !asunto && estaConstituido() && miMiembro() ? await leerAvisos() : null;
+  if (asunto && !exportacionActual && organoActual.info.registro_organo) {
+    const hayInvitados = organoActual.info.reglas.invitados && organoActual.info.registro_organo.invitados?.length;
+    registroParaAbrir = hayInvitados && miMiembro() ? ((await leerRegistroOrgano())?.json ?? null) : null;
+    prepararFormulario();
+  }
   pintarConstitucion();
   pintarAsunto();
   pintarOrgano();
@@ -447,19 +458,34 @@ async function recargar() {
 // ---------------------------------------------------------------------------
 // La sesión (D34) y lo nuevo desde la última visita (A8).
 
-/** El seudónimo de quien ha entrado en este órgano, o "". */
+/** El seudónimo de quien ha entrado en este órgano o, dentro de un asunto, en él; o "". */
 function miMiembro() {
-  return sesionActual?.organos.find((o) => o.organo === organo)?.miembro ?? "";
+  return quienEsEn(sesionActual, organo, asunto)?.miembro ?? "";
 }
 
 /**
- * Si quien ha entrado salió del órgano (D42): los asuntos abiertos en cuyo
- * censo sigue. Null si sigue en el órgano o no ha entrado.
+ * Los asuntos abiertos en los que está quien ha entrado y no es miembro del
+ * órgano: como quien salió (D42) o como votante invitado (D72). Null si no es
+ * ninguna de las dos cosas.
+ * @param {"salio" | "invitado"} por
  * @returns {string[] | null}
  */
-function misAsuntosDeSalida() {
-  const o = sesionActual?.organos.find((x) => x.organo === organo);
-  return o?.salio ? (o.asuntos ?? []) : null;
+function misAsuntosComo(por) {
+  const suyos = (sesionActual?.organos ?? []).filter((o) => o.organo === organo && o[por]);
+  return suyos.length ? suyos.flatMap((o) => o.asuntos ?? []) : null;
+}
+
+/** Si quien ha entrado no es miembro del órgano y está en alguno de sus asuntos abiertos. */
+function soyDeFuera() {
+  return misAsuntosComo("salio") !== null || misAsuntosComo("invitado") !== null;
+}
+
+/**
+ * Si el órgano está constituido. A un votante invitado la instancia no le da
+ * el registro del órgano (D72), y eso no quiere decir que no lo esté.
+ */
+function estaConstituido() {
+  return Boolean(organoActual?.info.registro_organo) || misAsuntosComo("invitado") !== null;
 }
 
 /** Si ha entrado con su passkey y no con la cuenta de la organización (D66). */
@@ -553,11 +579,12 @@ function pintarSesion() {
     return;
   }
   const yo = miMiembro();
-  const salida = misAsuntosDeSalida();
+  const salida = misAsuntosComo("salio");
+  const invitado = misAsuntosComo("invitado");
   const lista = elementoFirma("sesion-asuntos", HTMLElement);
-  lista.hidden = !salida;
+  lista.hidden = !soyDeFuera();
   lista.replaceChildren(
-    ...(salida ?? []).map((a) => {
+    ...[...(salida ?? []), ...(invitado ?? [])].map((a) => {
       const li = crear("li");
       const enlace = /** @type {HTMLAnchorElement} */ (crear("a", a));
       enlace.href = `/firmar?organo=${encodeURIComponent(organo)}&asunto=${encodeURIComponent(a)}`;
@@ -566,7 +593,13 @@ function pintarSesion() {
     }),
   );
   const partes = [];
-  if (yo && salida) {
+  if (yo && invitado) {
+    partes.push(
+      salida
+        ? `Has entrado como ${yo} en el órgano ${organo}, del que ya has salido. Sigues en estos asuntos abiertos, en el censo o como votante invitado:`
+        : `Has entrado como ${yo} en el órgano ${organo}, como votante invitado. Participas en estos asuntos abiertos:`,
+    );
+  } else if (yo && salida) {
     partes.push(`Has entrado como ${yo} en el órgano ${organo}, del que ya has salido. Sigues en el censo de estos asuntos abiertos, y en ellos votas y firmas:`);
   } else if (yo) partes.push(`Has entrado como ${yo} en el órgano ${organo}.`);
   else if (sesionActual.operador) {
@@ -586,12 +619,12 @@ function quienSoy() {
   // Dentro de un asunto, el cargo y el voto son los de su censo: quien ha
   // cambiado de cargo o ha salido después de abrirlo sigue con los de
   // entonces (D42).
-  const censo = exportacionActual ? aperturaDe(exportacionActual)?.censo : null;
+  const censo = exportacionActual ? quienesParticipan(exportacionActual) : null;
   /** @type {Json[]} */
   const composicion = censo ?? pos?.composicion ?? constitucionActual?.acto?.composicion ?? [];
   const yoEn = composicion.find((m) => m?.miembro === yo);
   const faltan = Array.isArray(constitucionActual?.faltan) ? constitucionActual.faltan.map(String) : [];
-  return { yo, cargo: yoEn?.cargo ?? null, vota: yoEn ? yoEn.voto !== false : false, constituido: Boolean(pos), faltaMiFirma: faltan.includes(yo) };
+  return { yo, cargo: yoEn?.cargo ?? null, vota: yoEn ? yoEn.voto !== false : false, constituido: estaConstituido(), faltaMiFirma: faltan.includes(yo) };
 }
 
 /**
@@ -609,7 +642,10 @@ function pintarTeToca() {
   }
   const { yo, cargo, vota, constituido, faltaMiFirma } = quienSoy();
   const reglas = reglasEnUso() ?? organoActual.info.reglas;
-  const salio = misAsuntosDeSalida();
+  // Dentro de un asunto, lo que se es en él.
+  const enEste = exportacionActual ? quienEsEn(sesionActual, organo, asunto) : null;
+  const salio = enEste && !enEste.salio ? null : misAsuntosComo("salio");
+  const invitado = enEste && !enEste.invitado ? null : misAsuntosComo("invitado");
   const datos = {
     miembro: yo,
     cargo,
@@ -619,6 +655,7 @@ function pintarTeToca() {
     constituido,
     faltaMiFirma,
     salio,
+    invitado,
     claveNueva: claveNuevaSinFirmar(organoActual.info),
     seVota: exportacionActual ? seVotaElAsunto(exportacionActual, reglas) : true,
     acuse: exportacionActual ? pideAcuseElAsunto(exportacionActual, reglas) : false,
@@ -631,7 +668,7 @@ function pintarTeToca() {
   if (enElOrgano) {
     const siempre = loQueTeToca({ ...datos, parte: "siempre" });
     tuCargo.hidden = siempre.length === 0;
-    elementoFirma("tu-cargo-titulo", HTMLElement).textContent = yo && !salio ? "Qué hace tu cargo" : "Qué haces en el órgano";
+    elementoFirma("tu-cargo-titulo", HTMLElement).textContent = yo && !salio && !invitado ? "Qué hace tu cargo" : "Qué haces en el órgano";
     elementoFirma("tu-cargo-lista", HTMLElement).replaceChildren(...siempre.map((l) => crear("li", l)));
   }
   seccion.hidden = lineas.length === 0;
@@ -1234,21 +1271,26 @@ function pintarAsunto() {
     pinturaDeLaPropuesta++;
     elementoFirma("propuesta-asunto", HTMLElement).hidden = true;
   }
-  const constituido = Boolean(organoActual?.info.registro_organo);
+  const constituido = estaConstituido();
+  /** Un votante invitado no lee el registro del órgano (D72). */
+  const conRegistro = Boolean(organoActual?.info.registro_organo);
   const titulo = elementoFirma("titulo-asunto", HTMLElement);
   const datos = elementoFirma("datos-asunto", HTMLElement);
   const miembros = elementoFirma("miembro", HTMLSelectElement);
   elementoFirma("constituir", HTMLElement).hidden = !organoActual || constituido;
   elementoFirma("asunto", HTMLElement).hidden = !asunto;
-  elementoFirma("abrir", HTMLElement).hidden = Boolean(exp) || !asunto || !constituido || !miMiembro() || Boolean(misAsuntosDeSalida());
+  elementoFirma("abrir", HTMLElement).hidden = Boolean(exp) || !asunto || !constituido || !miMiembro() || soyDeFuera();
   elementoFirma("propuesta", HTMLElement).hidden = !exp || !sesionActual?.operador;
   elementoFirma("constituir-nuevo", HTMLDetailsElement).hidden = !sesionActual?.operador;
   elementoFirma("preparar", HTMLElement).hidden = !exp || !enElCenso();
-  elementoFirma("descargas", HTMLElement).hidden = !exp && !constituido;
+  elementoFirma("descargas", HTMLElement).hidden = !exp && !conRegistro;
   elementoFirma("boton-descargar-exportacion", HTMLButtonElement).hidden = !exp;
   elementoFirma("boton-descargar-acta", HTMLButtonElement).hidden = !exp || !ultimaDeTipo(exp, "acta");
   elementoFirma("boton-descargar-recibos", HTMLButtonElement).hidden = !asunto || recibosGuardados().length === 0;
-  elementoFirma("boton-descargar-organo", HTMLButtonElement).hidden = !constituido;
+  elementoFirma("boton-descargar-organo", HTMLButtonElement).hidden = !conRegistro;
+  const invitados = exp ? notaDeInvitados(exp) : "";
+  elementoFirma("asunto-invitados", HTMLElement).textContent = invitados;
+  elementoFirma("asunto-invitados", HTMLElement).hidden = invitados === "";
   document.body.classList.toggle("en-asunto", Boolean(exp));
   pintarMigas();
   pintarRecorrido(exp);
@@ -1269,11 +1311,11 @@ function pintarAsunto() {
     `Órgano ${organo}, asunto ${asunto}, por ${enSesion(exp) ? "sesión" : "procedimiento escrito"}.`,
     yo && !enElCenso() ? ` No estás en el censo de este asunto: no firmas en él.` : "",
   );
-  elementoFirma("firmas-como", HTMLElement).textContent = enElCenso() ? `Firmas como ${yo}.` : "";
+  elementoFirma("firmas-como", HTMLElement).textContent = enElCenso() ? `Firmas como ${yo}${esInvitado(exp, yo) ? ", votante invitado" : ""}.` : "";
   void pintarPropuesta(exp);
   const elegido = miembros.value;
   miembros.replaceChildren(
-    ...(apertura.censo ?? []).map((/** @type {Json} */ m) => {
+    ...quienesParticipan(exp).map((/** @type {Json} */ m) => {
       const o = /** @type {HTMLOptionElement} */ (crear("option", `${m.miembro}${m.cargo ? ` (${m.cargo})` : ""}`));
       o.value = m.miembro;
       return o;
@@ -1291,7 +1333,7 @@ function pintarAsunto() {
  */
 function pintarOrgano() {
   const info = organoActual?.info;
-  const hay = Boolean(sesionActual && info?.registro_organo && !asunto);
+  const hay = Boolean(sesionActual && info && estaConstituido() && !asunto);
   document.body.classList.toggle("en-organo", hay);
   for (const id of ["organo-subtitulo", "organo-abiertos", "organo-terminados", "organo-quien", "ir"]) {
     elementoFirma(id, HTMLElement).hidden = true;
@@ -1566,16 +1608,16 @@ async function pintarPropuesta(exp) {
   caja.hidden = false;
 }
 
-/** Si quien ha entrado está en el censo del asunto. */
+/** Si quien ha entrado participa en el asunto: está en su censo o es uno de sus votantes invitados (D72). */
 function enElCenso() {
   const yo = miMiembro();
   if (!yo || !exportacionActual) return false;
-  return (aperturaDe(exportacionActual)?.censo ?? []).some((/** @type {Json} */ m) => m.miembro === yo);
+  return quienesParticipan(exportacionActual).some((m) => m?.miembro === yo);
 }
 
 /** El borrador de la constitución, quién ha firmado y quién falta. */
 function pintarConstitucion() {
-  if (!organoActual || organoActual.info.registro_organo) return;
+  if (!organoActual || estaConstituido()) return;
   const { info } = organoActual;
   const borrador = constitucionActual?.acto ?? null;
   elementoFirma("constituir-borrador", HTMLElement).hidden = !borrador;
@@ -2090,6 +2132,54 @@ function prepararFormulario() {
   }
   pintarTipoDeApertura();
   pintarCensoDeApertura();
+  pintarInvitadosDeApertura();
+}
+
+/**
+ * Los votantes invitados que se pueden añadir al abrir (D72): dependen del tipo
+ * de asunto y de quién lo abre. Los marcados se conservan si se puede.
+ */
+function pintarInvitadosDeApertura() {
+  const fila = elementoFirma("abrir-invitados", HTMLElement);
+  const puede = organoActual
+    ? invitadosParaAbrir(
+        organoActual.info,
+        registroParaAbrir,
+        elementoFirma("abrir-tipo", HTMLSelectElement).value,
+        elementoFirma("abrir-quien", HTMLSelectElement).value,
+      )
+    : null;
+  const marcados = puede ? invitadosMarcados() : [];
+  fila.hidden = !puede;
+  const lista = elementoFirma("abrir-invitados-lista", HTMLElement);
+  if (!puede) {
+    lista.replaceChildren();
+    return;
+  }
+  elementoFirma("abrir-invitados-que", HTMLElement).textContent = puede.motivo
+    ? `En este asunto podría haber votantes invitados, pero ${puede.motivo}.`
+    : `No son miembros del órgano y votan solo en este asunto. Marca a quién añades, ${puede.maximo === 1 ? "uno como máximo" : `${puede.maximo} como máximo`}, o a nadie. Cuentan para el quórum y la mayoría como un miembro con voto, y después de abrirlo no se pueden cambiar.`;
+  lista.hidden = puede.motivo !== null;
+  lista.replaceChildren(
+    ...puede.lista.map(({ miembro, motivo }) => {
+      const etiqueta = crear("label");
+      const caja = /** @type {HTMLInputElement} */ (crear("input"));
+      caja.type = "checkbox";
+      caja.name = "abrir-invitado";
+      caja.value = miembro;
+      caja.disabled = motivo !== null;
+      caja.checked = motivo === null && marcados.includes(miembro);
+      etiqueta.append(caja, ` ${miembro}${motivo ? `: no se puede, ${motivo}` : ""}`);
+      return etiqueta;
+    }),
+  );
+}
+
+/** Los votantes invitados marcados en la apertura. @returns {string[]} */
+function invitadosMarcados() {
+  return [...document.querySelectorAll('input[name="abrir-invitado"]')].flatMap((e) =>
+    e instanceof HTMLInputElement && e.checked && !e.disabled ? [e.value] : [],
+  );
 }
 
 /** Si el tipo elegido en la apertura se vota (D46). */
@@ -2223,6 +2313,7 @@ function prepararApertura() {
       deliberacionHasta: enSesion ? null : new Date(elementoFirma("abrir-deliberacion", HTMLInputElement).value),
       votacionHasta: aperturaSeVota() && !enSesion ? new Date(elementoFirma("abrir-votacion", HTMLInputElement).value) : null,
       abre: elementoFirma("abrir-quien", HTMLSelectElement).value,
+      invitados: invitadosMarcados(),
     },
     organoActual.info,
     organoActual.sha256Reglas,
@@ -2380,7 +2471,9 @@ async function comprobarRegistro(huella, recibo, guardado, errorRecibo) {
   const leida = await leerExportacion();
   if (!leida) throw new Error("la instancia ya no da la exportación");
   exportacionActual = leida.json;
-  const registro = await leerRegistroOrgano();
+  // A un votante invitado la instancia no le da el registro del órgano (D72).
+  // Sin él no se sabe cuál es la clave con la que firma los recibos.
+  const registro = organoActual?.info.registro_organo ? await leerRegistroOrgano() : null;
   const recibos = registro && recibo ? new TextEncoder().encode(JSON.stringify(ficheroDeRecibos(organo, asunto, [recibo]))) : null;
   const informe = informeDe(verificar, leida.bytes, null, null, registro?.bytes ?? null, recibos);
   const entrada = entradaConHuella(leida.json, nucleoFirma, huella.hex);
@@ -2395,7 +2488,9 @@ async function comprobarRegistro(huella, recibo, guardado, errorRecibo) {
   } else {
     const comprobado = informe.ok.some((o) => o.startsWith("paso 11, recibo 0:"));
     lineas.push(
-      `La instancia te ha dado un recibo de la entrada ${recibo.recibo?.n}, firmado con su clave${comprobado ? ", y coincide con el registro" : ""}. ` +
+      (registro
+        ? `La instancia te ha dado un recibo de la entrada ${recibo.recibo?.n}, firmado con su clave${comprobado ? ", y coincide con el registro" : ""}. `
+        : `La instancia te ha dado un recibo de la entrada ${recibo.recibo?.n}. Aquí no se puede comprobar con qué clave está firmado, porque un votante invitado no lee el registro del órgano: pídeselo a un miembro y compruébalo en la página de verificación. `) +
         (guardado
           ? "Está guardado en este navegador: descárgalo en «Guardar una copia» y guárdalo tú."
           : "Este navegador no deja guardarlo: descárgalo ahora en «Guardar una copia»."),
@@ -2437,8 +2532,8 @@ function pintarPasskeys() {
   const pos = info?.registro_organo ?? null;
   const yo = miMiembro();
   const seccion = elementoFirma("passkeys", HTMLElement);
-  seccion.hidden = !pos || !yo || Boolean(misAsuntosDeSalida());
-  if (!info || !pos || !yo || misAsuntosDeSalida()) return;
+  seccion.hidden = !pos || !yo || soyDeFuera();
+  if (!info || !pos || !yo || soyDeFuera()) return;
   const cargo = cargoQueDaFe(info);
   const daFe = pos.composicion.find((m) => m.miembro === yo)?.cargo === cargo;
   elementoFirma("passkeys-da-fe", HTMLElement).textContent = `el cargo «${cargo}»`;
@@ -2805,7 +2900,7 @@ function pintarPaquete() {
   );
   const completo = faltan.length === 0;
   // Una lista de la sesión la envía cualquier miembro del asunto, también quien salió del órgano (D42).
-  const puedeEnviar = completo && (lista ? enElCenso() : Boolean(miMiembro()) && !misAsuntosDeSalida());
+  const puedeEnviar = completo && (lista ? enElCenso() : Boolean(miMiembro()) && !soyDeFuera());
   elementoFirma("boton-paquete-enviar", HTMLButtonElement).hidden = !puedeEnviar;
   elementoFirma("boton-paquete-compartir", HTMLButtonElement).hidden = !puedeCompartir();
   elementoFirma("paquete-siguiente", HTMLElement).textContent = puedeEnviar
@@ -3434,7 +3529,9 @@ async function leerOrganoDelInicio(id) {
   const base = `/v1/organos/${encodeURIComponent(id)}`;
   try {
     const info = /** @type {InfoOrgano} */ (await leerJson(base));
-    if (!info.registro_organo) return { organo: id, info, constitucion: await leerJson(`${base}/constitucion`) };
+    // A un votante invitado no le da el registro del órgano (D72).
+    const constituido = Boolean(info.registro_organo) || sesionActual?.organos.some((o) => o.organo === id && o.invitado);
+    if (!constituido) return { organo: id, info, constitucion: await leerJson(`${base}/constitucion`) };
     return { organo: id, info, ...(await leerAsuntosDe(id, info)) };
   } catch (e) {
     return { organo: id, error: mensajeDe(e) };
@@ -3741,7 +3838,11 @@ async function empezar() {
   elementoFirma("registrar-confirma", HTMLSelectElement).addEventListener("change", pintarListaDeRegistrar);
   for (const radio of document.querySelectorAll('input[name="cambio"]')) radio.addEventListener("change", pintarTipoDeCambio);
   elementoFirma("baja-miembro", HTMLSelectElement).addEventListener("change", pintarPasskeysDeBaja);
-  elementoFirma("abrir-tipo", HTMLSelectElement).addEventListener("change", pintarTipoDeApertura);
+  elementoFirma("abrir-tipo", HTMLSelectElement).addEventListener("change", () => {
+    pintarTipoDeApertura();
+    pintarInvitadosDeApertura();
+  });
+  elementoFirma("abrir-quien", HTMLSelectElement).addEventListener("change", pintarInvitadosDeApertura);
   for (const [id, suya] of /** @type {const} */ ([
     ["abrir-escrito", "procedimiento_escrito"],
     ["abrir-sesion", "sesion"],

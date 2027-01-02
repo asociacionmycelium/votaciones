@@ -142,6 +142,58 @@ export function instanciaDe(apertura) {
   return { origen, rpId };
 }
 
+/** Lo único que firma un votante invitado (D72). @type {readonly ActoDeMiembro[]} */
+const ACTOS_DE_INVITADO = ["voto", "conflicto", "asistencia", "retirada"];
+
+/**
+ * Los votantes invitados de un asunto (D72): no son miembros del órgano, votan
+ * solo en él y no tienen cargo. Van en la forma de un miembro del censo.
+ *
+ * @param {Json} exportacion
+ * @returns {MiembroDelCenso[]}
+ */
+export function invitadosDelAsunto(exportacion) {
+  return invitadosDe(aperturaDe(exportacion));
+}
+
+/** Los de una apertura. @param {Json} apertura @returns {MiembroDelCenso[]} */
+function invitadosDe(apertura) {
+  return (Array.isArray(apertura?.invitados) ? apertura.invitados : [])
+    .filter((/** @type {Json} */ m) => typeof m?.miembro === "string")
+    .map((/** @type {Json} */ m) => ({ miembro: m.miembro, cargo: null, voto: true, credenciales: Array.isArray(m.credenciales) ? m.credenciales : [] }));
+}
+
+/**
+ * Si esta persona es un votante invitado del asunto (D72).
+ * @param {Json} exportacion
+ * @param {string | null | undefined} miembro
+ */
+export function esInvitado(exportacion, miembro) {
+  return Boolean(miembro) && invitadosDelAsunto(exportacion).some((m) => m.miembro === miembro);
+}
+
+/**
+ * Todos los que participan en un asunto: su censo y sus votantes invitados.
+ * @param {Json} exportacion
+ * @returns {Json[]}
+ */
+export function quienesParticipan(exportacion) {
+  const censo = aperturaDe(exportacion)?.censo;
+  return [...(Array.isArray(censo) ? censo : []), ...invitadosDelAsunto(exportacion)];
+}
+
+/**
+ * Quiénes son los votantes invitados del asunto, para quien lo mira. "" si no hay.
+ * @param {Json} exportacion
+ */
+export function notaDeInvitados(exportacion) {
+  const quienes = invitadosDelAsunto(exportacion).map((m) => m.miembro);
+  if (quienes.length === 0) return "";
+  return quienes.length === 1
+    ? `${quienes[0]} es votante invitado: no es miembro del órgano y vota solo en este asunto.`
+    : `${enumerar(quienes)} son votantes invitados: no son miembros del órgano y votan solo en este asunto.`;
+}
+
 /**
  * Las passkeys de un miembro en el censo de una apertura o en la composición
  * de una constitución.
@@ -152,7 +204,7 @@ export function instanciaDe(apertura) {
  */
 export function passkeysDe(acto, miembro) {
   const lista = acto?.tipo === "constitucion" ? acto?.composicion : acto?.censo;
-  const censo = Array.isArray(lista) ? lista : [];
+  const censo = [...(Array.isArray(lista) ? lista : []), ...invitadosDe(acto)];
   const m = censo.find((/** @type {Json} */ x) => x?.miembro === miembro);
   if (!m) throw new Error(`${miembro} no está en el censo`);
   const ids = (Array.isArray(m.credenciales) ? m.credenciales : [])
@@ -1060,7 +1112,56 @@ export function motivosParaNoAbrir(info, tipoDeAsunto) {
  * @property {Date | null} deliberacionHasta null en sesión: las fechas las pone la convocatoria (D23)
  * @property {Date | null} votacionHasta null si el tipo de asunto no se vota (D46) o en sesión
  * @property {string} abre el seudónimo de quien abre
+ * @property {string[]} [invitados] los votantes invitados que se añaden (D72)
  */
+
+/**
+ * Qué votantes invitados puede añadir a un asunto quien lo abre (D72), con el
+ * motivo de cada uno que no se puede. `null` si no hay nada que enseñar: las
+ * reglas no los admiten en ese tipo de asunto, o no hay ninguno.
+ *
+ * Quien abre tiene el cargo de `invitados.anade` y no ha dado fe de ninguna de
+ * las passkeys activas de los que añade: eso lo dice el registro del órgano.
+ * Sin él, decide la instancia.
+ *
+ * @param {InfoOrgano} info
+ * @param {Json | null} registro la exportación del registro del órgano
+ * @param {string} tipoDeAsunto
+ * @param {string} abre
+ * @returns {{ maximo: number, motivo: string | null, lista: { miembro: string, motivo: string | null }[] } | null}
+ */
+export function invitadosParaAbrir(info, registro, tipoDeAsunto, abre) {
+  const reglas = info.reglas.invitados;
+  const invitados = info.registro_organo?.invitados ?? [];
+  if (!reglas || !reglas.tipos_de_asunto.includes(tipoDeAsunto) || invitados.length === 0) return null;
+  const cargo = info.registro_organo?.composicion.find((m) => m.miembro === abre)?.cargo;
+  const motivo = cargo === reglas.anade ? null : `los votantes invitados los añade quien tiene el cargo «${reglas.anade}», si es quien abre el asunto`;
+  /** Quién dio fe de cada passkey que entró con un invitado. @type {Map<string, string>} */
+  const dioFe = new Map();
+  for (const e of registro ? entradasDe(registro) : []) {
+    const acto = e?.contenido?.acto;
+    const firmas = e?.contenido?.firmas;
+    const fe = Array.isArray(firmas) ? firmas[firmas.length - 1]?.miembro : null;
+    if (typeof fe !== "string") continue;
+    if (acto?.tipo === "invitados" && Array.isArray(acto.cambios)) {
+      for (const c of acto.cambios) if (c?.credencial) dioFe.set(canonico(c.credencial), fe);
+    } else if (acto?.tipo === "alta_credencial" && acto.credencial) dioFe.set(canonico(acto.credencial), fe);
+  }
+  return {
+    maximo: reglas.maximo,
+    motivo,
+    lista: invitados.map(({ miembro, credenciales }) => ({
+      miembro,
+      motivo:
+        motivo ??
+        (credenciales.length === 0
+          ? "no tiene ninguna passkey activa"
+          : credenciales.some((c) => dioFe.get(canonico(c)) === abre)
+            ? `${abre} dio fe de una passkey suya, y no puede añadirle`
+            : null),
+    })),
+  };
+}
 
 /**
  * La apertura de un asunto, por escrito o en sesión, desde el formulario
@@ -1097,6 +1198,20 @@ export function aperturaDesdeFormulario(f, info, sha256Reglas, ahora) {
 
   const fecha = fechaDeActo(ahora);
   const calendario = modalidad === "sesion" ? null : calendarioDesdeFormulario(f, info, tipo.se_vota, fecha);
+  const invitados = f.invitados ?? [];
+  if (invitados.length) {
+    const puede = invitadosParaAbrir(info, null, f.tipoDeAsunto, f.abre);
+    if (!puede) throw new Error("este tipo de asunto no admite votantes invitados");
+    if (puede.motivo) throw new Error(puede.motivo);
+    if (invitados.length > puede.maximo) {
+      throw new Error(`las reglas del órgano admiten ${puede.maximo === 1 ? "un votante invitado" : `${puede.maximo} votantes invitados`} como máximo en un asunto`);
+    }
+    for (const m of invitados) {
+      const suyo = puede.lista.find((x) => x.miembro === m);
+      if (!suyo) throw new Error(`${m} no está entre los votantes invitados del órgano`);
+      if (suyo.motivo) throw new Error(`no se puede añadir a ${m}: ${suyo.motivo}`);
+    }
+  }
 
   return {
     formato: "votaciones/v1/acto",
@@ -1113,6 +1228,8 @@ export function aperturaDesdeFormulario(f, info, sha256Reglas, ahora) {
     deliberacion: { herramienta: "manual", hilo: null },
     registro_organo: { n: registro.n, cabeza: registro.cabeza },
     censo: structuredClone(registro.composicion),
+    // Tal como están en el registro del órgano, y solo si hay alguno (D72).
+    ...(invitados.length ? { invitados: structuredClone((registro.invitados ?? []).filter((m) => invitados.includes(m.miembro))) } : {}),
   };
 }
 
@@ -2042,7 +2159,8 @@ export function actosQueTocan(
   const seOfrece = (/** @type {ActoDeMiembro} */ t) =>
     !DE_LA_DELEGACION.includes(t) ||
     (t === "voto_delegado" ? porOtros.some((d) => d.motivo === null) : enQuienDelegar(exportacion, reglas, miembro).length > 0);
-  const actos = ACTOS_DE_MIEMBRO.filter(seOfrece);
+  const invitado = esInvitado(exportacion, miembro);
+  const actos = ACTOS_DE_MIEMBRO.filter((t) => seOfrece(t) && (!invitado || ACTOS_DE_INVITADO.includes(t)));
   return {
     principales: actos.filter((t) => aLaVista[t] && !cerrado(t)),
     otros: actos.filter((t) => !aLaVista[t] && !cerrado(t)),
@@ -2235,7 +2353,7 @@ const NOTAS_DE_QUIEN_FALTA = {
 function leFaltaAsistirParaVotar(exportacion, reglas, miembro) {
   if (!miembro || votacionAbierta(exportacion) || !seVotaElAsunto(exportacion, reglas)) return false;
   if (excluidoDeVotar(exportacion, reglas, miembro) || delegacionDe(exportacion, reglas, miembro)) return false;
-  const yo = aperturaDe(exportacion)?.censo?.find((/** @type {Json} */ m) => m?.miembro === miembro);
+  const yo = quienesParticipan(exportacion).find((m) => m?.miembro === miembro);
   return yo?.voto === true && actosQueTocan(exportacion, yo.cargo, reglas, miembro).principales.includes("asistencia");
 }
 
@@ -2480,9 +2598,10 @@ export function laSesion(exportacion, yo, cargo, reglas, ahora) {
  * @param {{ miembro: string, cargo?: string | null, vota: boolean, operador: boolean,
  *   reglas?: InfoOrgano["reglas"], constituido: boolean, faltaMiFirma: boolean,
  *   salio?: string[] | null, claveNueva?: boolean, seVota?: boolean, acuse?: boolean, convoca?: boolean,
- *   daFe?: string | null, daFeNuevo?: string | null, parte?: "todo" | "ahora" | "siempre" }} p `acuse`: si el asunto pide el acuse de lectura (D59);
+ *   invitado?: string[] | null, daFe?: string | null, daFeNuevo?: string | null, parte?: "todo" | "ahora" | "siempre" }} p `acuse`: si el asunto pide el acuse de lectura (D59);
  *   `salio`: los asuntos abiertos en
- *   cuyo censo sigue quien salió del órgano (D42); `claveNueva`: si la instancia tiene una
+ *   cuyo censo sigue quien salió del órgano (D42); `invitado`: los asuntos abiertos que
+ *   llevan a un votante invitado (D72); `claveNueva`: si la instancia tiene una
  *   clave que el órgano no ha autorizado (D43); `seVota`: false dentro de un asunto que no
  *   se vota (D46); `convoca`: si su cargo convoca la sesión (R2); `daFe`: el cargo que da fe según el
  *   registro del órgano (D51), si no es el de `reglas`; `daFeNuevo`: el que dicen las reglas de la
@@ -2500,6 +2619,7 @@ export function loQueTeToca({
   constituido,
   faltaMiFirma,
   salio = null,
+  invitado = null,
   claveNueva = false,
   seVota = true,
   acuse = false,
@@ -2518,6 +2638,14 @@ export function loQueTeToca({
   const ahora = (t) => {
     if (parte !== "siempre") lineas.push(t);
   };
+  if (miembro && invitado) {
+    siempre(
+      `Eres votante invitado: no eres miembro del órgano, y participas solo en los asuntos que te llevan (${invitado.join(", ")}). En ellos lees la propuesta y votas cuando se abre la votación. Si hay reunión, firmas tu asistencia, y tu salida si te vas antes.`,
+    );
+    siempre("Si tienes un conflicto de intereses en el asunto, declararlo. No puedes oponerte al procedimiento, delegar tu voto ni firmar el acta.");
+    siempre("Descargar tu copia antes de que se cierre el asunto, en «Guardar una copia»: después ya no podrás entrar a leerlo, tampoco su acta.");
+    if (!salio) return lineas;
+  }
   if (miembro && salio) {
     siempre(
       `Ya no estás en el órgano. Sigues en el censo de los asuntos que estaban abiertos cuando saliste (${salio.join(", ")}): en ellos votas y firmas como antes. Cuando se cierren, ya no podrás entrar.`,
@@ -3663,7 +3791,10 @@ export function fechaCorta(iso) {
 export function comoVaElAsunto(exportacion, reglas, representados = null) {
   const entradas = entradasDe(exportacion);
   const censo = Array.isArray(aperturaDe(exportacion)?.censo) ? aperturaDe(exportacion).censo : [];
-  const conVoto = censo.filter((/** @type {Json} */ m) => m?.voto !== false).length;
+  // Los votantes invitados cuentan como un miembro con voto, y no lo son (D72).
+  const todos = quienesParticipan(exportacion);
+  const conVoto = todos.filter((/** @type {Json} */ m) => m?.voto !== false).length;
+  const deQuienes = todos.length > censo.length ? "personas" : "miembros";
   /** @type {string[]} */
   const lineas = [];
   /** Los miembros distintos que firman entradas de un tipo desde la posición `desde`. */
@@ -3697,7 +3828,7 @@ export function comoVaElAsunto(exportacion, reglas, representados = null) {
     const asistencias = quienes("asistencia", convocatoria).size;
     const registradas = censo.filter((/** @type {Json} */ m) => registradoDe(exportacion, reglas, m.miembro).asistencia).length;
     lineas.push(
-      `Han firmado su asistencia ${asistencias} de ${censo.length} miembros${registradas ? `, y otros dos miembros han registrado la de ${registradas} más` : ""}.`,
+      `Han firmado su asistencia ${asistencias} de ${todos.length} ${deQuienes}${registradas ? `, y otros dos miembros han registrado la de ${registradas} más` : ""}.`,
     );
     const delegan = censo.flatMap((/** @type {Json} */ m) => {
       const d = delegacionDe(exportacion, reglas, m?.miembro, representados);
@@ -3718,9 +3849,9 @@ export function comoVaElAsunto(exportacion, reglas, representados = null) {
       return voto !== null && !suyo && !excluido(m.miembro) && !delegados.has(m.miembro);
     }).length;
     const votos = firmados + delegados.size + deOtros;
-    const excluidos = censo.filter((/** @type {Json} */ m) => m.voto && excluido(m.miembro));
+    const excluidos = todos.filter((/** @type {Json} */ m) => m.voto && excluido(m.miembro));
     lineas.push(
-      `${typeof ronda === "number" && ronda > 1 ? `Ronda ${ronda}: h` : "H"}an votado ${votos} de ${conVoto} miembros con voto. El resultado se sabe al cerrar la votación.`,
+      `${typeof ronda === "number" && ronda > 1 ? `Ronda ${ronda}: h` : "H"}an votado ${votos} de ${conVoto} ${deQuienes} con voto. El resultado se sabe al cerrar la votación.`,
     );
     if (delegados.size) lineas.push(notaDeVotosDelegados(delegados, "De esos votos"));
     if (deOtros) lineas.push(notaDeVotosRegistrados(deOtros, "De esos votos"));
@@ -4076,6 +4207,10 @@ export function resumenDeActo(acto, reglas) {
       if (acto.registro_organo) {
         lineas.push(`Cita el registro del órgano en su entrada ${acto.registro_organo.n}: el censo es la composición que hay en ella.`);
       }
+      const invitados = invitadosDe(acto).map((m) => m.miembro);
+      if (invitados.length) {
+        lineas.push(`Votantes invitados: ${invitados.join(", ")}. No ${invitados.length === 1 ? "es miembro" : "son miembros"} del órgano: ${invitados.length === 1 ? "vota" : "votan"} solo en este asunto.`);
+      }
       lineas.push(`Reglas: ${acto.reglas?.fichero ?? "?"} (SHA-256 ${acto.reglas?.sha256 ?? "?"}).`);
       return lineas;
     }
@@ -4201,7 +4336,7 @@ export function mensajeDeRechazo(estado, cuerpo) {
   if (estado === 401) {
     if (/el reto no vale/.test(error)) return "La entrada ha caducado o ya se usó: vuelve a pulsar «Entrar con mi passkey».";
     if (/no conoce esta passkey/.test(error)) {
-      return "La instancia no conoce esta passkey. Si todavía no estás en el órgano, manda tu passkey a quien prepara la constitución; si ya estás, entra con la passkey que mandaste.";
+      return "La instancia no conoce esta passkey. Si todavía no estás en el órgano, manda tu passkey a quien prepara la constitución; si ya estás, entra con la passkey que mandaste. Si eres votante invitado, entras desde que se abre un asunto que te lleva y hasta que se cierra.";
     }
     if (/no se ha podido entrar/.test(error)) return `No se ha podido entrar: la instancia no acepta la firma de tu passkey (${error}).`;
     return "Tienes que entrar con tu passkey: pulsa «Entrar con mi passkey».";
@@ -4266,6 +4401,8 @@ export function mensajeDeRechazo(estado, cuerpo) {
     if (firma) return `La firma no es de ninguna passkey de ${firma[1]} en la composición: firma con la passkey que mandaste.`;
     const cargo = /firma de (\S+): no (?:es el miembro ni )?tiene el cargo que da fe \((\S+)\)/.exec(primero);
     if (cargo) return `${cargo[1]} no tiene el cargo «${cargo[2]}», que es quien da fe de las passkeys: tiene que firmar quien lo tenga.`;
+    const feDeQuienAbre = /(\S+) abre el asunto y dio fe de una credencial de (\S+), votante invitado/.exec(primero);
+    if (feDeQuienAbre) return `${feDeQuienAbre[1]} dio fe de una passkey de ${feDeQuienAbre[2]}, y por eso no puede abrir un asunto que lleve a ${feDeQuienAbre[2]} como votante invitado.`;
     const sinInvitados = /no se puede invitar a (\S+): las reglas del órgano no admiten/.exec(primero);
     if (sinInvitados) return `No se puede invitar a ${sinInvitados[1]}: las reglas del órgano no admiten votantes invitados.`;
     const abrio = /(\S+) abrió el asunto (\S+), que lleva a (\S+) como votante invitado, y no puede dar fe/.exec(primero);
@@ -4342,6 +4479,9 @@ export function mensajeDeRechazo(estado, cuerpo) {
     if (yaFirmo) return `${yaFirmo[1]} ya ha firmado su voto, y cuenta ese: no votas en su nombre.`;
     const yaVotoPor = /^(\S+) ya ha votado en nombre de (\S+) en la ronda \d+, y las reglas no permiten/.exec(error);
     if (yaVotoPor) return `Ya se ha votado en nombre de ${yaVotoPor[2]} en esta ronda, y las reglas del órgano no permiten cambiar el voto.`;
+    if (/lleva votantes invitados y cita una posición del registro del órgano .* anterior a un cambio/.test(error)) {
+      return "Han cambiado las personas del órgano, sus votantes invitados o sus passkeys desde que cargaste la página: vuelve a cargarla, elige otra vez a los invitados y firma la apertura.";
+    }
     if (/no envía avisos por correo/.test(error)) return "Esta instancia no envía avisos por correo: no hace falta poner una dirección.";
     if (/ya ha firmado la constitución/.test(error)) return "Ya habías firmado la constitución: no hace falta otra vez.";
     if (/ya está constituido/.test(error)) return "El órgano ya está constituido. Vuelve a cargar la página.";
@@ -4516,13 +4656,14 @@ function hechoPorDelegacion({ en, estado }) {
  *
  * @param {{ exportacion: Json, reglas: InfoOrgano["reglas"] | undefined, miembro: string,
  *   posicion?: PosicionDelOrgano | null, operador?: boolean, representados?: Representado[] | null, ahora: Date }} p
+ * `enCenso`: si participa en el asunto, también como votante invitado (D72).
  * @returns {{ enCenso: boolean, cargo: string | null, deberes: Deber[], hecho: string,
  *   tramos: Tramo[], tramo: Tramo | null, plazo: string | null, termino: "decae" | "acta" | null }}
  */
 export function pendienteDelAsunto({ exportacion, reglas, miembro, posicion = null, operador = false, representados = null, ahora }) {
   const apertura = aperturaDe(exportacion);
   const censo = Array.isArray(apertura?.censo) ? apertura.censo : [];
-  const yoEn = miembro ? censo.find((/** @type {Json} */ m) => m?.miembro === miembro) : undefined;
+  const yoEn = miembro ? quienesParticipan(exportacion).find((m) => m?.miembro === miembro) : undefined;
   const enCenso = Boolean(yoEn);
   const cargo = typeof yoEn?.cargo === "string" ? yoEn.cargo : null;
   const { tramos, termino } = recorridoDelAsunto(exportacion, reglas, ahora);
@@ -4602,7 +4743,7 @@ export function pendienteDelAsunto({ exportacion, reglas, miembro, posicion = nu
 /**
  * La tarjeta de un órgano en el inicio.
  * @typedef {{ organo: string, miembro: string, cargo: string | null, vota: boolean, daFe: boolean,
- *   salio: boolean, constituido: boolean, abiertos: number, teEsperan: number, libro: boolean,
+ *   salio: boolean, invitado: boolean, seudonimos: string[], constituido: boolean, abiertos: number, teEsperan: number, libro: boolean,
  *   opera: boolean, error: string }} OrganoEnElInicio
  */
 
@@ -4618,6 +4759,28 @@ export function organosDelInicio(sesion) {
 }
 
 /**
+ * Lo que dice la sesión de quien ha entrado en un órgano. `asuntos` va solo
+ * con quien no es miembro: quien salió (`salio`, D42) o un votante invitado
+ * (`invitado`, D72).
+ * @typedef {{ organo: string, miembro: string, constituido: boolean, salio?: boolean, invitado?: boolean, asuntos?: string[] }} Identidad
+ */
+
+/**
+ * Quién es en un órgano, o en uno de sus asuntos, quien ha entrado. Una
+ * persona puede tener varios seudónimos en el mismo órgano, si se la ha
+ * invitado más de una vez (D72): en cada asunto vale el suyo.
+ *
+ * @param {{ organos: Identidad[] } | null | undefined} sesion
+ * @param {string} organo
+ * @param {string | null} [asunto]
+ * @returns {Identidad | undefined}
+ */
+export function quienEsEn(sesion, organo, asunto = null) {
+  const suyas = (sesion?.organos ?? []).filter((o) => o.organo === organo);
+  return (asunto ? suyas.find((o) => o.asuntos?.includes(asunto)) : undefined) ?? suyas[0];
+}
+
+/**
  * El inicio de quien ha entrado (D64): lo que le toca en todos sus órganos,
  * los asuntos en marcha sin nada suyo pendiente, sus órganos y los libros de
  * actas que lee de órganos de los que no es miembro.
@@ -4630,7 +4793,7 @@ export function organosDelInicio(sesion) {
  *   esperan. Quien salió (D42) ve solo los asuntos en cuyo censo sigue: la
  *   lista de la instancia ya da solo esos.
  *
- * @param {{ sesion: { operador: boolean, organos: { organo: string, miembro: string, constituido: boolean, salio?: boolean }[],
+ * @param {{ sesion: { operador: boolean, organos: Identidad[],
  *   libros?: string[], instancia?: { organo: string, constituido: boolean }[] },
  *   organos: OrganoDelInicio[], ahora: Date }} p
  * @returns {{ teToca: FilaDelInicio[], enMarcha: FilaDelInicio[], organos: OrganoEnElInicio[],
@@ -4645,9 +4808,10 @@ export function inicioDe({ sesion, organos, ahora }) {
   const tarjetas = [];
   const libros = new Set(sesion.libros ?? []);
   for (const o of organos) {
-    const deSesion = sesion.organos.find((x) => x.organo === o.organo);
+    const deSesion = quienEsEn(sesion, o.organo);
+    const suyas = sesion.organos.filter((x) => x.organo === o.organo);
     const miembro = deSesion?.miembro ?? "";
-    const salio = Boolean(deSesion?.salio);
+    const salio = suyas.some((x) => x.salio);
     const posicion = o.info?.registro_organo ?? null;
     const constituido = posicion
       ? true
@@ -4662,6 +4826,8 @@ export function inicioDe({ sesion, organos, ahora }) {
       vota: yoHoy ? yoHoy.voto !== false : false,
       daFe: Boolean(o.info && cargo && !salio && cargoQueDaFe(o.info) === cargo),
       salio,
+      invitado: suyas.some((x) => x.invitado),
+      seudonimos: suyas.map((x) => x.miembro),
       constituido,
       abiertos: 0,
       teEsperan: 0,
@@ -4693,6 +4859,7 @@ export function inicioDe({ sesion, organos, ahora }) {
       const d = o.detalle?.[a.asunto];
       if (!d) continue;
       const reglas = reglasParaElAsunto(o.info?.reglas, d.reglas);
+      const miembro = quienEsEn(sesion, o.organo, a.asunto)?.miembro ?? "";
       const p = pendienteDelAsunto({ exportacion: d.exportacion, reglas, miembro, posicion, operador: sesion.operador, representados: d.representados ?? null, ahora });
       // Un asunto que ya terminó (decae, o el acta visada) sin que el registro del órgano lo haya cerrado todavía.
       if (p.termino && p.deberes.length === 0) {
@@ -4783,7 +4950,8 @@ function diaConAnio(iso) {
  */
 export function quienEresEn(o) {
   if (!o.miembro) return o.opera ? "Operas la instancia." : "";
-  const frases = [`Eres ${o.miembro}${o.cargo ? `, ${o.cargo}` : ""}.`];
+  const frases = [`Eres ${o.seudonimos.length > 1 ? enumerar([...new Set(o.seudonimos)]) : o.miembro}${o.cargo ? `, ${o.cargo}` : ""}.`];
+  if (o.invitado) frases.push("Eres votante invitado: no eres miembro del órgano, y votas solo en los asuntos abiertos que te llevan.");
   if (o.salio) frases.push("Saliste del órgano: sigues en los asuntos abiertos en cuyo censo estabas.");
   else if (o.cargo) frases.push(`${o.vota ? "Votas" : "No votas"}${o.daFe ? " y das fe de las passkeys" : ""}.`);
   if (o.opera) frases.push("También operas la instancia.");
@@ -4804,7 +4972,7 @@ export function quienEresEn(o) {
 export function vistaDelOrgano({ sesion, organo, ahora }) {
   const { teToca, enMarcha, organos } = inicioDe({ sesion, organos: [organo], ahora });
   const quien = organos[0];
-  const composicion = quien.salio ? [] : (organo.info?.registro_organo?.composicion ?? []);
+  const composicion = quien.salio || quien.invitado ? [] : (organo.info?.registro_organo?.composicion ?? []);
   const cargoDaFe = organo.info ? cargoQueDaFe(organo.info) : null;
   return {
     quien,
@@ -4830,7 +4998,7 @@ export function vistaDelOrgano({ sesion, organo, ahora }) {
       passkeys: Array.isArray(m.credenciales) ? m.credenciales.length : 0,
     })),
     // Los votantes invitados (D72), aparte: no son miembros.
-    invitados: (quien.salio ? [] : (organo.info?.registro_organo?.invitados ?? [])).map((m) => ({
+    invitados: (quien.salio || quien.invitado ? [] : (organo.info?.registro_organo?.invitados ?? [])).map((m) => ({
       miembro: m.miembro,
       passkeys: m.credenciales.length,
     })),

@@ -27,6 +27,7 @@ import {
   actoDeBaja,
   actoDeComposicion,
   actoDeInvitados,
+  invitadosParaAbrir,
   aQuienesInvita,
   actoDeRotacion,
   claveNuevaSinFirmar,
@@ -1588,6 +1589,81 @@ test("no prepara una invitación que el registro del órgano no admite (D72)", (
   assert.throws(() => leerPaquete(JSON.stringify({ ...acto, cambios: [{ invita: "I1" }] }), "junta_de_prueba"), /no se pueden leer/);
 });
 
+test("el formulario da la apertura de V18, con su votante invitado copiado del registro del órgano (D72)", () => {
+  const { registro, info } = infoDeV18(1);
+  const apertura = exportacion("v18-a1.json").entradas[0].contenido.acto;
+  info.reglas.fichero = apertura.reglas.fichero;
+  info.reglas.version_esquema = apertura.reglas.version_esquema;
+  info.reglas.convocatoria = { formas: ["telematica"] };
+  const f = {
+    asunto: apertura.asunto,
+    titulo: apertura.asunto_detalle.titulo,
+    tipoDeAsunto: "acuerdo",
+    modalidad: "sesion",
+    deliberacionHasta: null,
+    votacionHasta: null,
+    abre: "M1",
+    invitados: ["I1"],
+  };
+  const fecha = new Date(apertura.fecha);
+  const arma = (/** @type {any} */ cambios = {}, /** @type {any} */ deInfo = info) =>
+    aperturaDesdeFormulario({ ...f, ...cambios }, deInfo, apertura.reglas.sha256, fecha);
+  const armada = arma();
+  assert.deepEqual(armada, { ...apertura, deliberacion: { herramienta: "manual", hilo: null } });
+  assert.match(resumenDeActo(armada).join("\n"), /Votantes invitados: I1\. No es miembro del órgano: vota solo en este asunto\./);
+  // Sin nadie marcado, la apertura no lleva el campo.
+  assert.equal("invitados" in arma({ invitados: [] }), false);
+  assert.equal("invitados" in arma({ invitados: undefined }), false);
+
+  assert.throws(() => arma({ abre: "M2" }), /quien tiene el cargo «presidencia»/);
+  assert.throws(() => arma({ tipoDeAsunto: "estatutos" }), /este tipo de asunto no admite votantes invitados/);
+  assert.throws(() => arma({ invitados: ["I9"] }), /I9 no está entre los votantes invitados/);
+  const conUno = structuredClone(info);
+  conUno.reglas.invitados.maximo = 1;
+  assert.throws(() => arma({ invitados: ["I1", "I2"] }, conUno), /admiten un votante invitado como máximo/);
+
+  // Lo que se enseña al abrir: quién se puede añadir, y por qué no los demás.
+  assert.deepEqual(invitadosParaAbrir(info, registro, "acuerdo", "M1"), {
+    maximo: 2,
+    motivo: null,
+    lista: [{ miembro: "I1", motivo: null }, { miembro: "I2", motivo: null }],
+  });
+  assert.equal(invitadosParaAbrir(info, registro, "estatutos", "M1"), null);
+  assert.equal(invitadosParaAbrir(infoDeV18(0).info, registro, "acuerdo", "M1"), null);
+  assert.equal(invitadosParaAbrir({ ...info, reglas: { ...info.reglas, invitados: null } }, registro, "acuerdo", "M1"), null);
+  assert.match(invitadosParaAbrir(info, registro, "acuerdo", "M2").motivo, /«presidencia»/);
+  // Si quien abre dio fe de una passkey suya, no le puede añadir.
+  const cambiada = structuredClone(info);
+  cambiada.reglas.invitados.anade = "secretaria";
+  assert.match(invitadosParaAbrir(cambiada, registro, "acuerdo", "M2").lista[0].motivo, /^M2 dio fe de una passkey suya/);
+  // Sin el registro del órgano, decide la instancia.
+  assert.equal(invitadosParaAbrir(cambiada, null, "acuerdo", "M2").lista[0].motivo, null);
+  // Sin ninguna passkey activa no podría votar.
+  const sinPasskey = structuredClone(info);
+  sinPasskey.registro_organo.invitados[0].credenciales = [];
+  assert.equal(invitadosParaAbrir(sinPasskey, registro, "acuerdo", "M1").lista[0].motivo, "no tiene ninguna passkey activa");
+});
+
+test("las passkeys de un votante invitado en el asunto, con su alta y su baja (V18, D72)", () => {
+  const exp = exportacion("v18-a1.json");
+  const [suya] = exp.entradas[0].contenido.acto.invitados[0].credenciales;
+  assert.deepEqual(passkeysEnElAsunto({ ...exp, entradas: exp.entradas.slice(0, 3) }, "I1"), [suya.id]);
+  const nueva = exp.entradas[3].contenido.acto.credencial.id;
+  assert.deepEqual(passkeysEnElAsunto(exp, "I1"), [nueva]);
+  assert.throws(() => passkeysEnElAsunto(exp, "I2"), /I2 no está en el censo/);
+});
+
+test("lo que le toca a un votante invitado (D72)", () => {
+  const datos = { miembro: "I1", cargo: null, vota: true, operador: false, constituido: true, faltaMiFirma: false };
+  const lineas = loQueTeToca({ ...datos, invitado: ["A-1"] });
+  assert.match(lineas[0], /^Eres votante invitado: .*\(A-1\)/);
+  assert.match(lineas.join("\n"), /No puedes oponerte al procedimiento, delegar tu voto ni firmar el acta/);
+  assert.match(lineas.join("\n"), /antes de que se cierre el asunto/);
+  assert.equal(lineas.some((l) => /constitución/.test(l)), false);
+  // Quien además salió del órgano, con la misma passkey, ve las dos cosas.
+  assert.equal(loQueTeToca({ ...datos, invitado: ["A-1"], salio: ["A-2"] }).some((l) => /^Ya no estás en el órgano/.test(l)), true);
+});
+
 test("los rechazos de una invitación, en palabras sencillas (D72, D74)", () => {
   const de = (fallo) => mensajeDeRechazo(422, { fallos: [fallo] });
   assert.match(de("no se puede invitar a I1: las reglas del órgano no admiten votantes invitados"), /^No se puede invitar a I1/);
@@ -1601,6 +1677,11 @@ test("los rechazos de una invitación, en palabras sencillas (D72, D74)", () => 
   );
   assert.match(de("la credencial es la de M3 en el asunto A-1, que sigue abierto, y I1 también está en él: usa otra, o espera al cierre"), /^Esa passkey es la de M3 en el asunto A-1/);
   assert.match(de("la credencial ya está activa en el órgano, o tiene el id o la clave de otra que lo está (M3, I1)"), /hay que crear otra/);
+  assert.match(de("paso 9: M1 abre el asunto y dio fe de una credencial de I1, votante invitado"), /^M1 dio fe de una passkey de I1, y por eso no puede abrir/);
+  assert.match(
+    mensajeDeRechazo(409, { error: "la apertura lleva votantes invitados y cita una posición del registro del órgano junta_de_prueba anterior a un cambio de sus personas o de sus credenciales: vuelve a prepararla" }),
+    /^Han cambiado las personas del órgano/,
+  );
 });
 
 test("el cargo que da fe es el del registro del órgano (D51)", () => {
