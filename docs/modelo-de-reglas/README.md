@@ -171,7 +171,7 @@ Conviene que el cargo de `confirma` no sea el de `credenciales.da_fe`: así, dar
 
 **Implementado (D72, D73, R20)** en las reglas, el motor, los verificadores, la instancia, el acta y la página.
 
-**Esta sección pide la versión siguiente a la 0.17.0, o una posterior.** No la pongas en unas reglas reales con una anterior.
+**Esta sección pide la versión 0.18.0 o una posterior.** No la pongas en unas reglas reales con una anterior.
 
 ```yaml
 invitados:                        # opcional; sin ella, no se admiten
