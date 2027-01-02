@@ -698,6 +698,13 @@ fn reglas_para_la_pagina(fichero: &str, yaml: &str, reglas: &Reglas) -> Value {
             "en": reglas.delegacion.en,
             "maximo_por_persona": reglas.delegacion.maximo_por_persona,
         },
+        // En qué tipos de asunto puede haber votantes invitados, qué cargo los
+        // añade al abrir y cuántos como máximo (D72); null si no se admiten.
+        "invitados": reglas.invitados.as_ref().map(|i| json!({
+            "tipos_de_asunto": i.tipos_de_asunto,
+            "anade": i.anade.cargo,
+            "maximo": i.maximo,
+        })),
         // Quién levanta y quién visa el acta (R9): la página que firma
         // ofrece la firma del acta a esos cargos.
         "acta": {

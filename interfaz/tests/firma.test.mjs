@@ -26,6 +26,8 @@ import {
   aQuienDarDeBaja,
   actoDeBaja,
   actoDeComposicion,
+  actoDeInvitados,
+  aQuienesInvita,
   actoDeRotacion,
   claveNuevaSinFirmar,
   nombreDeOpcion,
@@ -1474,6 +1476,131 @@ test("el cambio de composición y la rotación, en una frase, en lo nuevo del re
   assert.match(mensajeDeRechazo(422, { fallos: ["x: falta la firma de M4, que entra, en su sitio"] }), /^Falta la firma de M4, que entra/);
   assert.match(mensajeDeRechazo(422, { fallos: ["x: firma de M4 con la credencial nueva: no vale"] }), /^La firma de M4 no es de su passkey nueva/);
   assert.match(mensajeDeRechazo(422, { fallos: ["la clave nueva no es la clave actual de esta instancia (id ab): la instancia no podría firmar con ella"] }), /vuelve a cargar la página/);
+});
+
+/**
+ * Lo que daría `GET /v1/organos/junta_de_prueba` en V18 con el registro del
+ * órgano hasta su entrada `k`, con los votantes invitados (D72).
+ */
+function infoDeV18(k) {
+  const registro = exportacion("v18-organo.json");
+  const { info } = infoDeV1();
+  let invitados = [];
+  for (const e of registro.entradas.slice(1, k + 1)) {
+    const a = e.contenido?.acto;
+    if (e.cabecera.tipo === "alta_credencial") invitados.find((m) => m.miembro === a.miembro)?.credenciales.push(a.credencial);
+    if (e.cabecera.tipo !== "invitados") continue;
+    for (const c of a.cambios) {
+      if (c.invita) invitados.push({ miembro: c.invita, credenciales: [c.credencial] });
+      if (c.retira) invitados = invitados.filter((m) => m.miembro !== c.retira);
+    }
+  }
+  info.registro_organo = {
+    n: k,
+    cabeza: hashEntrada(JSON.stringify(registro.entradas[k].cabecera)),
+    composicion: structuredClone(registro.entradas[0].contenido.acto.composicion),
+    ...(invitados.length ? { invitados: structuredClone(invitados) } : {}),
+  };
+  info.reglas.credenciales = { da_fe: "secretaria" };
+  info.reglas.invitados = { tipos_de_asunto: ["acuerdo"], anade: "presidencia", maximo: 2 };
+  return { registro, info };
+}
+
+test("arma las invitaciones de V18 igual que el script de referencia, con las firmas en su orden (D72)", () => {
+  const { registro } = infoDeV18(0);
+  let comprobados = 0;
+  registro.entradas.forEach((e, n) => {
+    if (e.cabecera.tipo !== "invitados") return;
+    const { acto, firmas } = e.contenido;
+    const { info } = infoDeV18(n - 1);
+    const armado = actoDeInvitados(info, acto.cambios, new Date(acto.fecha));
+    assert.deepEqual(armado, acto, `entrada ${n}`);
+    for (const f of firmas) {
+      const clientData = JSON.parse(Buffer.from(f.firma.client_data_json, "base64url").toString("utf8"));
+      assert.equal(huellaDe(nucleo, armado).challenge, clientData.challenge, `entrada ${n}, firma de ${f.miembro}`);
+    }
+    // Se firme en el orden que se firme, el paquete queda como en el registro.
+    let paquete = leerPaquete(JSON.stringify(armado), "junta_de_prueba");
+    for (const f of [...firmas].reverse()) {
+      paquete = ponerFirma(paquete, aQuienesInvita(acto).includes(f.miembro) ? `invita:${f.miembro}` : "da_fe", f.miembro, f.firma);
+    }
+    assert.deepEqual(paquete, { acto, firmas }, `entrada ${n}`);
+    assert.deepEqual(papelesQueFaltan(paquete), []);
+    assert.deepEqual(leerPaquete(enlaceDe("https://votaciones.example", "junta_de_prueba", "paquete", paquete), "junta_de_prueba"), paquete);
+    comprobados++;
+  });
+  assert.ok(comprobados >= 1);
+});
+
+test("quién firma una invitación y una retirada, y con qué passkeys (D72)", () => {
+  const { registro, info } = infoDeV18(0);
+  const acto = registro.entradas.find((e) => e.cabecera.tipo === "invitados").contenido.acto;
+  const paquete = { acto, firmas: [] };
+  assert.deepEqual(aQuienesInvita(acto), ["I1", "I2"]);
+  assert.deepEqual(papelesQueFaltan(paquete), ["invita:I1", "invita:I2", "da_fe"]);
+  assert.equal(nombreDePapel("invita:I1"), "como I1, votante invitado, con su passkey nueva");
+  // La persona invitada firma sin sesión, con su passkey nueva.
+  assert.deepEqual(papelesPosibles(paquete, null, ""), ["invita:I1", "invita:I2"]);
+  assert.deepEqual(firmanteDe(paquete, "invita:I1", null, ""), { miembro: "I1", passkeys: [acto.cambios[0].credencial.id] });
+  assert.throws(() => firmanteDe(paquete, "invita:I9", null, ""), /no invita a I9/);
+  assert.throws(() => firmanteDe(paquete, "entra:I1", null, ""), /I1 no entra en este acto/);
+  assert.ok(papelesPosibles(paquete, info, "M2").includes("da_fe"));
+  assert.ok(!papelesPosibles(paquete, info, "M1").includes("da_fe"));
+  // Retirar una invitación lo firma solo quien da fe.
+  const { info: conInvitados } = infoDeV18(1);
+  const retirada = actoDeInvitados(conInvitados, [{ retira: "I2" }], new Date(acto.fecha));
+  assert.deepEqual(papelesQueFaltan({ acto: retirada, firmas: [] }), ["da_fe"]);
+  assert.match(resumenDeActo(retirada)[0], /se retira la invitación de I2\.$/);
+  assert.match(resumenDeActo(retirada).join(" "), /sigue en los asuntos abiertos/);
+  assert.match(resumenDeActo(acto)[1], /^Lo firman I1, I2, con su passkey nueva, y al final quien da fe\.$/);
+  assert.match(novedadesDelRegistro(registro, 0).lineas[0], /: votantes invitados: se invita a I1; se invita a I2, y M2 dio fe\.$/);
+});
+
+test("no prepara una invitación que el registro del órgano no admite (D72)", () => {
+  const { registro, info } = infoDeV18(0);
+  const ahora = new Date("2026-03-01T11:00:00Z");
+  const [{ credencial: deI1 }, { credencial: deI2 }] = registro.entradas.find((e) => e.cabecera.tipo === "invitados").contenido.acto.cambios;
+  const invita = (m, credencial = deI1) => ({ invita: m, credencial });
+  const deM1 = info.registro_organo.composicion[0].credenciales[0];
+  assert.throws(() => actoDeInvitados(info, [], ahora), /al menos una invitación/);
+  assert.throws(() => actoDeInvitados(info, [invita("M1")], ahora), /M1 ya es miembro/);
+  assert.throws(() => actoDeInvitados(info, [invita("I1", deM1)], ahora), /la passkey de I1 ya está activa/);
+  assert.throws(() => actoDeInvitados(info, [invita("I1"), invita("I2")], ahora), /la passkey de I2 ya está activa/);
+  assert.throws(() => actoDeInvitados(info, [invita("I1"), invita("I1", deI2)], ahora), /I1 está más de una vez/);
+  assert.throws(() => actoDeInvitados(info, [invita("I1", { ...deI1, alg: "EdDSA" })], ahora), /EdDSA, que esta instancia no acepta/);
+  assert.throws(() => actoDeInvitados(info, [{ retira: "I1" }], ahora), /I1 no está entre los votantes invitados/);
+  assert.throws(() => actoDeInvitados({ ...info, registro_organo: null }, [invita("I1")], ahora), /no está constituido/);
+  const { info: conInvitados } = infoDeV18(1);
+  assert.throws(() => actoDeInvitados(conInvitados, [invita("I1")], ahora), /I1 ya está entre los votantes invitados/);
+  // Sin la opción en las reglas no se invita, pero se retira.
+  const sinOpcion = { ...conInvitados, reglas: { ...conInvitados.reglas, invitados: null } };
+  const nueva = { ...deI1, id: "otra" };
+  assert.throws(() => actoDeInvitados(sinOpcion, [invita("I3", nueva)], ahora), /no admiten votantes invitados/);
+  assert.equal(actoDeInvitados(sinOpcion, [{ retira: "I1" }], ahora).cambios.length, 1);
+  // Otra passkey de un invitado; y un invitado no entra como miembro con su seudónimo.
+  assert.equal(actoDeAlta(conInvitados, "I1", nueva, ahora).miembro, "I1");
+  assert.throws(() => actoDeAlta(conInvitados, "M1", deI2, ahora), /ya es de I2/);
+  assert.throws(() => actoDeAlta(conInvitados, "I9", nueva, ahora), /I9 no está en la composición del órgano ni entre sus votantes invitados/);
+  const entra = { cargo: "tesoreria", voto: true };
+  assert.throws(() => actoDeComposicion(conInvitados, [{ entra: "I1", ...entra, credencial: nueva }], ahora), /I1 es un votante invitado/);
+  assert.throws(() => actoDeComposicion(conInvitados, [{ entra: "M4", ...entra, credencial: deI1 }], ahora), /la passkey de M4 ya está activa/);
+  const acto = registro.entradas.find((e) => e.cabecera.tipo === "invitados").contenido.acto;
+  assert.throws(() => leerPaquete(JSON.stringify({ ...acto, cambios: [{ invita: "I1" }] }), "junta_de_prueba"), /no se pueden leer/);
+});
+
+test("los rechazos de una invitación, en palabras sencillas (D72, D74)", () => {
+  const de = (fallo) => mensajeDeRechazo(422, { fallos: [fallo] });
+  assert.match(de("no se puede invitar a I1: las reglas del órgano no admiten votantes invitados"), /^No se puede invitar a I1/);
+  assert.match(de("x: I2 ya está o estuvo en el órgano o entre sus invitados"), /^I2 .* tiene que usar otro seudónimo\.$/);
+  assert.match(de("x: la credencial de I1 ya está activa"), /^La passkey de I1 ya está activa/);
+  assert.match(de("x: falta la firma de I1, a quien invita, en su sitio"), /^Falta la firma de I1/);
+  assert.match(de("x: I2 no está entre los invitados"), /^I2 ya no está/);
+  assert.match(
+    de("M2 abrió el asunto A-1, que lleva a I1 como votante invitado, y no puede dar fe de otra credencial suya mientras esté abierto: da fe otro miembro con el cargo, o se espera al cierre"),
+    /^M2 abrió el asunto A-1, en el que I1 es votante invitado/,
+  );
+  assert.match(de("la credencial es la de M3 en el asunto A-1, que sigue abierto, y I1 también está en él: usa otra, o espera al cierre"), /^Esa passkey es la de M3 en el asunto A-1/);
+  assert.match(de("la credencial ya está activa en el órgano, o tiene el id o la clave de otra que lo está (M3, I1)"), /hay que crear otra/);
 });
 
 test("el cargo que da fe es el del registro del órgano (D51)", () => {

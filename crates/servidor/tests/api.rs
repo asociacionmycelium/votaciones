@@ -194,6 +194,7 @@ async fn el_organo_da_la_instancia_y_las_reglas_de_la_apertura() {
     );
     assert!(cuerpo["reglas"]["procedimiento_escrito"]["plazos_minimos"]["deliberacion"].is_string());
     assert_eq!(cuerpo["reglas"]["credenciales"], json!({ "da_fe": "secretaria" }));
+    assert_eq!(cuerpo["reglas"]["invitados"], Value::Null);
     assert_eq!(
         cuerpo["reglas"]["conflicto_de_intereses"],
         json!({ "excluye_de": ["deliberacion", "votacion"] })

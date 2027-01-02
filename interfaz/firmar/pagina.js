@@ -44,6 +44,8 @@ import {
   aQuienDarDeBaja,
   actoDeBaja,
   actoDeComposicion,
+  actoDeInvitados,
+  aQuienesInvita,
   actoDeRotacion,
   actoRegistrado,
   cambiosLegibles,
@@ -233,6 +235,8 @@ let preparado = null;
 let paqueteActual = null;
 /** Los cambios de composición que prepara quien da fe, en orden (D42). @type {Cambio[]} */
 let cambiosActuales = [];
+/** Las invitaciones y las retiradas que prepara quien da fe, en orden (D72). @type {import("./firma.js").CambioDeInvitados[]} */
+let invitacionesActuales = [];
 /** El cargo que da fe por registrar para el que ya se abrió «Cambiar la composición» (D51). @type {string | null} */
 let composicionAbiertaPara = null;
 /** Los recibos, si el navegador no deja guardarlos. @type {Json[]} */
@@ -1355,6 +1359,10 @@ function pintarOrgano() {
       return fila;
     }),
   );
+  elementoFirma("organo-invitados", HTMLElement).hidden = vista.invitados.length === 0;
+  elementoFirma("organo-invitados-lista", HTMLElement).replaceChildren(
+    ...vista.invitados.map((m) => crear("li", `${m.miembro}${m.passkeys === 1 ? "" : ` (${m.passkeys} passkeys)`}`)),
+  );
 }
 
 /**
@@ -2442,6 +2450,9 @@ function pintarPasskeys() {
   elementoFirma("composicion", HTMLElement).hidden = !daFe;
   elementoFirma("rotacion", HTMLElement).hidden = !daFe || !claveNuevaSinFirmar(info);
   if (daFe) pintarComposicion(info);
+  // Con unas reglas que ya no los admiten, queda retirar las invitaciones (D72).
+  elementoFirma("invitaciones", HTMLElement).hidden = !daFe || !(info.reglas.invitados || pos.invitados?.length);
+  if (daFe) pintarInvitaciones(info);
   // Quien da fe da de baja la de cualquiera, también la de quien ya no está
   // (D75); los demás, solo las suyas.
   const quien = elementoFirma("baja-miembro", HTMLSelectElement);
@@ -2595,6 +2606,7 @@ function anadirCambio() {
     if (!envio.miembro) throw new Error("falta el seudónimo: pega entero el enlace o el texto de «Crear mi passkey» de quien entra");
     cambio = { entra: envio.miembro, cargo, voto, credencial: envio.credencial };
     elementoFirma("cambio-envio", HTMLTextAreaElement).value = "";
+    elementoFirma("invitacion-envio", HTMLTextAreaElement).value = "";
   } else {
     const miembro = elementoFirma("cambio-miembro", HTMLSelectElement).value;
     cambio = tipo === "sale" ? { sale: miembro } : { cambia: miembro, cargo, voto };
@@ -2625,6 +2637,104 @@ function prepararCambio() {
   avisar(`Cambio preparado. Copia el enlace y mándaselo a ${entran.join(" y a ")} para que lo firme con su passkey nueva, sin entrar. Después firmas tú y lo envías.`);
 }
 
+/**
+ * Lo que ve quien da fe para invitar a votar a quien no es miembro y para
+ * retirar una invitación (D72).
+ * @param {InfoOrgano} info
+ */
+function pintarInvitaciones(info) {
+  const reglas = info.reglas.invitados ?? null;
+  const invitados = info.registro_organo?.invitados ?? [];
+  elementoFirma("invitaciones-que", HTMLElement).textContent = reglas
+    ? `Es para quien da fe. Un votante invitado no es miembro del órgano: vota solo en los asuntos que se abren con él. La persona crea su passkey en «¿Es tu primera vez? Crea tu passkey» y te manda el enlace: comprueba con ella, por otra vía, que es suya. Después preparas la invitación y le mandas otro enlace para que la firme con su passkey nueva, sin entrar. Te lo devuelve, firmas tú y lo envías. Quien añade a los invitados al abrir un asunto es el cargo «${reglas.anade}», que no puede haber dado fe de sus passkeys.`
+    : "Las reglas del órgano ya no admiten votantes invitados: solo puedes retirar las invitaciones que quedan.";
+  elementoFirma("invitaciones-actuales", HTMLElement).textContent = invitados.length
+    ? `Hoy: ${invitados.map((m) => m.miembro).join(", ")}.`
+    : "Hoy no hay ninguno.";
+  const quien = elementoFirma("invitacion-quien", HTMLSelectElement);
+  const elegido = quien.value;
+  quien.replaceChildren(
+    ...invitados.map(({ miembro }) => {
+      const o = /** @type {HTMLOptionElement} */ (crear("option", miembro));
+      o.value = miembro;
+      return o;
+    }),
+  );
+  if (invitados.some((m) => m.miembro === elegido)) quien.value = elegido;
+  const puede = { invita: Boolean(reglas), retira: invitados.length > 0 };
+  for (const tipo of /** @type {const} */ (["invita", "retira"])) {
+    elementoFirma(`invitacion-opcion-${tipo}`, HTMLElement).hidden = !puede[tipo];
+  }
+  const ahora = radioElegido("invitacion") === "retira" ? "retira" : "invita";
+  if (!puede[ahora]) marcarInvitacion(ahora === "invita" ? "retira" : "invita");
+  pintarTipoDeInvitacion();
+  pintarListaDeInvitaciones();
+}
+
+/** @param {"invita" | "retira"} tipo */
+function marcarInvitacion(tipo) {
+  /** @type {HTMLInputElement} */ (document.querySelector(`input[name="invitacion"][value="${tipo}"]`)).checked = true;
+}
+
+/** Enseña los campos de invitar o de retirar. */
+function pintarTipoDeInvitacion() {
+  const retira = radioElegido("invitacion") === "retira";
+  elementoFirma("invitacion-campo-envio", HTMLElement).hidden = retira;
+  elementoFirma("invitacion-campo-quien", HTMLElement).hidden = !retira;
+  elementoFirma("invitacion-aviso-retira", HTMLElement).hidden = !retira;
+}
+
+/** La lista que lleva preparada quien da fe. */
+function pintarListaDeInvitaciones() {
+  elementoFirma("invitaciones-lista", HTMLElement).replaceChildren(...invitacionesActuales.map((c) => crear("li", cambiosLegibles([c]))));
+  elementoFirma("boton-invitacion-quitar", HTMLButtonElement).hidden = invitacionesActuales.length === 0;
+  elementoFirma("boton-invitacion-preparar", HTMLButtonElement).hidden = invitacionesActuales.length === 0;
+}
+
+/** Añade a la lista la invitación o la retirada del formulario, si vale con las que ya hay. */
+function anadirInvitacion() {
+  const info = organoActual?.info;
+  if (!info) throw new Error("entra antes con tu passkey");
+  /** @type {import("./firma.js").CambioDeInvitados} */
+  let cambio;
+  if (radioElegido("invitacion") === "retira") {
+    cambio = { retira: elementoFirma("invitacion-quien", HTMLSelectElement).value };
+  } else {
+    const envio = leerEnvioDeAlta(deEstaInstancia(elementoFirma("invitacion-envio", HTMLTextAreaElement).value));
+    if (!envio.miembro) throw new Error("falta el seudónimo: pega entero el enlace o el texto de «Crear mi passkey» de la persona");
+    cambio = { invita: envio.miembro, credencial: envio.credencial };
+  }
+  const todos = [...invitacionesActuales, cambio];
+  actoDeInvitados(info, todos, new Date());
+  invitacionesActuales = todos;
+  elementoFirma("invitacion-envio", HTMLTextAreaElement).value = "";
+  // Si llegó por un enlace, estaba también en «Cambiar la composición».
+  if ("invita" in cambio) elementoFirma("cambio-envio", HTMLTextAreaElement).value = "";
+  pintarListaDeInvitaciones();
+  avisar(`Añadido: ${cambiosLegibles([cambio])}. Añade otro o pulsa «Preparar el acto».`);
+}
+
+function quitarInvitacion() {
+  invitacionesActuales = invitacionesActuales.slice(0, -1);
+  pintarListaDeInvitaciones();
+}
+
+/** Prepara el acto con la lista: si no invita a nadie, lo firma ya quien da fe. */
+function prepararInvitaciones() {
+  const info = organoActual?.info;
+  if (!info) throw new Error("entra antes con tu passkey");
+  const paquete = { acto: actoDeInvitados(info, invitacionesActuales, new Date()), firmas: [] };
+  invitacionesActuales = [];
+  pintarListaDeInvitaciones();
+  const invita = aQuienesInvita(paquete.acto);
+  if (invita.length === 0) {
+    empezarPaquete(paquete, "da_fe");
+    return;
+  }
+  empezarPaquete(paquete);
+  avisar(`Invitación preparada. Copia el enlace y mándaselo a ${invita.join(" y a ")} para que ${invita.length === 1 ? "la firme" : "la firmen"} con su passkey nueva, sin entrar. Después firmas tú y la envías.`);
+}
+
 /** Prepara y firma la rotación de la clave de la instancia (D43). */
 function prepararRotacion() {
   const info = organoActual?.info;
@@ -2639,6 +2749,7 @@ const TITULOS_DE_PAQUETE = /** @type {Record<string, string>} */ ({
   alta_credencial: "El alta de una passkey",
   baja_credencial: "La baja de una passkey",
   composicion: "Un cambio de composición",
+  invitados: "Los votantes invitados",
   clave_instancia: "La clave nueva de la instancia",
   registrado_en_sesion: "Una lista de la sesión",
 });
@@ -2665,6 +2776,8 @@ function pintarPaquete() {
       ? `${paquete.acto.miembro}, con la passkey nueva`
       : p.startsWith("entra:")
         ? `${p.slice(6)}, que entra, con su passkey nueva`
+        : p.startsWith("invita:")
+          ? `${p.slice(7)}, votante invitado, con su passkey nueva`
         : p === "da_fe"
           ? `quien da fe${cargo ? ` (el cargo «${cargo}»)` : ""}`
           : p === "registra" || p === "confirma"
@@ -2788,7 +2901,7 @@ function leerPaquetePegado() {
           ? lista
             ? `No puedes firmar la lista: ${porQueNoFirmo(paquete)}.`
             : "Te faltan permisos para firmarlo: mira abajo quién tiene que firmar."
-          : "Sin entrar solo se firma con una passkey nueva: la de un alta o la de quien entra en el órgano. Para lo demás, entra con tu passkey.",
+          : "Sin entrar solo se firma con una passkey nueva: la de un alta, la de quien entra en el órgano o la de un votante invitado. Para lo demás, entra con tu passkey.",
   );
 }
 
@@ -2928,6 +3041,10 @@ async function enviarPaquete() {
     composicion: [
       "el cambio de composición",
       `Desde ahora, la composición del órgano cambia: ${cambiosLegibles(acto.cambios)}. Los asuntos que ya estaban abiertos siguen con su censo.`,
+    ],
+    invitados: [
+      "el cambio de los votantes invitados",
+      `Desde ahora: ${cambiosLegibles(acto.cambios)}. Un votante invitado entra y vota solo cuando se abre un asunto que lo lleva.`,
     ],
     clave_instancia: [
       "la clave nueva",
@@ -3216,7 +3333,7 @@ function usarLoLlegado() {
     // composición» de quien da fe (D42).
     const composicion = elementoFirma("composicion", HTMLDetailsElement);
     const pos = organoActual.info.registro_organo;
-    if (pos && !composicion.hidden && envio.miembro && !pos.composicion.some((m) => m.miembro === envio.miembro)) {
+    if (pos && !composicion.hidden && envio.miembro && ![...pos.composicion, ...(pos.invitados ?? [])].some((m) => m.miembro === envio.miembro)) {
       elementoFirma("cambio-sin-passkey", HTMLInputElement).checked = false;
       pintarTipoDeCambio();
       elementoFirma("cambio-envio", HTMLTextAreaElement).value = llegado.texto;
@@ -3227,6 +3344,16 @@ function usarLoLlegado() {
       elementoFirma("passkeys-gestion", HTMLDetailsElement).open = true;
       composicion.open = true;
       composicion.scrollIntoView({ block: "start" });
+      // Puede entrar como miembro o como votante invitado: lo decide quien da
+      // fe, y queda listo en los dos sitios (D72).
+      if (organoActual.info.reglas.invitados) {
+        marcarInvitacion("invita");
+        pintarTipoDeInvitacion();
+        elementoFirma("invitacion-envio", HTMLTextAreaElement).value = llegado.texto;
+        elementoFirma("invitaciones", HTMLDetailsElement).open = true;
+        avisar(`Te han mandado la passkey de ${quien}, que no está en el órgano. Comprueba con esa persona, por otra vía, que es suya. Si entra como miembro, sigue en «Cambiar la composición del órgano». Si solo va a votar en algún asunto, en «Votantes invitados».`);
+        return;
+      }
       avisar(`Te han mandado la passkey de ${quien}, que no está en el órgano. Comprueba con esa persona, por otra vía, que es suya; elige su cargo y si vota, y pulsa «Añadir el cambio».`);
       return;
     }
@@ -3605,6 +3732,10 @@ async function empezar() {
   alPulsar("boton-cambio-anadir", anadirCambio);
   alPulsar("boton-cambio-quitar", quitarCambio);
   alPulsar("boton-cambio-preparar", prepararCambio);
+  alPulsar("boton-invitacion-anadir", anadirInvitacion);
+  alPulsar("boton-invitacion-quitar", quitarInvitacion);
+  alPulsar("boton-invitacion-preparar", prepararInvitaciones);
+  for (const radio of document.querySelectorAll('input[name="invitacion"]')) radio.addEventListener("change", pintarTipoDeInvitacion);
   alPulsar("boton-rotacion", prepararRotacion);
   alPulsar("boton-registrar", prepararLista);
   elementoFirma("registrar-confirma", HTMLSelectElement).addEventListener("change", pintarListaDeRegistrar);

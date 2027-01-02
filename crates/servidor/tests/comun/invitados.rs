@@ -278,7 +278,10 @@ pub async fn asunto_con_un_invitado<A: Almacen + Clone + 'static>(almacen: A) {
     // Lee las reglas del órgano, pero no quién está en él.
     let (codigo, info) = p.al_organo_como("I1", "GET", "", None).await;
     assert_eq!(codigo, StatusCode::OK, "{info}");
-    assert!(info["reglas"].is_object());
+    assert_eq!(
+        info["reglas"]["invitados"],
+        json!({ "tipos_de_asunto": ["acuerdo"], "anade": "presidencia", "maximo": 2 })
+    );
     assert_eq!(info["registro_organo"], Value::Null);
     let (codigo, lista) = p.al_organo_como("I1", "GET", "asuntos", None).await;
     assert_eq!(codigo, StatusCode::OK, "{lista}");
