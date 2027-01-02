@@ -179,7 +179,7 @@ En una sesión, quien recibió una delegación firma un `voto_delegado` por cada
 
 ### Votantes invitados (D72)
 
-**Implementado:** lo comprueban los dos verificadores (#158), y lo admiten la instancia, el acta (#159) y la página (#160). `invitados` pide en las reglas la versión siguiente a la 0.17.0, o una posterior.
+**Implementado:** lo comprueban los dos verificadores (#158), y lo admiten la instancia, el acta (#159) y la página (#160). `invitados` pide en las reglas la versión 0.18.0 o una posterior.
 
 Si las reglas lo admiten (`invitados`, [modelo de reglas](../modelo-de-reglas/README.md#votantes-invitados)), un asunto puede llevar votantes que no son miembros del órgano. Son dos pasos, con la firma de dos cargos distintos.
 
