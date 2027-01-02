@@ -559,6 +559,12 @@ export function novedadesDelRegistro(registro, vista) {
         const fe = Array.isArray(c.firmas) ? c.firmas[c.firmas.length - 1]?.miembro : null;
         return `Entrada ${n}, ${cuando}: cambió la composición del órgano: ${cambiosLegibles(a.cambios)}${fe ? `, y ${fe} dio fe` : ""}.`;
       }
+      case "invitados": {
+        const a = c?.acto;
+        if (!a) return `Entrada ${n}, ${cuando}: cambiaron los votantes invitados (contenido borrado).`;
+        const fe = Array.isArray(c.firmas) ? c.firmas[c.firmas.length - 1]?.miembro : null;
+        return `Entrada ${n}, ${cuando}: votantes invitados: ${cambiosLegibles(a.cambios)}${fe ? `, y ${fe} dio fe` : ""}.`;
+      }
       case "clave_instancia": {
         const a = c?.acto;
         if (!a) return `Entrada ${n}, ${cuando}: la instancia firma los recibos con una clave nueva (contenido borrado).`;
@@ -676,6 +682,7 @@ export function entradaConHuella(exportacion, nucleo, huellaHex) {
  *     fuera_de_la_plataforma?: { medios: string[], registra: string, confirma: string } | null },
  *   conflicto_de_intereses?: { excluye_de: string[] },
  *   delegacion?: { permitida: boolean, en: string | null, maximo_por_persona: number | null },
+ *   invitados?: { tipos_de_asunto: string[], anade: string, maximo: number } | null,
  *   credenciales: { da_fe: string },
  *   acta?: { levanta: string, visa: string | null },
  *   convocatoria?: { quien_convoca: string[], antelacion_minima: string, segunda: string | null,
@@ -1124,6 +1131,7 @@ export const TIPOS_DE_PAQUETE = /** @type {const} */ ([
   "alta_credencial",
   "baja_credencial",
   "composicion",
+  "invitados",
   "clave_instancia",
   "registrado_en_sesion",
 ]);
@@ -1154,9 +1162,11 @@ export const NOMBRES_DE_MOTIVO = /** @type {Record<string, string>} */ ({
  * - `titular`: el miembro de la baja, con otra passkey suya activa;
  * - `entra:<seudónimo>`: quien entra en un cambio de composición, con su
  *   passkey nueva;
+ * - `invita:<seudónimo>`: el votante invitado de una invitación, con su passkey
+ *   nueva (D72);
  * - `registra` y `confirma`: los dos cargos que firman lo de quien no firma en
  *   una sesión (D68). Es un acto de un asunto, no del registro del órgano.
- * @typedef {"titular_nueva" | "da_fe" | "titular" | "registra" | "confirma" | `entra:${string}`} Papel
+ * @typedef {"titular_nueva" | "da_fe" | "titular" | "registra" | "confirma" | `entra:${string}` | `invita:${string}`} Papel
  */
 
 /** Los papeles fijos, para quien firma. */
@@ -1173,6 +1183,7 @@ export const NOMBRES_DE_PAPEL = /** @type {Record<string, string>} */ ({
  * @param {Papel} papel
  */
 export function nombreDePapel(papel) {
+  if (papel.startsWith("invita:")) return `como ${papel.slice(7)}, votante invitado, con su passkey nueva`;
   return papel.startsWith("entra:") ? `como ${papel.slice(6)}, que entra, con su passkey nueva` : (NOMBRES_DE_PAPEL[papel] ?? papel);
 }
 
@@ -1193,14 +1204,27 @@ export function quienesEntran(acto) {
 }
 
 /**
- * Los cambios de una composición en palabras: «sale M2; entra M4
- * (secretaria)…».
+ * Los seudónimos de las personas a las que invita un acto `invitados` (D72), en
+ * su orden: cada una lo firma con su passkey nueva.
+ * @param {Json} acto
+ * @returns {string[]}
+ */
+export function aQuienesInvita(acto) {
+  if (acto?.tipo !== "invitados" || !Array.isArray(acto.cambios)) return [];
+  return acto.cambios.filter((/** @type {Json} */ c) => typeof c?.invita === "string").map((/** @type {Json} */ c) => String(c.invita));
+}
+
+/**
+ * Los cambios de una composición o de los votantes invitados (D72) en
+ * palabras: «sale M2; entra M4 (secretaria)…».
  * @param {Json} cambios
  */
 export function cambiosLegibles(cambios) {
   return (Array.isArray(cambios) ? cambios : [])
     .map((/** @type {Json} */ c) => {
       if (typeof c?.sale === "string") return `sale ${c.sale}`;
+      if (typeof c?.invita === "string") return `se invita a ${c.invita}`;
+      if (typeof c?.retira === "string") return `se retira la invitación de ${c.retira}`;
       if (typeof c?.da_fe === "string") return `el cargo que da fe pasa de «${c.antes}» a «${c.da_fe}»`;
       const voto = c?.voto === false ? ", sin voto" : "";
       if (typeof c?.entra === "string") return `entra ${c.entra} (${c.cargo}${voto})${"credencial" in c ? "" : ", sin passkey"}`;
@@ -1262,7 +1286,7 @@ export function aQuienDarDeBaja(pos) {
 }
 
 /**
- * El acto de alta de una passkey de un miembro, con la cabeza del registro
+ * El acto de alta de una passkey de un miembro o de un votante invitado, con la cabeza del registro
  * del órgano que ve quien lo prepara (`docs/registro/README.md`, «El alta y la
  * baja de una credencial»).
  *
@@ -1273,9 +1297,15 @@ export function aQuienDarDeBaja(pos) {
  * @returns {Record<string, Json>}
  */
 export function actoDeAlta(info, miembro, credencial, ahora) {
-  const { pos } = miembroVigente(info, miembro);
+  const pos = info.registro_organo;
+  if (!pos) throw new Error("el órgano no está constituido");
+  // También un votante invitado puede tener otra passkey (D72).
+  const personas = [...pos.composicion, ...(pos.invitados ?? [])];
+  if (!personas.some((x) => x.miembro === miembro)) {
+    throw new Error(`${miembro} no está en la composición del órgano${pos.invitados?.length ? " ni entre sus votantes invitados" : ""}`);
+  }
   const nueva = canonico(credencial);
-  const duena = pos.composicion.find((x) => x.credenciales.some((c) => canonico(c) === nueva));
+  const duena = personas.find((x) => x.credenciales.some((c) => canonico(c) === nueva));
   if (duena) {
     throw new Error(
       duena.miembro === miembro ? `esa passkey ya está dada de alta para ${miembro}` : `esa passkey ya es de ${duena.miembro}`,
@@ -1373,7 +1403,7 @@ export function actoDeComposicion(info, cambios, ahora) {
   const estado = new Map(
     pos.composicion.map((m) => [m.miembro, { cargo: String(m.cargo), voto: m.voto !== false, firma: m.credenciales.length > 0 }]),
   );
-  const activas = new Set(pos.composicion.flatMap((m) => m.credenciales.map(canonico)));
+  const activas = new Set([...pos.composicion, ...(pos.invitados ?? [])].flatMap((m) => m.credenciales.map(canonico)));
   /** @type {Set<string>} */
   const vistos = new Set();
   const cargoValido = (/** @type {string} */ cargo, /** @type {string} */ m) => {
@@ -1397,6 +1427,9 @@ export function actoDeComposicion(info, cambios, ahora) {
     vistos.add(m);
     if ("entra" in c) {
       if (estado.has(m)) throw new Error(`${m} ya está en el órgano`);
+      if (pos.invitados?.some((x) => x.miembro === m)) {
+        throw new Error(`${m} es un votante invitado: retira antes su invitación, y que entre con otro seudónimo`);
+      }
       cargoValido(c.cargo, m);
       if (!c.credencial && admiteSinPasskey(info)) {
         estado.set(m, { cargo: c.cargo, voto: Boolean(c.voto), firma: false });
@@ -1433,6 +1466,61 @@ export function actoDeComposicion(info, cambios, ahora) {
     organo: info.organo,
     asunto: null,
     tipo: "composicion",
+    cabeza: pos.cabeza,
+    cambios: normalizados,
+    fecha: fechaDeActo(ahora),
+  };
+}
+
+/**
+ * Una invitación a votar, con la passkey de la persona, o su retirada (D72).
+ * @typedef {{ invita: string, credencial: Record<string, string> } | { retira: string }} CambioDeInvitados
+ */
+
+/**
+ * El acto que invita a votar a personas que no son miembros, o que retira su
+ * invitación (D72), con la cabeza del registro del órgano que ve quien lo
+ * prepara. Una invitación se retira también si las reglas ya no las admiten.
+ * Que un seudónimo no vuelva lo comprueba la instancia con el registro entero.
+ *
+ * @param {InfoOrgano} info
+ * @param {CambioDeInvitados[]} cambios en orden
+ * @param {Date} ahora
+ * @returns {Record<string, Json>}
+ */
+export function actoDeInvitados(info, cambios, ahora) {
+  const pos = info.registro_organo;
+  if (!pos) throw new Error("el órgano no está constituido");
+  if (!Array.isArray(cambios) || cambios.length === 0) throw new Error("añade al menos una invitación o una retirada");
+  const invitados = pos.invitados ?? [];
+  const activas = new Set([...pos.composicion, ...invitados].flatMap((m) => m.credenciales.map(canonico)));
+  /** @type {Set<string>} */
+  const vistos = new Set();
+  const normalizados = cambios.map((c) => {
+    const m = "invita" in c ? c.invita : c.retira;
+    if (typeof m !== "string" || m.trim() === "") throw new Error("falta el seudónimo de la persona invitada");
+    if (vistos.has(m)) throw new Error(`${m} está más de una vez en el cambio`);
+    vistos.add(m);
+    if ("retira" in c) {
+      if (!invitados.some((x) => x.miembro === m)) throw new Error(`${m} no está entre los votantes invitados`);
+      return { retira: m };
+    }
+    if (!info.reglas.invitados) throw new Error("las reglas del órgano no admiten votantes invitados");
+    if (pos.composicion.some((x) => x.miembro === m)) throw new Error(`${m} ya es miembro del órgano: no hace falta invitarle`);
+    if (invitados.some((x) => x.miembro === m)) throw new Error(`${m} ya está entre los votantes invitados`);
+    if (pos.salieron?.some((x) => x.miembro === m)) throw new Error(`${m} ya estuvo en el órgano o entre sus invitados: tiene que usar otro seudónimo`);
+    if (!c.credencial || typeof c.credencial.id !== "string") throw new Error(`falta la passkey de ${m}`);
+    if (!info.algoritmos.includes(c.credencial.alg)) throw new Error(`la passkey de ${m} usa ${c.credencial.alg}, que esta instancia no acepta`);
+    const nueva = canonico(c.credencial);
+    if (activas.has(nueva)) throw new Error(`la passkey de ${m} ya está activa en el órgano`);
+    activas.add(nueva);
+    return { invita: m, credencial: structuredClone(c.credencial) };
+  });
+  return {
+    formato: "votaciones/v1/acto",
+    organo: info.organo,
+    asunto: null,
+    tipo: "invitados",
     cabeza: pos.cabeza,
     cambios: normalizados,
     fecha: fechaDeActo(ahora),
@@ -1497,7 +1585,7 @@ export function leerPaquete(texto, organo, asunto = "") {
   const firmas = valor?.acto ? (valor.firmas ?? []) : [];
   if (!acto || typeof acto !== "object" || !(/** @type {readonly string[]} */ (TIPOS_DE_PAQUETE).includes(acto.tipo))) {
     throw new Error(
-      "lo pegado no es un alta ni una baja de una passkey, ni un cambio de composición, ni una rotación de la clave, ni una lista de la sesión",
+      "lo pegado no es un alta ni una baja de una passkey, ni un cambio de composición, ni una invitación a votar, ni una rotación de la clave, ni una lista de la sesión",
     );
   }
   const deUnAsunto = acto.tipo === "registrado_en_sesion";
@@ -1522,6 +1610,12 @@ export function leerPaquete(texto, organo, asunto = "") {
     if (!Array.isArray(acto.cambios) || acto.cambios.length === 0 || !acto.cambios.every(bien)) {
       throw new Error("los cambios de la composición no se pueden leer");
     }
+  } else if (acto.tipo === "invitados") {
+    const bien = (/** @type {Json} */ c) =>
+      typeof c?.retira === "string" || (typeof c?.invita === "string" && typeof c.credencial?.id === "string");
+    if (!Array.isArray(acto.cambios) || acto.cambios.length === 0 || !acto.cambios.every(bien)) {
+      throw new Error("las invitaciones no se pueden leer");
+    }
   } else if (deUnAsunto) {
     if (!listaLegible(acto)) throw new Error("la lista de la sesión no se puede leer");
   } else if (typeof acto.clave_instancia?.id !== "string" || typeof acto.motivo !== "string") {
@@ -1539,7 +1633,8 @@ export function leerPaquete(texto, organo, asunto = "") {
 /**
  * Todas las firmas de un acto, en el orden en que van en el registro: en un
  * alta, el titular con la passkey nueva y quien da fe (D37); en un cambio de
- * composición, cada uno que entra y al final quien da fe (D42). Una baja
+ * composición, cada uno que entra y al final quien da fe (D42); igual con las
+ * personas a las que se invita (D72). Una baja
  * lleva una de las dos que valen.
  * @param {Json} acto
  * @returns {Papel[]}
@@ -1552,6 +1647,8 @@ function ordenDePapeles(acto) {
       return ["da_fe"];
     case "composicion":
       return [...quienesEntran(acto).map((m) => /** @type {Papel} */ (`entra:${m}`)), "da_fe"];
+    case "invitados":
+      return [...aQuienesInvita(acto).map((m) => /** @type {Papel} */ (`invita:${m}`)), "da_fe"];
     case "registrado_en_sesion":
       return ["registra", "confirma"];
     default:
@@ -1560,12 +1657,13 @@ function ordenDePapeles(acto) {
 }
 
 /**
- * La credencial nueva de quien entra en un cambio de composición.
+ * La credencial nueva de quien entra en un cambio de composición, o de la
+ * persona a la que se invita (D72).
  * @param {Json} acto
  * @param {string} miembro
  */
 function credencialDeQuienEntra(acto, miembro) {
-  return acto.cambios.find((/** @type {Json} */ c) => c?.entra === miembro)?.credencial;
+  return acto.cambios.find((/** @type {Json} */ c) => (acto.tipo === "invitados" ? c?.invita : c?.entra) === miembro)?.credencial;
 }
 
 /**
@@ -1584,6 +1682,10 @@ function papelDe(acto, f) {
       return quienesEntran(acto).includes(f.miembro) && f.firma?.credencial === credencialDeQuienEntra(acto, f.miembro)?.id
         ? `entra:${f.miembro}`
         : "da_fe";
+    case "invitados":
+      return aQuienesInvita(acto).includes(f.miembro) && f.firma?.credencial === credencialDeQuienEntra(acto, f.miembro)?.id
+        ? `invita:${f.miembro}`
+        : "da_fe";
     default:
       return "da_fe";
   }
@@ -1593,7 +1695,8 @@ function papelDe(acto, f) {
  * Las firmas que le faltan a un paquete. Un alta lleva dos: la del titular
  * con la passkey nueva y la de quien da fe. Una baja, una de las dos que
  * valen: la de quien da fe o la del titular con otra passkey suya. Un cambio
- * de composición, la de cada uno que entra y la de quien da fe. Una rotación,
+ * de composición, la de cada uno que entra y la de quien da fe; y las
+ * invitaciones, la de cada persona invitada y la de quien da fe (D72). Una rotación,
  * la de quien da fe. Lo registrado en una sesión, la de quien registra y
  * después la de quien confirma: el orden dice quién es quién (D68).
  *
@@ -1632,6 +1735,12 @@ export function firmanteDe(paquete, papel, info, yo, exportacion = null, reglas 
     const miembro = papel.slice(6);
     const credencial = acto.tipo === "composicion" ? credencialDeQuienEntra(acto, miembro) : null;
     if (!credencial) throw new Error(`${miembro} no entra en este acto`);
+    return { miembro, passkeys: [credencial.id] };
+  }
+  if (papel.startsWith("invita:")) {
+    const miembro = papel.slice(7);
+    const credencial = acto.tipo === "invitados" ? credencialDeQuienEntra(acto, miembro) : null;
+    if (!credencial) throw new Error(`este acto no invita a ${miembro}`);
     return { miembro, passkeys: [credencial.id] };
   }
   if (!info) throw new Error("para firmar en este papel, entra antes con tu passkey");
@@ -4044,6 +4153,23 @@ export function resumenDeActo(acto, reglas) {
         "Los asuntos que ya están abiertos siguen con su censo: el cambio vale desde el siguiente asunto que se abra.",
       ];
     }
+    case "invitados": {
+      const invita = aQuienesInvita(acto);
+      return [
+        `Cambian los votantes invitados del órgano «${acto.organo}»: ${cambiosLegibles(acto.cambios)}.`,
+        invita.length
+          ? `Lo ${invita.length === 1 ? "firma" : "firman"} ${invita.join(", ")}, con su passkey nueva, y al final quien da fe.`
+          : "Lo firma quien da fe.",
+        ...(invita.length
+          ? [
+              "Estar en la lista no da voto en ningún asunto ni deja leer nada: un votante invitado vota solo en los asuntos que se abran con su seudónimo. No es miembro del órgano.",
+            ]
+          : []),
+        ...(invita.length < acto.cambios.length
+          ? ["A quien se le retira la invitación sigue en los asuntos abiertos que ya lo llevan, hasta que se cierren."]
+          : []),
+      ];
+    }
     case "clave_instancia":
       return [
         `La instancia firma los recibos del órgano «${acto.organo}» con una clave nueva: ${acto.clave_instancia?.alg ?? "?"} ${acto.clave_instancia?.id ?? "?"}.`,
@@ -4140,6 +4266,17 @@ export function mensajeDeRechazo(estado, cuerpo) {
     if (firma) return `La firma no es de ninguna passkey de ${firma[1]} en la composición: firma con la passkey que mandaste.`;
     const cargo = /firma de (\S+): no (?:es el miembro ni )?tiene el cargo que da fe \((\S+)\)/.exec(primero);
     if (cargo) return `${cargo[1]} no tiene el cargo «${cargo[2]}», que es quien da fe de las passkeys: tiene que firmar quien lo tenga.`;
+    const sinInvitados = /no se puede invitar a (\S+): las reglas del órgano no admiten/.exec(primero);
+    if (sinInvitados) return `No se puede invitar a ${sinInvitados[1]}: las reglas del órgano no admiten votantes invitados.`;
+    const abrio = /(\S+) abrió el asunto (\S+), que lleva a (\S+) como votante invitado, y no puede dar fe/.exec(primero);
+    if (abrio) {
+      return `${abrio[1]} abrió el asunto ${abrio[2]}, en el que ${abrio[3]} es votante invitado, y por eso no puede dar fe de otra passkey suya hasta que se cierre. Puede darla otro miembro con el cargo.`;
+    }
+    const deOtro = /la credencial es la de (\S+) en el asunto (\S+), que sigue abierto/.exec(primero);
+    if (deOtro) return `Esa passkey es la de ${deOtro[1]} en el asunto ${deOtro[2]}, que sigue abierto: hay que crear otra.`;
+    const deOtraPersona = /la credencial de (\S+) ya está activa/.exec(primero);
+    if (deOtraPersona) return `La passkey de ${deOtraPersona[1]} ya está activa en el órgano: tiene que crear otra.`;
+    if (/tiene el id o la clave de otra que lo está/.test(primero)) return "Esa passkey ya está activa en el órgano, o comparte datos con otra que lo está: hay que crear otra.";
     if (/la credencial ya está activa/.test(primero)) return "Esa passkey ya está dada de alta: no hace falta otra vez.";
     if (/la credencial no está activa/.test(primero)) return "Esa passkey ya no está activa: alguien la dio de baja antes.";
     if (/la cabeza que vio quien firma no es/.test(primero)) {
@@ -4149,6 +4286,10 @@ export function mensajeDeRechazo(estado, cuerpo) {
     if (conLaNueva) return `La firma de ${conLaNueva[1]} no es de su passkey nueva: tiene que firmar con la passkey que se da de alta.`;
     const nueva = /la credencial nueva usa (\S+), que esta instancia no acepta/.exec(primero);
     if (nueva) return `La passkey nueva usa ${nueva[1]}, que esta instancia no acepta: hay que crear otra.`;
+    const vuelveInvitado = /(\S+) ya está o estuvo en el órgano o entre sus invitados/.exec(primero);
+    if (vuelveInvitado) return `${vuelveInvitado[1]} ya está o estuvo en el órgano o entre sus invitados: tiene que usar otro seudónimo.`;
+    const noInvitado = /(\S+) no está entre los invitados/.exec(primero);
+    if (noInvitado) return `${noInvitado[1]} ya no está entre los votantes invitados: vuelve a cargar la página.`;
     const vuelve = /(\S+) ya está o estuvo en el órgano/.exec(primero);
     if (vuelve) return `${vuelve[1]} ya está o estuvo en el órgano: quien vuelve entra con otro seudónimo.`;
     if (/no queda ningún miembro con credencial y con el cargo que da fe/.test(primero)) {
@@ -4166,6 +4307,8 @@ export function mensajeDeRechazo(estado, cuerpo) {
     }
     const falta = /falta la firma de (\S+), que entra/.exec(primero);
     if (falta) return `Falta la firma de ${falta[1]}, que entra: la firma con su passkey nueva antes de enviarlo.`;
+    const faltaInvitado = /falta la firma de (\S+), a quien invita/.exec(primero);
+    if (faltaInvitado) return `Falta la firma de ${faltaInvitado[1]}: firma la invitación con su passkey nueva antes de enviarla.`;
     if (/la clave ya estuvo en el registro del órgano/.test(primero)) return "Esa clave ya estuvo en el registro del órgano: no puede volver.";
     if (/la clave nueva no es la clave actual de esta instancia/.test(primero)) {
       return "La clave de la rotación no es la que usa hoy la instancia: vuelve a cargar la página y prepárala otra vez.";
@@ -4656,7 +4799,7 @@ export function quienEresEn(o) {
  *
  * @param {{ sesion: Parameters<typeof inicioDe>[0]["sesion"], organo: OrganoDelInicio, ahora: Date }} p
  * @returns {{ quien: OrganoEnElInicio, abiertos: FilaDelInicio[], terminados: AsuntoTerminado[],
- *   quienEsta: QuienEsta[], puedeAbrir: boolean }}
+ *   quienEsta: QuienEsta[], invitados: { miembro: string, passkeys: number }[], puedeAbrir: boolean }}
  */
 export function vistaDelOrgano({ sesion, organo, ahora }) {
   const { teToca, enMarcha, organos } = inicioDe({ sesion, organos: [organo], ahora });
@@ -4685,6 +4828,11 @@ export function vistaDelOrgano({ sesion, organo, ahora }) {
       vota: m.voto !== false,
       daFe: cargoDaFe !== null && m.cargo === cargoDaFe,
       passkeys: Array.isArray(m.credenciales) ? m.credenciales.length : 0,
+    })),
+    // Los votantes invitados (D72), aparte: no son miembros.
+    invitados: (quien.salio ? [] : (organo.info?.registro_organo?.invitados ?? [])).map((m) => ({
+      miembro: m.miembro,
+      passkeys: m.credenciales.length,
     })),
     puedeAbrir: composicion.some((m) => m.miembro === quien.miembro),
   };

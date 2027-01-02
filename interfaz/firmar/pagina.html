@@ -263,6 +263,11 @@ details.guia > summary { font-size: 1.05rem; }
 <thead><tr><th scope="col">Miembro</th><th scope="col">Cargo</th><th scope="col">Vota</th><th scope="col">Passkeys</th></tr></thead>
 <tbody id="organo-quien-lista"></tbody>
 </table>
+<div id="organo-invitados" hidden>
+<h3>Votantes invitados</h3>
+<p class="dato">No son miembros del órgano. Votan solo en los asuntos que se abren con ellos: estar en esta lista no les da voto en ninguno.</p>
+<ul class="lista-censo" id="organo-invitados-lista"></ul>
+</div>
 </div>
 </section>
 <section class="panel" id="avisos-correo" aria-labelledby="avisos-correo-titulo" hidden>
@@ -476,8 +481,8 @@ details.guia > summary { font-size: 1.05rem; }
 <p><button type="button" id="boton-anadir-passkey">Crear la passkey y preparar el alta</button></p>
 </details>
 <details class="plegado" id="passkeys-otro">
-<summary>Alta de la passkey de otro miembro</summary>
-<p class="dato">Es para quien da fe, cuando un miembro ha perdido su única passkey. El miembro crea una en «¿Es tu primera vez? Crea tu passkey» y te manda un enlace. Comprueba con él que es suya por otra vía, no solo por ese mensaje. Después, la página prepara el alta: le mandas otro enlace para que la firme con la passkey nueva, y te lo devuelve.</p>
+<summary>Alta de la passkey de otra persona</summary>
+<p class="dato">Es para quien da fe, cuando un miembro ha perdido su única passkey, o cuando un votante invitado quiere otra. Esa persona crea una en «¿Es tu primera vez? Crea tu passkey» y te manda un enlace. Comprueba con ella que es suya por otra vía, no solo por ese mensaje. Después, la página prepara el alta: le mandas otro enlace para que la firme con la passkey nueva, y te lo devuelve.</p>
 <p><label for="passkeys-envio">El enlace que te ha mandado (o el texto)</label><br><textarea id="passkeys-envio" spellcheck="false" placeholder="https://…/firmar?organo=…#envio=…"></textarea></p>
 <p><button type="button" id="boton-alta-otro">Preparar el alta</button></p>
 </details>
@@ -520,6 +525,24 @@ details.guia > summary { font-size: 1.05rem; }
 <ol class="lista-censo" id="cambios-lista"></ol>
 <p><button type="button" id="boton-cambio-quitar">Quitar el último</button> <button type="button" class="principal" id="boton-cambio-preparar">Preparar el cambio</button></p>
 </details>
+<details class="plegado" id="invitaciones" hidden>
+<summary>Votantes invitados</summary>
+<p class="dato" id="invitaciones-que"></p>
+<p class="dato" id="invitaciones-actuales"></p>
+<fieldset>
+  <legend>Qué cambia</legend>
+  <div class="opciones">
+    <label id="invitacion-opcion-invita"><input type="radio" name="invitacion" value="invita" checked> Invitar a una persona</label>
+    <label id="invitacion-opcion-retira"><input type="radio" name="invitacion" value="retira"> Retirar una invitación</label>
+  </div>
+</fieldset>
+<p id="invitacion-campo-envio"><label for="invitacion-envio">El enlace que te ha mandado la persona (o el texto)</label><br><textarea id="invitacion-envio" spellcheck="false" placeholder="https://…/firmar?organo=…#envio=…"></textarea></p>
+<p id="invitacion-campo-quien" hidden><label for="invitacion-quien">De quién</label><br><select id="invitacion-quien"></select></p>
+<p class="dato" id="invitacion-aviso-retira" hidden>La persona sigue en los asuntos abiertos que ya la llevan, hasta que se cierren. Si le han robado la passkey, dala de baja: retirar la invitación no basta.</p>
+<p><button type="button" id="boton-invitacion-anadir">Añadir</button></p>
+<ol class="lista-censo" id="invitaciones-lista"></ol>
+<p><button type="button" id="boton-invitacion-quitar">Quitar el último</button> <button type="button" class="principal" id="boton-invitacion-preparar">Preparar el acto</button></p>
+</details>
 <details class="plegado" id="rotacion" hidden>
 <summary>Firmar la clave nueva de la instancia</summary>
 <p class="dato">La instancia firma un recibo de cada acto con su clave. Quien opera la instancia la cambia de vez en cuando, o en cuanto cree que alguien ha podido copiarla. Para este órgano, la clave nueva solo vale cuando la firma quien da fe. Antes, comprueba con quien opera la instancia, por otra vía y no solo por esta página, que este es el id de su clave nueva.</p>
@@ -535,7 +558,7 @@ details.guia > summary { font-size: 1.05rem; }
 
 <details class="plegado" id="paquete-pegar">
 <summary>Firmar o enviar un alta, una baja, un cambio o una lista de la sesión que te han mandado</summary>
-<p class="entrada">Lo más fácil es abrir el enlace que te han mandado: la página lo trae aquí sola. También puedes pegarlo. La página te enseña qué es, quién lo ha firmado ya y qué firma falta. Si has perdido tu única passkey, o si entras en el órgano, aquí firmas con tu passkey nueva sin entrar: el enlace que te da se lo devuelves a quien da fe de las passkeys, que lo envía.</p>
+<p class="entrada">Lo más fácil es abrir el enlace que te han mandado: la página lo trae aquí sola. También puedes pegarlo. La página te enseña qué es, quién lo ha firmado ya y qué firma falta. Si has perdido tu única passkey, si entras en el órgano o si te han invitado a votar, aquí firmas con tu passkey nueva sin entrar: el enlace que te da se lo devuelves a quien da fe de las passkeys, que lo envía.</p>
 <p><label for="paquete-pegado">El enlace que te han mandado (o el texto)</label><br><textarea id="paquete-pegado" spellcheck="false" placeholder="https://…/firmar?organo=…#paquete=…"></textarea></p>
 <p><button type="button" id="boton-paquete-leer">Leerlo</button></p>
 </details>

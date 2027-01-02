@@ -168,3 +168,17 @@ test("la cuenta de la organización: quién la enlaza, quién la quita y qué se
   );
   assert.match(mensajeDeRechazo(502, { error: "no se ha podido hablar con el proveedor de identidad: entra con tu passkey o prueba más tarde" }), /cuentas de la organización/);
 });
+
+test("los votantes invitados van aparte de los miembros, y solo los ve quien sigue en el órgano (D72)", () => {
+  const conInvitados = {
+    ...LEIDO,
+    info: { ...JUNTA, registro_organo: { ...JUNTA.registro_organo, invitados: [{ miembro: "I1", credenciales: [{}, {}] }] } },
+  };
+  const vista = vistaDelOrgano({ sesion: sesionDe("M1"), organo: conInvitados, ahora: AHORA });
+  assert.deepEqual(vista.invitados, [{ miembro: "I1", passkeys: 2 }]);
+  assert.deepEqual(vista.quienEsta.map((m) => m.miembro), ["M1", "M2", "M3"]);
+  assert.deepEqual(vistaDelOrgano({ sesion: sesionDe("M1"), organo: LEIDO, ahora: AHORA }).invitados, []);
+  const salio = sesionDe("M9");
+  salio.organos[0].salio = true;
+  assert.deepEqual(vistaDelOrgano({ sesion: salio, organo: conInvitados, ahora: AHORA }).invitados, []);
+});
