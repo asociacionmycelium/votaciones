@@ -149,8 +149,10 @@ Las reglas del órgano dicen qué cargo da fe de las altas y bajas de passkeys.
    - Firma tú con «Preparar mi firma». Si alguien entra con su passkey, mándale el enlace: lo firma con su passkey nueva, sin entrar, y te lo devuelve. Ábrelo y pulsa «Enviar a la instancia».
    - Si sale quien da fe, en el mismo cambio alguien tiene que entrar en ese cargo o pasar a él. Quien sale puede firmar el cambio: así entrega el puesto.
    - Los asuntos que ya están abiertos siguen con quien estaba al abrirlos. El cambio vale desde el siguiente asunto.
-5. **Si cambia qué cargo da fe** (por ejemplo, tras una reforma de los estatutos): cuando quien opera pone las reglas nuevas en la instancia, «Lo que te toca» te lo dice, y el órgano no abre asuntos hasta que lo registras. En «Cambiar la composición del órgano», elige «El cargo que da fe pasa de … a …» y pulsa «Añadir el cambio». Si nadie tiene el cargo nuevo, añade también quién entra en él o pasa a él. Pulsa «Preparar el cambio», firma y pulsa «Enviar a la instancia». Desde entonces da fe quien tiene el cargo nuevo.
-6. **La clave nueva de la instancia:** cuando quien opera la instancia la cambia, «Lo que te toca» te lo dice. **Comprueba con quien opera, por otra vía, que el id que enseña la página es el de su clave nueva.** En «Firmar la clave nueva de la instancia», elige por qué cambia y firma. Después, pulsa «Enviar a la instancia».
+5. **Invitar a alguien a votar sin ser del órgano**, si las reglas lo admiten: crea su passkey y te manda el enlace, como quien entra. Ábrelo y ve a «Votantes invitados». **Comprueba con esa persona, por otra vía, que la passkey es suya.** Pulsa «Añadir» y «Preparar el acto», y mándale el enlace que te da. Cuando te lo devuelva firmado, ábrelo, firma y pulsa «Enviar a la instancia». Eso no le da voto en ningún asunto: le añade quien lo abre.
+   - **Para retirar la invitación,** elige «Retirar una invitación». Sigue en los asuntos abiertos que ya le llevan. Si le han robado la passkey, dala de baja: retirar la invitación no basta.
+6. **Si cambia qué cargo da fe** (por ejemplo, tras una reforma de los estatutos): cuando quien opera pone las reglas nuevas en la instancia, «Lo que te toca» te lo dice, y el órgano no abre asuntos hasta que lo registras. En «Cambiar la composición del órgano», elige «El cargo que da fe pasa de … a …» y pulsa «Añadir el cambio». Si nadie tiene el cargo nuevo, añade también quién entra en él o pasa a él. Pulsa «Preparar el cambio», firma y pulsa «Enviar a la instancia». Desde entonces da fe quien tiene el cargo nuevo.
+7. **La clave nueva de la instancia:** cuando quien opera la instancia la cambia, «Lo que te toca» te lo dice. **Comprueba con quien opera, por otra vía, que el id que enseña la página es el de su clave nueva.** En «Firmar la clave nueva de la instancia», elige por qué cambia y firma. Después, pulsa «Enviar a la instancia».
 
 ## Si sales del órgano
 
@@ -159,6 +161,23 @@ Sigues entrando con tu passkey mientras haya asuntos abiertos en los que estabas
 ## Si entras en el órgano
 
 Crea tu passkey en «¿Es tu primera vez? Crea tu passkey» y manda el enlace a quien da fe de las passkeys. Te devolverá otro enlace con el cambio de composición: ábrelo en el mismo dispositivo, sin entrar, pulsa «Preparar mi firma» y firma con tu passkey nueva. Devuelve el enlace que te da a quien da fe, que lo envía. Desde entonces entras con esa passkey.
+
+## Si te invitan a votar sin ser del órgano
+
+Las reglas de un órgano pueden admitir votantes invitados: personas que no son miembros y votan solo en algún asunto. Esto vale desde la versión siguiente a la 0.17.0.
+
+1. **Crea tu passkey** en «¿Es tu primera vez? Crea tu passkey», en la dirección que te mande el órgano. Elige un seudónimo, **sin tu nombre real**: sale en el voto, en el acta y en los ficheros del asunto. Manda el enlace a quien da fe de las passkeys, que comprueba contigo, por otra vía, que es tuya.
+2. **Firma la invitación.** Te devuelve otro enlace: ábrelo en el mismo dispositivo, sin entrar, pulsa «Preparar mi firma» y firma con tu passkey nueva. Devuelve el enlace que te da a quien da fe, que lo envía.
+3. **Espera a que se abra el asunto.** Estar invitado no da voto en ninguno: te añade quien lo abre. Hasta entonces no puedes entrar, y la página te lo dice.
+4. **En el asunto,** lees la propuesta y votas cuando se abre la votación. Si hay una reunión, firmas antes tu asistencia, como los miembros, y tu salida si te vas antes. Si tienes un conflicto de intereses, lo declaras en «Otros actos».
+5. **Guarda tu copia antes de que se cierre.** Cuando el acta está firmada, el asunto se cierra para ti: ya no entras, tampoco a leer el acta. Descarga el asunto, tus justificantes y el acta, cuando la haya, en «Guardar una copia». Después, pide el acta a un miembro del órgano.
+
+Lo que conviene saber:
+
+- **Tu voto cuenta como el de un miembro,** también para el quórum. Si no participas, es más difícil llegar a él. Pero no decides en lugar del órgano: si todos sus miembros con voto declaran un conflicto de intereses, el asunto sigue lo que digan las reglas para ese caso, aunque hayas votado.
+- **No te puedes oponer al procedimiento escrito, delegar tu voto, representar a otro ni firmar el acta.** Nadie puede registrar tu voto en papel: necesitas tu passkey.
+- **Solo lees los asuntos abiertos que te llevan.** No ves los demás, ni el registro del órgano, ni su libro de actas. Por eso, ni la página ni tu copia comprueban por sí solas la clave de tus justificantes, ni quién forma el órgano: para eso, pide el registro del órgano a un miembro y ábrelo con tu copia en la página de verificación.
+- **Si pierdes la passkey o te la roban,** avisa en seguida a quien da fe.
 
 ## Convocar la reunión
 
@@ -181,6 +200,8 @@ Cualquier miembro puede abrir un asunto. Entra en la página de tu órgano (desd
 - **En una reunión:** no lleva fechas. Las pone después quien convoca, en «La sesión».
 
 Si una de las dos no se puede, la página dice por qué: lo dicen las reglas, o hay en el órgano un miembro sin passkey. La lista de quien vota es la composición del órgano en ese momento.
+
+**Votantes invitados.** Si las reglas los admiten en ese tipo de asunto y hay alguno en el órgano, la página enseña «Votantes invitados». Los añade solo el cargo que dicen las reglas, si es quien abre el asunto. Marca a quién añades: después de abrirlo no se puede cambiar. No puedes añadir a alguien si diste fe de una passkey suya.
 
 ## Quien opera la instancia
 

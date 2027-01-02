@@ -19,6 +19,8 @@ Solo abre y cierra la votación **quien firmó la última convocatoria**. Si otr
 
 **Si las reglas admiten votos en papel o a mano alzada**, dos cargos registran y confirman lo de quien no firma con un dispositivo ([cómo se hace](../guia-de-miembros.md#si-en-la-reunión-hay-quien-no-firma-con-un-dispositivo)). Convoca la reunión como presencial o mixta: en una telemática no se admiten. Antes de abrir la votación, espera a que esté registrada su asistencia; antes de cerrarla, a que estén sus votos. Lo que llega después no entra.
 
+**Si el asunto lleva votantes invitados**, la página los nombra debajo del título. Firman su asistencia y votan como los miembros, y cuentan para el quórum: avísales también de la hora.
+
 ## Antes de firmar, comprueba
 
 - **La antelación.** La página propone la antelación mínima de las reglas más unos minutos. Con menos, la página no la prepara y la instancia la rechazaría.

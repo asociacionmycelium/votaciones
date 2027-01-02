@@ -169,9 +169,9 @@ Conviene que el cargo de `confirma` no sea el de `credenciales.da_fe`: así, dar
 
 ### Votantes invitados
 
-**Implementado en parte (D72, D73, R20):** el esquema tiene esta sección, el motor la comprueba y calcula con invitados, los verificadores los leen del registro, y la instancia y el acta los admiten. La página todavía no los conoce.
+**Implementado (D72, D73, R20)** en las reglas, el motor, los verificadores, la instancia, el acta y la página.
 
-**No pongas todavía esta sección en unas reglas reales:** espera a la versión que lleve también la página. Con una anterior, nadie puede invitar ni votar como invitado desde ella.
+**Esta sección pide la versión siguiente a la 0.17.0, o una posterior.** No la pongas en unas reglas reales con una anterior.
 
 ```yaml
 invitados:                        # opcional; sin ella, no se admiten

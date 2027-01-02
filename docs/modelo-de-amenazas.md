@@ -1,6 +1,6 @@
 # Modelo de amenazas de la capa de procedimiento y sellado
 
-Qué puede salir mal, quién podría provocarlo y qué lo impide o lo detecta. Se aplica a la capa de procedimiento y sellado (D4): las piezas, el [registro](registro/README.md) y la verificación. Las decisiones que salen de aquí son D14 a D19 y D21, en [`decisiones.md`](decisiones.md). Lo que dice de los votos fuera de la plataforma (A12, M9 y M10) es de D68: lo aplican los verificadores y la instancia, y falta la página que firma.
+Qué puede salir mal, quién podría provocarlo y qué lo impide o lo detecta. Se aplica a la capa de procedimiento y sellado (D4): las piezas, el [registro](registro/README.md) y la verificación. Las decisiones que salen de aquí son D14 a D19 y D21, en [`decisiones.md`](decisiones.md). Lo que dice de los votos fuera de la plataforma (A12, M9 y M10) es de D68, y lo de los votantes invitados (M12), de D72 y D74: lo aplican los verificadores, la instancia y la página que firma.
 
 La idea de partida: **el servidor no es de confianza para la integridad.** Quien lo administra puede leer y cambiar todo lo que guarda. Puede ser también un miembro del órgano. El diseño no intenta impedirle que toque los datos: hace que lo que toque se note.
 

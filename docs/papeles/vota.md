@@ -30,6 +30,8 @@ Cuando entras en la página que firma, «Lo que te toca» te dice qué hacer en 
 
 **Si no firmas con un dispositivo**, y las reglas de tu órgano admiten votos en papel o a mano alzada, votas en la reunión: un cargo registra tu asistencia y tu voto, y otro los confirma. Si otros registran algo de ti y tú también lo firmas, **cuenta lo que firmas tú**. Las papeletas las guarda tu organización, fuera de la plataforma ([cómo va](../guia-de-miembros.md#si-en-la-reunión-hay-quien-no-firma-con-un-dispositivo)).
 
+**Si eres votante invitado**, no eres miembro del órgano y votas solo en los asuntos abiertos que te llevan. Votas, firmas tu asistencia y declaras un conflicto como un miembro. No te opones al procedimiento, no delegas y no firmas el acta. Entras desde que se abre el asunto hasta que se cierra: guarda tu copia antes ([cómo va](../guia-de-miembros.md#si-te-invitan-a-votar-sin-ser-del-órgano)).
+
 **El conflicto de intereses** está en «Otros actos», «Declarar un conflicto de intereses». Decláralo antes de que se cierre la votación, mejor antes de votar. Las reglas de tu órgano dicen qué pasa después: por ejemplo, que no votas en ese asunto o que no cuentas para el quórum. Si te excluyen de la votación y ya habías votado, tu voto deja de contar. Sigue en el registro, pero el recuento no lo incluye.
 
 ## Antes de firmar, comprueba
@@ -52,4 +54,4 @@ Cada vez que entras, «Desde tu última visita» te dice qué ha cambiado en el 
 - Si «Desde tu última visita» enseña una passkey tuya que no has creado, avisa en seguida a quien da fe de las passkeys: alguien puede firmar en tu nombre.
 - Si pierdes la passkey o te la roban, mira [qué hacer](../guia-de-miembros.md#añadir-o-sustituir-tu-passkey).
 
-Votar en asuntos abiertos a personas que no son del órgano todavía no se puede ([#10](https://github.com/asociacionmycelium/votaciones/issues/10)).
+Una votación abierta a cualquiera queda fuera de lo que hace la plataforma: los votantes invitados se añaden uno a uno.
